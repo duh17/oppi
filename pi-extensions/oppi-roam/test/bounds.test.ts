@@ -92,7 +92,7 @@ it("streams receiveUpload chunks instead of buffering the entire upload in memor
       },
     } as unknown as HttpRequest;
 
-    const result = await receiveUpload(request, port, fakeCtx);
+    const result = await receiveUpload(request, port, fakeCtx, async () => true);
     assert.equal(received, "first-second");
     assert.equal((result.attachment as { sizeBytes: number }).sizeBytes, 12);
   } finally {
@@ -134,6 +134,7 @@ it("bounds pending uploads map when many uploads are created", async () => {
         { params: { session: "s1", attachment: String(first.uploadId) }, async *body() {} } as unknown as HttpRequest,
         1,
         fakeCtx,
+        async () => true,
       ),
     /gone/,
   );
@@ -175,6 +176,7 @@ it("refuses cut or errored uploads with a clear error and consumes attachments o
           } as unknown as HttpRequest,
           port,
           fakeCtx,
+          async () => true,
         ),
       /cut short|incomplete|expected 12/i,
     );
@@ -195,6 +197,7 @@ it("refuses cut or errored uploads with a clear error and consumes attachments o
           } as unknown as HttpRequest,
           port,
           fakeCtx,
+          async () => true,
         ),
       /cut short|could not be read whole/i,
     );
@@ -212,6 +215,7 @@ it("refuses cut or errored uploads with a clear error and consumes attachments o
       } as unknown as HttpRequest,
       port,
       fakeCtx,
+      async () => true,
     );
     assert.equal(mentionsOf("s1", [{ id: okId, name: "ok.txt" }]).length, 1);
     // Simulate failed submit() followed by retry: attachment must still be available.
@@ -253,7 +257,7 @@ it("bounds toolOutput transcript pages scanned on an unknown call ID", async () 
         granted: new Set(["read"]),
         entries: async ({ maxEntry }: { maxEntry?: number }) => {
           scannedPages += 1;
-          const start = maxEntry ?? 20_000;
+          const start = maxEntry ?? 100_000;
           return {
             items: Array.from({ length: 100 }, (_, i) => ({ id: start - i, model: [] })),
             more: start - 100 > 1,
@@ -265,7 +269,7 @@ it("bounds toolOutput transcript pages scanned on an unknown call ID", async () 
 
   const result = await toolOutput({ params: { session: "s1", call: "missing_call_id" } } as unknown as HttpRequest, fakeCtx);
   assert.equal(result, undefined);
-  assert.equal(scannedPages, 50);
+  assert.equal(scannedPages, 500);
 });
 
 it("bounds waiting for model providers to finish loading and returns ready models", async () => {

@@ -4,24 +4,28 @@ import { type Ctx, reportError, uuidv7, withAbortSignal, withTicks } from "@eare
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
 import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
-import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "../core/oppi.js";
+import type { LocalMachine } from "./browse.ts";
+import { chatFolders, messageParts, slashCommands } from "./composer.ts";
+import { type JsonRecord, parseConversationStreamAttach, readPromptContext } from "../core/oppi.js";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { holds, letGo } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
-import { type ExtractedFileMention, splitFileMentions } from "./entries.ts";
+import { type ExtractedFileMention, type Folder, splitFileMentions } from "./entries.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
+import { historyPage, PAGE_MAX, READ } from "./history.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
+import { dropTouched, tellTouched } from "./touched.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
 
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
 export const SESSION_COMMANDS = [
-  "attach", "detach", "older", "prompt", "steer", "follow_up", "stop", "abort", "stop_session", "get_state",
+  "attach", "detach", "older", "newer", "prompt", "steer", "follow_up", "stop", "abort", "stop_session", "get_state",
   "get_queue", "remove_queued_message", "get_returned", "take_returned", "get_commands", "get_session_stats",
   "get_prompt_section", "set_session_name", "set_model", "set_thinking_level", "compact", "extension_ui_response",
 ] as const;
@@ -31,7 +35,7 @@ export const SESSION_COMMANDS = [
  * `compact` is a long-running worker summarization whose concurrency is guarded on the worker itself; keeping
  * prompt/queue/stop serialized in `line` preserves their relative order while never stalling behind `compact`.
  */
-const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section", "compact"]);
+const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section", "get_commands", "compact"]);
 /** How long a session's worker may take to say what fills its context. The app itself waits 8 seconds. */
 const PARTS_MS = 3000;
 /** How long `remove_queued_message` may wait before starting (app timeout is 8 s). */
@@ -148,6 +152,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
       for (const [sessionId, row] of known)
         if (!now.has(sessionId)) {
           dropLedger(ctx, sessionId);
+          dropTouched(ctx, sessionId);
           send({ type: "session_deleted", sessionId, workspaceId: row.parent, emittedAt });
         }
     known = now;
@@ -189,6 +194,7 @@ export async function sessionSocket(
   ctx: Ctx,
   epoch: string,
   asServer: AsServer,
+  local: LocalMachine,
   modelsWaitMs?: number,
   queueWaitMs = QUEUE_WAIT_MAX_MS,
 ): Promise<void> {
@@ -225,7 +231,7 @@ export async function sessionSocket(
   };
   // The app connects again to an archived one that was restored, and has the chat itself then.
   const chat = await openSession(ctx, sessionId).then(
-    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, modelsWaitMs, queueWaitMs) : undefined),
+    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, local, modelsWaitMs, queueWaitMs) : undefined),
     (error: unknown) => orArchived(error, () => ArchivedChat.open(ctx, sessionId, () => sessionNow(ctx, sessionId), send, lost)),
   );
   if (chat === undefined) return;
@@ -243,6 +249,7 @@ export async function sessionSocket(
   send({ type: "connected", session, currentSeq: 0, runtimeEpoch: epoch });
   ready(chat);
   if (chat instanceof ArchivedChat) return;
+  void chat.touched();
   const cards = await followCards(sessionId, send, ctx);
   chat.cards = cards;
   if (socket.readyState === socket.OPEN) socket.once("close", () => cards.stop());
@@ -254,6 +261,7 @@ class Chat {
   readonly #send: (frame: JsonRecord | Frame) => void;
   readonly #ctx: Ctx;
   readonly #asServer: AsServer;
+  readonly #local: LocalMachine;
   readonly #modelsWaitMs: number | undefined;
   readonly #queueWaitMs: number;
   readonly #stopModels = new AbortController();
@@ -268,8 +276,13 @@ class Chat {
   /** The model id last reported to the phone in `connected` or `state`, for consent consistency. */
   #reportedModel: string | undefined;
   #queueVersion = 0;
+  /** Where a path in a waiting or returned message is looked for when the phone sends it again. */
+  #folders: readonly Folder[] = [];
   stop: () => Promise<void> = async () => {};
   cards: Cards | undefined;
+  #closed = false;
+  /** Whether `touched` reads; `again`: more came meanwhile. */
+  #touching: false | "once" | "again" = false;
 
   private constructor(
     open: OpenSession,
@@ -280,6 +293,7 @@ class Chat {
     onLost: () => void,
     ctx: Ctx,
     asServer: AsServer,
+    local: LocalMachine,
     modelsWaitMs: number | undefined,
     queueWaitMs: number,
   ) {
@@ -288,6 +302,7 @@ class Chat {
     this.#send = send;
     this.#ctx = ctx;
     this.#asServer = asServer;
+    this.#local = local;
     this.#modelsWaitMs = modelsWaitMs;
     this.#queueWaitMs = queueWaitMs;
     this.#models = models;
@@ -303,6 +318,7 @@ class Chat {
       (thing) => this.#providerName(thing),
       settled.about,
       (item) => withTicks(open.feed, "send") !== undefined && isOwnQueuedItem(item, person),
+      () => this.#folders,
     );
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
@@ -317,11 +333,13 @@ class Chat {
     onLost: () => void,
     ctx: Ctx,
     asServer: AsServer,
+    local: LocalMachine,
     modelsWaitMs?: number,
     queueWaitMs = QUEUE_WAIT_MAX_MS,
   ): Promise<Chat> {
     const watch = await allowed(withTicks(open.feed, "read"), "read it").view.watch(ctx);
     let complete = true;
+    const folders = chatFolders(ctx, open.id);
     const models = await asServer((root) =>
       modelsIn(root, open.session, "own", modelsWaitMs, () => {
         complete = false;
@@ -330,7 +348,8 @@ class Chat {
     const view = (watch.value as View | null) ?? { entries: [], docs: {} };
     const settled = new Settled();
     await settled.learn(view.entries, ctx);
-    const chat = new Chat(open, view, settled, models, send, onLost, ctx, asServer, modelsWaitMs, queueWaitMs);
+    const chat = new Chat(open, view, settled, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs);
+    chat.#folders = await folders;
     if (!complete) {
       void asServer((root) => modelsWhenComplete(root, open.session, "own", chat.#stopModels.signal))
         .then((fresh) => {
@@ -358,7 +377,23 @@ class Chat {
     return this.#models.find((model) => model.thing === thing)?.provider ?? thing;
   }
 
+  /** Reads what the chat's own calls touched, and tells the phone when that changed. The first time reads the whole chat. */
+  async touched(): Promise<void> {
+    if (this.#touching) return void (this.#touching = "again");
+    try {
+      do {
+        this.#touching = "once";
+        if (await tellTouched(this.#open, this.#ctx)) this.#send({ type: "state", session: await this.session() });
+      } while ((this.#touching as string) === "again" && !this.#closed);
+    } catch (error) {
+      if (!this.#closed) reportError("oppi.mobile: reading what a chat touched", error, this.#ctx);
+    } finally {
+      this.#touching = false;
+    }
+  }
+
   async close(): Promise<void> {
+    this.#closed = true;
     this.#stopModels.abort();
     this.#stream.detach();
     this.cards?.stop();
@@ -376,6 +411,7 @@ class Chat {
     if (this.#view !== view) return;
     keepLedger(this.#ctx, this.#open.id, view);
     this.#stream.advance(view);
+    if (fresh) void this.touched();
     const running = view.docs["pi.live"]?.run !== undefined;
     if (running === this.#running && context === this.#context && model === this.#model) return;
     this.#running = running;
@@ -463,7 +499,7 @@ class Chat {
   async command(frame: JsonRecord, arrivedAt = Date.now(), passOn?: () => void): Promise<void> {
     const command = String(frame.type);
     const requestId = typeof frame.requestId === "string" ? frame.requestId : undefined;
-    const isStream = command === "attach" || command === "detach" || command === "older";
+    const isStream = command === "attach" || command === "detach" || command === "older" || command === "newer";
     const answer = (result: JsonRecord) => {
       if (!isStream || requestId !== undefined)
         this.#send({ type: "command_result", command, ...(requestId ? { requestId } : {}), ...result });
@@ -491,7 +527,8 @@ class Chat {
         this.#stream.detach();
         return undefined;
       case "older":
-        return this.#older(frame);
+      case "newer":
+        return this.#history(command, frame);
       case "prompt":
       case "steer":
       case "follow_up":
@@ -514,6 +551,7 @@ class Chat {
         this.#send({ type: "state", session: await this.session() });
         return undefined;
       case "get_queue": {
+        this.#folders = await chatFolders(ctx, this.#open.id);
         const queue = { version: ++this.#queueVersion, ...this.#projector.queue(this.#view) };
         this.#send({ type: "queue_state", queue });
         return queue;
@@ -525,7 +563,7 @@ class Chat {
       case "take_returned":
         return this.#takeReturned(frame);
       case "get_commands":
-        return { commands: [] };
+        return { commands: await slashCommands(ctx, this.#open.id) };
       case "get_session_stats": {
         const parts = await this.#parts();
         return { ...this.#spent(), ...(parts ? composition(parts) : {}) };
@@ -592,16 +630,16 @@ class Chat {
     } finally {
       await watch.stop();
     }
+    this.#folders = await chatFolders(this.#ctx, this.#open.id);
     const items = rows.map((row) => {
-      const parsed = splitFileMentions(row.said, row.mentions);
-      if (!parsed.lossless) {
-        return { id: String(row.item), message: row.said, carried: false };
-      }
-      const attachments = this.#restagedAttachments(row.item, parsed.files);
+      const { raw, text: message, files, comments, lossless } = splitFileMentions(row.said, row.mentions, this.#folders);
+      if (!lossless) return { id: String(row.item), message: raw, carried: false };
+      const attachments = this.#restagedAttachments(row.item, files);
       return {
         id: String(row.item),
-        message: parsed.text,
+        message,
         ...(attachments.length > 0 ? { attachments } : {}),
+        ...(comments.length > 0 ? { context: comments } : {}),
         carried: true,
       };
     });
@@ -616,27 +654,25 @@ class Chat {
     return { taken };
   }
 
-  async #older(frame: JsonRecord): Promise<undefined> {
-    const parsed = parseConversationStreamOlder(frame);
-    if (!parsed.ok) throw new Error(parsed.error);
-    const { beforeEntryId, limit } = parsed.message;
-    const page =
-      beforeEntryId <= 1
-        ? { items: [], more: false }
-        : await allowed(withTicks(this.#open.feed, "read"), "read it").entries(
-            { maxEntry: (beforeEntryId - 1) as never, order: "descending", limit: Math.min(limit ?? 100, 100) },
-            this.#ctx,
-          );
-    await this.#settled.learn(page.items as View["entries"], this.#ctx);
-    const entries = (page.items as View["entries"]).map((entry) => this.#projector.entry(entry));
-    this.#send({ type: "older", conversationId: Number(this.#open.conversation), entries, hasOlder: page.more });
+  async #history(type: "older" | "newer", frame: JsonRecord): Promise<undefined> {
+    // A page somebody scrolls to has its outputs whole; one of the long pages of a jump is mostly passed by.
+    const previewBytes = Number(frame.limit) > READ ? this.#stream.previewBytes : undefined;
+    const show = async (entries: View["entries"]) => {
+      await this.#settled.learn(entries, this.#ctx);
+      return entries.map((entry) => this.#projector.entry(entry, previewBytes));
+    };
+    const { entries, more } = await historyPage(this.#open.feed, frame, { longest: previewBytes === undefined ? READ : PAGE_MAX, show }, this.#ctx);
+    this.#send({ type, conversationId: Number(this.#open.conversation), entries, [type === "older" ? "hasOlder" : "hasNewer"]: more });
     return undefined;
   }
 
   async #prompt(command: string, frame: JsonRecord): Promise<undefined> {
+    // First of all: nobody who may not send has the Pi read their text.
+    const send = allowed(withTicks(this.#open.feed, "send"), "send to it");
     const message = typeof frame.message === "string" ? frame.message : "";
     const attachments = (frame.attachments as AttachmentRef[] | undefined) ?? [];
-    if (message.trim() === "" && attachments.length === 0) throw new Error("The message is empty.");
+    const comments = readPromptContext(frame.context);
+    if (message.trim() === "" && attachments.length === 0 && comments === undefined) throw new Error("The message is empty.");
     const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
     if (holds(this.#ctx, this.#open.id, turn)) {
       const session = await this.session();
@@ -671,18 +707,14 @@ class Chat {
         });
       }
     }
-    const mentions = mentionsOf(this.#open.id, attachments);
+    const parts = await messageParts(this.#ctx, this.#open, { message, comments, uploads: mentionsOf(this.#open.id, attachments) }, this.#local);
     const ack = (stage: string) => {
       if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
     };
     const steers = command === "steer" || (command === "prompt" && frame.streamingBehavior === "steer");
     const whenBusy: WhenBusy = steers ? "steer" : "followUp";
     ack("accepted");
-    await allowed(withTicks(this.#open.feed, "send"), "send to it").submit(
-      // Each mention's words need a space before them, as the composer puts one.
-      { parts: [...(message ? [message] : []), ...mentions.flatMap((mention) => [" ", mention])], whenBusy, requestId: turn ?? uuidv7() },
-      this.#ctx,
-    );
+    await send.submit({ parts, whenBusy, requestId: turn ?? uuidv7() }, this.#ctx);
     consumeUploads(attachments);
     ack("dispatched");
     return undefined;

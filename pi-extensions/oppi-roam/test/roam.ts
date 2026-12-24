@@ -1,7 +1,7 @@
 // A real Pi Roam in memory with this plugin and the made-up ones, and phones on its screens socket.
 
 import { EventEmitter } from "node:events";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, type NativeWatchable, PI_WORKSPACE, type PiRoamPrincipal, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -90,14 +90,25 @@ async function start(plugins: readonly string[], shared: boolean) {
 }
 /**
  * A run a test holds: `call`, as a made-up agent's answer, keeps it going until `release`. The mark "working" is gone
- * faster than a page tells it on a computer that is busy or quick.
+ * faster than a page tells it on a computer that is busy or quick. `started` waits for its command itself: how the
+ * phone hears of it, in one frame or several, depends on how busy the computer is.
  */
 export function heldRun() {
-  const file = join(mkdtempSync(join(homedir(), "held-")), "go");
-  return { call: callAnswer("bash", { command: `until [ -e '${file}' ]; do sleep 0.05; done` }), release: () => writeFileSync(file, "") };
+  const dir = mkdtempSync(join(homedir(), "held-"));
+  const [on, go] = [join(dir, "on"), join(dir, "go")];
+  return {
+    call: callAnswer("bash", { command: `touch '${on}'; until [ -e '${go}' ]; do sleep 0.05; done` }),
+    started: async () => {
+      for (const end = Date.now() + 20_000; !existsSync(on); await new Promise((resolve) => setTimeout(resolve, 20)))
+        if (Date.now() > end) throw new Error("The held command never started.");
+    },
+    release: () => writeFileSync(go, ""),
+  };
 }
 export type Roam = Awaited<ReturnType<typeof roam>>;
 export const GLOBAL: string = PI_WORKSPACE;
+/** A chat's `LocalMachine` where a test reads no files of it. */
+export const LOCAL = { home: "/none", dataDir: "/none" };
 
 /** `Workspace`'s methods an owner has, by plain ids. */
 type Call<A, R = null> = (args: A, ctx: Ctx<PiRoamPrincipal>) => Promise<R>;
@@ -109,6 +120,7 @@ export type Place = {
   setName: Call<{ name: string }>;
   renameThing: Call<{ thing: string; name: string }>;
   removeThing: Call<{ thing: string }>;
+  hideThing: Call<{ thing: string; shown: boolean }>;
   unsetRole: Call<{ party: object }>;
   raise: Call<{ type: string; input: object; why: string }, unknown>;
 };

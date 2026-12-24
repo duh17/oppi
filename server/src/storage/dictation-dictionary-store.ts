@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HttpStatusError } from "../http-status-error.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import {
   DICTATION_CONTEXT_MAX_PHRASES,
   DICTATION_CONTEXT_MAX_PHRASE_BYTES,

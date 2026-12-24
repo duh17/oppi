@@ -22,8 +22,8 @@
  *   total_avg_us
  */
 
-import { computeDiffLines, type DiffLine } from "../src/diff-core.js";
-import { buildDiffHunks } from "../src/workspace-review-diff.js";
+import { computeDiffLines, type DiffLine } from "../src/shared/diff-core.js";
+import { buildDiffHunks } from "../src/shared/workspace-review-diff.js";
 
 const WARMUP_ITERATIONS = 3;
 const BENCH_ITERATIONS = 15;

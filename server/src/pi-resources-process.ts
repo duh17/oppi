@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { BUN_FLAGS } from "./mcp-cli.js";
 import type { PiResourceFolder } from "./pi-resource-folder.js";
 import { piResourceOperations } from "./pi-resources.js";

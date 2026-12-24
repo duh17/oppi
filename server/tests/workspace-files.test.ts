@@ -10,7 +10,7 @@ import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
 import { createWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import type { RouteContext } from "../src/routes/types.js";
-import { HOST_GIT_TRUST } from "../src/git-safe.js";
+import { HOST_GIT_TRUST } from "../src/shared/git-safe.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
 import type { Workspace } from "../src/types.js";
 import { makeResponse } from "./harness/route-test-helpers.js";

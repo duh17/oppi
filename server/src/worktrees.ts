@@ -8,10 +8,10 @@ import {
   HOST_GIT_TRUST,
   isGitRepository,
   type GitTrust,
-} from "./git-safe.js";
-import { HttpStatusError } from "./http-status-error.js";
+} from "./shared/git-safe.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { resolveHostPath } from "./host.js";
-import { KeyedMutex, KeyedReadWriteLock } from "./keyed-mutex.js";
+import { KeyedMutex, KeyedReadWriteLock } from "./shared/keyed-mutex.js";
 import { isPathWithinRoot } from "./shared/path-utils.js";
 import { DEFAULT_DATA_DIR } from "./storage/config-store.js";
 import type {
@@ -23,17 +23,16 @@ import type {
   WorkspaceWorktreePreview,
   WorkspaceWorktreePreviewFile,
 } from "./types.js";
+import {
+  branchName,
+  parseWorktreePorcelain,
+  type WorktreePorcelainRecord,
+} from "./shared/worktree-porcelain.js";
 
 /** The main checkout's worktree id: the default an HTTP-created session stores. */
 export const MAIN_WORKTREE_ID = "main";
 const PROJECT_WORKTREES_DIR = ".pi/worktrees";
 const DATA_DIR_WORKTREES_DIR = "worktrees";
-
-type WorktreePorcelainRecord = {
-  path: string;
-  headSha: string | null;
-  branch: string | null;
-};
 
 type ListWorkspaceWorktreesOptions = {
   dataDir?: string;
@@ -188,58 +187,6 @@ async function runGitWithTrust(
     stdout: String(stdout),
     stderr: String(stderr),
   };
-}
-
-function branchName(raw: string | null): string | null {
-  if (!raw) return null;
-  if (raw.startsWith("refs/heads/")) return raw.slice("refs/heads/".length);
-  return raw;
-}
-
-function parseWorktreePorcelain(raw: string): WorktreePorcelainRecord[] {
-  const records: WorktreePorcelainRecord[] = [];
-  let current: Partial<WorktreePorcelainRecord> | undefined;
-
-  const flush = (): void => {
-    if (current?.path) {
-      records.push({
-        path: current.path,
-        headSha: current.headSha ?? null,
-        branch: current.branch ?? null,
-      });
-    }
-    current = undefined;
-  };
-
-  for (const line of raw.split("\n")) {
-    if (line.trim() === "") {
-      flush();
-      continue;
-    }
-
-    const space = line.indexOf(" ");
-    const key = space === -1 ? line : line.slice(0, space);
-    const value = space === -1 ? "" : line.slice(space + 1);
-
-    switch (key) {
-      case "worktree":
-        flush();
-        current = { path: value, headSha: null, branch: null };
-        break;
-      case "HEAD":
-        if (current) current.headSha = value || null;
-        break;
-      case "branch":
-        if (current) current.branch = branchName(value);
-        break;
-      case "detached":
-        if (current) current.branch = null;
-        break;
-    }
-  }
-
-  flush();
-  return records;
 }
 
 function worktreeIdForPath(path: string): string {

@@ -10,9 +10,9 @@ import {
   type ThinkingLevel,
 } from "./agent-launch-service.js";
 import { AgentConfigurationError } from "./agent-launch-errors.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { RuntimeDisconnectedError, type RuntimeCommand } from "./agent-runtime-transport.js";
-import { KeyedMutex } from "./keyed-mutex.js";
+import { KeyedMutex } from "./shared/keyed-mutex.js";
 import { isPathWithinRoot } from "./shared/path-utils.js";
 import {
   canResumeStoppedMirrorAsOppi,

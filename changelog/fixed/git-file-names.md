@@ -1,0 +1,2 @@
+- **Server:** In the Git panel, a changed file with a space or an accented letter in its name, or a renamed one, opens its diff instead of "File not found for review". A renamed file shows the lines that changed, not the whole file.
+- **Server:** A commit's diff of a file over 256 KB keeps removed lines that start with `-- ` and added lines that start with `++ `, such as SQL comments.

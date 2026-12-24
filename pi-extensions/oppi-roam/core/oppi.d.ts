@@ -122,11 +122,31 @@ export type EntryView = { id: number; kind: string; [key: string]: unknown };
 export type DocPresenter = {
   call(name: string, args: unknown): unknown;
   committedCall(callId: string): { name: string; args: unknown } | undefined;
-  queuedInput(id: number): { id: string; message: string; attachments?: JsonRecord[]; carried?: boolean; createdAt: number } | undefined;
+  queuedInput(id: number): { id: string; message: string; attachments?: JsonRecord[]; context?: readonly PromptContextItem[]; carried?: boolean; createdAt: number } | undefined;
   rowStream(callId: string): undefined;
   taskStartedAt(taskId: number): number | undefined;
   nestedCallDisplay(name: string, details: unknown): unknown;
 };
+/** A passage a person commented on (`server/src/shared/types/protocol.ts`). */
+export type PromptContextItem = {
+  readonly source: string;
+  readonly label?: string;
+  readonly path?: string;
+  readonly url?: string;
+  readonly quote?: string;
+  readonly anchor?: string;
+  readonly note?: string;
+  readonly [field: string]: unknown;
+};
+/** A prompt's `context`, undefined when it has none; throws in words at a wrong shape and past a limit. */
+export declare function readPromptContext(value: unknown): PromptContextItem[] | undefined;
+/** The longest quote, anchor or note, in characters: an item with a longer one is not read. */
+export declare const PROMPT_CONTEXT_MAX_TEXT: number;
+/** Where an item is, in words. */
+export declare function promptContextPlace(item: PromptContextItem): string;
+/** A message with comments, and the entry it is, as the app reads them. */
+export declare function withPromptContext(text: string, items: readonly PromptContextItem[]): { text: string; textOffset: number };
+export declare function userInputEntry(textOffset: number, items: readonly PromptContextItem[]): { kind: string; data: JsonRecord };
 /** `pi.live` and `pi.inbox` as the app reads them. */
 export declare function liveView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
 export declare function queueView(value: JsonRecord, presenter: DocPresenter): JsonRecord;
@@ -139,6 +159,14 @@ export declare function projectEntry(
   tools: Pick<DocPresenter, "call" | "committedCall">,
 ): EntryView;
 export declare function previewToolOutput(view: EntryView, previewBytes: number): EntryView;
+/** The rows of Oppi's outline; `entries` grows as Pi session entries are added, oldest first. */
+export declare class TraceOutlineRows {
+  constructor(options: { mobileRenderers: MobileRendererRegistry });
+  readonly entries: readonly JsonRecord[];
+  add(entry: { type: string; id: string; timestamp: string; message?: JsonRecord; content?: string }): void;
+}
+/** `data` as JSON, compressed as `acceptEncoding` allows. */
+export declare function encodeJson(data: unknown, acceptEncoding: string | undefined): { body: Buffer; coding: "br" | "gzip" | null };
 export declare function renderToolCall(renderers: MobileRendererRegistry, name: string, args: unknown): unknown;
 export declare function toolCallsOf(message: unknown): { id: string; name: string; args: unknown }[];
 /** What an answer's `usage` measured, and a guess at one message's size: pi-ai's, as Durable counts. */
@@ -156,6 +184,28 @@ export type OlderRequest = { beforeEntryId: number; limit?: number };
 type Parsed<T> = { ok: true; message: T } | { ok: false; error: string };
 export declare function parseConversationStreamAttach(frame: JsonRecord): Parsed<AttachRequest>;
 export declare function parseConversationStreamOlder(frame: JsonRecord): Parsed<OlderRequest>;
+
+/** What the app on one socket says of its phone tools (`server/src/shared/phone-relay.ts`). */
+export type PhoneToolsLink = {
+  /** A `phone_tools_provider` or `phone_mcp` frame, `bytes` long: the relay refuses one that is too large. */
+  frame(record: JsonRecord, bytes?: number): void;
+  closed(): void;
+};
+/** The relay to the tools in open apps: the one that came to the front last is asked, for at most 150 seconds. */
+export declare class PhoneRelay {
+  constructor(options: { version: string; log: (level: "info" | "warn", event: string, deviceId: string, context: JsonRecord) => void });
+  attach(deviceId: string, send: (event: JsonRecord) => boolean): PhoneToolsLink;
+  /** Answers a refusal too, as the phone does; rejects only once `signal` aborts. */
+  call(
+    name: string,
+    args: JsonRecord,
+    caller: { kind: "local_client"; client?: string },
+    signal?: AbortSignal,
+  ): Promise<{ content: readonly JsonRecord[]; structuredContent?: JsonRecord; isError?: boolean }>;
+  dispose(): void;
+}
+/** A caller's label as the app may show it: one line, at most 80 characters. */
+export declare function localClientLabel(raw: string | null): string | undefined;
 
 /** A phone's push registration (`protocol/push/spec.md` §5), as the sender reads it. */
 export type PushRegistration = {
@@ -225,6 +275,74 @@ export declare function parseRelayOrigin(raw: unknown): { ok: true; value: strin
 
 export declare function isPathWithinRoot(candidate: string, root: string): boolean;
 export declare function compareDirEntryNames(a: string, b: string): number;
+export declare const MAX_WORKSPACE_FILE_EDIT_BYTES: number;
+export declare function workspaceFileEtag(bytes: Uint8Array): string;
+export declare function isPlainText(bytes: Uint8Array): boolean;
+/** One call at a time per key, in the order they came. */
+export declare class KeyedMutex {
+  withLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
+}
+
+/** Folders Oppi's file index leaves out: anywhere, and right in its root. */
+export declare const SEARCH_IGNORE_DIRS: ReadonlySet<string>;
+export declare const SEARCH_ROOT_IGNORE_DIRS: ReadonlySet<string>;
+
+/** Reading a repository without its configuration (`server/src/shared/git-shadow.ts`): what to ask it, */
+export declare const GIT_QUESTIONS: Readonly<Record<"top" | "folders" | "branch" | "commit" | "settings" | "worktrees", readonly string[]>>;
+export declare const GIT_QUESTION_ENV: Record<string, string>;
+/** a read's command line, or an error for what is none, */
+export declare function gitRead(args: readonly string[]): string[];
+/** and the Git folder to run it with; null when the answers say too little. */
+export type ShadowPlan = {
+  folders: string[];
+  files: { name: string; text: string; after?: string }[];
+  links: { name: string; target: string }[];
+  linkAll: string;
+  env: Record<string, string>;
+};
+export declare function shadowPlan(top: string, answers: Record<"folders" | "branch" | "commit" | "settings", string>): ShadowPlan | null;
+
+/** Git where a folder is: Oppi's Git reads run their commands and read working files through it. */
+export type RemoteGit = {
+  readonly kind: "remote";
+  readonly machine: string;
+  run(
+    cwd: string,
+    args: readonly string[],
+    options: { maxBuffer?: number; encoding?: string },
+  ): Promise<{ error: (Error & { code?: unknown }) | null; stdout: string | Buffer; stderr: string | Buffer }>;
+  read(path: string, maxBytes: number): Promise<{ bytes: Buffer; size: number } | null>;
+};
+export type FileDiff = JsonRecord & { currentText: string; hunks: { lines: { text: string }[] }[] };
+export declare function getGitStatus(dir: string, git: RemoteGit): Promise<JsonRecord>;
+/** Undefined when Git couldn't say. */
+export declare function getWorkspaceGitSummary(dir: string, git: RemoteGit): Promise<JsonRecord | undefined>;
+export declare function getCommitGraph(dir: string, git: RemoteGit, offset: number, limit: number): Promise<JsonRecord>;
+export declare function getCommitDetail(dir: string, git: RemoteGit, sha: string): Promise<JsonRecord>;
+export declare function getCommitFileDiff(dir: string, git: RemoteGit, sha: string, path: string, workspaceId: string): Promise<FileDiff>;
+export declare function buildWorkspaceReviewDiff(args: {
+  workspaceId: string;
+  workspaceRoot: string;
+  trust: RemoteGit;
+  path: string;
+  /** The name a rename took `path` from; null: from none. Left out, Git is asked. */
+  previous?: string | null;
+}): Promise<FileDiff>;
+/** What an edit or write call did, by path as the agent wrote it; nothing for another tool. */
+export declare function extractToolMutations(name: unknown, args: unknown): { path: string | null }[];
+type FileMutation = { id: string; kind: "edit" | "write" };
+export declare function collectFileMutations(calls: readonly { type: string; id: string; tool: string; args: unknown }[], path: string): FileMutation[];
+export declare function sessionFileDiff(args: { workspaceId: string; sessionId: string; path: string; mutations: FileMutation[]; currentText: string; maxText: number }): FileDiff | null;
+export declare function requestedGitBlob(
+  args: { trust: RemoteGit; cwd: string; revision: string; path: string; blobOnly?: boolean },
+  maxBytes: number,
+): Promise<Buffer>;
+/** `--name-status -z`; `previous`: the name before a rename or copy. */
+export declare function parseNameStatus(out: string): { status: string; path: string; previous?: string }[];
+export declare function parseWorktreePorcelain(raw: string): { path: string; headSha: string | null; branch: string | null }[];
+export declare class HttpStatusError extends Error {
+  readonly status: number;
+}
 
 export declare const oppiVersion: string;
 export declare function fileType(name: string): string;

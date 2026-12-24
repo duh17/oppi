@@ -15,7 +15,6 @@ export const MAX_BROWSE_TEXT_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
 // 100 MiB leaves ~130 MiB of peak client memory for a full-size illustrated
 // book, and the reader refuses anything larger than this before it downloads.
 export const MAX_BROWSE_BOOK_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
-export const MAX_WORKSPACE_FILE_EDIT_BYTES = 1_048_576; // 1 MiB
 
 const TEXT_PLAIN = "text/plain; charset=utf-8";
 
@@ -76,24 +75,6 @@ const FILE_KIND_BY_EXACT_CONTENT_TYPE = new Map<string, FileKindClass>(
     (row) => [row.contentType, row.kind],
   ),
 );
-
-export const SEARCH_IGNORE_DIRS = new Set([
-  ".git",
-  "node_modules",
-  ".next",
-  "dist",
-  "build",
-  "__pycache__",
-  ".cache",
-  "DerivedData",
-  ".build",
-  "Pods",
-  ".svn",
-  ".hg",
-]);
-
-/** Private Oppi state is ignored only at the workspace root. */
-export const SEARCH_ROOT_IGNORE_DIRS = new Set([".pi"]);
 
 export function decodeWorkspaceRoutePath(encodedPath: string): string | null {
   try {

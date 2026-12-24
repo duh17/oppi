@@ -23,7 +23,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { execGit, type GitTrust } from "../src/git-safe.js";
+import { execGit, type GitTrust } from "../src/shared/git-safe.js";
 import { CLI } from "./harness/cli-process.js";
 
 const execFileAsync = promisify(execFile);
@@ -65,7 +65,7 @@ process.exit(0);
 async function readWhileServing(scratch: string, mount: string): Promise<unknown> {
   const worker = join(scratch, "worker.mjs");
   writeFileSync(worker, WORKER);
-  const gitSafe = pathToFileURL(join(dirname(CLI), "git-safe.js")).href;
+  const gitSafe = pathToFileURL(join(dirname(CLI), "shared", "git-safe.js")).href;
   const { stdout } = await execFileAsync(process.execPath, [worker, gitSafe, mount], {
     timeout: 8_000,
     killSignal: "SIGKILL",

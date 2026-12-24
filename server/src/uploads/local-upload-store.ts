@@ -16,7 +16,7 @@ import type { IncomingMessage } from "node:http";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { HttpStatusError } from "../http-status-error.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import type { AttachmentKind, ChatAttachmentRef, ServerConfig } from "../types.js";
 
 export interface UploadRecord {

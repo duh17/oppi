@@ -30,7 +30,7 @@ import {
 } from "./auto-name-package.js";
 import { listConfiguredHostExtensionResources } from "./extension-loader.js";
 import { resolveInstalledPiResources } from "./installed-pi-resources.js";
-import { readPlainFile } from "./plain-file.js";
+import { readPlainFile } from "./shared/plain-file.js";
 import { SandboxProjectFiles } from "./sandbox-project-files.js";
 import { serverResourceId } from "./server-resource-id.js";
 import {

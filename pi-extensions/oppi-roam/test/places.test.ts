@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Question } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, idOf, Question, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
 import { createUpload } from "../phone/files.ts";
 import { composeDisplays, isSetting, itemContent } from "../phone/items.ts";
-import { placeRows, sessionNow, SessionsHere, sessionView } from "../phone/places.ts";
+import { madeAt, placeRows, sessionNow, SessionsHere, sessionView, workspacesNow } from "../phone/places.ts";
 import { archive, openSession, rename } from "../phone/session.ts";
 import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
 
@@ -451,3 +451,43 @@ for (const [what, change, then] of [
     await put("server.ts");
     await pages[0].until(({ rev }) => rev === first.rev);
   });
+
+type Listed = { readonly id: string; readonly name: string; readonly hostMount?: string; readonly updatedAt: number };
+/** What the app has of a workspace after reading the list: its own row, unless the list's is newer (`WorkspaceCatalogMerge`). */
+const taken = async (id: string, stored: Listed | undefined): Promise<Listed> => {
+  const { workspaces } = (await pi.as(ann, (ctx) => workspacesNow(ctx as Ctx, pi.server.home))) as { workspaces: Listed[] };
+  const listed = workspaces.find((each) => each.id === id)!;
+  return stored && stored.updatedAt >= listed.updatedAt ? stored : listed;
+};
+
+it("gives the app a renamed place's new name, which keeps the row it has unless another is newer", async () => {
+  mkdirSync(join(pi.server.home, "code", "bakery"), { recursive: true });
+  const { workspace: id } = await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Bakery", input: { folder: join(pi.server.home, "code", "bakery") } }, ctx));
+  const now = Date.now();
+  const made = { id, name: "Bakery", hostMount: "~/code/bakery", updatedAt: now };
+  const first = await taken(id, made);
+  assert.deepEqual([first.name, first.hostMount], ["Bakery", "~/code/bakery"]);
+  // Nothing changed: the row isn't new at each request.
+  assert.equal((await taken(id, undefined)).updatedAt, (await taken(id, undefined)).updatedAt);
+  const rename = (name: string) => pi.at(ann, id, (held, ctx) => held.setName({ name }, ctx));
+  await rename("Bread shop");
+  const renamed = await taken(id, first);
+  assert.deepEqual([renamed.name, renamed.hostMount], ["Bread shop", "~/code/bakery"]);
+  await rename("Bakery");
+  assert.equal((await taken(id, renamed)).name, "Bakery");
+  // Its folder is changed on the computer.
+  await pi.as(ann, async (ctx) => {
+    const { list } = await ctx.get(ThingsList, { workspace: id as never, kind: SessionDefaultsKind.name, from: "here" });
+    const thing = idOf(SessionDefaultsKind, (await until(list, ({ rows }) => rows.length > 0, ctx)).rows[0]!)!;
+    const defaults = withTicks(await ctx.get(SessionDefaultsKind.contract, { workspace: id as never, thing }), "edit")!;
+    const { location } = await until(defaults.defaults, () => true, ctx);
+    assert.equal(location?.kind, "folder");
+    if (location?.kind === "folder") await defaults.setFields({ location: { kind: "folder", location: { ...location.location, folder: join(pi.server.home, "code") as never } } }, ctx);
+  });
+  // A Pi with more projects than one request reads again: a few requests later it is there.
+  let moved = renamed;
+  for (let reads = 0; reads < 10 && moved.hostMount !== "~/code"; reads += 1) moved = await taken(id, moved);
+  assert.equal(moved.hostMount, "~/code");
+  // A name an app has kept since before this, by the time the place was made.
+  assert.equal((await taken(id, { id, name: "Old name", updatedAt: madeAt(id) })).name, "Bakery");
+});

@@ -15,8 +15,8 @@
  * the timeout again on every load. `read` (the per-workspace route) probes now and keeps what it
  * finds, so the catalog never answers with a summary older than one a client already holds.
  */
-import { gitTrustForWorkspace } from "./git-safe.js";
-import { getWorkspaceGitSummary } from "./git-status.js";
+import { gitTrustForWorkspace } from "./shared/git-safe.js";
+import { getWorkspaceGitSummary } from "./shared/git-status.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import type { Workspace, WorkspaceGitSummary } from "./types.js";

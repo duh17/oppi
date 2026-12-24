@@ -25,7 +25,7 @@ import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam, switchable } from "./roam.ts";
+import { LOCAL, GLOBAL, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -340,7 +340,7 @@ it("stops the chat while a picked file is still being read, and then takes the p
     return real(...args);
   });
   await asAnn(async (ctx) => {
-    await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", ((work: (root: Ctx) => Promise<unknown>) => pi.server.host.root((root) => work(root as Ctx), context)) as never);
+    await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", ((work: (root: Ctx) => Promise<unknown>) => pi.server.host.root((root) => work(root as Ctx), context)) as never, LOCAL);
     say("pick", { type: "extension_ui_response", id, value: JSON.stringify({ q0: "Leaf" }) });
     await wait("the file read", () => reading || undefined);
     say("stop", { type: "stop" });

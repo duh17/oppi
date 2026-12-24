@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
-import { HttpStatusError } from "./http-status-error.js";
-import { readPlainFile } from "./plain-file.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
+import { readPlainFile } from "./shared/plain-file.js";
 import { isRecord } from "./shared/json-shape.js";
 import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
 

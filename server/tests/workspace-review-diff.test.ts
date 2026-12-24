@@ -5,12 +5,13 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { HOST_GIT_TRUST } from "../src/git-safe.js";
+import { HOST_GIT_TRUST } from "../src/shared/git-safe.js";
+import { getGitStatus } from "../src/shared/git-status.js";
 import type { WorkspaceReviewDiffHunk, WorkspaceReviewDiffLine } from "../src/types.js";
 import {
   applyWordSpansToNumberedHunks,
   buildWorkspaceReviewDiff,
-} from "../src/workspace-review-diff.js";
+} from "../src/shared/workspace-review-diff.js";
 
 function line(
   kind: WorkspaceReviewDiffLine["kind"],
@@ -182,6 +183,47 @@ describe("applyWordSpansToNumberedHunks", () => {
 });
 
 describe("buildWorkspaceReviewDiff", () => {
+  it("opens every file the status lists, by the name it lists", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "oppi-review-diff-names-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+      git("init", "-b", "main");
+      git("config", "user.email", "test@example.com");
+      git("config", "user.name", "Test");
+      writeFileSync(join(dir, "old name.txt"), "one\ntwo\nthree\nfour\n");
+      writeFileSync(join(dir, "a b.txt"), "a\n");
+      git("add", "old name.txt", "a b.txt");
+      git("commit", "-m", "initial");
+      git("mv", "old name.txt", "new name.txt");
+      writeFileSync(join(dir, "new name.txt"), "one\ntwo\nthree\nfive\n");
+      writeFileSync(join(dir, "a b.txt"), "a\nb\n");
+      writeFileSync(join(dir, "Süd → 'x'.txt"), "eins\n");
+
+      const status = await getGitStatus(dir, HOST_GIT_TRUST);
+      expect(status.files).toEqual([
+        { status: " M", path: "a b.txt", addedLines: 1, removedLines: 0 },
+        { status: "RM", path: "new name.txt", addedLines: 1, removedLines: 1 },
+        { status: "??", path: "Süd → 'x'.txt", addedLines: 1, removedLines: 0 },
+      ]);
+      expect([status.totalFiles, status.addedLines, status.removedLines]).toEqual([3, 3, 1]);
+      for (const { path, addedLines, removedLines } of status.files) {
+        const diff = await buildWorkspaceReviewDiff({
+          workspaceId: "w1",
+          workspaceRoot: dir,
+          trust: HOST_GIT_TRUST,
+          path,
+        });
+        expect({ path, addedLines: diff.addedLines, removedLines: diff.removedLines }).toEqual({
+          path,
+          addedLines,
+          removedLines,
+        });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("omits baselineText content (sends empty string) while keeping currentText and hunks", async () => {
     const dir = mkdtempSync(join(tmpdir(), "oppi-review-diff-baseline-"));
     try {
@@ -192,7 +234,8 @@ describe("buildWorkspaceReviewDiff", () => {
 
       const lines = Array.from(
         { length: 1024 },
-        (_, i) => `export const line_${String(i).padStart(4, "0")} = "payload_${"x".repeat(26)}_${i}";`,
+        (_, i) =>
+          `export const line_${String(i).padStart(4, "0")} = "payload_${"x".repeat(26)}_${i}";`,
       );
       const original = `${lines.join("\n")}\n`;
       writeFileSync(join(dir, "module.ts"), original, "utf8");

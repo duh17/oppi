@@ -1,15 +1,6 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { basename, extname } from "node:path";
-
-import {
-  browseSizeLimit,
-  getContentType,
-  MAX_BROWSE_IMAGE_FILE_SIZE,
-} from "./file-serving-policy.js";
 import { execGit, SandboxGitRefusedError, type GitTrust } from "./git-safe.js";
-import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { expandHome } from "./shared/path-utils.js";
+import { expandHome } from "./path-utils.js";
 
 /**
  * File bytes as Git stores them at a revision, for a diff of a file that has no
@@ -61,8 +52,9 @@ function throwUnlessMissing(error: Error & { code?: unknown; killed?: unknown })
 /**
  * Read `<revision>:<path>`. `show` is the one subcommand that reads a blob for
  * both host and sandbox trust. With `blobOnly`, a path naming anything but a
- * file (`show` lists a folder's names) is a miss: the object is pinned with
- * `rev-parse` and shown only when it peels to a blob.
+ * file (`show` lists a folder's names, and prints the whole patch of a commit a
+ * submodule link names) is a miss: the object is pinned with `rev-parse` and
+ * shown only when it peels to a blob. A remote repository is always read so.
  */
 export async function readGitBlob(
   trust: GitTrust,
@@ -73,7 +65,7 @@ export async function readGitBlob(
   blobOnly = false,
 ): Promise<GitBlobRead> {
   let object = `${revision}:${path}`;
-  if (blobOnly) {
+  if (blobOnly || trust.kind === "remote") {
     const pinned = await execGit(
       trust,
       expandHome(cwd),
@@ -127,7 +119,8 @@ async function readCachedGitBlob(
 ): Promise<GitBlobRead> {
   const pinned = await pinRevision(trust, cwd, revision);
   if (pinned === null) return { kind: "missing" };
-  const key = `${cwd}\0${pinned}\0${path}\0${blobOnly}`;
+  const machine = trust.kind === "remote" ? trust.machine : "";
+  const key = `${machine}\0${cwd}\0${pinned}\0${path}\0${blobOnly}`;
   const hit = blobCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
     blobCache.delete(key);
@@ -150,54 +143,23 @@ async function readCachedGitBlob(
 }
 
 /**
- * Serve one blob (GET/HEAD, one byte range) with the browse size limit for its
- * type. `blobOnly` answers 404 for a path that names a folder.
+ * The bytes of `path` at `revision`, both as a request names them, for showing the file: at most
+ * `maxBytes`. `blobOnly` answers 404 for a path that names a folder.
  */
-export async function serveGitBlob(
-  req: IncomingMessage,
-  res: ServerResponse,
+export async function requestedGitBlob(
   args: { trust: GitTrust; cwd: string; revision: string; path: string; blobOnly?: boolean },
-): Promise<void> {
+  maxBytes: number,
+): Promise<Buffer> {
   const { trust, cwd, revision, path, blobOnly = false } = args;
   if (!BLOB_REVISION.test(revision)) throw new GitBlobError(400, "rev parameter invalid");
   if (path.trim().length === 0) throw new GitBlobError(400, "path parameter required");
   if (path.includes("\0")) throw new GitBlobError(400, "path parameter invalid");
 
-  const contentType = getContentType(extname(path).toLowerCase(), basename(path));
-  // A blob is buffered to answer, so streaming media gets the largest cap, not none.
-  const maxBytes = browseSizeLimit(contentType) ?? MAX_BROWSE_IMAGE_FILE_SIZE;
   const blob = await readCachedGitBlob(trust, cwd, revision, path, maxBytes, blobOnly);
   if (blob.kind === "missing") throw new GitBlobError(404, "File not found at revision");
   if (blob.kind === "too-large") {
     const megabytes = Math.round(maxBytes / (1024 * 1024));
     throw new GitBlobError(413, `File too large to preview (max ${megabytes} MB).`);
   }
-
-  const { bytes } = blob;
-  const headers: Record<string, string> = {
-    "Content-Type": contentType,
-    "Cache-Control": "private, no-cache",
-    "Accept-Ranges": "bytes",
-  };
-  const rangeHeader = req.headers.range;
-  const range = parseByteRangeHeader(rangeHeader, bytes.length);
-  if (range.kind === "invalid" || range.kind === "unsatisfiable") {
-    logRejectedByteRange("git_blob", rangeHeader, range.kind, bytes.length);
-    res.writeHead(416, {
-      ...headers,
-      "Content-Range": `bytes */${bytes.length}`,
-      "Content-Length": "0",
-    });
-    res.end();
-    return;
-  }
-  const slice = range.kind === "valid" ? bytes.subarray(range.start, range.end + 1) : bytes;
-  res.writeHead(range.kind === "valid" ? 206 : 200, {
-    ...headers,
-    ...(range.kind === "valid"
-      ? { "Content-Range": `bytes ${range.start}-${range.end}/${bytes.length}` }
-      : {}),
-    "Content-Length": slice.length.toString(),
-  });
-  res.end(req.method?.toUpperCase() === "HEAD" ? undefined : slice);
+  return blob.bytes;
 }

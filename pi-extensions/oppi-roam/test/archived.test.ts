@@ -15,13 +15,14 @@ import { archivedAt } from "../archived/rights.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { attachmentContent } from "../phone/files.ts";
 import { isGone } from "../phone/follow.ts";
+import { outlineOf } from "../phone/outline.ts";
 import { sessionNow } from "../phone/places.ts";
 import { searchSessions } from "../phone/search.ts";
 import { toolOutput } from "../phone/server.ts";
 import { archive, openSession } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { SUBAGENTS } from "../phone/subagents.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, LOCAL, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -96,7 +97,7 @@ const chatting = (who: PagePerson, id: string, use: (chat: Chat) => Promise<void
     } });
     const next = (is: (frame: JsonRecord) => unknown) => until("a frame", () => frames.find(is));
     let asked = 0;
-    await sessionSocket(socket as never, { params: { session: id } } as never, ctx as Ctx, "epoch", (<T>(work: (root: Ctx) => Promise<T>) => pi.server.host.root(work, context)) as never);
+    await sessionSocket(socket as never, { params: { session: id } } as never, ctx as Ctx, "epoch", (<T>(work: (root: Ctx) => Promise<T>) => pi.server.host.root(work, context)) as never, LOCAL);
     await use({
       frames,
       closed: () => closed,
@@ -235,6 +236,12 @@ it("opens an archived chat to read, page by page, changes nothing, and refuses w
     assert.equal((await chat.ask({ type: "get_state" })).success, true);
   });
   assert.equal(await pi.as(ann, (ctx) => refusal(ctx as Ctx, session)), ARCHIVED);
+  // Its outline too, read in many parts from the start.
+  const outline = (who = ann) => pi.as(who, (ctx) => outlineOf(session, ctx as Ctx)) as Promise<{ entries: { id: string; kind: string; summary: string }[]; traceVersion: string }>;
+  const rows = await outline();
+  assert.deepEqual([rows.entries[0]?.summary, rows.entries.at(-1)?.summary, rows.traceVersion], ["Tell me all.", "First of many.", "1250"]);
+  assert.equal(rows.entries.filter(({ summary }) => summary === "First of many.").length, 251);
+  await assert.rejects(outline(eve), isGone);
   assert.deepEqual([readdirSync(folderOf(session)), statSync(file).mtimeMs], [["store.sqlite"], was]);
 });
 

@@ -15,6 +15,7 @@ import type { Entry, JsonRecord } from "../core/oppi.js";
 import { type Model, type OpenSession, openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { partsOf } from "../phone/worker.ts";
+import { LOCAL } from "./roam.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const usage = (input: number, cost = 0) => ({ input, output: 10, cacheRead: 5, cacheWrite: 0, totalTokens: input + 15, cost: { total: cost } });
@@ -142,7 +143,7 @@ async function opened(without?: string) {
   const talk = server.host.root(
     async (ctx) => {
       await appEvents(list.socket as never, {} as never, ctx as never);
-      await sessionSocket(chat.socket as never, { params: { session } } as never, ctx as never, "test", asServer);
+      await sessionSocket(chat.socket as never, { params: { session } } as never, ctx as never, "test", asServer, LOCAL);
       await over;
     },
     context,

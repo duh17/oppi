@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PHONE_CALL_TIMEOUT_MS, PhoneTools, type PhoneMcpEvent } from "../src/phone-tools.js";
+import { PHONE_CALL_TIMEOUT_MS, type PhoneMcpEvent } from "../src/shared/phone-relay.js";
+import { PhoneTools } from "../src/phone-tools.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { PHONE_TOOLS } from "./phone-tools-fixtures.js";
 

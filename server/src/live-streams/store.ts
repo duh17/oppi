@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HttpStatusError } from "../http-status-error.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import { isRecord } from "../shared/json-shape.js";
 import { writeFileAtomic } from "../storage/atomic-file.js";
 

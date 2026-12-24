@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { computeDiffLines } from "../src/diff-core.js";
-import { matchSequences } from "../src/sequence-diff.js";
+import { computeDiffLines } from "../src/shared/diff-core.js";
+import { matchSequences } from "../src/shared/sequence-diff.js";
 
 /** Deterministic LCG so failures reproduce. */
 function seededRandom(seed: number): () => number {
@@ -79,6 +79,20 @@ describe("matchSequences", () => {
     expect(capped.exact).toBe(false);
     expect(capped.matched).toBeLessThanOrEqual(lcsLength(a, b));
     expectValidMatching(a, b, capped.oldMatched, capped.newMatched);
+  });
+});
+
+describe("the cost cap", () => {
+  it("counts the steps along equal runs, where short repeating lines spend their time", () => {
+    const run = Array.from({ length: 5_000 }, () => 1);
+    const a = [2, ...run, 3];
+    const b = [4, ...run, 5];
+
+    expect(matchSequences(a, b, 1_000).exact).toBe(false);
+    const whole = matchSequences(a, b);
+    expect(whole.exact).toBe(true);
+    expect(whole.matched).toBe(5_000);
+    expect(whole.cost).toBeGreaterThan(5_000);
   });
 });
 

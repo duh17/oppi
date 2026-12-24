@@ -2,9 +2,10 @@ import { open, readFile, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { bytesLookBinary, readGitBlob } from "./git-blobs.js";
-import type { GitTrust } from "./git-safe.js";
+import { parseNameStatus } from "./git-names.js";
+import { execGit, type GitTrust, type RemoteGit } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { isPathWithinRoot, expandHome } from "./shared/path-utils.js";
+import { isPathWithinRoot, expandHome } from "./path-utils.js";
 import {
   computeDiffLines,
   computeLineDiffStatsFromLines,
@@ -30,6 +31,8 @@ const WORD_PAIR_MIN_SIMILARITY = 0.5;
 const WORD_PAIR_LOOKAHEAD = 8;
 /** Token-matching work for one diff; past it, remaining lines stay line-level. */
 const WORD_DIFF_MAX_COST = 4_000_000;
+/** What looking at one pair of lines costs besides its tokens, so a budget holds for very short lines too. */
+const PAIR_COST = 100;
 /** Most changed places per side for a positional pair that is not similar. */
 const WORD_FALLBACK_MAX_REGIONS = 3;
 /** Work cap for one positional pair: a few dozen token edits, never a paragraph rewrite. */
@@ -68,6 +71,25 @@ async function readHeadText(
   }
   if (bytesLookBinary(blob.bytes)) return { text: "", exists: true, binary: true };
   return { text: blob.bytes.toString("utf8"), exists: true };
+}
+
+/** The name a staged rename took `path` from. */
+async function renamedFrom(
+  repoDir: string,
+  trust: GitTrust,
+  path: string,
+): Promise<string | undefined> {
+  const args = ["diff-index", "-M", "--name-status", "-z", "HEAD"];
+  const { stdout } = await execGit(trust, expandHome(repoDir), args, { timeout: 5000 });
+  return parseNameStatus(String(stdout)).find((change) => change.path === path)?.previous;
+}
+
+async function readRemoteText(trust: RemoteGit, reqPath: string): Promise<ReadTextResult> {
+  const file = await trust.read(reqPath, MAX_REVIEW_TEXT_BYTES);
+  if (!file) return { text: "", exists: false };
+  const binary = bytesLookBinary(file.bytes);
+  if (file.size > MAX_REVIEW_TEXT_BYTES) return { text: "", exists: true, tooLarge: true, binary };
+  return { text: binary ? "" : file.bytes.toString("utf8"), exists: true, binary };
 }
 
 async function readCurrentText(repoDir: string, reqPath: string): Promise<ReadTextResult> {
@@ -308,6 +330,7 @@ function similarLineWordSpans(
     return null;
   }
   if (context.remainingCost <= 0) return null;
+  context.remainingCost -= PAIR_COST + oldLine.tokens.length + newLine.tokens.length;
   if (
     totalContent > 0 &&
     (2 * sharedContentUpperBound(oldLine, newLine, context)) / totalContent <
@@ -349,6 +372,7 @@ function fewChangeWordSpans(
   context: WordDiffContext,
 ): WordSpans | null {
   if (context.remainingCost <= 0) return null;
+  context.remainingCost -= PAIR_COST;
   const match = matchSequences(
     oldLine.ids,
     newLine.ids,
@@ -429,18 +453,20 @@ function applyWordLevelHighlights(lines: MutableReviewLine[], context: WordDiffC
     }
 
     if (removed.length > 0 && added.length > 0) {
-      const removedWords = removed.map((line) => wordLine(line.text, context));
-      const addedWords = added.map((line) => wordLine(line.text, context));
+      const removedWords = wordsOf(removed, context);
+      const addedWords = wordsOf(added, context);
       const pairs: Array<[number, number]> = [];
       let nextAdded = 0;
-      removedWords.forEach((oldWords, removedIndex) => {
+      removed.forEach((removedLine, removedIndex) => {
         const searchEnd = Math.min(added.length, nextAdded + WORD_PAIR_LOOKAHEAD);
         for (let candidate = nextAdded; candidate < searchEnd; candidate += 1) {
-          const newWords = addedWords[candidate];
-          const removedLine = removed[removedIndex];
           const addedLine = added[candidate];
-          if (!newWords || !removedLine || !addedLine) return;
-          const spans = similarLineWordSpans(oldWords, newWords, context);
+          if (!addedLine || context.remainingCost <= 0) return;
+          const spans = similarLineWordSpans(
+            removedWords(removedIndex),
+            addedWords(candidate),
+            context,
+          );
           if (!spans) continue;
           applySpans(removedLine, addedLine, spans);
           pairs.push([removedIndex, candidate]);
@@ -456,10 +482,12 @@ function applyWordLevelHighlights(lines: MutableReviewLine[], context: WordDiffC
         for (let offset = 1; offset <= gap; offset += 1) {
           const removedLine = removed[previousRemoved + offset];
           const addedLine = added[previousAdded + offset];
-          const oldWords = removedWords[previousRemoved + offset];
-          const newWords = addedWords[previousAdded + offset];
-          if (!removedLine || !addedLine || !oldWords || !newWords) break;
-          const spans = fewChangeWordSpans(oldWords, newWords, context);
+          if (!removedLine || !addedLine || context.remainingCost <= 0) break;
+          const spans = fewChangeWordSpans(
+            removedWords(previousRemoved + offset),
+            addedWords(previousAdded + offset),
+            context,
+          );
           if (spans) applySpans(removedLine, addedLine, spans);
         }
         previousRemoved = pairRemoved;
@@ -469,6 +497,15 @@ function applyWordLevelHighlights(lines: MutableReviewLine[], context: WordDiffC
 
     index = cursor;
   }
+}
+
+/** The words of each line, tokenized when first looked at: most lines of a big block never are. */
+function wordsOf(
+  lines: MutableReviewLine[],
+  context: WordDiffContext,
+): (index: number) => WordLine {
+  const words: WordLine[] = [];
+  return (index) => (words[index] ??= wordLine(lines[index]?.text ?? "", context));
 }
 
 function buildHunks(lines: MutableReviewLine[]): WorkspaceReviewDiffHunk[] {
@@ -572,6 +609,8 @@ export async function buildWorkspaceReviewDiff(args: {
   workspaceRoot: string;
   trust: GitTrust;
   path: string;
+  /** The name a rename took `path` from, when the caller has looked; null: from none. */
+  previous?: string | null;
 }): Promise<WorkspaceReviewDiffResponse> {
   const { workspaceId, workspaceRoot, trust, path } = args;
   const reqPath = path.trim();
@@ -580,14 +619,23 @@ export async function buildWorkspaceReviewDiff(args: {
     throw new WorkspaceReviewDiffError(400, "path parameter required");
   }
 
-  const [baseline, current] = await Promise.all([
+  const [head, current] = await Promise.all([
     readHeadText(workspaceRoot, trust, reqPath),
-    readCurrentText(workspaceRoot, reqPath),
+    trust.kind === "remote"
+      ? readRemoteText(trust, reqPath)
+      : readCurrentText(workspaceRoot, reqPath),
   ]);
 
-  if (!baseline.exists && !current.exists) {
+  if (!head.exists && !current.exists) {
     throw new WorkspaceReviewDiffError(404, "File not found for review");
   }
+  const previous =
+    head.exists || current.binary
+      ? undefined
+      : args.previous === undefined
+        ? await renamedFrom(workspaceRoot, trust, reqPath)
+        : args.previous;
+  const baseline = previous ? await readHeadText(workspaceRoot, trust, previous) : head;
   if (baseline.binary || current.binary) {
     return nonTextReviewDiff(workspaceId, reqPath, {
       before: baseline.exists,

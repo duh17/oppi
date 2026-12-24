@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 
-import { projectAssistantContentRuns } from "./session-protocol.js";
+import { projectAssistantContentRuns } from "./shared/assistant-timeline-blocks.js";
 import {
   buildEntryPath,
   extractText,

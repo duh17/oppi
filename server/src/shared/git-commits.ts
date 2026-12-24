@@ -7,10 +7,11 @@
  */
 
 import { execGit, SandboxGitRefusedError, type GitTrust } from "./git-safe.js";
-import { expandHome } from "./shared/path-utils.js";
+import { expandHome } from "./path-utils.js";
 import { computeDiffLines, computeLineDiffStatsFromLines } from "./diff-core.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { bytesLookBinary, readGitBlob } from "./git-blobs.js";
+import { parseNameStatus, parseNumstat } from "./git-names.js";
 import {
   applyWordSpansToNumberedHunks,
   buildDiffHunks,
@@ -85,15 +86,10 @@ function parseUnifiedDiffHunks(patch: string): WorkspaceReviewDiffHunk[] {
       continue;
     }
 
-    if (!current || rawLine.startsWith("diff --git ") || rawLine.startsWith("index ")) {
-      continue;
-    }
-    if (rawLine.startsWith("--- ") || rawLine.startsWith("+++ ")) {
-      continue;
-    }
-    if (rawLine.startsWith("\\ No newline at end of file")) {
-      continue;
-    }
+    // A file's head ends the hunk before it. In a hunk every line has a marker first, so one that
+    // reads like a head (a removed `-- note` is `--- note`) is a line.
+    if (rawLine.startsWith("diff --git ")) current = null;
+    if (!current) continue;
 
     const marker = rawLine[0];
     const text = rawLine.slice(1);
@@ -239,8 +235,8 @@ export async function getCommitDetail(
       `--format=%h${FIELD_SEP}%B${FIELD_SEP}%aI${FIELD_SEP}%an <%ae>`,
       sha,
     ]),
-    git(trust, resolved, ["diff-tree", "--no-commit-id", "-r", "--numstat", sha]),
-    git(trust, resolved, ["diff-tree", "--no-commit-id", "-r", "--name-status", sha]),
+    git(trust, resolved, ["diff-tree", "--no-commit-id", "-r", "--numstat", "-z", sha]),
+    git(trust, resolved, ["diff-tree", "--no-commit-id", "-r", "--name-status", "-z", sha]),
   ]);
 
   if (!metaOut) {
@@ -252,39 +248,10 @@ export async function getCommitDetail(
     throw new Error("Commit not found");
   }
 
-  // Parse numstat: "added\tremoved\tpath"
-  const numstatMap = new Map<string, { added: number | null; removed: number | null }>();
-  if (numstatOut) {
-    for (const line of numstatOut.split("\n").filter((l) => l.length > 0)) {
-      const parts = line.split("\t");
-      if (parts.length < 3) continue;
-      const [addedStr, removedStr, ...pathParts] = parts;
-      const filePath = pathParts.join("\t");
-      if (addedStr === "-" || removedStr === "-") {
-        numstatMap.set(filePath, { added: null, removed: null }); // binary
-      } else {
-        const added = parseInt(addedStr, 10);
-        const removed = parseInt(removedStr, 10);
-        numstatMap.set(filePath, {
-          added: isNaN(added) ? null : added,
-          removed: isNaN(removed) ? null : removed,
-        });
-      }
-    }
-  }
-
-  // Parse name-status: "M\tpath" or "R100\told\tnew"
-  const statusMap = new Map<string, string>();
-  if (nameStatusOut) {
-    for (const line of nameStatusOut.split("\n").filter((l) => l.length > 0)) {
-      const parts = line.split("\t");
-      if (parts.length >= 2) {
-        const status = parts[0];
-        const filePath = parts[parts.length - 1]; // last part is the relevant path
-        statusMap.set(filePath, status);
-      }
-    }
-  }
+  const numstatMap = parseNumstat(numstatOut ?? "");
+  const statusMap = new Map(
+    parseNameStatus(nameStatusOut ?? "").map(({ path, status }) => [path, status]),
+  );
 
   // Merge into file list
   const files: GitCommitFileInfo[] = [];

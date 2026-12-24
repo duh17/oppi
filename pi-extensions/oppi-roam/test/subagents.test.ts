@@ -15,7 +15,7 @@ import { type Screens, screensSocket } from "../phone/screens.ts";
 import { archive, openSession, parseChatId, rename } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { buildListPage, buildStatePage, SUBAGENT_PACE, SUBAGENTS, subagentsEntry } from "../phone/subagents.ts";
-import { changing, GLOBAL, heldRun, type Roam, roam } from "./roam.ts";
+import { changing, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
 
 const makeRow = (id: string, overrides: Partial<SubagentRow> = {}): SubagentRow => ({
   conversation: id as never,
@@ -543,7 +543,7 @@ describe("oppi.subagents in Pi Roam", () => {
           }
         };
         let asked = 0;
-        await sessionSocket(socket as never, { params: { session: chatId } } as never, ctx as Ctx, "epoch", asServer);
+        await sessionSocket(socket as never, { params: { session: chatId } } as never, ctx as Ctx, "epoch", asServer, LOCAL);
         try {
           await use({
             frames,
@@ -623,8 +623,7 @@ describe("oppi.subagents in Pi Roam", () => {
         assert.equal((await chat.ask({ type: "prompt", message: "Run the long cut.", clientTurnId: "sub-1" })).success, true);
         await chat.until((f) => f.type === "state" && (f.session as JsonRecord)?.status === "busy");
         // Roam 1.11.0 can answer a Stop as a run begins, and start its command all the same: stop the command itself.
-        // It is told as running at once, or as pending and then as running.
-        await chat.until((f) => f.type === "update" && /"name":"bash","taskId":\d+,"status":"running"|\["tools",\d+,"status"\],"running"/.test(JSON.stringify(f.docs ?? {})));
+        await held.started();
         assert.equal((await chat.ask({ type: "stop" })).success, true);
         await chat.until((f) => f.type === "stop_confirmed");
         await chat.until((f) => f.type === "state" && (f.session as JsonRecord)?.status === "ready");

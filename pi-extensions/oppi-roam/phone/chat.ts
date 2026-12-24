@@ -20,7 +20,7 @@ import {
   toolCallsOf,
 } from "../core/oppi.js";
 import { type About, failedAnswer } from "./cards.ts";
-import { entryView, saidFrom } from "./entries.ts";
+import { type Folder, saidFrom, shownEntry } from "./entries.ts";
 import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
 
@@ -30,7 +30,7 @@ export type View = {
   readonly before?: number;
   readonly docs: Readonly<Record<string, JsonRecord>>;
 };
-export type Frame = { readonly type: "snapshot" | "update" | "older"; readonly [key: string]: unknown };
+export type Frame = { readonly type: "snapshot" | "update" | "older" | "newer"; readonly [key: string]: unknown };
 
 /** The documents the app keeps a copy of, in Oppi's order; `live`: also for a phone that asked for the live tail alone. */
 const DOCS: readonly { readonly kind: string; readonly live?: true; project?(value: JsonRecord, presenter: DocPresenter): JsonRecord }[] = [
@@ -59,6 +59,12 @@ function runFailure({ docs, entries }: View): { readonly task: unknown; readonly
   const card = { kind: "custom", title: "The run ended without an answer", body: detail?.trim() || (failureWords(reason) ?? reason), accent: "error", at: Number(last?.model?.[0]?.timestamp ?? 0) };
   return { task: taskId, view: { id: RUN_FAILED, kind: "pi.live", inputCard: true, card } };
 }
+
+/**
+ * What a frame carries of one tool output, in bytes; a tap loads the whole. The app closes a chat for good at a frame over
+ * 16 MiB, and JSON writes a control character of a terminal in six.
+ */
+const OUTPUT_MAX = 2 * 1024 * 1024;
 
 /** Durable commits partial text about this often; faster frames gain nothing. */
 const FRAME_MS = 100;
@@ -132,23 +138,27 @@ export class Projector {
   readonly #providerName: (provider: string) => string;
   readonly #about: About;
   readonly #ownQueued: (item: QueuedItem) => boolean;
+  /** Where the phone's own words find files again. */
+  readonly #folders: () => readonly Folder[];
 
   constructor(
     session: string,
     providerName: (provider: string) => string,
     about: About = () => undefined,
     ownQueued: (item: QueuedItem) => boolean = () => true,
+    folders: () => readonly Folder[] = () => [],
   ) {
     this.#session = session;
     this.#providerName = providerName;
     this.#about = about;
     this.#ownQueued = ownQueued;
+    this.#folders = folders;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = entryView(entry, this.#session, this.#renderers, this.#about);
+      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about), OUTPUT_MAX);
       this.#views.set(entry, view);
     }
     return previewBytes === undefined ? view : previewToolOutput(view, previewBytes);
@@ -198,15 +208,9 @@ export class Projector {
         if (exclude?.has(id)) return undefined;
         const item = queued.find((each) => each.id === id);
         if (item === undefined) return undefined;
-        const { raw, text, files, lossless } = saidFrom(item.content, item.entry);
-        if (!lossless) {
-          return {
-            id: String(id),
-            message: raw,
-            carried: false,
-            createdAt: item.createdAt ?? 0,
-          };
-        }
+        const { raw, text, files, comments, lossless } = saidFrom(item.content, item.entry, this.#folders());
+        const createdAt = item.createdAt ?? 0;
+        if (!lossless) return { id: String(id), message: raw, carried: false, createdAt };
         const attachments = files.map((file) =>
           restageUpload(this.#session, file.label, file.subject, file.mimeType, `item:${id}:${file.index}`),
         );
@@ -214,7 +218,8 @@ export class Projector {
           id: String(id),
           message: text,
           ...(attachments.length > 0 ? { attachments } : {}),
-          createdAt: item.createdAt ?? 0,
+          ...(comments.length > 0 ? { context: comments } : {}),
+          createdAt,
         };
       },
       rowStream: () => undefined,
@@ -261,6 +266,11 @@ export class ChatStream {
       this.#sentFailure = undefined;
       this.#update(true);
     } else this.#snapshot();
+  }
+
+  /** What the app asked long tool outputs to be cut to, in bytes; undefined for whole ones. */
+  get previewBytes(): number | undefined {
+    return this.#attached?.previewBytes;
   }
 
   detach(): void {

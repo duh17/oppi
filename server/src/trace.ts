@@ -62,7 +62,7 @@ import {
   storeMessageImages,
   type StoredMessageImage,
 } from "./session-attachments.js";
-import { projectAssistantTimelineBlocks } from "./session-protocol.js";
+import { projectAssistantTimelineBlocks } from "./shared/assistant-timeline-blocks.js";
 import {
   asCacheMissAssistantMessage,
   replayCacheMissHistory,

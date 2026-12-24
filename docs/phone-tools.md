@@ -58,6 +58,8 @@ Then add it to the client's MCP servers, with the name the iPhone should show fo
 {"mcpServers": {"oppi-phone": {"command": "oppi", "args": ["mcp", "phone", "--client", "Pi Roam"]}}}
 ```
 
+In Pi Roam you don't need this: the [Oppi plugin](../pi-extensions/oppi-roam/README.md#your-phone-for-agents) has a tool of its own that asks your phone, without an Oppi server. The iPhone shows its calls as a local MCP client's too.
+
 The label can also come from the `OPPI_MCP_CLIENT` environment variable. The client calls the tools by their own names (`calendar_events` and so on).
 
 The approval sheet names such a call as a **Local MCP Client** on that server's machine, with the label the client gave; the label is the client's own claim, not something Oppi checks. Its **Always Allow from Local Clients** covers only local MCP clients: a server session's Always Allow never covers them, and theirs never covers a session. The grant follows how a call arrives, not who made it: any program running as you on that Mac, an agent in an Oppi host session included, can call as a local MCP client under any label. A version of Oppi on the iPhone that cannot tell such a call apart is not sent one: the call fails and asks you to update Oppi. While the setting is off, `oppi mcp phone` exits with an error that says how to turn it on.

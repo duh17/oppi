@@ -1342,6 +1342,18 @@ export interface PlacesCapability {
 }
 
 /**
+ * Git by the folder a chat works in (`capabilities.sessionGit`), on a host whose chats may each work in a folder
+ * of their own. The app names the chat (`selectedSessionId`) in every Git request a chat makes, and lists that
+ * folder's whole status: the host keeps no list of the files a session touched. Such a host says
+ * `surfaces.git: false` too, so an app that doesn't know this offers no Git instead of another folder's.
+ * Oppi servers have none.
+ * @public
+ */
+export interface SessionGitCapability {
+  version: 1;
+}
+
+/**
  * `POST /web-pages/open`: signs the app's web view in to the page of an item shown as `web`.
  * @public
  */

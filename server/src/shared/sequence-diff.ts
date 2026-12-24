@@ -11,7 +11,7 @@
  *   both sides, so the unmatched elements are a correct delete/insert script.
  * - Minimal: while `exact` is true, the match count is a longest common
  *   subsequence (edit count is the minimum possible).
- * - Bounded: `maxCost` caps diagonal steps. When a subproblem would exceed it,
+ * - Bounded: `maxCost` caps the steps between diagonals and along them. When a subproblem would exceed it,
  *   that subproblem stays unmatched (still valid, no longer minimal) and
  *   `exact` becomes false. The cap is deterministic, unlike a wall-clock timeout.
  */
@@ -25,12 +25,12 @@ export type SequenceMatch = {
   matched: number;
   /** False when `maxCost` cut a subproblem short; the result is then valid but not minimal. */
   exact: boolean;
-  /** Diagonal steps spent, for callers that share one budget across many matches. */
+  /** Steps spent, for callers that share one budget across many matches. */
   cost: number;
 };
 
-/** Default work cap: tens of milliseconds on the server for adversarial inputs. */
-export const DEFAULT_SEQUENCE_DIFF_MAX_COST = 20_000_000;
+/** Default work cap: about a tenth of a second on the server for adversarial inputs. */
+export const DEFAULT_SEQUENCE_DIFF_MAX_COST = 8_000_000;
 
 type CostState = { remaining: number; exact: boolean };
 
@@ -134,10 +134,12 @@ function middleSnake(
       const above = forward[index + 1] ?? -1;
       let x = k === -d || (k !== d && below < above) ? above : below + 1;
       let y = x - k;
+      const from = x;
       while (x < n && y < m && a[aStart + x] === b[bStart + y]) {
         x += 1;
         y += 1;
       }
+      state.remaining -= x - from;
       forward[index] = x;
       if (x > n) {
         forwardEnd += 2;
@@ -157,10 +159,12 @@ function middleSnake(
       const above = backward[index + 1] ?? -1;
       let x = k === -d || (k !== d && below < above) ? above : below + 1;
       let y = x - k;
+      const from = x;
       while (x < n && y < m && a[aEnd - x - 1] === b[bEnd - y - 1]) {
         x += 1;
         y += 1;
       }
+      state.remaining -= x - from;
       backward[index] = x;
       if (x > n) {
         backwardEnd += 2;

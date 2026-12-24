@@ -9,9 +9,10 @@
 
 import { join } from "node:path";
 
+import { parseNumstat } from "./git-names.js";
 import { execGit, isGitRepository, type GitTrust } from "./git-safe.js";
 import { readPlainFile } from "./plain-file.js";
-import { expandHome } from "./shared/path-utils.js";
+import { expandHome } from "./path-utils.js";
 import type { GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
 
 const FILE_CAP = 500;
@@ -144,11 +145,11 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
     await Promise.all([
       git(trust, resolved, ["branch", "--show-current"]),
       git(trust, resolved, ["rev-parse", "--short", "HEAD"]),
-      git(trust, resolved, STATUS_ARGS),
+      git(trust, resolved, [...STATUS_ARGS, "-z"]),
       git(trust, resolved, ["stash", "list"]),
       git(trust, resolved, ["log", "-1", "--format=%s%n%aI"]),
       git(trust, resolved, ["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
-      git(trust, resolved, ["diff-index", "--numstat", "HEAD", "--"]),
+      git(trust, resolved, ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"]),
     ]);
 
   // Branch (empty string means detached HEAD)
@@ -163,11 +164,14 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
   let totalFiles = 0;
 
   if (statusOut) {
-    const lines = statusOut.split("\n").filter((l) => l.length > 0);
-    totalFiles = lines.length;
-    for (const line of lines) {
-      const statusCode = line.slice(0, 2);
-      const filePath = line.slice(3);
+    const records = statusOut.split("\0");
+    for (let at = 0; records[at]; at += 1) {
+      const record = records[at] ?? "";
+      const statusCode = record.slice(0, 2);
+      const filePath = record.slice(3);
+      totalFiles++;
+      // The old name of a rename or copy follows as a record of its own.
+      if (/[RC]/.test(statusCode)) at += 1;
 
       // Count categories
       const indexChar = statusCode[0];
@@ -192,33 +196,18 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
     }
   }
 
-  // Parse git diff-index --numstat HEAD for per-file +/- lines
-  // Format: "added\tremoved\tpath" (binary files show "-\t-\tpath")
-  const numstatMap = new Map<string, { added: number; removed: number }>();
+  // Per-file +/- lines; a binary file has none.
+  const numstat = parseNumstat(numstatOut ?? "");
   let totalAdded = 0;
   let totalRemoved = 0;
-
-  if (numstatOut) {
-    const lines = numstatOut.split("\n").filter((l) => l.length > 0);
-    for (const line of lines) {
-      const parts = line.split("\t");
-      if (parts.length < 3) continue;
-      const [addedStr, removedStr, ...pathParts] = parts;
-      const filePath = pathParts.join("\t"); // handle paths with tabs (rare)
-      if (addedStr === "-" || removedStr === "-") continue; // binary
-      const added = parseInt(addedStr, 10);
-      const removed = parseInt(removedStr, 10);
-      if (!isNaN(added) && !isNaN(removed)) {
-        numstatMap.set(filePath, { added, removed });
-        totalAdded += added;
-        totalRemoved += removed;
-      }
-    }
+  for (const { added, removed } of numstat.values()) {
+    totalAdded += added ?? 0;
+    totalRemoved += removed ?? 0;
   }
 
   // Merge numstat into file entries
   for (const file of files) {
-    const stats = numstatMap.get(file.path);
+    const stats = numstat.get(file.path);
     if (stats) {
       file.addedLines = stats.added;
       file.removedLines = stats.removed;
@@ -231,7 +220,7 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
   // from the totals. This makes the workspace bar say "+38 -2" when there's
   // also a brand-new 565-line file. Count them so the totals are accurate.
   const untrackedPaths = files
-    .filter((f) => f.status === "??" && !numstatMap.has(f.path))
+    .filter((f) => f.status === "??" && !numstat.has(f.path))
     .map((f) => f.path);
 
   if (untrackedPaths.length > 0) {
@@ -312,12 +301,23 @@ const UNTRACKED_LINE_COUNT_MAX_BYTES = 256 * 1024;
  * Returns a map from relative path to line count. Binary or oversized files
  * are silently skipped (they'll keep addedLines=null in the response).
  */
-function countUntrackedFileLines(
+async function countUntrackedFileLines(
   repoRoot: string,
   relativePaths: string[],
   trust: GitTrust,
 ): Promise<Map<string, number>> {
   const result = new Map<string, number>();
+  if (trust.kind === "remote") {
+    // One command instead of a read per file. It skips binary files and symlinks too.
+    const files = relativePaths.filter((path) => !path.endsWith("/"));
+    if (files.length === 0) return result;
+    const args = ["grep", "--untracked", "-I", "-c", "-z", "-e", "", "--", ...files];
+    for (const line of (await git(trust, repoRoot, args))?.split("\n") ?? []) {
+      const [path, count] = line.split("\0");
+      if (path && count) result.set(path, Number(count));
+    }
+    return result;
+  }
 
   for (const relPath of relativePaths) {
     // A sandbox can plant a symlink to any host file; only count regular files in place.
@@ -331,5 +331,5 @@ function countUntrackedFileLines(
     result.set(relPath, gitLineCount(content));
   }
 
-  return Promise.resolve(result);
+  return result;
 }

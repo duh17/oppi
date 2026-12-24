@@ -219,23 +219,18 @@ it("makes a project from the app's New Workspace, in a folder it helps to find",
 
 it("says what the app is to hide, and why to a build that asks all the same", async () => {
   const { surfaces } = (await phone.call("GET", "/server/info")).json.capabilities;
-  assert.deepEqual([surfaces.files, surfaces.hostFiles, surfaces.git, surfaces.sessionOutline], [true, false, false, false]);
-  for (const path of ["/host/contents/", "/workspaces/w/paths", "/workspaces/w/git/status", "/workspaces/w/sessions/s/trace-outline"]) {
+  assert.deepEqual([surfaces.files, surfaces.hostFiles, surfaces.git, surfaces.sessionOutline], [true, false, false, true]);
+  for (const path of ["/host/contents/"]) {
     const { status, json } = await phone.call("GET", path);
     assert.deepEqual([path, status, json.error === "Not found"], [path, 404, false]);
   }
 });
 
-it("answers /auth/devices and /trace-outline with complete user-facing explanations", async () => {
+it("answers /auth/devices with a complete user-facing explanation", async () => {
   const devicesRes = await phone.call("GET", "/auth/devices");
   assert.equal(devicesRes.status, 404);
   assert.notEqual(devicesRes.json.error, "Not found");
   assert.match(devicesRes.json.error, /Sign-ins and security/i);
-
-  const outlineRes = await phone.call("GET", "/workspaces/w/sessions/s/trace-outline");
-  assert.equal(outlineRes.status, 404);
-  assert.match(outlineRes.json.error, /^[A-Z].*\.$/);
-  assert.doesNotMatch(outlineRes.json.error, /^it lists/);
 });
 
 it("says which models can't think, marks the default, and uses it when a session starts without one", async () => {
@@ -363,6 +358,20 @@ it("keeps a new session's first message back when it would go to another provide
   // Named in the request, it is the one the person agreed to.
   assert.deepEqual(await made(barn, { model: "faux/faux-1" }), [true, "busy"]);
   assert.deepEqual(await made("global", {}), [true, "busy"]);
+});
+
+it("makes one session of two tries under one key, and another for other words, another key or none", async () => {
+  await phone.call("GET", "/models");
+  const make = async (body: JsonRecord) => (await phone.call("POST", "/workspaces/global/sessions", body)).json.session.id as string;
+  const share = { prompt: "Only once, please", launchIdempotencyKey: "share-1" };
+  // Beside each other, and later.
+  const [first, second] = await Promise.all([make(share), make(share)]);
+  assert.deepEqual([second, await make(share)], [first, first]);
+  const others = [await make({ ...share, prompt: "Something else" }), await make({ ...share, launchIdempotencyKey: "share-2" }), await make({ prompt: share.prompt }), await make({ prompt: share.prompt })];
+  assert.equal(new Set([first, ...others]).size, 5);
+  // One that failed is tried anew, not refused for good.
+  const bad = { ...share, launchIdempotencyKey: "share-3", model: "faux/none" };
+  for (let tries = 0; tries < 2; tries += 1) assert.notEqual((await phone.call("POST", "/workspaces/global/sessions", bad)).status, 201);
 });
 
 it("takes ten tries a minute from one address, and others go on", async () => {

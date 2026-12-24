@@ -3,8 +3,8 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 import type { BackendRunState } from "./agent-backend.js";
 import type { ExtensionUIState } from "./extension-ui-state.js";
-import { gitTrustForWorkspace } from "./git-safe.js";
-import { getGitStatus } from "./git-status.js";
+import { gitTrustForWorkspace } from "./shared/git-safe.js";
+import { getGitStatus } from "./shared/git-status.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
@@ -33,7 +33,7 @@ import { applyLifecycle } from "./session-lifecycle-state.js";
 import { sessionMetricRuntime } from "./session-runtime-capabilities.js";
 import type { Storage } from "./storage.js";
 import { isThinkingLevel } from "./shared/thinking-levels.js";
-import { normalizeMutationToolName } from "./tool-mutations.js";
+import { normalizeMutationToolName } from "./shared/tool-mutations.js";
 import type { Session, ServerMessage } from "./types.js";
 
 const log = createLogger({ base: { component: "session_events" } });

@@ -15,7 +15,7 @@ import { placesNow } from "../phone/places.ts";
 import { closeSocket } from "../phone/server.ts";
 import { type AsServer, createSession, modelsIn, openSession } from "../phone/session.ts";
 import { appEvents, sendFrame, SESSION_COMMANDS, sessionSocket } from "../phone/socket.ts";
-import { heldRun, type Roam, roam } from "./roam.ts";
+import { heldRun, LOCAL, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -41,7 +41,7 @@ const chatting = (session: string, use: (chat: { frames: JsonRecord[]; ask(frame
       }
     };
     let asked = 0;
-    await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", asServer);
+    await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", asServer, LOCAL);
     await use({
       frames,
       until: next,
@@ -301,7 +301,7 @@ it("binds uploaded attachments to their target session and consumes them on disp
         yield new TextEncoder().encode("secret");
       },
     };
-    await receiveUpload(fakeReq as never, port, ctx as Ctx);
+    await receiveUpload(fakeReq as never, port, ctx as Ctx, async () => true);
     return id;
   });
 
@@ -360,7 +360,7 @@ it("sends an attachment to the computer its conversation works on, though anothe
         // Roam moves no session to a computer that is off: this one went off since.
         const ctx = worksOn === undefined ? real : elsewhere(real, { machine: worksOn, folder: "/work" });
         const id = String((await createUpload(session, { name: "note.txt", mimeType: "text/plain", sizeBytes: 5 }, ctx)).uploadId);
-        await receiveUpload({ params: { session, attachment: id }, async *body() { yield new TextEncoder().encode("beans"); } } as never, port, ctx);
+        await receiveUpload({ params: { session, attachment: id }, async *body() { yield new TextEncoder().encode("beans"); } } as never, port, ctx, async () => true);
         const [mention] = mentionsOf(session, [{ id, name: "note.txt" }]);
         return mention!.subject as unknown as { machine: string; path: string };
       });
@@ -413,7 +413,7 @@ it("terminates sessionSocket and appEvents sockets when unsent data passes the l
 
     // sessionSocket: once bufferedAmount exceeds 4 MB, sending terminates instead of queueing more.
     const chat = makeSocket();
-    await sessionSocket(chat.socket as never, { params: { session } } as never, ctx, "epoch", asServer);
+    await sessionSocket(chat.socket as never, { params: { session } } as never, ctx, "epoch", asServer, LOCAL);
     const beforeChat = chat.frames.length;
     chat.socket.bufferedAmount = 4 * 1024 * 1024 + 1;
     chat.socket.emit("message", JSON.stringify({ type: "get_state", requestId: "st-1" }));
@@ -478,7 +478,7 @@ it("closes sessionSocket and appEvents when a watch ends unexpectedly", async ()
         chatSocket.emit("close");
       },
     });
-    await sessionSocket(chatSocket as never, { params: { session } } as never, chatCtx, "epoch", asServer);
+    await sessionSocket(chatSocket as never, { params: { session } } as never, chatCtx, "epoch", asServer, LOCAL);
     armed = true;
     chatSocket.emit("message", JSON.stringify({ type: "prompt", message: "Hi", clientTurnId: "t-watch", requestId: "p1" }));
     await waitState("sessionSocket closed on watch error", () => closedWith !== undefined);
@@ -716,7 +716,7 @@ it("reads the session before sending stream_connected so a refusal in sessionNow
         return typeof v === "function" ? v.bind(target) : v;
       },
     });
-    await assert.rejects(sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", asServer), /sessionNow refused/);
+    await assert.rejects(sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", asServer, LOCAL), /sessionNow refused/);
     assert.deepEqual(frames, [], "stream_connected must not be sent before chat.session() succeeds");
     socket.readyState = 3;
     socket.emit("close");
@@ -836,7 +836,7 @@ it("refreshes a chat's model list once providers finish loading and before set_m
     };
 
     try {
-      await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", fakeAsServer, 20);
+      await sessionSocket(socket as never, { params: { session } } as never, ctx, "epoch", fakeAsServer, LOCAL, 20);
       assert.equal(listCalls, 1, "opening a chat waits for the providers once");
 
       // Providers finish loading: nearer Acme login (last in Roam order) takes plain "acme", far becomes "acme-2", Beta appears.
@@ -919,12 +919,13 @@ const chattingAs = async (
       async (rawCtx) => {
         const ctx = wrapCtx ? wrapCtx(rawCtx as Ctx) : (rawCtx as Ctx);
         try {
-          await (sessionSocket as (s: unknown, r: unknown, c: Ctx, e: string, a: AsServer, m?: number, q?: number) => Promise<void>)(
+          await (sessionSocket as (s: unknown, r: unknown, c: Ctx, e: string, a: AsServer, l: typeof LOCAL, m?: number, q?: number) => Promise<void>)(
             socket,
             { params: { session } },
             ctx,
             "epoch",
             asServer,
+            LOCAL,
             undefined,
             queueWaitMs,
           );
@@ -1012,6 +1013,7 @@ async function uploadFile(who: PagePerson, session: string, name: string, mimeTy
       } as never,
       port,
       ctx as Ctx,
+      async () => true,
     );
     return landed.attachment as JsonRecord;
   });

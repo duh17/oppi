@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { fileSha256, fileVersionKey } from "./file-digest.js";
 import { isNotModified, sendNotModified } from "./http-conditional.js";
-import { negotiatedEncoding, type ContentCoding } from "./http-encoding.js";
+import { negotiatedEncoding, type ContentCoding } from "./shared/http-encoding.js";
 import { browseSizeLimit, getContentType } from "./file-serving-policy.js";
 import { canonicalFilePath, expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 import { encodeHostResolvedPathHeader, expandExactHostPath } from "./host-file-path.js";

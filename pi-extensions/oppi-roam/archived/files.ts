@@ -153,6 +153,22 @@ export const reads = (dataDir: string) => {
         return { entries: entries.reverse(), more: false };
       });
     },
+    /** Entries of a conversation after entry `after`, the oldest first, as `page` gives them. */
+    next({ session, conversation, after, limit, bytes }: { session: string; conversation: string; after: number; limit: number; bytes: number }): Part {
+      return reading(chatFile(session), "chat", (db) => {
+        const rows = db.prepare('SELECT record FROM "pi.harness.durable:entries" WHERE conversation_id = ? AND id > ? AND id < ? ORDER BY id');
+        const entries: Stored[] = [];
+        let size = 0;
+        for (const at of [...lineOf(db, Number(conversation), Number.MAX_SAFE_INTEGER)].reverse())
+          for (const { record } of rows.iterate(at.id, after, at.before) as Iterable<{ record: string }>) {
+            const entry = shown(JSON.parse(record) as Stored);
+            size += JSON.stringify(entry).length;
+            if (entries.length === limit || (size > bytes && entries.length > 0)) return { entries, more: true };
+            entries.push(entry);
+          }
+        return { entries, more: false };
+      });
+    },
     /** The picture at a place in an entry of a conversation, undefined when there is none. */
     picture({ session, conversation, entry, message, part }: { session: string; conversation: string; entry: number; message: number; part: number }): { mimeType: string; bytes: Uint8Array } | undefined {
       return reading(chatFile(session), "chat", (db) => {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["plugins/*/{server,index,contract}.ts"],
+  "entry": ["plugins/*/{server,index,contract}.ts", "src/shared/git-shadow.ts"],
   "project": ["src/**/*.ts", "plugins/**/*.ts"],
   "ignoreExportsUsedInFile": true
 }

@@ -8,6 +8,7 @@ import { inbox } from "./inbox/server.ts";
 import { FileReadLimiter } from "./phone/browse.ts";
 import { PairDevice } from "./phone/pair-request.ts";
 import { AddressFile, phone } from "./phone/server.ts";
+import { phoneTool } from "./phone/tool-server.ts";
 
 export default defineFacet((host, self) => {
   // A file must be declared before anything reads it.
@@ -16,5 +17,6 @@ export default defineFacet((host, self) => {
   const fileReads = new FileReadLimiter();
   phone(host, self, fileReads);
   inbox(host);
+  phoneTool(host);
   questions(host, fileReads);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractToolMutations, normalizeMutationToolName } from "../src/tool-mutations.js";
+import { extractToolMutations, normalizeMutationToolName } from "../src/shared/tool-mutations.js";
 
 const editArgs = { path: "src/a.ts", oldText: "old", newText: "new" };
 const writeArgs = { path: "src/a.ts", content: "hello" };

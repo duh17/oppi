@@ -6,20 +6,20 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { CREDENTIAL_EXCLUDED, EXCLUDE_CREDENTIALS_HEADER } from "../src/file-edit-owner.js";
-import { getCommitFileDiff } from "../src/git-commits.js";
+import { getCommitFileDiff } from "../src/shared/git-commits.js";
 import { PAGE_FOLDER_REFUSED } from "../src/page-folder-read.js";
-import { execGit, HOST_GIT_TRUST } from "../src/git-safe.js";
+import { execGit, HOST_GIT_TRUST } from "../src/shared/git-safe.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { createWorkspaceRoutes } from "../src/routes/workspaces.js";
 import type { Workspace } from "../src/types.js";
-import { buildWorkspaceReviewDiff } from "../src/workspace-review-diff.js";
+import { buildWorkspaceReviewDiff } from "../src/shared/workspace-review-diff.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { makeRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
 
 // Counts the `git show` runs, to prove one blob is read once however many ranges are asked for.
-vi.mock("../src/git-safe.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/git-safe.js")>();
+vi.mock("../src/shared/git-safe.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/shared/git-safe.js")>();
   return { ...actual, execGit: vi.fn(actual.execGit) };
 });
 

@@ -199,18 +199,16 @@ function flattenModels(rows: readonly (ProviderRow & { readonly id: string })[])
 export type ModelChoice = { readonly provider: string; readonly model: string; readonly thinking: string };
 
 /**
- * The model a new session or an unchosen chat starts with at `workspace`, matching Roam's own start composer
- * (`defaults.model ?? firstOffered(models)`): the nearest Session defaults' model if set, else the first model of the
- * nearest provider with models. When `thinking` is named, it applies over the configured default (else the configured
- * level stays, or `"medium"` for the first offered model). `undefined` only when Roam has no model at all.
+ * The model a session starts with where Session defaults say `configured`, matching Roam's own start composer
+ * (`defaults.model ?? firstOffered(models)`): theirs if set, else the first model of the nearest provider with models.
+ * When `thinking` is named, it applies over the configured default (else the configured level stays, or `"medium"` for
+ * the first offered model). `undefined` only when Roam has no model at all.
  */
-export async function defaultModelIn(
-  ctx: Ctx,
-  workspace: WorkspaceId,
+export function startingModel(
+  configured: ModelChoice | null,
   models: readonly Model[],
   thinking?: string,
-): Promise<{ readonly choice: ModelChoice; readonly model: Model | undefined } | undefined> {
-  const { model: configured } = await nearestDefaults(workspace, ctx as Ctx<PiRoamPrincipal>);
+): { readonly choice: ModelChoice; readonly model: Model | undefined } | undefined {
   if (configured !== null) {
     return {
       choice: thinking === undefined ? configured : { ...configured, thinking },
@@ -220,6 +218,11 @@ export async function defaultModelIn(
   const first = models[0];
   if (first === undefined) return undefined;
   return { choice: { provider: first.thing, model: first.model, thinking: thinking ?? "medium" }, model: first };
+}
+
+/** The model a new session or an unchosen chat starts with at `workspace`, by the nearest Session defaults, read as the server. */
+export async function defaultModelIn(ctx: Ctx, workspace: WorkspaceId, models: readonly Model[], thinking?: string) {
+  return startingModel((await nearestDefaults(workspace, ctx as Ctx<PiRoamPrincipal>)).model, models, thinking);
 }
 
 /**

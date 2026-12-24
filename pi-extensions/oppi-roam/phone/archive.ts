@@ -85,7 +85,7 @@ const archivePage =
         ),
       );
       const end = from + PART;
-      const none = query === undefined ? { title: "Nothing archived", message: "Archived chats and projects show up here." } : { title: "Nothing found", message: `Nothing in the Archive is called “${query}”.` };
+      const none = query === undefined ? { title: "Nothing archived.", message: "Archived chats and projects show up here." } : { title: "Nothing found.", message: `Nothing in the Archive is called “${query}”.` };
       return {
         title: query === undefined ? "Archive" : `“${query}”`,
         ...(rows.length ? { note: query === undefined ? opens ? "An archived chat opens to read. Restore it to go on in it." : "Archived chats and projects can't be opened. Restore one to use it again." : `${rows.length} found in the Archive.` } : { state: { kind: "empty", ...none } }),

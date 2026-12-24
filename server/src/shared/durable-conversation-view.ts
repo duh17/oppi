@@ -455,7 +455,12 @@ export function previewToolOutput(
   return {
     ...view,
     model,
-    toolResult: { ...view.toolResult, outputTruncated: true, outputTotalBytes: totalBytes },
+    toolResult: {
+      ...view.toolResult,
+      outputTruncated: true,
+      // Cut before: the size of the whole text stays.
+      outputTotalBytes: view.toolResult.outputTotalBytes ?? totalBytes,
+    },
   };
 }
 

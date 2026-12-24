@@ -10,3 +10,5 @@ export type * from "./types/protocol.js";
 export type * from "./types/stream-auth-renewal.js";
 export type * from "./types/push.js";
 export type * from "./types/render-preview.js";
+export type * from "./types/phone-tools.js";
+export type * from "./types/review.js";

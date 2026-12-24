@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 import {
-  canonicalAssistantBlockId,
   isMatchingPersistedMessage,
   renderableCanonicalBlockIds,
   resolvePersistedMessageEntry,
   resolvePersistedMessageEntrySlow,
   type CanonicalSessionTree,
 } from "../src/canonical-message.js";
+import { canonicalAssistantBlockId } from "../src/shared/assistant-timeline-blocks.js";
 import { projectAssistantMessageContent } from "../src/session-protocol.js";
 import { collectAssistantTraceIds } from "../src/trace.js";
 import type { PiMessage } from "../src/pi-events.js";

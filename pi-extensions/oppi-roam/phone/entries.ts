@@ -1,12 +1,14 @@
 // A Roam conversation's entries as Oppi's projection reads them. Both are Durable's `EntryRecord`; what differs is
 // Roam's own input entry (who sent it, what they said, what they mentioned) and its images, which come as references.
 
-import { inputAuthor, inputMentions, type SentMention, saidParts } from "@earendil-works/pi-roam/v1/harness";
+import { appendedPath, BACKGROUND_CONTEXT, reportError } from "@earendil-works/pi-roam/v1";
+import { INPUT_ENTRY, inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
-import { type Entry, type EntryView, fileType, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "../core/oppi.js";
+import { FILE_MENTION, isPath, type Placed, type Said, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
+import { type Entry, type EntryView, fileType, type JsonRecord, type MobileRendererRegistry, projectEntry, PROMPT_CONTEXT_MAX_TEXT, type PromptContextItem, renderToolCall, userInputEntry, withPromptContext } from "../core/oppi.js";
 
-/** Roam's file mention type and the subject it stores. */
-export const FILE_MENTION = "pi.files.file";
+export { FILE_MENTION };
+/** The subject a mention of Roam's file type stores. */
 export type FileSubject = { readonly machine: string; readonly path: string };
 export type ExtractedFileMention = {
   readonly index: number;
@@ -75,45 +77,78 @@ function fileSubjectOf(subject: unknown): FileSubject | undefined {
 }
 
 function fileNameOf(label: string): string {
-  return label.split(/[\\/]/).at(-1) || label;
+  return label.slice(Math.max(label.lastIndexOf("/"), label.lastIndexOf("\\")) + 1) || label;
 }
 
+/** A folder on a computer that a message's paths are looked for in. */
+export type Folder = { readonly machine: string; readonly folder: string };
+
 /**
- * Splits `rawText` and its `mentions` into the plain words and the file attachments the app carries separately:
- * every image file mention (at any position) and every trailing non-image file mention (separated only by
- * whitespace or other extracted file mentions at the end). Inline non-image `@file` mentions stay in the text.
- * `lossless` is true only when every mention in `mentions` was extracted with a file subject, so nothing is lost
- * if the phone takes the message back into its composer.
+ * The files the app carries beside the text of `said`, taken out of it: every picture, and the uploads at its end. A path
+ * within it is the person's words and stays (`isPath`), as does whatever else is mentioned.
+ */
+function splitFiles<M extends Placed & { readonly index: number }>(said: Said<M>): { readonly text: string; readonly files: readonly ExtractedFileMention[]; readonly left: readonly M[] } {
+  let { text } = said;
+  let tailEnd = text.length;
+  const files: ExtractedFileMention[] = [];
+  const left: M[] = [];
+  // From the last, so earlier positions stay right.
+  for (const mention of said.mentions.toReversed()) {
+    const { type, label, at, end, index } = mention;
+    const picture = type === FILE_MENTION ? imageTypeOf(label) : undefined;
+    const isTrailing = said.text.slice(end, tailEnd).trim() === "";
+    const subject = fileSubjectOf(mention.subject);
+    if (subject === undefined || (picture === undefined && (type !== FILE_MENTION || !isTrailing || isPath(mention)))) {
+      left.unshift(mention);
+      continue;
+    }
+    text = text.slice(0, at) + text.slice(end);
+    if (isTrailing) tailEnd = at;
+    files.unshift({ index, label, mimeType: picture ?? "application/octet-stream", image: picture !== undefined, subject });
+  }
+  return { text, files, left };
+}
+
+/** What a person said, as the app has it. */
+export type PersonSaid = {
+  /** With every mention's words, and those that stand in one alone. */
+  readonly raw: string;
+  /** Without what is carried apart, and with the files picked behind "@" as the app names them. */
+  readonly text: string;
+  readonly files: readonly ExtractedFileMention[];
+  readonly comments: readonly PromptContextItem[];
+  /** Whether the phone can take it back into its composer and send the same again. */
+  readonly lossless: boolean;
+};
+
+/**
+ * Splits `rawText` and its `mentions` into the words, and what the app carries apart: the pictures and uploads among them,
+ * the files picked behind "@", and the comments. `folders`: where a path in the words is looked for when the phone sends
+ * them again. `whole` finishes a text.
  */
 export function splitFileMentions(
   rawText: string,
-  mentions: readonly Pick<SentMention, "type" | "subject" | "label" | "at" | "end">[],
-): { readonly text: string; readonly files: readonly ExtractedFileMention[]; readonly lossless: boolean } {
-  let text = rawText;
-  let tailEnd = rawText.length;
-  const extracted: ExtractedFileMention[] = [];
-  // From the last, so earlier positions stay right.
-  for (let index = mentions.length - 1; index >= 0; index -= 1) {
-    const mention = mentions[index]!;
-    if (mention.type !== FILE_MENTION) continue;
-    const subject = fileSubjectOf(mention.subject);
-    const imgMime = imageTypeOf(mention.label);
-    const isTrailing = rawText.slice(mention.end, tailEnd).trim() === "";
-    if (imgMime === undefined && !isTrailing) continue;
-    text = text.slice(0, mention.at) + text.slice(mention.end);
-    if (isTrailing) tailEnd = mention.at;
-    if (subject !== undefined) {
-      extracted.push({
-        index,
-        label: mention.label,
-        mimeType: imgMime ?? "application/octet-stream",
-        image: imgMime !== undefined,
-        subject,
-      });
-    }
-  }
-  extracted.reverse();
-  return { text: text.trim(), files: extracted, lossless: extracted.length === mentions.length };
+  mentions: readonly Placed[],
+  folders: readonly Folder[] = [],
+  whole: (text: string) => string = (text) => text.trim(),
+): PersonSaid {
+  // Numbered first: an attachment's id names its mention by its place among all.
+  const { said, comments, unshown, alone, astray } = takeComments({ text: rawText, mentions: mentions.map((mention, index) => ({ ...mention, index })) });
+  const { said: own, files: picked, mentions: pickedMentions } = takePickedFiles(said, (name) => imageTypeOf(name) !== undefined);
+  const { text, files, left } = splitFiles(own);
+  const found = ({ type, subject, label }: Placed) => {
+    const file = type === FILE_MENTION ? fileSubjectOf(subject) : undefined;
+    const relative = label.endsWith("/") ? label.slice(0, -1) : label;
+    return file !== undefined && folders.some(({ machine, folder }) => machine === file.machine && appendedPath(folder, relative) === file.path);
+  };
+  const joined = (words: string, more: readonly string[]) => [whole(words), ...more].filter(Boolean).join("\n\n");
+  return {
+    raw: joined(rawText, alone),
+    text: withPickedFiles(joined(text, unshown), picked),
+    files,
+    comments,
+    lossless: !astray && unshown.length === 0 && [...left, ...pickedMentions].every(found),
+  };
 }
 
 /** How an Oppi server ends a message with files (`attachedFilesBlock`): this line, then one for each file, its name and path. */
@@ -145,16 +180,10 @@ function withoutHeldFiles(text: string, others: readonly JsonRecord[]): string {
 }
 
 /**
- * What a person typed in input `entry`, whose message has `content`: `raw` with every mention's words, `text` without
- * those of `files`, which the app shows by themselves. `lossless`: whether the phone can send it again as it was, so
- * every mention is one of `files` and the message holds no picture itself, whose bytes no upload has.
+ * What a person typed in input `entry`, whose message has `content` (`splitFileMentions`). The phone can't send again a
+ * message that holds a picture itself, whose bytes no upload has.
  */
-export function saidFrom(content: unknown, entry: QueuedOrEntry | undefined): {
-  readonly raw: string;
-  readonly text: string;
-  readonly files: readonly ExtractedFileMention[];
-  readonly lossless: boolean;
-} {
+export function saidFrom(content: unknown, entry: QueuedOrEntry | undefined, folders?: readonly Folder[]): PersonSaid {
   const parts = Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : [];
   // Mentions are at places of the first text; a moved message can have more.
   const typed = parts.find(({ type }) => type === "text");
@@ -164,15 +193,17 @@ export function saidFrom(content: unknown, entry: QueuedOrEntry | undefined): {
       .map((each) => each.trim())
       .filter(Boolean)
       .join("\n\n");
-  const said = String(typed?.text ?? "");
-  const { text, files, lossless } = splitFileMentions(said, inputMentions(entry));
-  return { raw: whole(said), text: whole(text), files, lossless: lossless && !others.some(({ type }) => type === "image") };
+  const said = splitFileMentions(String(typed?.text ?? ""), inputMentions(entry), folders, whole);
+  return { ...said, lossless: said.lossless && !others.some(({ type }) => type === "image") };
 }
 
-/** The user message the app shows for a person's input: the text they typed, the files after it, the pictures it holds, then those it mentions. */
-function personMessage(entry: Entry, session: string): JsonRecord {
+/**
+ * A person's input as the app shows it: the text they typed, the files after it, the pictures it holds, then those it
+ * mentions, and their comments as cards.
+ */
+function personEntry(entry: Entry, session: string): Entry {
   const message = entry.model?.[0] ?? {};
-  const { text, files } = saidFrom(message.content, entry);
+  const { text, files, comments } = saidFrom(message.content, entry);
   // Before the parts are chosen: a picture is read by its place in the whole message.
   const parts = withAttachments(message.content, session, entry.id, 0);
   const held = Array.isArray(parts) ? saidParts(parts as JsonRecord[], entry).filter(({ type }) => type === "image") : [];
@@ -180,11 +211,22 @@ function personMessage(entry: Entry, session: string): JsonRecord {
     file.image ? [imageBlock(session, attachmentId({ kind: "mention", entry: entry.id, index: file.index }), file.mimeType, { fileName: file.label })] : [],
   );
   const attached = files.flatMap((file) => (file.image ? [] : [`- ${fileNameOf(file.label)}: ${file.label}`]));
-  const body = [text, attached.length ? [FILES, ...attached].join("\n") : ""].filter(Boolean).join("\n\n");
+  // The app's card has no place for what locates a passage further, which the agent read too: it goes with the quote, or
+  // into the text where a quote gets too long for the app.
+  const loose: string[] = [];
+  const cards = comments.map(({ anchor, ...item }) => {
+    if (!anchor?.trim()) return item;
+    const quote = [item.quote, anchor].filter(Boolean).join("\n");
+    if (quote.length <= PROMPT_CONTEXT_MAX_TEXT) return { ...item, quote };
+    loose.push(anchor);
+    return item;
+  });
+  const body = [text, ...loose, attached.length ? [FILES, ...attached].join("\n") : ""].filter(Boolean).join("\n\n");
+  const shown = cards.length > 0 ? withPromptContext(body, cards) : { text: body, textOffset: 0 };
   return {
-    role: "user",
-    timestamp: message.timestamp,
-    content: [{ type: "text", text: body }, ...held, ...pictures],
+    id: entry.id,
+    ...(cards.length > 0 ? userInputEntry(shown.textOffset, cards) : { kind: "pi.user" }),
+    model: [{ role: "user", timestamp: message.timestamp, content: [{ type: "text", text: shown.text }, ...held, ...pictures] }],
   };
 }
 
@@ -197,7 +239,7 @@ export function entryView(entry: Entry, session: string, renderers: MobileRender
   const tools = { call, committedCall: () => undefined };
   const card = cardOf(entry, about);
   if (card !== undefined) return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", ...card } };
-  if (inputAuthor(entry) !== undefined) return projectEntry({ id: entry.id, kind: "pi.user", model: [personMessage(entry, session)] }, renderers, tools);
+  if (inputAuthor(entry) !== undefined) return projectEntry(personEntry(entry, session), renderers, tools);
   const failure = failedAnswer(entry);
   const model = entry.model?.map((message, index) => {
     const shown = withAttachments(message.content, session, entry.id, index);
@@ -207,4 +249,31 @@ export function entryView(entry: Entry, session: string, renderers: MobileRender
     return { ...message, content, details: { ...((message.details as JsonRecord | undefined) ?? {}), ...(media.length ? { media } : {}) } };
   });
   return projectEntry(model ? { ...entry, model } : entry, renderers, tools);
+}
+
+/** The entries that couldn't be drawn and were told of, the newest of them. */
+const told = new Set<string>();
+const TOLD_MAX = 1000;
+
+/**
+ * `entryView`, or the entry's plain words where that fails: other plugins and other people write what entries hold, and
+ * one that can't be drawn must not keep the chat from opening.
+ */
+export function shownEntry(entry: Entry, session: string, renderers: MobileRendererRegistry, about?: About): EntryView {
+  try {
+    return entryView(entry, session, renderers, about);
+  } catch (error) {
+    const key = `${session} ${entry.id}`;
+    if (!told.has(key)) {
+      if (told.size >= TOLD_MAX) told.clear();
+      told.add(key);
+      reportError(`oppi.mobile: drawing entry ${entry.id} of session ${session}`, error, BACKGROUND_CONTEXT);
+    }
+    const [message] = entry.model ?? [];
+    const content = message?.content;
+    // An input begins with Roam's own line of who sent it.
+    const words = Array.isArray(content) ? content.slice(entry.kind === INPUT_ENTRY ? 1 : 0).flatMap((block) => (block?.type === "text" ? [String(block.text)] : [])).join("\n\n") : String(content ?? "");
+    const card = { kind: "custom", title: "This part can't be shown as usual", body: words, at: Number(message?.timestamp ?? 0) || 0 };
+    return { id: entry.id, kind: entry.kind, inputCard: true, card };
+  }
 }

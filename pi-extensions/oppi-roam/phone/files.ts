@@ -31,7 +31,8 @@ type Upload = {
 /** How long an upload waits to be sent. */
 const UPLOAD_MS = 60 * 60_000;
 /** The largest file a phone sends: a photo or a short clip, not a movie. */
-const UPLOAD_MAX = 100 * 1024 * 1024;
+export const UPLOAD_MAX = 100 * 1024 * 1024;
+export const TOO_LARGE = "This file is larger than 100 MB.";
 /** Pending uploads kept in memory at once. */
 const UPLOADS_MAX = 500;
 const uploads = new Map<string, Upload>();
@@ -53,7 +54,7 @@ export async function createUpload(session: string, body: JsonRecord, ctx: Ctx):
   const expectedSize = body.sizeBytes === null || body.sizeBytes === "" ? undefined : body.sizeBytes;
   if (expectedSize !== undefined) {
     if (typeof expectedSize !== "number" || !Number.isInteger(expectedSize) || expectedSize < 0) throw new Error("Invalid file size.");
-    if (expectedSize > UPLOAD_MAX) throw new Error("This file is larger than 100 MB.");
+    if (expectedSize > UPLOAD_MAX) throw new Error(TOO_LARGE);
   }
   const id = `up_${randomBytes(16).toString("hex")}`;
   const name = String(body.name ?? "file").replaceAll(/[/\\\0]/g, "_") || "file";
@@ -146,8 +147,52 @@ async function machineFor(ctx: Ctx, chatId: string, workspace: WorkspaceId): Pro
   }
 }
 
-/** Lands an upload's bytes in the session's uploads folder on its machine; answers what a message refers to. */
-export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx): Promise<JsonRecord> {
+/**
+ * Sends `chunks` to Roam's one-use upload address `url`. Roam lands them whole once they end; when `chunks` throws, it
+ * lands nothing, and this throws the same.
+ */
+export async function sendBytes(url: string, port: number, chunks: AsyncIterable<Uint8Array>): Promise<Response> {
+  const iterator = chunks[Symbol.asyncIterator]();
+  let failure: { readonly error: unknown } | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await iterator.next();
+        if (next.done) return controller.close();
+        controller.enqueue(next.value);
+      } catch (error) {
+        failure = { error };
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      await iterator.return?.();
+    },
+  });
+  const init = { method: "PUT", body, duplex: "half" } as RequestInit;
+  const landed = await fetch(new URL(url, `http://127.0.0.1:${port}`), init).catch((error: unknown) => {
+    throw failure === undefined ? error : failure.error;
+  });
+  if (failure !== undefined) throw failure.error;
+  return landed;
+}
+
+/** What the app keeps of a file it sent. */
+export const attachmentRef = (id: string, name: string, mimeType: string, sizeBytes: number): JsonRecord => ({
+  type: "attachment",
+  id,
+  source: "upload",
+  name,
+  mimeType,
+  sizeBytes,
+  kind: mimeType.startsWith("image/") ? "image" : "unknown",
+});
+
+/**
+ * Lands an upload's bytes in the session's uploads folder on its machine, if the phone is still `signedIn` when they all
+ * came: Roam asks that only as a request starts. Answers what a message refers to.
+ */
+export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx, signedIn: (ctx: Ctx) => Promise<boolean>): Promise<JsonRecord> {
   const upload = uploads.get(request.params.attachment ?? "");
   if (upload === undefined || upload.session !== request.params.session) throw new Error("This upload is gone. Attach the file again.");
   const workspace = upload.workspace;
@@ -159,61 +204,27 @@ export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx
   });
   const headerRaw = request.headers?.get("content-length");
   const headerSize = headerRaw !== null && headerRaw !== undefined && /^\d+$/.test(headerRaw.trim()) ? Number(headerRaw.trim()) : undefined;
-  if (headerSize !== undefined && headerSize > UPLOAD_MAX) throw new Error("This file is larger than 100 MB.");
+  if (headerSize !== undefined && headerSize > UPLOAD_MAX) throw new Error(TOO_LARGE);
   if (upload.expectedSize !== undefined && headerSize !== undefined && headerSize !== upload.expectedSize)
     throw new Error("The upload was cut short. Attach the file again.");
-  const iterator = request.body(UPLOAD_MAX)[Symbol.asyncIterator]();
   let sizeBytes = 0;
-  let streamError: unknown;
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const next = await iterator.next();
-        if (next.done) return controller.close();
-        sizeBytes += next.value.byteLength;
-        controller.enqueue(next.value);
-      } catch (error) {
-        streamError = error;
-        controller.error(error);
+  const chunks = async function* () {
+    try {
+      for await (const chunk of request.body(UPLOAD_MAX)) {
+        sizeBytes += chunk.byteLength;
+        yield chunk;
       }
-    },
-    async cancel() {
-      await iterator.return?.();
-    },
-  });
-  let landed: Response;
-  try {
-    landed = await fetch(new URL(slot.url, `http://127.0.0.1:${port}`), {
-      method: "PUT",
-      body,
-      duplex: "half",
-    } as RequestInit);
-  } catch (error) {
-    if (streamError !== undefined) {
-      const reason = streamError instanceof Error ? streamError.message : String(streamError);
-      throw new Error(`The upload was cut short: ${reason}`);
+    } catch (error) {
+      throw new Error(`The upload was cut short: ${error instanceof Error ? error.message : String(error)}`);
     }
-    throw error;
-  }
-  if (streamError !== undefined) {
-    const reason = streamError instanceof Error ? streamError.message : String(streamError);
-    throw new Error(`The upload was cut short: ${reason}`);
-  }
+    if (!(await signedIn(ctx))) throw new Error("This phone is no longer paired. The file wasn't sent.");
+  };
+  const landed = await sendBytes(slot.url, port, chunks());
   const expected = upload.expectedSize ?? headerSize;
   if (expected !== undefined && sizeBytes !== expected) throw new Error("The upload was cut short. Attach the file again.");
   if (!landed.ok) throw new Error(`Pi Roam didn't take the file (${landed.status}).`);
   upload.subject = { machine, path: slot.path };
-  return {
-    attachment: {
-      type: "attachment",
-      id: request.params.attachment,
-      source: "upload",
-      name: upload.name,
-      mimeType: upload.mimeType,
-      sizeBytes,
-      kind: upload.mimeType.startsWith("image/") ? "image" : "unknown",
-    },
-  };
+  return { attachment: attachmentRef(request.params.attachment ?? "", upload.name, upload.mimeType, sizeBytes) };
 }
 
 /** The mentions a message carries for the uploads it refers to, bound to `session`. Call `consumeUploads` once accepted. */

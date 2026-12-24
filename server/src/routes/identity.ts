@@ -18,7 +18,7 @@ import type { HostCapabilities } from "../host-facilities.js";
 import { SCREENS_VERSION } from "../plugin-screens.js";
 import { loadedViews, viewListings } from "../plugin-views.js";
 import { serverFeatures } from "../server-features.js";
-import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
+import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../shared/text-version.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { checkPushRegistration } from "../shared/push/registration.js";
 import type {

@@ -279,6 +279,9 @@ export function createSessionTraceRouteHandlers(
       case "mutations-not-found":
         helpers.error(res, 404, "No file mutations found for path");
         return;
+      case "too-much-to-rebuild":
+        helpers.error(res, 413, "Too much changed to rebuild this file's diff");
+        return;
       case "workspace-root-not-found":
         helpers.error(res, 404, "Workspace root not found");
         return;

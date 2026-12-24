@@ -11,10 +11,13 @@
  * repository can rewrite those files at any moment, so a check-then-run guard is
  * racy too.
  *
- * Trust therefore picks one of two execution shapes:
+ * Trust therefore picks one of three execution shapes:
  *
  * - `host`: `execFile("git", args, { cwd, ...options })`, unchanged. The owner's
  *   own repositories rely on their hooks and config.
+ * - `remote`: the caller runs git where the folder is, by its own rules (the Pi
+ *   Roam plugin, on the machine a project is on). Nothing here reads this
+ *   computer's disk for it.
  * - `sandbox`: git runs against a host-owned shadow git dir whose `config`,
  *   `info/`, and `HEAD` the host writes. Only data (objects, refs, index,
  *   reflogs, `info/exclude`) is linked from the mount. Repository config and
@@ -36,7 +39,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -44,22 +47,34 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+import { isPathWithinRoot, expandHome } from "./path-utils.js";
 import { readPlainFile } from "./plain-file.js";
-import { isPathWithinRoot, expandHome } from "./shared/path-utils.js";
-import { writeFileAtomic } from "./storage/atomic-file.js";
-import type { Workspace } from "./types.js";
 
 // ─── Trust ───
+
+/** Git and the working tree of a repository somewhere else, as its owner lets them be read. */
+export interface RemoteGit {
+  readonly kind: "remote";
+  /** The computer the repository is on. */
+  readonly machine: string;
+  /** Like `execGit`, but throws what is no answer of git's: a refusal, no time left. */
+  run(cwd: string, args: readonly string[], options: GitExecOptions): Promise<GitExecResult>;
+  /** The first `maxBytes` of a working tree file and its size; null where there is no file. */
+  read(path: string, maxBytes: number): Promise<{ bytes: Buffer; size: number } | null>;
+}
 
 /** Who controls the repository a git command will read. */
 export type GitTrust =
   | { readonly kind: "host" }
+  | RemoteGit
   | {
       readonly kind: "sandbox";
       /** Workspace mount: the only tree a sandbox repository may live in. */
@@ -75,7 +90,7 @@ export const HOST_GIT_TRUST: GitTrust = { kind: "host" };
  * the workspace stays sandboxed.
  */
 export function gitTrustForWorkspace(
-  workspace: Pick<Workspace, "runtime" | "hostMount">,
+  workspace: Readonly<{ runtime: string; hostMount: string }>,
 ): GitTrust {
   if (workspace.runtime !== "sandbox") return HOST_GIT_TRUST;
   return { kind: "sandbox", root: resolve(expandHome(workspace.hostMount)) };
@@ -108,14 +123,15 @@ export class SandboxGitRefusedError extends Error {
 /**
  * Whether `dir` is a git repository the host may run git against. Host trust
  * keeps the original `<dir>/.git` existence check; sandbox trust requires a
- * repository confined to the mount.
+ * repository confined to the mount; a remote one was found by its caller.
  */
 export function isGitRepository(trust: GitTrust, dir: string): boolean {
   if (trust.kind === "host") return existsSync(join(dir, ".git"));
+  if (trust.kind === "remote") return true;
   return resolveSandboxRepo(trust, dir) !== null;
 }
 
-/** Run git for `trust`. Never throws: failures come back in `error`. */
+/** Run git for `trust`. Never throws, but for a remote one: failures come back in `error`. */
 export async function execGit(
   trust: GitTrust,
   cwd: string,
@@ -125,6 +141,7 @@ export async function execGit(
   if (trust.kind === "host") {
     return runGit(["git"], args, { cwd, ...options });
   }
+  if (trust.kind === "remote") return trust.run(cwd, args, options);
 
   if (!isSandboxReadOnlyCommand(args)) {
     return refused(`\`git ${args.join(" ")}\` is not a read-only command`);
@@ -502,7 +519,13 @@ function atomicWrite(path: string, content: string): void {
     // Missing or unreadable: write below.
   }
   // Not durable: the shadow's config and excludes are rewritten from the workspace on use.
-  writeFileAtomic(path, content, { durable: false });
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, content, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 function ensureSymlink(path: string, target: string): void {

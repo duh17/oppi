@@ -1,64 +1,9 @@
 import { matchSequences } from "./sequence-diff.js";
-import type { TraceEvent } from "./trace.js";
-import { extractToolMutations } from "./tool-mutations.js";
-
-export type FileMutation =
-  | { id: string; kind: "edit"; oldText: string; newText: string }
-  | { id: string; kind: "write"; content: string };
 
 export type DiffLine = {
   kind: "context" | "added" | "removed";
   text: string;
 };
-
-export function collectFileMutations(trace: TraceEvent[], reqPath: string): FileMutation[] {
-  const mutations: FileMutation[] = [];
-
-  for (const event of trace) {
-    if (event.type !== "toolCall") continue;
-
-    for (const mutation of extractToolMutations(event.tool, event.args ?? {})) {
-      if (mutation.path !== reqPath) continue;
-
-      if (mutation.kind === "edit") {
-        mutations.push({
-          id: event.id,
-          kind: "edit",
-          oldText: mutation.oldText,
-          newText: mutation.newText,
-        });
-      } else {
-        mutations.push({ id: event.id, kind: "write", content: mutation.content });
-      }
-    }
-  }
-
-  return mutations;
-}
-
-export function reconstructBaselineFromCurrent(
-  currentText: string,
-  mutations: FileMutation[],
-): string {
-  let baseline = currentText;
-
-  for (let i = mutations.length - 1; i >= 0; i -= 1) {
-    const mutation = mutations[i];
-    if (mutation.kind === "write") {
-      baseline = "";
-      continue;
-    }
-
-    if (!mutation.newText) continue;
-
-    const idx = baseline.indexOf(mutation.newText);
-    if (idx < 0) continue;
-    baseline =
-      baseline.slice(0, idx) + mutation.oldText + baseline.slice(idx + mutation.newText.length);
-  }
-
-  return baseline;
-}
 
 /**
  * Minimal line diff (see `sequence-diff.ts`). Every output line is a real

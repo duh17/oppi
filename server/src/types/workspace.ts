@@ -1,3 +1,4 @@
+import type { WorkspaceGitSummary } from "../shared/types/git.js";
 import type { IconChoice } from "../shared/types/icon.js";
 
 // ─── Workspaces ───
@@ -61,13 +62,6 @@ export interface Workspace extends WorkspaceMutableConfig {
   id: string;
   createdAt: number;
   updatedAt: number;
-}
-
-export interface WorkspaceGitSummary {
-  isGitRepo: boolean;
-  changedCount: number;
-  ahead: number | null;
-  behind: number | null;
 }
 
 export interface WorkspaceListSummary {

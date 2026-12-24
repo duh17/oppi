@@ -18,11 +18,11 @@ import {
 } from "../page-folder-read.js";
 import { canonicalRealPath, expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 
-import { serveGitBlob } from "../git-blobs.js";
-import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
+import { serveGitBlob } from "../git-blob-response.js";
+import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../shared/git-commits.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
-import { gitTrustForWorkspace } from "../git-safe.js";
-import { getGitStatus } from "../git-status.js";
+import { gitTrustForWorkspace } from "../shared/git-safe.js";
+import { getGitStatus } from "../shared/git-status.js";
 import { isRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { resolveInitialChatModel } from "../session-model-selection.js";
@@ -58,7 +58,7 @@ import type {
   PreviewWorkspaceWorktreeRequest,
 } from "../types.js";
 import { WorkspaceGitSummaries } from "../workspace-git-summaries.js";
-import { buildWorkspaceReviewDiff } from "../workspace-review-diff.js";
+import { buildWorkspaceReviewDiff } from "../shared/workspace-review-diff.js";
 import {
   loadWorkspaceQuickActionOptions,
   prepareWorkspaceQuickActionSession,

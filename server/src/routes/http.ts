@@ -1,8 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 
-import { negotiatedEncoding, type ContentCoding } from "../http-encoding.js";
-import { HttpStatusError } from "../http-status-error.js";
+import { encodeJson } from "../shared/http-encoding.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import type { ApiError } from "../types.js";
 import type { RouteHelpers } from "./types.js";
 
@@ -33,22 +32,6 @@ async function parseBody<T>(req: IncomingMessage, options?: { maxBytes?: number 
   });
 }
 
-/**
- * Bodies are coded on the event loop, so the level drops for big ones. Medians on Node 26 and
- * Bun 1.4: a 643 KB trace page takes 7.0–7.5 ms at Brotli 5 (22.8% of the bytes) and 4.2–8.3 ms
- * at gzip 5 (24%); a 2.6 MB slice of a full trace takes 31–32 ms at Brotli 5 (23.3%) but 6.4–6.7 ms
- * at Brotli 1 (26.8%), and a 16.9 MB trace 44–46 ms at Brotli 1 (27%), 208–211 ms at Brotli 5.
- * Gzip goes only to clients without Brotli.
- */
-const LEVELS: Record<ContentCoding, { small: number; large: number }> = {
-  br: { small: 5, large: 1 },
-  gzip: { small: 5, large: 1 },
-};
-/** Bodies from this many bytes are coded at the fast `large` level. */
-const LARGE_BODY_BYTES = 1024 * 1024;
-/** Bodies under this many encoded bytes go plain: coding them saves too little to pay for. */
-const MIN_COMPRESSED_BYTES = 1024;
-
 /** `headers` with `Accept-Encoding` added to whatever `Vary` the caller set, in any case. */
 function withVary(headers: Record<string, string>): Record<string, string> {
   const key = Object.keys(headers).find((name) => name.toLowerCase() === "vary");
@@ -60,20 +43,6 @@ function withVary(headers: Record<string, string>): Record<string, string> {
     return field === "accept-encoding" || field === "*";
   });
   return listed ? { ...headers } : { ...headers, [key]: `${vary}, Accept-Encoding` };
-}
-
-function compress(coding: ContentCoding, body: Buffer): Buffer {
-  const { small, large } = LEVELS[coding];
-  const level = body.length < LARGE_BODY_BYTES ? small : large;
-  return coding === "br"
-    ? brotliCompressSync(body, {
-        params: {
-          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-          [zlibConstants.BROTLI_PARAM_QUALITY]: level,
-          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: body.length,
-        },
-      })
-    : gzipSync(body, { level });
 }
 
 /**
@@ -91,23 +60,17 @@ function json(
   status = 200,
   headers: Record<string, string> = {},
 ): void {
-  // `JSON.stringify(undefined)` is undefined: send an empty body, as `res.end(undefined)` did.
-  const body = Buffer.from(JSON.stringify(data) ?? "");
   const req = res.req;
   const head = req.method === "HEAD";
-  const coding =
-    !head && body.length >= MIN_COMPRESSED_BYTES
-      ? negotiatedEncoding(req.headers["accept-encoding"])
-      : null;
-  const payload = coding ? compress(coding, body) : body;
+  const { body, coding } = encodeJson(data, head ? undefined : req.headers["accept-encoding"]);
   res.writeHead(status, {
     ...withVary(headers),
     "Content-Type": "application/json",
     ...(coding ? { "Content-Encoding": coding } : {}),
-    "Content-Length": String(payload.length),
+    "Content-Length": String(body.length),
   });
   if (head) res.end();
-  else res.end(payload);
+  else res.end(body);
 }
 
 function error(res: ServerResponse, status: number, message: string): void {

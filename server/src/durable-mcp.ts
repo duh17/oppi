@@ -83,9 +83,9 @@ import {
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { AgentMcpSelection, AgentMcpServerFact } from "./agent-definition.js";
 import type { SandboxMcpOptions } from "./sandbox-mcp.js";
+import { PHONE_CALL_TIMEOUT_MS } from "./shared/phone-relay.js";
 import {
   cachedPhoneToolNames,
-  PHONE_CALL_TIMEOUT_MS,
   PHONE_TOOLS_SERVER,
   runAsPhoneCaller,
   type PhoneTools,

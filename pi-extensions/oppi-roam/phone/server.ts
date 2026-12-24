@@ -39,6 +39,7 @@ import {
   People,
   raiseAsServer,
   RequestOutcomeOf,
+  serveMarks,
   ServerCommands,
   ServerRuntime,
   serveSelections,
@@ -46,9 +47,11 @@ import {
   Things,
   type WebSocketHandle,
 } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
-import { askedAbout, holdFirst, tellDefault } from "./consent.ts";
+import { askedAbout, holdFirst } from "./consent.ts";
+import { defaultsRoutes } from "./defaults.ts";
 import { type Address, Devices, type Phone } from "./devices.ts";
 import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
@@ -56,26 +59,33 @@ import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts"
 import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { approvalRoutes } from "./approvals.ts";
-import { currentFile, currentFileMediaInfo, currentFileSidecars, type FileReadLimiter, listContents } from "./browse.ts";
+import { type Computers, currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
+import { filePaths, messageParts } from "./composer.ts";
 import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpload } from "./files.ts";
 import { isGone, refused } from "./follow.ts";
+import { gitFor } from "./git.ts";
 import { Folders } from "./folders.ts";
 import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
+import { type Kept, once } from "./once.ts";
+import { outline } from "./outline.ts";
 import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
 import { PairDevice } from "./pair-request.ts";
+import { PinPlace, pinRoutes } from "./pins.ts";
 import { placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
-import { answers, composeCapabilities, composePairings, composePhones, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
+import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeStreams, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, archive, type AsServer, createSession, defaultModelIn, modelForNew, modelsIn, openSession, placeForNewSession, providersIn, rename } from "./session.ts";
+import { allowed, archive, type AsServer, createSession, type Model, type ModelChoice, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsEntry } from "./subagents.ts";
 import { mended } from "./text.ts";
+import { sessionChanges, sessionDiff } from "./touched.ts";
+import { addFile, prepareAdd, saveText, WRITING } from "./write.ts";
 
 /** Oppi's HTTP protocol, as its server says it in `/health`. */
 const PROTOCOL = 2;
@@ -182,9 +192,6 @@ const pageTokenOf = (request: HttpRequest) =>
 /** Paths the app may still ask for, by why there is nothing. */
 const NOT_SERVED: Readonly<Record<string, readonly string[]>> = {
   "Pi Roam doesn't serve computer-wide files here. Open them in Pi Roam on your computer.": ["/host/contents/*"],
-  "Pi Roam doesn't index workspace file paths in this app yet.": ["/workspaces/:workspace/paths"],
-  "Pi Roam doesn't show Git in this app yet. Open it in Pi Roam on your computer.": ["/workspaces/:workspace/git/*"],
-  "Pi Roam doesn't show a session's outline in this app yet.": ["/workspaces/:workspace/sessions/:session/trace-outline"],
   "Manage paired devices in Pi Roam on your computer under Your settings → Sign-ins and security.": ["/auth/devices"],
 };
 
@@ -212,12 +219,14 @@ export function closeSocket(
 /** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. `fileReads`: how many files one phone may read at a time. */
 export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileReads: FileReadLimiter): void {
   serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
+  serveMarks(host, [PinPlace]);
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
   host.serve(PhoneEntries, { compose: composeEntries });
   host.serve(PairedPhones, { compose: composePhones });
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
   host.serve(PhoneRoutes, { compose: composeRoutes });
+  host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
   const running: { news?: News } = {};
   contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
@@ -318,6 +327,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       tellApps({ type: "features_changed" });
     });
     const capabilities = own.registry(PhoneCapabilities);
+    const streams = own.registry(AppStreams);
     /** The sockets phones have open, for the other parts (`PairedPhones`). */
     const showing = new Map<OpenSocket, string>();
     const phonesNow = (): readonly PairedPhone[] | undefined =>
@@ -360,6 +370,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       const signIn = store.phone(device)?.signIn;
       // First the sockets: a failed write of the phone's end must not keep them open.
       for (const socket of (signIn && sockets.get(signIn)) ?? []) closeSocket(socket, 4001, "auth_expired");
+      if (signIn) git.end(signIn);
       pages.end(device);
       store.revoke(device, tellPhones);
     };
@@ -593,6 +604,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const pairGlobalTries = new SourceRateLimiter(MINUTE_MS, PAIRS_GLOBAL_A_MINUTE);
     const askedReads = new AskedReads(fileReads);
     const localMachine = () => ({ home: runtime.value.home, dataDir: runtime.value.dataDir, stateDir: runtime.value.stateDir });
+    const machines = own.registry(MachineConnections);
+    /** For every part that works on a computer itself. */
+    const computers: Computers = {
+      things: own.get(Things, {}),
+      machines: () => machines.value,
+      local: localMachine,
+      port,
+      signedIn: (ctx) => alive(phoneOf((ctx.principal as { signIn?: SignInId }).signIn), ctx),
+    };
+    const git = gitFor(computers);
     const challengeTries = new SourceRateLimiter(MINUTE_MS, CHALLENGES_A_MINUTE);
     const fromOf = (request: HttpRequest) => request.headers.get(FROM) ?? "";
     /** The Roam sign-in of a device being paired: the owner's, whose phones all are. */
@@ -652,10 +673,12 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [`${BASE}/app/events/stream`]: socket((handle, request, ctx) => {
           apps.add(handle);
           handle.once("close", () => apps.delete(handle));
+          const device = devices!.access(tokenOf(request))?.device ?? "";
+          for (const opened of streams.value) opened({ socket: handle, device, as: ctx.principal as never, alive: (its) => alive(device, its) });
           return appEvents(handle, request, ctx);
         }),
         [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
-        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx))),
+        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine())),
       },
       routes: {
         // Pairing and token refresh: no sign-in yet, or an expired one.
@@ -779,7 +802,12 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               sessionCommands: { version: 1, commands: [...SESSION_COMMANDS] },
               host: { version: 1, sandbox: false, shell: false },
               places: { version: 2 },
+              promptContext: { version: 1 },
+              sessionDefaults: { version: 1 },
+              ...WRITING,
               requestApprovals: { version: 1 },
+              // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
+              sessionGit: { version: 1 },
               ...entries.capability,
               ...capabilities.value,
               surfaces: {
@@ -790,7 +818,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
                 git: false,
                 files: true,
                 hostFiles: false,
-                sessionOutline: false,
+                sessionOutline: true,
                 serverSettings: false,
                 piExtensions: false,
                 reload: false,
@@ -814,8 +842,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           };
         }),
 
+        ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route((request, ctx) => itemContent(request.params.item ?? "", screens, ctx)),
-        [at("GET", "/workspaces")]: route((_request, ctx) => workspacesNow(ctx)),
+        [at("GET", "/workspaces")]: route((_request, ctx) => workspacesNow(ctx, runtime.value.home)),
         [at("POST", "/workspaces")]: route(async (request, ctx) => {
           const { name, hostMount } = await bodyOf(request);
           return json({ workspace: await (await Folders.open(ctx, asServer(ctx))).project(String(name ?? ""), String(hostMount ?? "")) }, 201);
@@ -849,85 +878,86 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", "/workspaces/:workspace/contents/*")]: route(async (request, ctx) =>
           (await askedFolder(request, { local: localMachine(), port: port() }, ctx)) ?? listContents(request, ctx, placeIn(request), localMachine()),
         ),
+        [at("GET", "/workspaces/:workspace/paths")]: route((request, ctx) => filePaths(request, ctx, placeIn(request), computers)),
         [at("GET", "/files/current")]: route(async (request, ctx) =>
           (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
         [at("HEAD", "/files/current")]: route(async (request, ctx) =>
           (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
+        [at("PUT", "/files/current")]: route((request, ctx) => saveText(request, ctx, computers)),
+        [at("POST", "/workspaces/:workspace/attachments")]: route((request, ctx) => prepareAdd(request, ctx, placeIn(request), localMachine())),
+        [at("PUT", "/workspaces/:workspace/attachments/content")]: route((request, ctx) => addFile(request, ctx, placeIn(request), computers)),
         [at("GET", "/files/current/sidecars")]: route(async (request, ctx) =>
           namesAsked(request) ? { names: [], truncated: false } : currentFileSidecars(request, ctx, localMachine()),
         ),
         [at("GET", "/files/current/media-info")]: route(async (request, ctx) =>
           namesAsked(request) ? {} : currentFileMediaInfo(request, ctx, localMachine()),
         ),
+        ...Object.fromEntries(
+          git.routes.flatMap(([path, answer]) =>
+            (path === "blob" ? ["GET", "HEAD"] : ["GET"]).map((method) => [
+              at(method, `/workspaces/:workspace/git/${path}`),
+              route((request, ctx) => answer(request, placeIn(request), ctx)),
+            ]),
+          ),
+        ),
         [at("GET", "/skills")]: route(async () => ({ skills: [] })),
         [at("GET", "/server/provider-quotas")]: route(async () => ({ providers: [], fetchedAt: Date.now() })),
-        // Signing in and out stays on Roam's own page (`features.providerAuth`), so a provider listed is one in use.
-        [at("GET", "/provider-auth/status")]: route(async (_request, ctx) => ({
-          providers: (await asServer(ctx)((root) => providersIn(root, PI_WORKSPACE, "new"))).map(({ id, name }) => ({ id, name, supportsApiKey: false, authenticated: true })),
-        })),
-        [at("GET", "/models")]: route(async (_request, ctx) => {
-          const { models, fallback } = await asServer(ctx)(async (root) => {
-            const list = await modelsIn(root, PI_WORKSPACE, "new");
-            return { models: list, fallback: await defaultModelIn(root, PI_WORKSPACE, list) };
-          });
-          tellDefault(ctx, fallback?.model);
-          const defaultId = fallback?.model?.id;
-          return {
-            // A model that can't think offers no levels: without a word of it, the app offers all.
-            models: models.map(({ id, name, provider, contextWindow, reasoning }) => ({
-              id, name, provider, contextWindow,
-              ...(reasoning ? {} : { thinkingLevels: ["off"] }),
-              ...(id === defaultId ? { isDefault: true } : {}),
-            })),
-          };
-        }),
+        ...Object.fromEntries(
+          Object.entries(defaultsRoutes(asServer)).map(([name, answer]) => {
+            const [method = "", path = ""] = name.split(" ");
+            return [at(method, path), route(answer)];
+          }),
+        ),
 
         [at("POST", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
           const body = await bodyOf(request);
           const place = placeIn(request);
           // Check as the person before any server-privileged read of the place's models or defaults.
           await placeForNewSession(ctx, place);
-          const wanted = typeof body.model === "string" ? body.model : undefined;
-          const thinking = typeof body.thinking === "string" ? body.thinking : undefined;
-          const models = await asServer(ctx)((root) => modelsIn(root, place, "new"));
-          const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
-          if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
-          const fallback = model ? undefined : await asServer(ctx)((root) => modelForNew(root, place, models, thinking));
-          const prompt = typeof body.prompt === "string" ? body.prompt : "";
-          // Roam keeps such a message unanswered and says why only on its own page.
-          if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
-          const choice = model ? { provider: model.thing, model: model.model, thinking: thinking ?? "medium" } : fallback?.choice;
-          const chosenModel = model ?? fallback?.model;
-          const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
-          const id = await createSession(ctx, place, { name, model: choice });
-          // Without a model in the request, the person was asked about the default /models marked: a message for another
-          // provider waits in the chat, where the app asks about that one.
-          const sends = prompt.trim() !== "" && (model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
-          // Quick Session's comes by the chat, as it opens and without asking again.
-          if (!prompt.trim() && !model && choice && !askedAbout(ctx, choice, chosenModel)) holdFirst(ctx, id);
-          if (sends) {
-            const { feed } = await openSession(ctx, id);
-            const attachments = (body.attachments as { id: string; name: string }[] | undefined) ?? [];
-            const mentions = mentionsOf(id, attachments);
-            const parts = [prompt, ...mentions.flatMap((mention) => [" ", mention])];
-            await allowed(withTicks(feed, "send"), "send to it").submit({ parts, whenBusy: "followUp", requestId: uuidv7() }, ctx);
-            consumeUploads(attachments);
-          }
-          const now = Date.now();
-          const project = request.params.workspace ?? "";
-          return json(
-            {
-              session: {
-                id, workspaceId: project, name: typeof body.name === "string" && body.name ? body.name : "New session",
-                status: sends ? "busy" : "ready", createdAt: now, lastActivity: now, messageCount: 0,
-                tokens: { input: 0, output: 0 }, cost: 0, runtime: "oppi", engine: "durable", ...(chosenModel ? { model: chosenModel.id } : {}),
+          type Made = { readonly id: string; readonly choice: ModelChoice | undefined; readonly chosenModel: Model | undefined };
+          return once(runtime.value.host, ctx, body.launchIdempotencyKey, [place, body.prompt, body.model], async (ctx, kept: Kept<Made>) => {
+            const wanted = typeof body.model === "string" ? body.model : undefined;
+            const thinking = typeof body.thinking === "string" ? body.thinking : undefined;
+            const models = await asServer(ctx)((root) => modelsIn(root, place, "new"));
+            const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
+            if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
+            const fallback = model ? undefined : await asServer(ctx)((root) => modelForNew(root, place, models, thinking));
+            const prompt = typeof body.prompt === "string" ? body.prompt : "";
+            // Roam keeps such a message unanswered and says why only on its own page.
+            if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
+            const start = model ? { provider: model.thing, model: model.model, thinking: thinking ?? "medium" } : fallback?.choice;
+            const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
+            kept.made ??= { id: await createSession(ctx, place, { name, model: start }), choice: start, chosenModel: model ?? fallback?.model };
+            const { id, choice, chosenModel } = kept.made;
+            // Without a model in the request, the person was asked about the default /models marked: a message for another
+            // provider waits in the chat, where the app asks about that one.
+            const sends = prompt.trim() !== "" && (model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
+            // Quick Session's comes by the chat, as it opens and without asking again.
+            if (!prompt.trim() && !model && choice && !askedAbout(ctx, choice, chosenModel)) holdFirst(ctx, id);
+            if (sends) {
+              const opened = await openSession(ctx, id);
+              const send = allowed(withTicks(opened.feed, "send"), "send to it");
+              const attachments = (body.attachments as { id: string; name: string }[] | undefined) ?? [];
+              const parts = await messageParts(ctx, opened, { message: prompt, uploads: mentionsOf(id, attachments) }, localMachine());
+              await send.submit({ parts, whenBusy: "followUp", requestId: kept.requestId as never }, ctx);
+              consumeUploads(attachments);
+            }
+            const now = Date.now();
+            const project = request.params.workspace ?? "";
+            return json(
+              {
+                session: {
+                  id, workspaceId: project, name: typeof body.name === "string" && body.name ? body.name : "New session",
+                  status: sends ? "busy" : "ready", createdAt: now, lastActivity: now, messageCount: 0,
+                  tokens: { input: 0, output: 0 }, cost: 0, runtime: "oppi", engine: "durable", ...(chosenModel ? { model: chosenModel.id } : {}),
+                },
+                prompted: sends,
               },
-              prompted: sends,
-            },
-            201,
-          );
+              201,
+            );
+          });
         }),
         ...Object.fromEntries(
           ["/sessions/:session", session].map((path) => [
@@ -984,11 +1014,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           await archive(ctx, request.params.session ?? "");
           return { ok: true };
         }),
+        [at("GET", `${session}/changes`)]: route(sessionChanges),
+        [at("GET", `${session}/diff`)]: route((request, ctx) => sessionDiff(request, port(), ctx, localMachine())),
         [at("GET", `${session}/tool-output/:call`)]: route((request, ctx) => toolOutput(request, ctx)),
+        [at("GET", `${session}/trace-outline`)]: route(outline),
         [at("POST", `${session}/attachments`)]: route(async (request, ctx) =>
           json(await createUpload(request.params.session ?? "", await bodyOf(request), ctx), 201),
         ),
-        [at("PUT", `${session}/attachments/:attachment/content`)]: route((request, ctx) => receiveUpload(request, port(), ctx)),
+        [at("PUT", `${session}/attachments/:attachment/content`)]: route((request, ctx) => receiveUpload(request, port(), ctx, computers.signedIn)),
         // The app loads a picture by its session alone, and an upload's bytes by the full path.
         ...Object.fromEntries(
           ["/sessions/:session/attachments/:attachment", `${session}/attachments/:attachment/content`].map((path) => [
@@ -1023,8 +1056,8 @@ function outputOf(message: JsonRecord, call: string): JsonRecord {
   return { toolCallId: call, output, isError: message.isError === true };
 }
 
-/** Most transcript pages `toolOutput` scans (100 entries each) when searching for a tool call result. */
-const TOOL_OUTPUT_PAGES = 50;
+/** Most transcript pages `toolOutput` scans (100 entries each, a few milliseconds) when searching for a tool call result. */
+const TOOL_OUTPUT_PAGES = 500;
 
 /** A tool result's whole text, for a row that got only its start. */
 export async function toolOutput(request: HttpRequest, ctx: Ctx, maxPages = TOOL_OUTPUT_PAGES): Promise<JsonRecord | undefined> {

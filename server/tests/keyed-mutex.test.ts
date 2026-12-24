@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KeyedMutex, KeyedReadWriteLock } from "../src/keyed-mutex.js";
+import { KeyedMutex, KeyedReadWriteLock } from "../src/shared/keyed-mutex.js";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;

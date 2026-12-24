@@ -5,6 +5,12 @@ export const messages = oppiMobile.messages({
   en: {
     /** The request when a device wants to pair. */
     pairTitle: "Pair a device",
+    /** The tool that asks the person's phone. */
+    phoneTitle: "Oppi Phone",
+    phoneNote: "Agents ask your own iPhone or iPad, through the Oppi app. What it answers goes to the session's model.",
+    phoneHidden: "Disabled here: agents here and below can't ask your phone.",
+    phoneAsk: "Ask my phone",
+    phoneAskLine: "Your calendars: list them, read events, add an event. Oppi asks you each time, unless you chose Always Allow there. Only in sessions that are yours alone: made Private themselves, when others use this Pi too.",
     /** An agent's question (`ask/`). */
     askTitle: "Question",
     askFrom: "From the agent",

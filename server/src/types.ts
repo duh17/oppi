@@ -8,7 +8,6 @@
 export * from "./shared/types.js";
 export type * from "./types/workspace.js";
 export type * from "./types/config.js";
-export type * from "./types/review.js";
 export type * from "./types/workspace-files.js";
 export type * from "./types/local-sessions.js";
 export type * from "./types/workspace-requests.js";
@@ -20,4 +19,3 @@ export type * from "./types/screens.js";
 export type * from "./types/pins.js";
 export type * from "./types/live-streams.js";
 export type * from "./types/sources.js";
-export type * from "./types/phone-tools.js";

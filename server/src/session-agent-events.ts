@@ -57,7 +57,7 @@ import { materializeToolMediaDetails } from "./session-attachments.js";
 import { attachedFilesBlock } from "./chat-attachments.js";
 import { recordStartedQueueItem } from "./session-queue-utils.js";
 import { buildSessionSummary, sessionSummaryFingerprint } from "./session-summary.js";
-import { normalizeMutationToolName } from "./tool-mutations.js";
+import { normalizeMutationToolName } from "./shared/tool-mutations.js";
 import { projectVisibleCustomMessage, type SessionEntry as TraceSessionEntry } from "./trace.js";
 import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import type { ServerMessage, SessionSummary } from "./types.js";

@@ -3,16 +3,11 @@ import { access, readFile, realpath, stat } from "node:fs/promises";
 
 import { openVerifiedFile, resolveCurrentFilePath } from "./current-file.js";
 import { canonicalFilePath, isPathWithinRoot } from "./shared/path-utils.js";
-import {
-  collectFileMutations,
-  computeDiffLines,
-  computeLineDiffStatsFromLines,
-  reconstructBaselineFromCurrent,
-} from "./diff-core.js";
+import { collectFileMutations, sessionFileDiff } from "./shared/trace-file-mutations.js";
 import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { sessionWorkRoot } from "./session-work-root.js";
-import { hasUrlScheme } from "./tool-mutations.js";
+import { hasUrlScheme } from "./shared/tool-mutations.js";
 import type { Storage } from "./storage.js";
 import {
   collectSessionTraceJsonlPaths,
@@ -34,7 +29,6 @@ import {
   type TraceOutlineSnapshot,
 } from "./trace-outline.js";
 import type { Session, WorkspaceReviewDiffResponse } from "./types.js";
-import { buildDiffHunks } from "./workspace-review-diff.js";
 import { sanitizeToolResultDetails } from "./shared/visual-schema.js";
 
 const MAX_SESSION_FILE_BYTES = 10 * 1024 * 1024;
@@ -74,6 +68,7 @@ export type SessionOverallDiffResult =
   | { kind: "ok"; diff: WorkspaceReviewDiffResponse }
   | { kind: "trace-not-found" }
   | { kind: "mutations-not-found" }
+  | { kind: "too-much-to-rebuild" }
   | { kind: "workspace-root-not-found" }
   | { kind: "current-file-not-found" }
   | { kind: "current-file-outside-workspace" }
@@ -83,7 +78,10 @@ export type SessionOverallDiffResult =
 
 type CurrentFileTextResult =
   | { kind: "ok"; text: string }
-  | Exclude<SessionOverallDiffResult, { kind: "ok" | "trace-not-found" | "mutations-not-found" }>;
+  | Exclude<
+      SessionOverallDiffResult,
+      { kind: "ok" | "trace-not-found" | "mutations-not-found" | "too-much-to-rebuild" }
+    >;
 
 /** The session's own edit/write touched list (approximate: bash and other tools are not seen). */
 export interface SessionChangesResult {
@@ -382,26 +380,15 @@ export class SessionTraceService {
       return currentFile;
     }
 
-    const currentText = currentFile.text;
-    const baselineText = reconstructBaselineFromCurrent(currentText, mutations);
-    const flatLines = computeDiffLines(baselineText, currentText);
-    const hunks = buildDiffHunks(flatLines);
-    const stats = computeLineDiffStatsFromLines(flatLines);
-
-    return {
-      kind: "ok",
-      diff: {
-        workspaceId: params.session.workspaceId ?? "",
-        path: params.path,
-        baselineText: "",
-        currentText,
-        addedLines: stats.added,
-        removedLines: stats.removed,
-        hunks,
-        revisionCount: mutations.length,
-        cacheKey: `${params.session.id}:${params.path}:${mutations[mutations.length - 1]?.id ?? "none"}`,
-      },
-    };
+    const diff = sessionFileDiff({
+      workspaceId: params.session.workspaceId ?? "",
+      sessionId: params.session.id,
+      path: params.path,
+      mutations,
+      currentText: currentFile.text,
+      maxText: MAX_SESSION_FILE_BYTES,
+    });
+    return diff ? { kind: "ok", diff } : { kind: "too-much-to-rebuild" };
   }
 
   /** The session's touched list: the This session scope, and the Files panel's Changed tab. */

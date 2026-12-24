@@ -393,8 +393,8 @@ after(async () => {
   assert.ok(responseFailures.length <= expectedResponseFailures, `unexpected response_failed errors: ${responseFailures.length} > ${expectedResponseFailures}`);
 });
 
-describe("Pi Roam read-only files browsing", () => {
-  it("advertises surfaces.files=true, surfaces.hostFiles=false, surfaces.git=false, and no edit capabilities", async () => {
+describe("Pi Roam files browsing", () => {
+  it("advertises surfaces.files=true, surfaces.hostFiles=false, surfaces.git=false, and no editing of host files", async () => {
     const res = await phoneFetch("/server/info");
     assert.equal(res.status, 200);
     const info = (await res.json()) as { capabilities: JsonRecord };
@@ -402,22 +402,16 @@ describe("Pi Roam read-only files browsing", () => {
     assert.equal(surfaces.files, true);
     assert.equal(surfaces.hostFiles, false);
     assert.equal(surfaces.git, false);
-    assert.equal(info.capabilities.workspaceFileEditing, undefined);
     assert.equal(info.capabilities.fileEditOrigins, undefined);
   });
 
-  it("refuses host files (/host/contents and origin=host) and editing (PUT /files/current)", async () => {
+  it("refuses host files (/host/contents and origin=host)", async () => {
     for (const path of ["/host/contents", "/host/contents/", "/host/contents/sub"]) {
       const res = await phoneFetch(path);
       assert.equal(res.status, 404, `expected 404 for ${path}`);
     }
     const hostFile = await phoneFetch(`/files/current?origin=host&path=${encodeURIComponent(join(projectDir, "hello.txt"))}`);
     assert.equal(hostFile.status, 403);
-    const put = await phoneFetch(`/files/current?origin=workspace&workspaceId=${projectId}&path=hello.txt`, {
-      method: "PUT",
-      body: "overwrite",
-    });
-    assert.equal(put.status, 404);
   });
 
   it("lists directories with >200 entries across pages in byte order using ?after=", async () => {
@@ -455,12 +449,11 @@ describe("Pi Roam read-only files browsing", () => {
     assert.equal(seen[234], "file-234.txt");
   });
 
-  it("serves text and binary files with GET, HEAD, Range (206/416), sidecars, media-info, and no editing ETag", async () => {
+  it("serves text and binary files with GET, HEAD, Range (206/416), sidecars and media-info", async () => {
     // Full text GET
     const textRes = await phoneFetch(`/files/current?origin=workspace&workspaceId=${projectId}&path=hello.txt`);
     assert.equal(textRes.status, 200);
     assert.match(textRes.headers.get("content-type") ?? "", /^text\/plain/);
-    assert.equal(textRes.headers.get("etag"), null);
     assert.equal(textRes.headers.get("x-oppi-edit-origin"), null);
     assert.equal(textRes.headers.get("cache-control"), "private, no-store");
     assert.equal(textRes.headers.get("accept-ranges"), "bytes");
@@ -1304,11 +1297,11 @@ describe("Pi Roam read-only files browsing", () => {
 
   it("refuses a file swapped for a symlink after check or between pieces", async () => {
     // 1. File swapped right after currentFile returns, before the first piece is read.
-    const swapOnce = join(projectDir, "swap-once.txt");
+    const swapOnce = join(projectDir, "swap-once.bin");
     writeFileSync(swapOnce, "INSIDE-ORIGINAL-18");
     await pi.as(annSignedIn, async (ctx) => {
       const res = await currentFile(
-        makeRequest("GET", "/files/current", {}, `origin=workspace&workspaceId=${projectId}&path=swap-once.txt`),
+        makeRequest("GET", "/files/current", {}, `origin=workspace&workspaceId=${projectId}&path=swap-once.bin`),
         pi.server.port,
         ctx,
         localMachine(),

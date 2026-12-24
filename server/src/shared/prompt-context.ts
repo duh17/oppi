@@ -225,7 +225,8 @@ function languageOf(item: PromptContextItem): string {
   return (extension && LANGUAGES[extension]) ?? "";
 }
 
-function where(item: PromptContextItem): string {
+/** Where `item` is, in words: its path with lines or pages, else its label or address, and its source. */
+export function promptContextPlace(item: PromptContextItem): string {
   const source = SOURCE_NAMES[item.source];
   if (item.path) {
     let title = `\`${item.path}\``;
@@ -273,7 +274,7 @@ export function renderPromptContext(items: readonly PromptContextItem[]): string
   ];
   items.forEach((item, index) => {
     lines.push("", `### ${item.note ? "Comment" : "Reference"} ${index + 1}`, "");
-    lines.push(`**Where:** ${where(item)}`);
+    lines.push(`**Where:** ${promptContextPlace(item)}`);
     if (item.url && (item.path || item.label)) lines.push(`**URL:** ${item.url}`);
     if (item.quote?.trim()) {
       const quote = contained(item.quote);

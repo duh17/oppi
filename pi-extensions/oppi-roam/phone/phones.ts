@@ -1,7 +1,8 @@
 // The paired phones as the plugin's other parts see them, and what those parts add to what the app is told of this Pi.
 // Registries, so a part neither holds the phone part nor stops it.
 
-import type { RegistryTable } from "@earendil-works/pi-roam/v1";
+import type { Context, PiRoamPrincipal, RegistryTable } from "@earendil-works/pi-roam/v1";
+import type { WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord, PairingApproval } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import type { PairedDevice, Phone } from "./devices.ts";
@@ -28,6 +29,17 @@ export const composePhones = (table: RegistryTable<readonly PairedPhone[] | unde
 export type Pairings = { readonly waiting: readonly PairingApproval[]; readonly paired: readonly PairedDevice[]; readonly approving: readonly PairedDevice[] };
 export const PairingNews = oppiMobile.registry<Pairings, Pairings | undefined>("pairing-news", { version: 1 });
 export const composePairings = (table: RegistryTable<Pairings>) => table[0]?.value;
+
+/** An open app's event stream, for a part that talks with the app on it. `alive`: whether its phone's sign-in still exists, asked of Roam now. */
+export type AppStream = {
+  readonly socket: WebSocketHandle;
+  readonly device: string;
+  readonly as: Extract<PiRoamPrincipal, { kind: "person" }>;
+  alive(ctx: Context): Promise<boolean>;
+};
+/** Told of each app event stream as it opens, before anything is read from it. */
+export const AppStreams = oppiMobile.registry<(stream: AppStream) => void, readonly ((stream: AppStream) => void)[]>("app-streams", { version: 1 });
+export const composeStreams = (table: RegistryTable<(stream: AppStream) => void>) => table.map(({ value }) => value);
 
 /** What other parts add to `capabilities` in `/server/info`. */
 export const PhoneCapabilities = oppiMobile.registry<JsonRecord, JsonRecord>("phone-capabilities", { version: 1 });

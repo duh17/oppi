@@ -1,4 +1,4 @@
-import { HttpStatusError } from "../http-status-error.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import type { ModelDestination } from "../shared/types/protocol.js";
 
 export type ProviderAuthLaunchMode = "server_browser" | "phone_browser" | "none";

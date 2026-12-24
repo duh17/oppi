@@ -267,6 +267,40 @@ describe("trace outline projection", () => {
     expect(row?.summary).toContain("ls -la");
   });
 
+  it("leaves out metadata with half an emoji, which the app can't decode, and keeps the row", async () => {
+    const half = "🌳".slice(0, 1);
+    const call = (id: string, command: string) => ({
+      type: "toolCall",
+      id,
+      name: "bash",
+      arguments: { command },
+    });
+    const paths = tempJsonlFiles([
+      [
+        messageEntry("a", null, "assistant", [
+          call("cut", `echo ${half}`),
+          call("whole", "echo 🌳"),
+          call("written", "echo \\ud83c"),
+        ]),
+        messageEntry("r", "a", "toolResult", "done", {
+          toolCallId: "cut",
+          toolName: "bash",
+          details: { diff: `+${half}` },
+        }),
+      ],
+    ]);
+    const { outline } = await readSessionTraceOutlineFromFiles(paths, {
+      mobileRenderers: new MobileRendererRegistry(),
+    });
+    expect(outline.entries.map(({ id, args, details }) => [id, args, details])).toEqual([
+      ["cut", undefined, undefined],
+      ["whole", { command: "echo 🌳" }, undefined],
+      ["written", { command: "echo \\ud83c" }, undefined],
+    ]);
+    expect(outline.entries[0]?.summary).toMatch(/echo/);
+    expect(outline.entries[0] && JSON.stringify(outline.entries[0])).not.toMatch(/\\ud83c/);
+  });
+
   it("returns an explicit empty snapshot when no trace files exist", async () => {
     const result = await readSessionTraceOutlineFromFiles([], {
       mobileRenderers: new MobileRendererRegistry(),

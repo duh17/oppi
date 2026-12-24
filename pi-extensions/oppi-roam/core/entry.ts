@@ -4,7 +4,20 @@ export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
 export { compareDirEntryNames } from "../../../server/src/shared/dir-order.ts";
+export { KeyedMutex } from "../../../server/src/shared/keyed-mutex.ts";
 export { isPathWithinRoot } from "../../../server/src/shared/path-utils.ts";
+export { PROMPT_CONTEXT_MAX_TEXT, promptContextPlace, readPromptContext, userInputEntry, withPromptContext } from "../../../server/src/shared/prompt-context.ts";
+export { SEARCH_IGNORE_DIRS, SEARCH_ROOT_IGNORE_DIRS } from "../../../server/src/shared/search-ignore-dirs.ts";
+export { requestedGitBlob } from "../../../server/src/shared/git-blobs.ts";
+export { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../../../server/src/shared/git-commits.ts";
+export { parseNameStatus } from "../../../server/src/shared/git-names.ts";
+export { GIT_QUESTION_ENV, GIT_QUESTIONS, gitRead, shadowPlan } from "../../../server/src/shared/git-shadow.ts";
+export { getGitStatus, getWorkspaceGitSummary } from "../../../server/src/shared/git-status.ts";
+export { HttpStatusError } from "../../../server/src/shared/http-status-error.ts";
+export { extractToolMutations } from "../../../server/src/shared/tool-mutations.ts";
+export { collectFileMutations, sessionFileDiff } from "../../../server/src/shared/trace-file-mutations.ts";
+export { buildWorkspaceReviewDiff } from "../../../server/src/shared/workspace-review-diff.ts";
+export { parseWorktreePorcelain } from "../../../server/src/shared/worktree-porcelain.ts";
 export {
   liveView,
   previewToolOutput,
@@ -15,6 +28,7 @@ export {
 } from "../../../server/src/shared/durable-conversation-view.ts";
 export { deviceKeyThumbprint, DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
 export { MobileRendererRegistry } from "../../../server/src/shared/mobile-renderer.ts";
+export { localClientLabel, PhoneRelay } from "../../../server/src/shared/phone-relay.ts";
 export { PushSender } from "../../../server/src/shared/push/push-sender.ts";
 export { checkPushRegistration } from "../../../server/src/shared/push/registration.ts";
 export { parseRelayOrigin } from "../../../server/src/shared/push/relay-origin.ts";
@@ -23,6 +37,9 @@ export {
   parseConversationStreamAttach,
   parseConversationStreamOlder,
 } from "../../../server/src/shared/conversation-stream-parse.ts";
+export { isPlainText, MAX_WORKSPACE_FILE_EDIT_BYTES, workspaceFileEtag } from "../../../server/src/shared/text-version.ts";
+export { encodeJson } from "../../../server/src/shared/http-encoding.ts";
+export { TraceOutlineRows } from "../../../server/src/shared/trace-outline-rows.ts";
 export { SourceRateLimiter } from "../../../server/src/shared/source-rate-limit.ts";
 export {
   DeviceAuthStore,

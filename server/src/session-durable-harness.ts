@@ -8,7 +8,7 @@ import { isAbsolute, normalize, relative as relativePath } from "node:path";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { stateStoreClient } from "./state-store/remote-sqlite.js";
 import { plainRelativePath } from "./storage/pins-store.js";
-import { hasUrlScheme } from "./tool-mutations.js";
+import { hasUrlScheme } from "./shared/tool-mutations.js";
 import type { DurableHarness, SessionHost } from "./durable-harness.js";
 import type { LiveStreams } from "./live-streams/live-streams.js";
 import type { DurableSessionNaming } from "./durable-oppi-host.js";

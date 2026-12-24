@@ -112,3 +112,10 @@ export interface GitStatus {
   /** Kept as an empty array for non-optional client decoders; commit history comes from `/git/graph`. */
   recentCommits: [];
 }
+
+export interface WorkspaceGitSummary {
+  isGitRepo: boolean;
+  changedCount: number;
+  ahead: number | null;
+  behind: number | null;
+}

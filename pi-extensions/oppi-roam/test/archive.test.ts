@@ -76,7 +76,7 @@ it("lists what is archived below a place, and restores it from there", async () 
   await page.act("restore", shed);
   await page.until((value: Shown) => titles(value) === "Rake");
   await page.act("restore", rake);
-  await page.until(({ state }: Shown) => state?.title === "Nothing archived");
+  await page.until(({ state }: Shown) => state?.title === "Nothing archived.");
   await place.until((value: Shown) => value.sections && !rowOf(value, "archive"));
 });
 
@@ -241,5 +241,5 @@ it("shows a person no archived project they aren't let in on", async () => {
   const form = other.watch(PAGE, `${global}/archive/find`);
   await form.until((value: Shown) => value.sections);
   const { nav } = (await form.act("find", undefined, { name: "attic" })) as { nav: { page: string } };
-  assert.equal(((await other.watch(PAGE, nav.page).until((value: Shown) => value.state)) as Shown).state?.title, "Nothing found");
+  assert.equal(((await other.watch(PAGE, nav.page).until((value: Shown) => value.state)) as Shown).state?.title, "Nothing found.");
 });

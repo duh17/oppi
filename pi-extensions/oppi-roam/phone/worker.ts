@@ -1,6 +1,7 @@
-// The phone part in a session's worker: `SessionContext`, what the agent's prompt and tools are made of.
+// The phone part in a session's worker: `SessionContext`, what the agent's prompt and tools are made of, and the mention
+// that marks comments.
 
-import { type FacetHost, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import { type FacetHost, type FacetSelf, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import {
   type Agent,
@@ -11,6 +12,8 @@ import {
   getSystemMessageText,
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessSettings, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { mentionExpander } from "@earendil-works/pi-roam/v1/worker/mentions";
+import { type Comments, CommentsMention } from "./comments.ts";
 import { type ContextParts, SessionContext } from "./context.ts";
 
 type Section = ContextParts["sections"][number];
@@ -34,6 +37,18 @@ export function phoneWorker(host: FacetHost<PiRoamPrincipal>): void {
     },
     { admit: admitBySessionAccess(SessionContext) },
   );
+}
+
+/** Has the worker keep a comments mention's data, and give the agent the text the message doesn't have. */
+export function commentsWorker(self: FacetSelf): void {
+  mentionExpander(self, CommentsMention, {
+    ids: () => [],
+    available: () => ({ kind: "readable" }),
+    expand: async (subject) => {
+      const { text, apart } = subject as unknown as Comments;
+      return { kind: "expanded", attributes: [], content: apart ? [{ type: "text", text }] : [] };
+    },
+  });
 }
 
 /** Roam's kinds that give prompt parts and tools, by name: importing them would run their plugins' code in every session's worker. */

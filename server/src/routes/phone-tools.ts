@@ -1,30 +1,13 @@
 import { LOCAL_PHONE_MCP_PATH } from "../local-phone-mcp-route-spec.js";
+import { localClientLabel } from "../shared/phone-relay.js";
 import { isLocalRequest } from "../request-trust.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /** A request is one JSON-RPC message; a tool's arguments are small. */
 const MAX_REQUEST_BYTES = 256 * 1024;
-const MAX_CLIENT_LABEL_CHARACTERS = 80;
 
 export const LOCAL_PHONE_MCP_OFF_MESSAGE =
   "Phone tools for local MCP clients are off on this Oppi server. Turn them on with 'oppi config set experimental.localPhoneMcp true', then restart the server.";
-
-/**
- * The label a local client gave itself, as the phone's sheet may show it: one line without
- * control or format characters, at most 80 characters; none when nothing is left.
- */
-export function localClientLabel(raw: string | null): string | undefined {
-  if (!raw) return undefined;
-  const line = raw
-    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!line) return undefined;
-  const characters = [...line];
-  return characters.length > MAX_CLIENT_LABEL_CHARACTERS
-    ? `${characters.slice(0, MAX_CLIENT_LABEL_CHARACTERS - 1).join("")}…`
-    : line;
-}
 
 /**
  * `POST /phone-tools/mcp?client=<label>`: one JSON-RPC message of a local MCP client

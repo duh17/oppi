@@ -2,11 +2,11 @@ import { basename, resolve } from "node:path";
 
 import type { PromptTemplate } from "@earendil-works/pi-coding-agent";
 
-import { getCommitDetail } from "./git-commits.js";
-import { gitTrustForWorkspace } from "./git-safe.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { getCommitDetail } from "./shared/git-commits.js";
+import { gitTrustForWorkspace } from "./shared/git-safe.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { normalizePath } from "./shared/path-utils.js";
-import { getGitStatus } from "./git-status.js";
+import { getGitStatus } from "./shared/git-status.js";
 import { piResourceFolder } from "./pi-resource-folder.js";
 import { runPiResources } from "./pi-resources-process.js";
 import { workspaceMountRoot } from "./session-work-root.js";

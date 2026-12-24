@@ -15,7 +15,7 @@
  *    from ServerConfig.
  */
 
-import { KeyedMutex } from "./keyed-mutex.js";
+import { KeyedMutex } from "./shared/keyed-mutex.js";
 import type { ServerConfig } from "./types.js";
 
 // ─── Runtime Limits ───

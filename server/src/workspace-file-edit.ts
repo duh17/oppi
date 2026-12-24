@@ -29,16 +29,21 @@
  * the rename race above, and it is accepted for the same reason.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { dirname, isAbsolute, join, resolve, basename } from "node:path";
 
-import { isWorkspaceEditorTextPath, MAX_WORKSPACE_FILE_EDIT_BYTES } from "./file-serving-policy.js";
+import { isWorkspaceEditorTextPath } from "./file-serving-policy.js";
 import { canonicalFilePath, isPathWithinRoot } from "./shared/path-utils.js";
-import { KeyedMutex } from "./keyed-mutex.js";
+import { KeyedMutex } from "./shared/keyed-mutex.js";
+import {
+  isPlainText,
+  MAX_WORKSPACE_FILE_EDIT_BYTES,
+  workspaceFileEtag,
+} from "./shared/text-version.js";
 import type { Workspace, WorkspaceFileEditWriteResponse } from "./types.js";
 import { resolveWorkspaceUserPath } from "./workspace-user-path.js";
 
@@ -150,23 +155,6 @@ export type FileEditPrecondition =
   | { kind: "create" };
 
 const editorWriteLocks = new KeyedMutex();
-
-function workspaceFileEtag(bytes: Buffer): string {
-  return `"sha256-${createHash("sha256").update(bytes).digest("hex")}"`;
-}
-
-function isValidUtf8(bytes: Buffer): boolean {
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function containsNul(bytes: Buffer): boolean {
-  return bytes.includes(0);
-}
 
 export function evaluateIfMatch(
   header: string | string[] | undefined,
@@ -390,7 +378,7 @@ export async function inspectFileForEdit(input: FileEditTarget): Promise<FileEdi
     if (input.allowsFile && !input.allowsFile(opened)) return { kind: "ineligible" };
     const bytes = await handle.readFile();
     if (bytes.length > WORKSPACE_FILE_EDIT_MAX_BYTES) return { kind: "ineligible" };
-    if (containsNul(bytes) || !isValidUtf8(bytes)) return { kind: "ineligible" };
+    if (!isPlainText(bytes)) return { kind: "ineligible" };
     return {
       kind: "eligible",
       bytes,
@@ -892,7 +880,7 @@ export async function putEditedFile(
       message: `File too large (max ${Math.round(WORKSPACE_FILE_EDIT_MAX_BYTES / (1024 * 1024))}MB)`,
     };
   }
-  if (containsNul(input.body) || !isValidUtf8(input.body)) {
+  if (!isPlainText(input.body)) {
     return { kind: "error", status: 415, message: "Invalid UTF-8" };
   }
 

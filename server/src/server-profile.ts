@@ -14,7 +14,7 @@
  * `/server/info` says so with `capabilities.sessionEngines.engines: ["durable"]`, and the app hides
  * what the server leaves out.
  */
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import type { ServerConfig, ServerProfile, SessionEngine } from "./types.js";
 
 /** Every profile a config may name. */

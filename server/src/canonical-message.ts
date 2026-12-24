@@ -19,37 +19,7 @@ export interface PendingCanonicalMessage {
   };
 }
 
-export interface CanonicalBlockIdInput {
-  entryId: string;
-  kind: AssistantMessageContentPart["kind"];
-  contentIndex: number;
-  toolCallId?: string;
-  /** True when the persisted assistant content is a bare string, not an array. */
-  stringContent?: boolean;
-}
-
 const MAX_PARENT_WALK = 8;
-
-/**
- * Server-owned rendered-block IDs. Trace and final live projection must call
- * this helper so Apple can upsert by exact identity.
- */
-export function canonicalAssistantBlockId(input: CanonicalBlockIdInput): string | undefined {
-  switch (input.kind) {
-    case "text":
-      return input.stringContent === true
-        ? input.entryId
-        : `${input.entryId}-text-${input.contentIndex}`;
-    case "thinking":
-      return `${input.entryId}-think-${input.contentIndex}`;
-    case "tool":
-      return input.toolCallId && input.toolCallId.length > 0
-        ? input.toolCallId
-        : `${input.entryId}-tool-${input.contentIndex}`;
-    case "boundary":
-      return undefined;
-  }
-}
 
 export function renderableCanonicalBlockIds(parts: AssistantMessageContentPart[]): string[] {
   return parts.flatMap((part) =>

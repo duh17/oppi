@@ -4,31 +4,11 @@ import { createInterface } from "node:readline";
 import { performance } from "node:perf_hooks";
 import { projectCustomEntry, type LiveEntryRendererSet, type SessionEntry } from "./trace.js";
 import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
-import { projectAssistantTimelineBlocks } from "./session-protocol.js";
-import { resolveToolArguments } from "./shared/tool-call-arguments.js";
-import type { ToolInputPresentation, ToolOutputPresentation, ToolDisplay } from "./types.js";
-import { asRecord } from "./shared/json-shape.js";
-
-export type TraceOutlineEntryKind =
-  "user" | "assistant" | "thinking" | "tool" | "system" | "compaction" | "custom";
-
-export interface TraceOutlineEntry {
-  id: string;
-  kind: TraceOutlineEntryKind;
-  summary: string;
-  timestamp: string;
-  isMessage: boolean;
-  isTool: boolean;
-  passesAllFilter: boolean;
-  isForkable?: boolean;
-  tool?: string;
-  isError?: boolean;
-  args?: Record<string, unknown>;
-  details?: unknown;
-  display?: ToolDisplay;
-  inputPresentation?: ToolInputPresentation;
-  outputPresentation?: ToolOutputPresentation;
-}
+import {
+  type OutlineSourceEntry,
+  type TraceOutlineEntry,
+  TraceOutlineRows,
+} from "./shared/trace-outline-rows.js";
 
 export interface TraceOutlineSnapshot {
   traceVersion: string;
@@ -52,71 +32,37 @@ export interface TraceOutlineResult {
   metrics: TraceOutlineMetrics;
 }
 
-// Entry-local semantic hints survive optional content eviction. This is only
-// an outline intermediate, not a protocol field or another identity owner.
-type OutlineSourceEntry = SessionEntry & {
-  resultHints?: { outputPresentation?: ToolOutputPresentation; server?: string; tool?: string };
-};
-
 interface TraceOutlineSource {
   path: string;
   size: number;
   mtimeMs: number;
 }
 
-const MAX_SUMMARY_CHARS = 160;
-const MAX_OUTLINE_METADATA_BYTES = 64 * 1024;
-const MAX_ROW_METADATA_BYTES = 8 * 1024;
-type OutlineMetadataBudget = { remaining: number };
-
-function takeOutlineMetadata<T extends Record<string, unknown>>(
-  value: T | undefined,
-  budget: OutlineMetadataBudget,
-): T | undefined {
-  if (!value) return undefined;
-  const bytes = Buffer.byteLength(JSON.stringify(value), "utf8");
-  if (bytes > MAX_ROW_METADATA_BYTES || bytes > budget.remaining) return undefined;
-  budget.remaining -= bytes;
-  return value;
+interface TraceOutlineOptions {
+  mobileRenderers: MobileRendererRegistry;
+  entryRenderers?: LiveEntryRendererSet | null;
 }
 
-function outlineArguments(
-  tool: string,
-  args: Record<string, unknown> | undefined,
-  registry: MobileRendererRegistry,
-  budget: OutlineMetadataBudget,
-): Record<string, unknown> | undefined {
-  if (!args) return undefined;
-  const fields = registry.inputPresentation(tool)?.fields ?? {};
-  // The outline needs paths, commands, ranges and bounded edit pairs, never
-  // fileContent/code blobs. Omitted metadata keeps the producer summary.
-  const selected = Object.fromEntries(
-    Object.entries(fields).flatMap(([key, fact]) =>
-      ["filePath", "command", "lineOffset", "lineLimit", "edits"].includes(fact.role) &&
-      args[key] !== undefined
-        ? [[key, args[key]]]
-        : [],
-    ),
-  );
-  return Object.keys(selected).length ? takeOutlineMetadata(selected, budget) : undefined;
+function outlineRows({ mobileRenderers, entryRenderers }: TraceOutlineOptions): TraceOutlineRows {
+  return new TraceOutlineRows({
+    mobileRenderers,
+    customTitle: (entry) => {
+      const projected = projectCustomEntry(entry, entryRenderers);
+      return projected?.presentation?.title ?? projected?.text;
+    },
+  });
 }
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function readSessionTraceOutlineFromFiles(
   jsonlPaths: string[],
-  options: {
-    mobileRenderers: MobileRendererRegistry;
-    entryRenderers?: LiveEntryRendererSet | null;
-  },
+  options: TraceOutlineOptions,
 ): Promise<TraceOutlineResult> {
   const sources = traceOutlineSources(jsonlPaths);
   const jsonlBytes = sources.reduce((sum, source) => sum + source.size, 0);
   const sessionEntries: OutlineSourceEntry[] = [];
-  const entries: TraceOutlineEntry[] = [];
-  const toolRowsByCallId = new Map<string, TraceOutlineEntry>();
-  // Bounds retained details across all branches and optional response args
-  // together, not merely each row in a potentially very long session.
-  const metadataBudget: OutlineMetadataBudget = { remaining: MAX_OUTLINE_METADATA_BYTES };
+  // One for all branches, whose results' details are cut as they are read.
+  const rows = outlineRows(options);
+  const { entries } = rows;
   let rawEntryCount = 0;
   let readMs = 0;
   let parseMs = 0;
@@ -136,7 +82,7 @@ export async function readSessionTraceOutlineFromFiles(
       }
 
       const parseStart = performance.now();
-      const entry = parseOutlineEntryLine(trimmed, metadataBudget, options.mobileRenderers);
+      const entry = parseOutlineEntryLine(trimmed, rows);
       parseMs += elapsed(parseStart);
       if (!entry) {
         continue;
@@ -148,16 +94,7 @@ export async function readSessionTraceOutlineFromFiles(
   }
 
   const projectStart = performance.now();
-  for (const entry of currentSessionEntryPath(sessionEntries)) {
-    projectEntry(
-      entry,
-      entries,
-      toolRowsByCallId,
-      options.mobileRenderers,
-      metadataBudget,
-      options.entryRenderers,
-    );
-  }
+  for (const entry of currentSessionEntryPath(sessionEntries)) rows.add(entry);
   projectMs += elapsed(projectStart);
 
   return {
@@ -186,38 +123,12 @@ export async function readSessionTraceOutlineFromFiles(
 export function readSessionTraceOutlineFromEntries(
   sessionEntries: SessionEntry[],
   traceVersion: string,
-  options: {
-    mobileRenderers: MobileRendererRegistry;
-    entryRenderers?: LiveEntryRendererSet | null;
-  },
+  options: TraceOutlineOptions,
 ): TraceOutlineResult {
   const start = performance.now();
-  const metadataBudget = { remaining: MAX_OUTLINE_METADATA_BYTES };
-  const entries: TraceOutlineEntry[] = [];
-  const toolRowsByCallId = new Map<string, TraceOutlineEntry>();
-  for (const original of sessionEntries) {
-    let entry: OutlineSourceEntry = original;
-    if (original.message?.role === "toolResult") {
-      const result = retainResultDetails(
-        asRecord(original.message.details),
-        metadataBudget,
-        options.mobileRenderers,
-      );
-      entry = {
-        ...original,
-        resultHints: result.hints,
-        message: { ...original.message, content: "", details: result.details },
-      };
-    }
-    projectEntry(
-      entry,
-      entries,
-      toolRowsByCallId,
-      options.mobileRenderers,
-      metadataBudget,
-      options.entryRenderers,
-    );
-  }
+  const rows = outlineRows(options);
+  for (const entry of sessionEntries) rows.add(entry);
+  const { entries } = rows;
   return {
     outline: {
       traceVersion: appendRendererVersion(traceVersion, options.entryRenderers?.version ?? ""),
@@ -275,21 +186,11 @@ function appendRendererVersion(base: string, rendererVersion: string): string {
   return base ? `${base}:r${rendererVersion}` : `r${rendererVersion}`;
 }
 
-function parseOutlineEntryLine(
-  line: string,
-  metadataBudget: OutlineMetadataBudget,
-  mobileRenderers: MobileRendererRegistry,
-): OutlineSourceEntry | null {
+function parseOutlineEntryLine(line: string, rows: TraceOutlineRows): OutlineSourceEntry | null {
   if (line.includes('"role":"toolResult"')) {
     const toolCallId = readJsonStringField(line, "toolCallId");
     if (!toolCallId) return null;
-    const result = retainResultDetails(
-      readObjectField(line, "details"),
-      metadataBudget,
-      mobileRenderers,
-    );
-    return {
-      resultHints: result.hints,
+    return rows.retained({
       type: "message",
       id: readJsonStringField(line, "id") ?? `result-${toolCallId}`,
       parentId: readJsonNullableStringField(line, "parentId"),
@@ -300,26 +201,16 @@ function parseOutlineEntryLine(
         toolCallId,
         toolName: readJsonStringField(line, "toolName"),
         isError: line.includes('"isError":true'),
-        details: result.details,
+        details: readObjectField(line, "details"),
       },
-    };
+    });
   }
 
   try {
     const entry = JSON.parse(line) as OutlineSourceEntry;
     // Noncompact JSONL takes the general parser. Apply the same retained-detail
     // budget here; whitespace must not bypass the lightweight outline contract.
-    if (entry.message?.role === "toolResult") {
-      const result = retainResultDetails(
-        asRecord(entry.message.details),
-        metadataBudget,
-        mobileRenderers,
-      );
-      entry.message.content = "";
-      entry.message.details = result.details;
-      entry.resultHints = result.hints;
-    }
-    return entry;
+    return entry.message?.role === "toolResult" ? rows.retained(entry) : entry;
   } catch {
     return null;
   }
@@ -353,47 +244,6 @@ function readObjectField(line: string, field: string): Record<string, unknown> |
   return undefined;
 }
 
-function retainResultDetails(
-  details: Record<string, unknown> | undefined,
-  budget: OutlineMetadataBudget,
-  registry: MobileRendererRegistry,
-): {
-  hints: NonNullable<OutlineSourceEntry["resultHints"]>;
-  details: Record<string, unknown> | undefined;
-} {
-  // Only the registry interprets content overrides; no declaration means an
-  // untrusted result cannot grant setting authority. Projection attaches it.
-  const hints = {
-    outputPresentation: registry.outputPresentationOverride(details),
-    server: boundedDisplayLabel(details?.server),
-    tool: boundedDisplayLabel(details?.tool),
-  };
-  const selected = details && {
-    ...(typeof details.patch === "string" ? { patch: details.patch } : {}),
-    ...(typeof details.diff === "string" ? { diff: details.diff } : {}),
-    ...(details.kind === "audio_presentation" ? { kind: details.kind, audio: details.audio } : {}),
-    ...(details.image ? { image: details.image } : {}),
-    ...(Array.isArray(details.media) ? { media: details.media } : {}),
-  };
-  return {
-    hints,
-    details:
-      selected && Object.keys(selected).length ? takeOutlineMetadata(selected, budget) : undefined,
-  };
-}
-
-function boundedDisplayLabel(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  return boundedText(value);
-}
-
-function boundedText(value: string): string {
-  const text =
-    value.length > MAX_SUMMARY_CHARS ? value.slice(0, MAX_SUMMARY_CHARS - 1) + "…" : value;
-  // Copy the small value: a sliced prefix must not pin a huge details string.
-  return Buffer.from(text, "utf8").toString("utf8");
-}
-
 function readJsonStringField(line: string, field: string): string | undefined {
   const match = new RegExp(`"${field}":"((?:\\\\.|[^"\\\\])*)"`).exec(line);
   if (!match?.[1]) return undefined;
@@ -414,17 +264,17 @@ function unescapeJsonString(value: string): string {
   }
 }
 
-function currentSessionEntryPath(entries: SessionEntry[]): SessionEntry[] {
+function currentSessionEntryPath(entries: OutlineSourceEntry[]): OutlineSourceEntry[] {
   if (entries.length === 0) return [];
 
-  const byId = new Map<string, SessionEntry>();
+  const byId = new Map<string, OutlineSourceEntry>();
   for (const entry of entries) {
     if (entry.id) {
       byId.set(entry.id, entry);
     }
   }
 
-  let leaf: SessionEntry | undefined;
+  let leaf: OutlineSourceEntry | undefined;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     if (entry?.type !== "session" && entry?.id) {
@@ -434,9 +284,9 @@ function currentSessionEntryPath(entries: SessionEntry[]): SessionEntry[] {
   }
   if (!leaf) return [];
 
-  const path: SessionEntry[] = [];
+  const path: OutlineSourceEntry[] = [];
   const seen = new Set<string>();
-  let current: SessionEntry | undefined = leaf;
+  let current: OutlineSourceEntry | undefined = leaf;
   while (current) {
     if (seen.has(current.id)) break;
     seen.add(current.id);
@@ -444,278 +294,4 @@ function currentSessionEntryPath(entries: SessionEntry[]): SessionEntry[] {
     current = current.parentId ? byId.get(current.parentId) : undefined;
   }
   return path;
-}
-
-function projectEntry(
-  entry: SessionEntry,
-  entries: TraceOutlineEntry[],
-  toolRowsByCallId: Map<string, TraceOutlineEntry>,
-  mobileRenderers: MobileRendererRegistry,
-  metadataBudget: OutlineMetadataBudget,
-  renderers?: LiveEntryRendererSet | null,
-): void {
-  if (typeof entry.id !== "string" || entry.id.length === 0) return;
-
-  const timestamp = entry.timestamp ?? "";
-
-  switch (entry.type) {
-    case "message":
-      projectMessageEntry(
-        entry,
-        entries,
-        toolRowsByCallId,
-        timestamp,
-        mobileRenderers,
-        metadataBudget,
-      );
-      return;
-
-    case "compaction":
-      entries.push({
-        id: entry.id,
-        kind: "compaction",
-        summary:
-          typeof entry.tokensBefore === "number"
-            ? `Context compacted (${entry.tokensBefore.toLocaleString()} tokens)`
-            : "Context compacted",
-        timestamp,
-        isMessage: false,
-        isTool: false,
-        passesAllFilter: true,
-      });
-      return;
-
-    case "branch_summary": {
-      const summary = previewText(String(entry.summary || ""));
-      if (!summary) return;
-      entries.push({
-        id: entry.id,
-        kind: "system",
-        summary: `Branch context: ${summary}`,
-        timestamp,
-        isMessage: false,
-        isTool: false,
-        passesAllFilter: true,
-      });
-      return;
-    }
-
-    case "custom_message": {
-      if (entry.display === false) return;
-      const summary = previewText(extractText(entry.content));
-      if (!summary) return;
-      entries.push({
-        id: entry.id,
-        kind: "custom",
-        summary,
-        timestamp,
-        isMessage: false,
-        isTool: false,
-        passesAllFilter: true,
-      });
-      return;
-    }
-
-    case "custom": {
-      const projected = projectCustomEntry(entry, renderers);
-      if (!projected) return;
-      const summary = previewText(projected.presentation?.title ?? projected.text ?? "");
-      if (!summary) return;
-      entries.push({
-        id: projected.id,
-        kind: "custom",
-        summary,
-        timestamp,
-        isMessage: false,
-        isTool: false,
-        passesAllFilter: true,
-      });
-      return;
-    }
-
-    default:
-      return;
-  }
-}
-
-function projectMessageEntry(
-  entry: OutlineSourceEntry,
-  entries: TraceOutlineEntry[],
-  toolRowsByCallId: Map<string, TraceOutlineEntry>,
-  timestamp: string,
-  mobileRenderers: MobileRendererRegistry,
-  metadataBudget: OutlineMetadataBudget,
-): void {
-  const message = entry.message;
-  if (!message) return;
-
-  switch (message.role) {
-    case "user": {
-      const summary = previewText(extractText(message.content));
-      if (!summary) return;
-      entries.push({
-        id: entry.id,
-        kind: "user",
-        summary,
-        timestamp,
-        isMessage: true,
-        isTool: false,
-        passesAllFilter: true,
-        isForkable: !UUID_RE.test(entry.id),
-      });
-      return;
-    }
-
-    case "assistant":
-      projectAssistantEntry(
-        entry,
-        entries,
-        toolRowsByCallId,
-        timestamp,
-        mobileRenderers,
-        metadataBudget,
-      );
-      return;
-
-    case "toolResult": {
-      const toolCallId = message.toolCallId;
-      if (!toolCallId) return;
-      const row = toolRowsByCallId.get(toolCallId);
-      if (row) {
-        row.isError = message.isError === true;
-        row.outputPresentation = mobileRenderers.outputPresentation(
-          row.tool ?? "",
-          entry.resultHints,
-        );
-        row.details = asRecord(message.details);
-        row.display = mobileRenderers.toolDisplay(row.tool ?? "", undefined, entry.resultHints);
-      }
-      return;
-    }
-
-    case "bashExecution": {
-      const summary = previewText(String((message as Record<string, unknown>).command || ""));
-      if (!summary) return;
-      entries.push({
-        id: entry.id,
-        kind: "tool",
-        tool: "bash",
-        args: outlineArguments(
-          "bash",
-          { command: String((message as Record<string, unknown>).command || "") },
-          mobileRenderers,
-          metadataBudget,
-        ),
-        inputPresentation: mobileRenderers.inputPresentation("bash"),
-        outputPresentation: mobileRenderers.outputPresentation("bash"),
-        summary: `$ ${summary}`,
-        timestamp,
-        isMessage: false,
-        isTool: true,
-        passesAllFilter: true,
-      });
-      return;
-    }
-
-    default:
-      return;
-  }
-}
-
-function projectAssistantEntry(
-  entry: SessionEntry,
-  entries: TraceOutlineEntry[],
-  toolRowsByCallId: Map<string, TraceOutlineEntry>,
-  timestamp: string,
-  mobileRenderers: MobileRendererRegistry,
-  metadataBudget: OutlineMetadataBudget,
-): void {
-  if (!entry.message) return;
-
-  // Same rows and IDs as the timeline (`projectAssistantTimelineBlocks`), or
-  // an outline tap targets a row the app does not have.
-  for (const block of projectAssistantTimelineBlocks(entry.message, entry.id)) {
-    if (block.kind === "text" || block.kind === "thinking") {
-      const summary = previewText(block.kind === "text" ? block.text : block.thinking);
-      if (!summary) continue;
-      const isMessage = block.kind === "text";
-      entries.push({
-        id: block.id,
-        kind: isMessage ? "assistant" : "thinking",
-        summary,
-        timestamp,
-        isMessage,
-        isTool: false,
-        passesAllFilter: true,
-      });
-      continue;
-    }
-
-    if (block.kind === "tool") {
-      const { id, block: record } = block;
-      const tool = typeof record.name === "string" ? record.name : "unknown";
-      const args = resolveToolArguments(record);
-      const row: TraceOutlineEntry = {
-        id,
-        kind: "tool",
-        tool,
-        summary:
-          previewText(
-            mobileRenderers
-              .renderCall(tool, args ?? {})
-              ?.map((segment) => segment.text)
-              .join("") ??
-              (summarizeArgs(args ?? {}) ? `${tool}: ${summarizeArgs(args ?? {})}` : tool),
-          ) ?? "",
-        args: outlineArguments(tool, args, mobileRenderers, metadataBudget),
-        display: mobileRenderers.toolDisplay(tool),
-        inputPresentation: mobileRenderers.inputPresentation(tool),
-        outputPresentation: mobileRenderers.outputPresentation(tool),
-        timestamp,
-        isMessage: false,
-        isTool: true,
-        passesAllFilter: true,
-      };
-      entries.push(row);
-      toolRowsByCallId.set(id, row);
-    }
-  }
-}
-
-function isTextBlock(record: Record<string, unknown>): record is { type: string; text: string } {
-  return (
-    (record.type === "text" || record.type === "output_text") &&
-    typeof record.text === "string" &&
-    record.text.length > 0
-  );
-}
-
-function extractText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-
-  const parts: string[] = [];
-  let chars = 0;
-  for (const block of content) {
-    const record = asRecord(block);
-    if (!record || !isTextBlock(record)) continue;
-    parts.push(record.text);
-    chars += record.text.length;
-    if (chars >= MAX_SUMMARY_CHARS * 2) break;
-  }
-  return parts.join(" ");
-}
-
-function previewText(rawText: string): string | undefined {
-  const normalized = rawText.replace(/\s+/g, " ").trim();
-  if (!normalized) return undefined;
-  return boundedText(normalized);
-}
-
-function summarizeArgs(args: Record<string, unknown>): string {
-  const parts: string[] = [];
-  for (const [key, value] of Object.entries(args).slice(0, 4)) {
-    parts.push(`${key}: ${previewText(String(value)) ?? ""}`.trim());
-  }
-  return previewText(parts.join(", ")) ?? "";
 }

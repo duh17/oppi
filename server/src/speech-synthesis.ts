@@ -17,7 +17,7 @@
 
 import { resolveSttBearerToken, type SttGetAuth } from "./create-stt-provider.js";
 import { httpOrigin } from "./http-origin.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import type { ServerConfig } from "./types.js";
 
 export type TtsConfig = NonNullable<ServerConfig["tts"]>;

@@ -514,7 +514,8 @@ export interface ScreenSidebarEntry {
 //
 // A host whose sessions live in a tree of places answers more entries, scope `server`. `oppi.place.page`,
 // page a place's id, is a `ScreenPage`: what the place holds, as rows. It is `ended` `gone` once there is no
-// such place. The others have a value of their own. All are read-only: none offers an `act`.
+// such place. The others have a value of their own. All are read-only, but for pages a place's rows `push`: those are
+// of its entry too, and may offer an `act`.
 // Ids are opaque: the app hands them back and never reads them. A place's id is also its
 // workspace's in `GET /workspaces`, so a session created there starts in that place.
 

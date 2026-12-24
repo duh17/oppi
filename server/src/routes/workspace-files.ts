@@ -9,13 +9,15 @@ import {
   listDirectoryEntries,
   listingCursor,
 } from "../directory-listing.js";
+import { decodeWorkspaceRoutePath } from "../file-serving-policy.js";
 import {
-  decodeWorkspaceRoutePath,
-  SEARCH_IGNORE_DIRS,
-  SEARCH_ROOT_IGNORE_DIRS,
-} from "../file-serving-policy.js";
-import { execGit, gitTrustForWorkspace, HOST_GIT_TRUST, type GitTrust } from "../git-safe.js";
+  execGit,
+  gitTrustForWorkspace,
+  HOST_GIT_TRUST,
+  type GitTrust,
+} from "../shared/git-safe.js";
 import { isNotModified, sendNotModified } from "../http-conditional.js";
+import { SEARCH_IGNORE_DIRS, SEARCH_ROOT_IGNORE_DIRS } from "../shared/search-ignore-dirs.js";
 import type { FileIndexResponse, Workspace } from "../types.js";
 import { resolveWorkspaceUserPath } from "../workspace-user-path.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
@@ -24,9 +26,8 @@ export {
   getContentType,
   isBrowseMediaContentType,
   isStreamingMediaContentType,
-  SEARCH_IGNORE_DIRS,
-  SEARCH_ROOT_IGNORE_DIRS,
 } from "../file-serving-policy.js";
+export { SEARCH_IGNORE_DIRS, SEARCH_ROOT_IGNORE_DIRS } from "../shared/search-ignore-dirs.js";
 export {
   listDirectoryEntries,
   resolveContainedPath as resolveWorkspaceFilePath,

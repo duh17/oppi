@@ -24,17 +24,17 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../src/git-commits.js";
+import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../src/shared/git-commits.js";
 import {
   execGit,
   gitTrustForWorkspace,
   HOST_GIT_TRUST,
   isGitRepository,
   SandboxGitRefusedError,
-} from "../src/git-safe.js";
-import { getGitStatus, getWorkspaceGitSummary } from "../src/git-status.js";
+} from "../src/shared/git-safe.js";
+import { getGitStatus, getWorkspaceGitSummary } from "../src/shared/git-status.js";
 import type { Workspace } from "../src/types.js";
-import { buildWorkspaceReviewDiff } from "../src/workspace-review-diff.js";
+import { buildWorkspaceReviewDiff } from "../src/shared/workspace-review-diff.js";
 import {
   createWorkspaceWorktree,
   listWorkspaceWorktrees,

@@ -25,7 +25,7 @@ import { renameSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { generateId } from "./shared/id.js";
 import { isRecord } from "./shared/json-shape.js";
 import { safeErrorMessage } from "./log-utils.js";

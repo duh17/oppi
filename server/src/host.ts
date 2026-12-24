@@ -10,8 +10,8 @@ import { mkdirSync, readdirSync, existsSync, realpathSync, statSync, type Dirent
 import { dirname, join, basename, resolve } from "node:path";
 import { homedir } from "node:os";
 
-import { execGit, HOST_GIT_TRUST } from "./git-safe.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { execGit, HOST_GIT_TRUST } from "./shared/git-safe.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import { expandHome, isPathWithinRoot } from "./shared/path-utils.js";
 
 // ─── Types ───

@@ -9,8 +9,8 @@ import {
   getCommitDetail,
   getCommitFileDiff,
   getCommitGraph,
-} from "../src/git-commits.js";
-import { HOST_GIT_TRUST } from "../src/git-safe.js";
+} from "../src/shared/git-commits.js";
+import { HOST_GIT_TRUST } from "../src/shared/git-safe.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 function git(cwd: string, args: string[]): string {
@@ -135,6 +135,34 @@ describe("getCommitGraph", () => {
 });
 
 describe("getCommitFileDiff", () => {
+  it("keeps lines that look like a patch's own in a large file", async () => {
+    const dir = await createRepo();
+    const lines = Array.from({ length: 20_000 }, (_, index) => `select ${index} as value;`);
+    lines[100] = "-- the old note";
+    await writeFile(join(dir, "big query.sql"), `${lines.join("\n")}\n`);
+    git(dir, ["add", "big query.sql"]);
+    git(dir, ["commit", "-m", "initial"]);
+    lines[100] = "++ the new note";
+    lines[101] = "select 1;";
+    await writeFile(join(dir, "big query.sql"), `${lines.join("\n")}\n`);
+    git(dir, ["add", "big query.sql"]);
+    git(dir, ["commit", "-m", "change"]);
+
+    const sha = git(dir, ["rev-parse", "HEAD"]).trim();
+    const { files } = await getCommitDetail(dir, HOST_GIT_TRUST, sha);
+    expect(files).toEqual([{ path: "big query.sql", status: "M", addedLines: 2, removedLines: 2 }]);
+    const diff = await getCommitFileDiff(dir, HOST_GIT_TRUST, sha, "big query.sql", "w1");
+    const changed = diff.hunks[0]?.lines.filter(({ kind }) => kind !== "context");
+    expect(
+      changed?.map(({ kind, text, oldLine, newLine }) => [kind, text, oldLine ?? newLine]),
+    ).toEqual([
+      ["removed", "-- the old note", 101],
+      ["removed", "select 101 as value;", 102],
+      ["added", "++ the new note", 101],
+      ["added", "select 1;", 102],
+    ]);
+  });
+
   it("renders tiny commit diffs for large text files", async () => {
     const dir = await createRepo();
     const filePath = "ds4_cuda.cu";

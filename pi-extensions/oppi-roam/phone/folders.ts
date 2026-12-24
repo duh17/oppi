@@ -12,6 +12,12 @@ import { allowed, type AsServer } from "./session.ts";
 /** Where people keep their projects, as Oppi's own scan has it: in the home folder. */
 const ROOTS = ["workspace", "projects", "src", "code", "Developer"];
 
+/** `path` in full: people type `~` for their home folder. */
+export function inFull(path: string, home: string): string {
+  const typed = path.trim();
+  return typed === "~" || typed.startsWith("~/") ? home + typed.slice(1) : typed;
+}
+
 export class Folders {
   readonly #ctx: Ctx;
   readonly #global: WorkspaceId;
@@ -33,10 +39,8 @@ export class Folders {
     return new Folders(ctx, global, files, home.home);
   }
 
-  /** `path` in full: people type `~` for their home folder. */
   #full(path: string): string {
-    const typed = path.trim();
-    return typed === "~" || typed.startsWith("~/") ? this.#home + typed.slice(1) : typed;
+    return inFull(path, this.#home);
   }
 
   /** What is at `path`, as the app's folder field asks. */

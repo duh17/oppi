@@ -2,7 +2,7 @@ import Foundation
 
 /// Exact longest-common-subsequence matching for integer sequences.
 ///
-/// A line-for-line port of the server's `server/src/sequence-diff.ts`, so
+/// A line-for-line port of the server's `server/src/shared/sequence-diff.ts`, so
 /// word highlights the client computes match server diffs, ties included.
 /// Linear-space Myers ("An O(ND) Difference Algorithm", 1986): trim shared
 /// prefixes and suffixes, bisect at the middle snake, recurse.

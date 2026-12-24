@@ -15,7 +15,7 @@ import {
   type RenewStreamAccess,
 } from "./stream-auth-renewal.js";
 import type { RenderProviderPort } from "./render-preview.js";
-import { MAX_PHONE_MCP_FRAME_BYTES, type PhoneToolsPort } from "./phone-tools.js";
+import type { PhoneToolsPort } from "./shared/phone-relay.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { Storage } from "./storage.js";
 import type { PairingApprovalEvents } from "./shared/device-pairing.js";
@@ -367,8 +367,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       const decoded =
         !large || phone?.readsLargeFrames() ? parseIncomingJsonRecord(data) : undefined;
       if (phone && decoded?.ok && decoded.record.type === "phone_mcp") {
-        if (bytes > MAX_PHONE_MCP_FRAME_BYTES) phone.oversized(decoded.record);
-        else phone.frame(decoded.record);
+        phone.frame(decoded.record, bytes);
         metrics?.record(
           "server.ws_message_received",
           { messages: 1, binary_bytes: 0 },

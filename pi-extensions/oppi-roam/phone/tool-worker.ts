@@ -1,0 +1,98 @@
+// "Oppi Phone" in a session's worker: the tool, while the switch in effect there is on. Off, or with none in effect,
+// nothing of it is in the prompt. The server decides again at each call (`tool-server.ts`).
+
+import { agentTool, type Context, contribute, type FacetHost, map, type PersonId, type PiRoamPrincipal, type SessionId, unknown, withTicks } from "@earendil-works/pi-roam/v1";
+import { conversationId, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { chord } from "@earendil-works/pi-roam/v1/worker";
+import { againWhen, defineTool, managedPart, type OpenHarness, SessionHarness, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { oppiMobile } from "../plugin.ts";
+import { ALL_OFF, PHONE_NAME, PHONE_SWITCHES, PhoneAsk, PhoneKind, PhoneRequest, type Senders } from "./tool-kind.ts";
+
+const DESCRIPTION = "The person's own iPhone or iPad, through the Oppi app: list their calendars, read events, add an event.";
+const INSTRUCTIONS =
+  "The person approves on the phone, with Oppi open there; a call can take two minutes. A refusal is an answer, " +
+  "`{ error: { code, message } }`: on `phone_offline` ask them to open Oppi, after `not_approved` don't ask again by yourself.";
+
+type Durable = OpenHarness["durable"];
+type Conversation = Parameters<Durable["conversation"]>[0];
+
+/**
+ * Who wrote the messages of the turn `conversation` is in, or was in before entry `before`: the one that began it and those
+ * that came into it. A subagent's turn was begun by another conversation of the session, so that one's turn counts too: the
+ * one it is in when the message arrives. Roam doesn't keep when it was sent, which is earlier for a subagent that was busy.
+ */
+export async function sendersOf(durable: Durable, conversation: Conversation, context: Context): Promise<Senders> {
+  const people = new Set<PersonId>();
+  const sessions = new Set<SessionId>();
+  const seen = new Set<number>();
+  const turn = async (id: Conversation, before?: number): Promise<void> => {
+    const held = await durable.conversation(id, context);
+    if (held === undefined) throw new Error("This session has no such conversation.");
+    let began = false;
+    let cursor: Awaited<ReturnType<typeof held.entries>>["next"];
+    do {
+      const page = await held.entries(before === undefined ? {} : { maxEntryId: (before - 1) as never }, 100, cursor, context);
+      for (const entry of page.items) {
+        const author = inputAuthor(entry);
+        if (author !== undefined) {
+          began = true;
+          if (author.kind === "person") people.add(author.person);
+          else if (author.kind === "agent") sessions.add(author.session);
+          else if (author.kind !== "plugin" && !seen.has(entry.id)) {
+            seen.add(entry.id);
+            await turn(conversationId(author.conversation), entry.id);
+          }
+          continue;
+        }
+        const [message] = entry.model ?? [];
+        // The answer that ended the turn before; not a failed try of the model, after which the turn goes on.
+        if (began && message?.role === "assistant" && message.stopReason !== "error" && !message.content.some(({ type }) => type === "toolCall")) return;
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
+  };
+  await turn(conversation);
+  return { people: [...people], sessions: [...sessions] };
+}
+
+const askPhone = (harness: { readonly value: OpenHarness | undefined }) => defineTool({
+  name: agentTool(PhoneKind.name, "ask"),
+  description:
+    "Asks the person's phone for one thing, by `action`. `calendars` answers `{ calendars: [{ id, title, source, color, writable, isDefault }] }`; " +
+    "`events` `{ events: [{ id, title, start, end, allDay, location?, notes?, calendar: { id, title } }], nextCursor? }`, oldest first; " +
+    "`add_event` `{ event, duplicate }`. Refused: `{ error: { code, message } }`, with code phone_offline, not_approved, " +
+    "permission_denied, invalid_args, timeout, session_shared, open_to_agents or other_sender.",
+  parameters: PhoneRequest,
+  // What an action answers is the app's to say, and a newer app may say more.
+  structuredOutputSchema: map(unknown()),
+  // Never run again after a restart: it could add an event twice.
+  execute: async (request, api, context) => {
+    const { model } = await api.agent(context);
+    if (harness.value === undefined) throw new Error("This session isn't open yet.");
+    const senders = await sendersOf(harness.value.durable, api.conversationId, context);
+    const { text, value, refused } = await chord(
+      async (ctx) => (await ctx.get(PhoneAsk, {})).ask({ request, call: String(api.taskId), senders, ...(model ? { model: { provider: model.provider, model: model.modelId } } : {}) }, ctx),
+      context,
+    );
+    const answer = { output: [{ type: "text" as const, text }], structuredOutput: value as Record<string, never> };
+    return refused ? { ...answer, isError: true } : answer;
+  },
+});
+
+export function phoneToolWorker(host: FacetHost<PiRoamPrincipal>): void {
+  contribute(host, oppiMobile.id("phone-tool"), (self) => {
+    const tool = askPhone(self.registry(SessionHarness));
+    switchesTools(self, PhoneKind, { description: DESCRIPTION, instructions: INSTRUCTIONS, names: PHONE_SWITCHES, seed: PHONE_NAME });
+    // Not Roam's `switchedTools`: where no switch is in effect it leaves the kind's own tools, and so a line, in the prompt.
+    thingHarness(self, PhoneKind, (things) => {
+      const nearest = things.at(-1);
+      const use = nearest && withTicks(nearest.ref, "use");
+      const off = use?.disabled.value ?? ALL_OFF;
+      return {
+        tools: off.includes("ask") ? [] : [tool],
+        ...managedPart(off),
+        ...(use ? { again: againWhen([use.disabled], (now) => ALL_OFF.filter((name) => now.includes(name)).join()) } : {}),
+      };
+    });
+  });
+}

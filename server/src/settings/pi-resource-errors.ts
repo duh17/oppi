@@ -3,7 +3,7 @@
  * the server-global `/server/resources/*` and the workspace-scoped `/workspaces/:id/skills/*`.
  * Both map a failure to an HTTP status here, so the same failure answers the same status.
  */
-import { HttpStatusError } from "../http-status-error.js";
+import { HttpStatusError } from "../shared/http-status-error.js";
 import {
   ServerResourceConflictError,
   ServerResourceNotFoundError,

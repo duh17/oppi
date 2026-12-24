@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 
 import { isServerDurableSession } from "./session-runtime-capabilities.js";
-import { hasUrlScheme } from "./tool-mutations.js";
+import { hasUrlScheme } from "./shared/tool-mutations.js";
 import type { Session, SessionChangeStats, SessionSummary } from "./types.js";
 
 /**

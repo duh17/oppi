@@ -299,6 +299,21 @@ it("tells an open app when a part comes or goes, once each, and nothing of a plu
   }
 });
 
+it("serves pins to a phone alone, with the answers the app knows", async () => {
+  const { json } = await ask("POST", "/workspaces/global/sessions", { body: '{"name":"Roses"}' });
+  const { id } = json.session;
+  const pin = (target: object, bearer?: string) => ask("POST", "/pins", { body: JSON.stringify({ target }), ...(bearer === undefined ? {} : { bearer }) });
+  assert.equal((await pin({ kind: "session", id }, pi.server.token(ann))).status, 401);
+  const pinned = await pin({ kind: "session", id });
+  assert.deepEqual([pinned.status, pinned.json.pinId, pinned.json.pins.length], [200, id, 1]);
+  assert.deepEqual([(await pin({ kind: "session", id: "gone" })).status, (await pin({ kind: "files", origin: "host", path: "~/a" })).status], [404, 400]);
+  const put = (baseRevision: number) => ask("PUT", "/pins", { body: JSON.stringify({ baseRevision, pins: [] }) });
+  const stale = await put(1);
+  assert.deepEqual([stale.status, stale.json.current.pins[0].id], [409, id]);
+  assert.deepEqual((await put(stale.json.current.revision)).json.pins, []);
+  assert.deepEqual((await get("/pins")).json.pins, []);
+});
+
 it("refuses a phone's token once it is unpaired", async () => {
   assert.equal((await get("/shelf/books")).status, 200);
   assert.equal((await ask("DELETE", `/auth/devices/${device}`)).status, 200);

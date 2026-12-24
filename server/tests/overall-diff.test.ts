@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TraceEvent } from "../src/trace.js";
-import { collectFileMutations, computeDiffLines } from "../src/diff-core.js";
+import { computeDiffLines } from "../src/shared/diff-core.js";
+import {
+  collectFileMutations,
+  type FileMutation,
+  reconstructBaselineFromCurrent,
+  sessionFileDiff,
+} from "../src/shared/trace-file-mutations.js";
 
 describe("overall-diff helpers", () => {
   it("collects edit/write mutations for the requested path", () => {
@@ -141,5 +147,72 @@ describe("overall-diff helpers", () => {
     expect(diff.some((line) => line.kind === "added" && line.text === "line-1250-updated")).toBe(
       true,
     );
+  });
+});
+
+describe("rebuilding a file's old text", () => {
+  const edits = (texts: [oldText: string, newText: string][]): FileMutation[] =>
+    texts.map(([oldText, newText], index) => ({
+      id: `call-${index}`,
+      kind: "edit",
+      oldText,
+      newText,
+    }));
+  const MB = 1024 * 1024;
+
+  it("undoes each edit where its text first stands, from the last back", () => {
+    let state = 7;
+    const random = (below: number) => {
+      state = (state * 1103515245 + 12345) & 0x7fffffff;
+      return (state >> 8) % below;
+    };
+    const word = (most: number) =>
+      Array.from({ length: random(most) }, () => "ab\n"[random(3)]).join("");
+    for (let round = 0; round < 500; round += 1) {
+      const current = word(200);
+      const mutations = edits(Array.from({ length: 5 }, () => [word(12), word(12)]));
+      let plain = current;
+      for (const { oldText, newText } of mutations.toReversed() as {
+        oldText: string;
+        newText: string;
+      }[]) {
+        const at = newText ? plain.indexOf(newText) : -1;
+        if (at >= 0) plain = plain.slice(0, at) + oldText + plain.slice(at + newText.length);
+      }
+      expect(reconstructBaselineFromCurrent(current, mutations, MB)).toBe(plain);
+    }
+  });
+
+  it("finds a text wherever it stands in a file searched in steps", () => {
+    const text = `${"wanted ".repeat(10_000)}end`;
+    for (const before of [0, 1, 142, 143, 999, 100_000]) {
+      const whole = (middle: string) => `${"x".repeat(before)}${middle}${"y".repeat(500)}`;
+      expect(reconstructBaselineFromCurrent(whole(text), edits([["old", text]]), MB)).toBe(
+        whole("old"),
+      );
+    }
+  });
+
+  it("gives up on texts that take too long", () => {
+    const mutations = edits([
+      ["one", "two"],
+      ["two", "three"],
+    ]);
+    expect(reconstructBaselineFromCurrent("three", mutations, MB)).toBe("one");
+    // By a clock of its own: how long a real text takes depends on the computer.
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 400));
+    try {
+      expect(reconstructBaselineFromCurrent("three", mutations, MB)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("gives up on an old text past the limit instead of building it", () => {
+    const mutations = edits(Array.from({ length: 30 }, () => [`${"o".repeat(100_000)}n`, "n"]));
+    const args = { workspaceId: "w", sessionId: "s", path: "a.txt", mutations, currentText: "n" };
+    expect(sessionFileDiff({ ...args, maxText: MB })).toBeNull();
+    expect(sessionFileDiff({ ...args, maxText: 4 * MB })?.removedLines).toBe(1);
   });
 });

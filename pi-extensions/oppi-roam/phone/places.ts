@@ -12,17 +12,20 @@ import {
   until,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "../core/oppi.js";
 import { archivedRow } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
+import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
 import { lastTotals } from "./context.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
 import { type Item, itemOf, type Roam } from "./items.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, parseChatId, sessionAt, subagentName } from "./session.ts";
+import { lastTouched } from "./touched.ts";
 
 /** The sessions a person sees at a place and below it, and right in it: the 50 most recently used of each. */
 export const Sessions = oppiMobile.selection("sessions", {
@@ -187,6 +190,7 @@ async function readSession(id: string, { places, waiting, needing, newest, rowsI
       lastActivity: row && row.lastActivityAt > 0 ? row.lastActivityAt : madeAt(target.session),
       messageCount: row && row.lastActivityAt > 0 ? 1 : 0,
       ...lastTotals(ctx, target.id),
+      ...lastTouched(ctx, target.id),
       runtime: "oppi",
       engine: "durable",
     };
@@ -257,17 +261,64 @@ export function sessionView(row: SessionRow, places: ReadonlyMap<string, Place>,
     ...(summary?.answeredAt ? { lastAgentReplyAt: summary.answeredAt } : {}),
     messageCount: summary?.answeredAt ? 1 : 0,
     ...lastTotals(ctx, row.row),
+    ...lastTouched(ctx, row.row),
     runtime: "oppi",
     engine: "durable",
   };
 }
 
-/** The app's workspaces: every place is one, under its own name. */
-export async function workspacesNow(ctx: Ctx): Promise<JsonRecord> {
-  const [places, sessions] = await Promise.all([placesNow(ctx), sessionsNow(ctx)]);
+/** What each place was last shown to each person as, and since when. */
+const shown = new Map<string, { readonly as: string; readonly at: number }>();
+/**
+ * When `row` came to be shown so, by its `key`. The app keeps the row it has unless another is newer, and Roam keeps no time
+ * of a rename: so it is when this run first saw it so. After a restart every row is newer, as nobody saw what changed.
+ */
+function shownSince(key: string, row: JsonRecord): number {
+  const as = JSON.stringify(row);
+  const before = shown.get(key);
+  if (before?.as === as) return before.at;
+  const at = Math.max(Date.now(), (before?.at ?? 0) + 1);
+  shown.set(key, { as, at });
+  return at;
+}
+
+/** How many folders a request reads again: a read takes about a millisecond, and a Pi may have hundreds of projects. */
+const READ_AGAIN = 5;
+/** Each place's folder as each person last read it, the one read longest ago first. */
+const folders = new Map<string, string | undefined>();
+
+/** The folder new sessions of place `id` work in when that is on this computer, `~` for `home`, as a project made on the phone has it. */
+async function folderOf(ctx: Ctx, id: string, device: string | undefined, home: string): Promise<string | undefined> {
+  const root = await resolveProjectRoot(ctx, id as WorkspaceId).catch((error) => (error instanceof BrowseFailure || refused(error) ? undefined : Promise.reject(error)));
+  if (root === undefined || root.machine !== device) return undefined;
+  const { folder } = root;
+  return folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+}
+
+/** The app's workspaces: every place is one, under its own name. `home`: this computer's home folder. */
+export async function workspacesNow(ctx: Ctx, home: string): Promise<JsonRecord> {
+  const [places, sessions, devices] = await Promise.all([placesNow(ctx), sessionsNow(ctx), ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: ThisDevice.name, from: "" })]);
+  const device = (await until(devices.list, () => true, ctx)).rows.at(-1)?.thing;
+  const { person } = ctx.principal as { readonly person?: string };
+  const keyOf = (id: string) => `${person} ${id}`;
+  const theirs = new Map([...places.values()].flatMap(({ id, here }) => (here ? [[keyOf(id), id] as const] : [])));
+  const again = new Set([...folders.keys()].filter((key) => theirs.has(key)).slice(0, READ_AGAIN));
+  await Promise.all(
+    [...theirs].map(async ([key, id]) => {
+      if (folders.has(key) && !again.has(key)) return;
+      const folder = await folderOf(ctx, id, device, home);
+      folders.delete(key);
+      folders.set(key, folder);
+    }),
+  );
+  const workspaces = [...places.values()].map(({ id, title, here }) => {
+    const hostMount = here ? folders.get(keyOf(id)) : undefined;
+    const row = { id, name: title, ...(hostMount ? { hostMount } : {}), createdAt: madeAt(id) };
+    return { ...row, updatedAt: shownSince(keyOf(id), row) };
+  });
   return {
     serverNow: Date.now(),
-    workspaces: [...places.values()].map(({ id, title }) => ({ id, name: title, createdAt: madeAt(id), updatedAt: madeAt(id) })),
+    workspaces,
     summaries: [...places.keys()].map((id) => {
       const here = sessions.filter(({ workspaceId }) => workspaceId === id);
       return {

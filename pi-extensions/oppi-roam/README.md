@@ -9,21 +9,29 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - Your places, Global and projects in projects, as a live tree: new, renamed, moved, archived. Other plugins' places too.
 - A place's page: its documents and other things, all its sessions with the newest first, the places inside it.
 - Documents in the app's own reader, updating while someone edits them on the computer. Read-only for now.
+- Session defaults, at the end of a place's page: the model, thinking level and folder its new sessions start with, where they are set, changing them, and going back to the inherited ones. A project has its own from the day it is made, for good, so it can only take over the model and thinking level from above.
 - The session list, updating live.
 - Search in the session list: every session's name first, then what was said, found by Pi Roam's own search as you. It finds whole words said in one message, a phrase in quotes, and one thing `OR` another, in subagents' chats too. It reads the 100 best matching messages: a word said often can leave some sessions out. [Archived chats](#archived-chats) come after the open ones. What was said is found once Pi Roam has taken it in, which it does while a session is open there. When that search fails, the first name found says that only names were searched; with no name found, the app says No Results.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
+- A chat's Outline: all it shows, in one list to search, and a tap that leads to any of it, to the first message too.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - [Questions with more to them](#questions-from-agents): formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
+- Git, read only, in an app that knows `capabilities.sessionGit`: a project's folder on its page, a chat's own folder in the chat. Status, diffs, the graph of all branches, commits and old pictures, as an Oppi server shows them, and in a chat the files its own edits touched. The folder must be the repository's root. It needs what Pi Roam's own Changes pane needs: Use on the computer, or Read with the repository inside the session's folder.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
+- `/` lists the prompt templates of the folder a chat works in and of that computer, less what the place's switches turn off. Pi Roam fills one in when you send it.
+- `@` finds a project's files, less what Git ignores. A file you pick, or a path you type after `@`, goes as a real mention: the agent gets the file with your message. A project in your home folder itself, or above it, has no list.
+- Comments on a passage you select go with your message, as quotes with your words below them. The phone shows them as cards, also while the message waits, and has them back after Stop; Pi Roam's page shows them as text.
+- A project's files and a session's, on whichever computer the folder is. A project's texts (up to 1 MB) can be changed: [Changing files](#changing-files). Files that hold credentials are neither shown nor changed.
 - What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; another agent's message, comments sent from a page.
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
 - New sessions, renaming, model and thinking level, compacting. A new session in a project that chose no model starts with the nearest one chosen above it, as the app shows it. Its first message goes only to a model provider the app asked about: where a project has another one than Global, it waits in the chat for a second tap on Send, which asks. Deleting a session in Oppi archives it in Pi Roam.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
+- [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
-Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
+Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
 ## How it works
 
@@ -72,6 +80,14 @@ The yes is signed by a key the app makes for this alone, so that iOS asks for Fa
 
 This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, a phone's access also opens Pi Roam's own page, where requests need no such key.
 
+## Changing files
+
+A save replaces the version you opened. If the file changed on the computer meanwhile, nothing is saved and the app shows both. A file you add never lands over another: when its name is taken, you are asked about a free one. The server side of adding is here (`workspaceFileAdding`); the app's button for it is still to come.
+
+A saved text keeps its owner, its group and its rights: who may read and change it, and whether it runs. One whose owner or group can't be kept is refused. Access lists and extended attributes aren't kept. This plugin puts it in place on the computer itself, for people who have Use there. What it can't rule out: a program that changes the file in the instant between the plugin's last look and the swap loses its change. For a file you add that instant is longer, since Pi Roam writes the whole file to the disk in it.
+
+Links, files outside the project's folder and files on a computer that is switched off can't be changed either.
+
 ## Questions from agents
 
 Pi Roam's agents can ask you a plain question. With this plugin they can also ask one with formatted text, answers that each say why, one they recommend, and files to choose from, up to four questions at a time. You always may write your own answer, or a remark on the one you picked; skip a question; or decline all. The agent then reads exactly what you picked and wrote. Nothing happens by itself after an answer: it is only words for the agent, and stands in the conversation for everyone who can read that.
@@ -114,6 +130,18 @@ An alert from a project you made Private in Pi Roam says only that something nee
 
 Without a relay nothing leaves this computer.
 
+## Your phone, for agents
+
+**Oppi Phone** is one of Pi Roam's agent tools: a place's Settings, under Agent tools. It is off everywhere at first. Turn on "Ask my phone" in Global for every place, or make one with Override here for one place and the places in it. Where it is off, agents' prompts don't mention it. Only who is Admin at a place turns it on or off there. "Agents pick their own tools" is off too: with it on, agents that are Admin at a place can as well.
+
+On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server's sidebar; the switch is the phone's, for every server) and keep Oppi open. An agent then calls `oppi__mobile__phone__ask` with an `action`: `calendars`, `events` or `add_event`. Each call shows the app's sheet: what will be read or added, and the session, its project and the model that gets the answer. [Phone tools](../../docs/phone-tools.md) has the rest: Always Allow, calendar access, several phones.
+
+- **Only in a session that is yours alone**, and only on your own phones: what the phone answers stays in the chat, for whoever reads there. While nobody else uses this Pi, that is every session. Once others do, only you may be let in, no other session's agent may be among its roles, and none may write to it unasked: Pi Roam's agent to agent tools otherwise let another person's agent write to it and read its answers. For that make the session itself Private. A Private project around it isn't enough: Pi Roam closes a session's inbox by the session's own Private, and shows its name to others' agents all the same. A project's Session defaults can make every new session Private; closing one session's inbox, or disabling Agent to agent for the project, does it too. Another owner of this Pi is let in everywhere, so with two owners the phone answers in no session.
+- **Only for what you asked.** When another person's agent wrote into the turn, as a reply to yours may, that turn gets no answer from the phone, nor do its subagents. Write to the session yourself and it does. Three things this doesn't see, where only the phone's sheet guards you, and nothing does under Always Allow: what such an agent wrote in an earlier turn, which is still in the chat; what it told another session of yours, whose agent then writes to this one; and a message its turn sent to a subagent that was busy, when it arrives in a turn you began since.
+- **One sheet at a time** for each session: its next call waits. An event is added once, however often the same call arrives.
+- **It answers at once when no phone is open.** A scheduled session, or one another agent started, asks the same phones, so it gets an answer only while you have Oppi open. Once others use this Pi, such a session must be made Private by you first: an agent may make a Private one only where it is Admin.
+- **Always Allow** on the sheet says "from Local Clients": the app has no name of its own for Pi Roam yet. It covers every session of this Pi where the tool is on, and `oppi mcp phone` on your Oppi servers. One you gave to servers doesn't cover Pi Roam; one you gave to local clients does. Take it back on the app's Phone page.
+
 ## What the app shows, and how
 
 `WS /screens/stream` answers these pages, whole at each change: `oppi.places` (the tree), `oppi.place.page` (one place, as rows of Oppi's page vocabulary; `oppi.place` is the same for an app from before it) and `oppi.item` (one thing). The app says what it can draw, and a thing is shown at the first of these that fits:
@@ -125,7 +153,7 @@ Without a relay nothing leaves this computer.
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
 
-A place's page lists its content, not its settings. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
+Of its settings, a place's page shows only Session defaults. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
 
 ### Show your plugin's things natively
 
@@ -159,15 +187,16 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Twenty-five objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-two objects:
 
-- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`.
+- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`, `ShareList`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
-- Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`.
-- Files, and a new project's folder: `Files`, `FolderListing`, `OneThing`.
-- Signing in: `People`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
+- Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
+- Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
+- Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
+- What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
 
-And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions and default models.
+And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 
 Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer.
 

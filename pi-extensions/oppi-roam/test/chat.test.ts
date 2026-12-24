@@ -35,7 +35,7 @@ describe("a phone's chat", () => {
     assert.deepEqual(attachmentTarget((entry?.model[0]?.content[1]?.attachment as { id: string }).id), { kind: "mention", entry: 3, index: 0 });
   });
 
-  it("formats trailing non-image file attachments as an Attached files block while leaving inline mentions in prose", () => {
+  it("formats trailing non-image file attachments as an Attached files block while leaving paths and inline mentions in prose", () => {
     const trailing = { type: "pi.files.file", subject: { machine: "m", path: "/u/x-notes.txt" }, label: "notes.txt", at: 6, end: 16, blocks: 1, outcome: "expanded" };
     const relPath = { type: "pi.files.file", subject: { machine: "m", path: "/repo/src/a.ts" }, label: "src/a.ts", at: 5, end: 14, blocks: 1, outcome: "expanded" };
     const inline = { type: "pi.files.file", subject: { machine: "m", path: "/u/x-a.txt" }, label: "a.txt", at: 4, end: 10, blocks: 1, outcome: "expanded" };
@@ -50,7 +50,7 @@ describe("a phone's chat", () => {
     chat.attach({});
     const [first, second, third] = frames[0]?.entries as { model: { content: { text?: string }[] }[] }[];
     assert.equal(first?.model[0]?.content[0]?.text, "Check\n\nAttached files:\n- notes.txt: notes.txt");
-    assert.equal(second?.model[0]?.content[0]?.text, "Read\n\nAttached files:\n- a.ts: src/a.ts");
+    assert.equal(second?.model[0]?.content[0]?.text, "Read @src/a.ts");
     assert.equal(third?.model[0]?.content[0]?.text, "See @a.txt please");
   });
 
@@ -89,7 +89,7 @@ describe("a phone's chat", () => {
     for (const text of [block("a.png"), `Look\n\n${block("a.png", "b.png")}`]) assert.equal(shown(text, ...(text === block("a.png") ? [] : [image])), text);
     // Of a message that holds none, every line stays, its last one too.
     for (const text of ["Attached files:", "See\n\nAttached files:"]) for (const more of [[], [image], [lost]]) assert.equal(shown(text, ...more), [text, ...(more[0] === lost ? [lost.text] : [])].join("\n\n"));
-    const mention = { type: "pi.files.file", subject: { machine: "m", path: "/u/cat.png" }, label: "cat.png", at: 15, end: 24, blocks: 1, outcome: "expanded" };
+    const mention = { type: "pi.files.file", subject: { machine: "m", path: "/u/cat.png" }, label: "cat.png", at: 16, end: 24, blocks: 1, outcome: "expanded" };
     const { chat, frames } = stream({ entries: [said(3, "Attached files: @cat.png", [mention], [image])], docs: {} });
     chat.attach({});
     assert.equal((frames[0]?.entries as { model: { content: { text: string }[] }[] }[])[0]?.model[0]?.content[0]?.text, "Attached files:");
@@ -223,6 +223,30 @@ describe("a phone's chat", () => {
         ["Ann", "Chat", "Lunch?"],
       ],
     );
+  });
+
+  it("sends the start of one tool output that is too large for the app's socket, and its whole size", () => {
+    const output = (id: number, text: string): Entry => ({
+      id,
+      kind: "pi.tool-result",
+      model: [{ role: "toolResult", timestamp: 1, toolCallId: `call_${id}`, toolName: "bash", isError: false, content: [{ type: "text", text }] }],
+    });
+    const megabyte = 1024 * 1024;
+    // Colours, as a terminal has them, and the worst there is.
+    const [coloured, control, small] = ["\u001b[32m✓\u001b[0m row\n", "\u001b", "x"].map((part, index) => part.repeat((index === 2 ? megabyte : 12 * megabyte) / part.length));
+    const entries = [output(3, coloured!), output(4, control!), output(5, small!)];
+    for (const previewBytes of [undefined, 4096]) {
+      const { chat, frames } = stream({ entries, docs: {} });
+      chat.attach(previewBytes === undefined ? {} : { previewBytes });
+      chat.detach();
+      const shown = frames[0]?.entries as { toolResult: { outputTruncated?: boolean; outputTotalBytes?: number } }[];
+      const cut = previewBytes === undefined ? undefined : true;
+      assert.deepEqual(
+        shown.map(({ toolResult }) => [toolResult.outputTruncated, toolResult.outputTotalBytes]),
+        [[true, Buffer.byteLength(coloured!)], [true, 12 * megabyte], [cut, cut && megabyte]],
+      );
+      for (const entry of shown) assert.ok(JSON.stringify(entry).length < 13 * megabyte);
+    }
   });
 
   it("shows what a plugin says about a moved chat as cards, its words or its name alone", () => {

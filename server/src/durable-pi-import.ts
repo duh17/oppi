@@ -42,7 +42,7 @@ import {
 
 import { DURABLE_PI_IMPORT_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
 import { CONTEXT_NOTE_ENTRY_KIND, type TranscriptCard } from "./shared/transcript-card.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { HttpStatusError } from "./shared/http-status-error.js";
 import {
   buildEntryPath,
   projectVisibleCustomMessage,

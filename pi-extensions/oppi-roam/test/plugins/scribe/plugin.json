@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.scribe",
+  "version": "0.1.0",
+  "title": "Scribe",
+  "description": "A made-up plugin for Oppi's tests: writes a made-up history into a chat, so one can be long without an agent that worked for days."
+}
