@@ -42,7 +42,7 @@ struct QuickSessionWorkspaceDefaultsTests {
         let created = Created(session: makeTestSession(id: "s-new", workspaceId: "w1"))
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard let url = request.url else { return nil }
-            let place = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "place" }?.value
+            let place = request.queryValue("place")
             if url.path == "/models", let place {
                 asked.withLock { $0.append(place) }
                 try gate.pass()

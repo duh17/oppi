@@ -18,7 +18,7 @@ struct SessionGitTests {
     private static func routes(_ asked: Asked) -> TestURLProtocol.RouteScope {
         TestURLProtocol.routeScope(mockPageRoutes { request in
             guard let url = request.url, url.path.hasPrefix("/workspaces/w/") else { return nil }
-            let named = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "selectedSessionId" }?.value
+            let named = request.queryValue("selectedSessionId")
             if url.path.contains("/git/") { asked.withLock { $0.append((url.path, named)) } }
             switch url.path {
             case "/workspaces/w/git/status":

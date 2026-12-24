@@ -26,7 +26,10 @@ struct PluginScreenSharingTests {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.rootViewController = UINavigationController(rootViewController: screen)
+        // Pushed, as a person reaches it: a page that is gone goes back to the one before.
+        let navigation = UINavigationController(rootViewController: UIViewController())
+        navigation.pushViewController(screen, animated: false)
+        window.rootViewController = navigation
         window.makeKeyAndVisible()
         let socket = try await factory.socket(index)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { screen.watchId != nil && socket.watched == [Self.page] })
@@ -65,7 +68,10 @@ struct PluginScreenSharingTests {
         PluginScreenStream._installForTesting(stream, for: connection)
 
         let (screen, window, socket) = try await open(factory, 0, root: root)
-        screen.type("The left bed", into: "answer")
+        // As the keyboard does: the field holds the words, and tells the page.
+        let input = try #require(field(in: screen))
+        input.text = "The left bed"
+        input.delegate?.textViewDidChange?(input)
         let submit = try #require(screen.navigationItem.rightBarButtonItems?.compactMap(\.primaryAction).first)
         submit.performWithSender(nil, target: nil)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { socket.acts.count == 1 })

@@ -99,8 +99,9 @@ struct ServerRemovalConfirmationTests {
         typealias Handler = @convention(block) (UIAlertAction) -> Void
         let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
         alert.dismiss(animated: false)
-        block(action)
+        // Before it is gone, UIKit takes no change of the stack below.
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
+        block(action)
     }
 
     @Test("Remove Server asks with a destructive sheet that says reconnecting needs a new pairing code")

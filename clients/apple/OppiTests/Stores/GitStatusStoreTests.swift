@@ -183,7 +183,9 @@ struct GitStatusStoreTests {
         for session in ["s-1", "s-2"] { store.loadInitial(workspaceId: "ws-1", sessionId: session, apiClient: fetcher) }
         await waitForFetches(fetcher, [("ws-1", "s-1"), ("ws-1", "s-2")], count: 1)
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-            ["s-1", "s-2"].allSatisfy { store.status(workspaceId: "ws-1", worktreeId: nil, sessionId: $0)?.branch == "ws-1/\($0)" }
+            ["s-1", "s-2"].allSatisfy { (session: String) in
+                store.status(workspaceId: "ws-1", worktreeId: nil, sessionId: session)?.branch == "ws-1/\(session)"
+            }
         })
         #expect(!store.tracks(workspaceId: "ws-1", worktreeId: nil), "Neither is the project's own checkout")
 

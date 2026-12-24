@@ -378,6 +378,14 @@ func makeTestLocks(_ answers: [DeviceOwnerAuthentication.Outcome] = []) throws -
     return ScopedLockService(defaults: defaults, appLock: appLock, didLock: { _ in }, isProtectedDataAvailable: { true })
 }
 
+extension URLRequest {
+    /// The value of query item `name`. A route's answer runs on the loader's queue, so no closure of a
+    /// main-actor suite may look for it.
+    nonisolated func queryValue(_ name: String) -> String? {
+        url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == name }?.value
+    }
+}
+
 /// A page test's routes, over the app's own refreshes: `answer` gets the routes the test
 /// scripts, the ones it leaves out answer as an unreachable server does, and a route
 /// outside both throws `UnplannedRoute`, which the test's `TestURLProtocol.routeScope`

@@ -91,7 +91,11 @@ struct ServerSignOutTests {
         let routes = routes(asked)
         defer { routes.end() }
         let coordinator = await coordinator([try server("a", deviceId: "dev-old")])
-        coordinator.serverStore.addOrUpdate(try server("a", deviceId: "dev-new"), replacingStoredDeviceCredential: true)
+        let again = try server("a", deviceId: "dev-new")
+        coordinator.serverStore.addOrUpdate(again, replacingStoredDeviceCredential: true)
+        // Another sign-in gets a transport of its own.
+        await coordinator.ensureTestConnectionReady(for: again)
+            .setAPIClientForTesting(makeTestURLProtocolClient(host: "a.sign-out.test"))
         #expect(await coordinator.signOutAndRemoveServer(id: "a"))
         #expect(asked.withLock { $0 } == ["a.sign-out.test/auth/devices/dev-new"])
         #expect(coordinator.serverStore.servers.isEmpty)
