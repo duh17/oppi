@@ -1,5 +1,7 @@
 # Notifications
 
+Most of this page is about an Oppi server. For the other way in, see [On Pi Roam](#on-pi-roam).
+
 Oppi can alert your iPhone or iPad when a session needs you. Alerts are encrypted on your server to a key only your device holds; the push relay and Apple carry them without being able to read them ([Privacy](privacy.md#push-notifications)).
 
 ## Turn it on
@@ -28,6 +30,23 @@ Either way the app first shows what the relay can see. To turn push off for ever
 ## Let agents message you
 
 The `notify` tool comes from the built-in `oppi-notify` plugin. Sessions without an Agent get it while a device has push on. Turn it off on its page under **Extensions**, or with `oppi extensions disable oppi-notify`. An [Agent](agents.md#tools) gets it only when its **Notify me** switch is on.
+
+## On Pi Roam
+
+Alerts from your Pi Roam go through the same push relay, encrypted on your computer for one phone. They are off until you turn them on in three places:
+
+1. In Pi Roam, open **Settings → Oppi** and turn on **Alerts on your devices**.
+2. On each device, open **Settings → Servers** in the app, choose this Pi, and turn on **Push Notifications**.
+3. In the app's **Inbox**, under **Alerts**, choose what to hear of:
+
+| Alert | When |
+|---|---|
+| **A request is waiting for me** | An agent or a plugin asks something you can answer |
+| **A session I wrote to answers, or one of mine fails** | Its run ends |
+
+News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam says only that something needs you or has ended.
+
+Messages an agent sends by itself, and Live Activities, need an Oppi server. The plugin's README has [the details](../pi-extensions/oppi-roam/README.md#alerts).
 
 ## Badge
 

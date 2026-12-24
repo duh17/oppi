@@ -1,14 +1,21 @@
 # Oppi
 
-Oppi runs [Pi](https://github.com/earendil-works/pi) coding sessions on a computer you own and shows them on your iPhone and iPad. Your code, keys, and models stay on that computer.
+Oppi is the iPhone and iPad app for [Pi Roam](https://pi.dev/roam), an independent project not made by Earendil. It shows the agents that work on a computer you own, and that computer keeps your projects, chats, and keys. It also works with an Oppi server, Oppi's own server for [Pi](https://github.com/earendil-works/pi) coding sessions.
 
-Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
+For an Oppi server, Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
 
 ## Start here
 
-1. [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
-2. [Sessions](sessions.md): start one, steer it while it works, stop it, review what it changed.
-3. [Notifications](notifications.md): hear when a session needs you.
+- **You have Pi Roam, or neither yet:** [Oppi for Pi Roam](pi-roam.md): one sentence in a chat, then scan a code. It also has [a part for agents](pi-roam.md#for-agents).
+- **You have an Oppi server:** [what this means for you](pi-roam.md#i-have-an-oppi-server). It goes on working and gets fixes.
+- **You want to set up an Oppi server:** [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
+
+Then:
+
+- [Sessions](sessions.md): start one, steer it while it works, stop it, review what it changed.
+- [Notifications](notifications.md): hear when a session needs you.
+
+Except for Oppi for Pi Roam, these pages describe the app with an Oppi server unless they say otherwise. On Pi Roam, the app leaves out what isn't there.
 
 ## Find a setting
 

@@ -5,7 +5,7 @@
 <h1 align="center">Oppi</h1>
 
 <p align="center">
-  Use <a href="https://github.com/earendil-works/pi">pi</a> from iPhone and iPad.<br />
+  <a href="https://pi.dev/roam">Pi Roam</a> on your iPhone and iPad.<br />
   <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Demo</a>
 </p>
 
@@ -13,13 +13,27 @@
   <a href="docs/demo/oppi-tour.mp4"><img src="docs/demo/oppi-tour.webp" width="520" alt="On-device dictation in English and Chinese with the final pass's corrections, then a diff, chart, math, map, 3D model and video drawn natively, split panes with live status pills, Claude Code, agy, Codex and pi in Rex panes, and a terminal pi session mirrored as a native chat." /></a>
 </p>
 
-There are many clankers, and this one is mine. Oppi pairs an iPhone and iPad app with a server you run yourself for [Pi](https://github.com/earendil-works/pi) coding sessions, so you can review and steer them from native views.
+Oppi is the iPhone and iPad app for [Pi Roam](https://pi.dev/roam). It is an independent open-source project, not made by Earendil, the maker of Pi and Pi Roam. There are many clankers, and this one is mine.
 
-## How it works
+Your projects and chats are kept on your own computer, which sends what an agent needs to the model provider you use. From the phone you follow the work, answer your agents' questions, steer or stop them, and start something new.
 
-`oppi-server` runs on your Mac or Linux machine and embeds the Pi SDK, which executes tools, streams events, and serves standard Pi extension UI. Pi still owns extension behavior, tools, providers, and session files. The app connects over authenticated HTTPS/WSS (Tailscale supported), shows Pi's messages and tool calls, and draws extension prompts, confirmations, editor requests, status, widgets, and plugin views as native cards, sheets, and drawers. The [`oppi-mirror`](docs/oppi-mirror.md) extension mirrors a Pi session you run in a terminal into Oppi.
+## Start with Pi Roam
 
-## Quick start
+You need Pi Roam 1.10 or newer on a Mac or Linux computer, [Tailscale](https://tailscale.com) on that computer and on the phone, or an HTTPS address of your own, and the Oppi app. In a chat in your Pi Roam, write:
+
+```text
+Install the plugin npm:oppi-roam and set up Oppi on my phone.
+```
+
+Then open **Settings → Oppi** in Pi Roam, which says what is still missing and shows the code to scan. [Oppi for Pi Roam](docs/pi-roam.md) has each step, the plugins for schedules and usage limits, what is not there yet, and [a part for agents](docs/pi-roam.md#for-agents).
+
+## Oppi server
+
+Oppi also has a server of its own. If you run one, it goes on working and gets fixes: [update it](docs/server-admin.md#update) and carry on. [I have an Oppi server](docs/pi-roam.md#i-have-an-oppi-server) says what changes when you add Pi Roam (nothing in your server) and what doesn't come along.
+
+`oppi-server` runs on your Mac or Linux machine and embeds the [Pi](https://github.com/earendil-works/pi) SDK, which executes tools, streams events, and serves standard Pi extension UI. Pi still owns extension behavior, tools, providers, and session files. The app connects over authenticated HTTPS/WSS (Tailscale supported), shows Pi's messages and tool calls, and draws extension prompts, confirmations, editor requests, status, widgets, and plugin views as native cards, sheets, and drawers. The [`oppi-mirror`](docs/oppi-mirror.md) extension mirrors a Pi session you run in a terminal into Oppi.
+
+### Install the server
 
 You need a Mac or Linux machine that stays on ([requirements](docs/onboarding.md)), with `openssl` on Linux for the self-signed certificate. [Sandbox workspaces](docs/sandbox.md) also need QEMU.
 
@@ -32,7 +46,7 @@ You need a Mac or Linux machine that stays on ([requirements](docs/onboarding.md
 
    The installer runs as your user and never asks for `sudo`. It uses Node.js 22.19+ from your `PATH` or downloads Node.js 22, starts Oppi as a background service, and prints a pairing QR code when the phone can reach the server. Run it again to upgrade. [Install](docs/onboarding.md#install) lists what it changes.
 3. In the app, choose **Scan QR Code**. An invite works once and expires after 90 seconds: `oppi pair` prints a new one or, when the server has no address the phone can reach, the steps to give it one. [Pair a device](docs/onboarding.md#pair-a-device) lists the other ways to pair.
-4. Connect a model provider in **Server Settings → Model Providers**. The background service does not read your shell's environment: set an API key variable such as `ANTHROPIC_API_KEY` with `oppi config set runtimeEnv.ANTHROPIC_API_KEY <key>`, then run `oppi server restart` ([Connect a model provider](docs/onboarding.md#connect-a-model-provider)).
+4. Connect a model provider in **Server Settings → Providers**. The background service does not read your shell's environment: set an API key variable such as `ANTHROPIC_API_KEY` with `oppi config set runtimeEnv.ANTHROPIC_API_KEY <key>`, then run `oppi server restart` ([Connect a model provider](docs/onboarding.md#connect-a-model-provider)).
 
 Other ways to install:
 
@@ -40,7 +54,7 @@ Other ways to install:
 - **With npm,** when you manage Node.js 22.19+ yourself: `npm install -g oppi-server`, then `oppi server install` for the background service. `oppi serve` runs the server in the foreground instead and prints the QR code when the phone can reach the server; keep it running while you pair.
 - **From source or with Docker:** [server/README.md](server/README.md).
 
-## Commands
+### Commands
 
 Run `oppi` on the server's machine. It uses the owner credentials that setup created, so it works before you pair a phone.
 
@@ -58,7 +72,7 @@ oppi uninstall                               # remove Oppi and everything it add
 
 ## Docs
 
-[docs/index.md](docs/index.md) lists every page. Start with [Get started](docs/onboarding.md) and [Sessions](docs/sessions.md): start a session from the app, Control Center, the Action Button, Spotlight, Siri, Shortcuts, or the share sheet, steer it while it works, and review what it changed. [Settings](docs/settings.md) lists every screen, including [Edit with Oppi](docs/settings.md#edit-with-oppi): describe a change to an Agent, schedule, workspace, or theme, and a session makes it. [Extensions in Oppi](docs/extensions/index.md) is for extension authors.
+[docs/index.md](docs/index.md) lists every page. Start with [Oppi for Pi Roam](docs/pi-roam.md), or with [Get started](docs/onboarding.md) for an Oppi server. Most other pages describe the app with an Oppi server. [Sessions](docs/sessions.md): start a session from the app, Control Center, the Action Button, Spotlight, Siri, Shortcuts, or the share sheet, steer it while it works, and review what it changed. [Settings](docs/settings.md) lists every screen, including [Edit with Oppi](docs/settings.md#edit-with-oppi): describe a change to an Agent, schedule, workspace, or theme, and a session makes it. [Extensions in Oppi](docs/extensions/index.md) is for extension authors.
 
 ## Contributing
 

@@ -1,6 +1,8 @@
-# Get started
+# Get started with an Oppi server
 
-Install the Oppi server on a Mac or Linux machine, pair your iPhone or iPad, and connect a model provider.
+**You use Pi Roam?** Then you need no Oppi server: go to [Oppi for Pi Roam](pi-roam.md).
+
+This page installs the Oppi server on a Mac or Linux machine, pairs your iPhone or iPad, and connects a model provider. If you already run one, [I have an Oppi server](pi-roam.md#i-have-an-oppi-server) says what is new for you.
 
 You need:
 

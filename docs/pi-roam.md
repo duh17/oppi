@@ -1,0 +1,239 @@
+# Oppi for Pi Roam
+
+Use your [Pi Roam](https://pi.dev/roam) from your iPhone or iPad: your projects and chats, their files, and the questions your agents ask. A plugin in your Pi Roam, `oppi-roam`, connects it to the Oppi app. You need no Oppi server.
+
+Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not make it.
+
+- [Set it up](#set-it-up)
+- [Schedules and usage](#schedules-and-usage)
+- [Update](#update) and [remove](#remove)
+- [What Oppi on Pi Roam doesn't have yet](#what-oppi-on-pi-roam-doesnt-have-yet)
+- [I have an Oppi server](#i-have-an-oppi-server)
+- [For agents](#for-agents)
+
+## What you need
+
+- **Pi Roam 1.10 or newer** on a Mac or Linux computer that stays on, with a model provider set up. [Pi Roam's page](https://pi.dev/roam) says how to install it.
+- **A way for the phone to reach that computer:** [Tailscale](https://tailscale.com) on the computer and the Tailscale app on the phone, both signed in to the same account, or an HTTPS address of your own that leads to the computer. For Tailscale, turn on **HTTPS Certificates** in the [admin console under DNS](https://login.tailscale.com/admin/dns), and leave the app on while you use Oppi.
+- **The Oppi app,** version 1.3.0 or newer, from the [App Store](https://apps.apple.com/app/id6759307154).
+
+## Set it up
+
+1. In a chat in your Pi Roam, on a computer where its agent may work, write:
+
+   ```text
+   Install the plugin npm:oppi-roam and set up Oppi on my phone.
+   ```
+
+   This sentence is your yes to the installation: Pi Roam does not ask again when an agent installs a plugin for you. Like every Pi Roam plugin, `oppi-roam` then runs on this computer with access to all of your Pi's data.
+
+2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. The agent can take [the download](#when-pi-roam-has-no-npm) instead.
+
+3. In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees this page, because every phone paired here acts as them; other owners don't. Open it on your computer; it doesn't work inside the Oppi app.
+
+4. Look at **Connection**. It says whether your phone can reach this Pi and, if not, the one thing to do next.
+
+   - **With Tailscale,** the last thing missing is usually one command. Press **Copy command** and run it once in a terminal on this computer. The page goes on by itself.
+   - **With an address of your own,** choose **Use an address of my own**. It needs a certificate that phones trust, and it must lead to the port on this computer that the page names.
+
+   Go on when it says **Your phone can reach this Pi**.
+
+5. Press **Pair a phone…**. Scan the code in the Oppi app or with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone.
+
+   The code is for one device and for ten minutes. Whoever scans it can use this Pi as you, so show it to nobody and send the link only to yourself.
+
+The first device pairs at once. Each further one waits up to two minutes for your yes: on this page, in Pi Roam's Inbox, or on a device you already paired. The question says which code your new device must show. If the question says that the device shows no code, say yes only while your device says that it is waiting for approval.
+
+Once the page says that your phone is paired, your projects and chats are in the app. Open one and write a message. Before the first message to a model provider, the app names the provider and asks whether your computer may send it there ([what is asked](privacy.md#ai-sharing-consent)).
+
+### Come back to it later
+
+**Settings → Oppi** in Pi Roam is the place for all of it:
+
+- **Connection:** check the address again, or change it. Devices you paired before keep their old address and go on as long as it still leads here.
+- **Phones and iPads:** see your devices, rename or unpair one, and let a waiting one in. Unpair a lost phone here at once.
+- **Pair another device…:** a code for the next phone or tablet.
+- **Alerts:** turn on [alerts on your devices](notifications.md#on-pi-roam). They are off at first.
+
+Each newly paired device also stands in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out a browser doesn't unpair a device. A device that was not used for 30 days must pair again.
+
+The plugin's [README](../pi-extensions/oppi-roam/README.md) describes everything it does.
+
+## Schedules and usage
+
+Two more plugins work in Pi Roam by themselves. With `oppi-roam` beside them, they also show in the app. Install them in a terminal on the computer while Pi Roam runs; Pi Roam shows what it found and asks before it installs.
+
+**[Schedules](../pi-extensions/oppi-schedule/README.md)** runs a prompt in a project at the times you choose, each run in a new chat:
+
+```sh
+pi-roam plugin install npm:oppi-schedule
+```
+
+**[Usage](../pi-extensions/oppi-usage/README.md)** shows what is left of your limits at OpenAI Codex, OpenRouter, xAI and OpenCode Go:
+
+```sh
+pi-roam plugin install npm:oppi-usage
+```
+
+You can also use **Plugins → Add plugin** in Pi Roam, with the part that begins with `npm:`. If npm isn't available to your Pi, use [the download](#when-pi-roam-has-no-npm).
+
+## Update
+
+Pi Roam looks for newer versions of plugins from npm when it starts and once a day. It never installs one by itself: press **Update** on its **Plugins** page, or run:
+
+```sh
+pi-roam plugin update
+```
+
+- Keep `oppi-roam` and `oppi-usage` on the same version.
+- A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
+- The app updates through the App Store.
+
+Pi Roam itself updates in one of two ways:
+
+- **The Mac app** updates itself.
+- **Pi Roam from the command-line installer** does not. Run the installer again, then restart Pi Roam:
+
+  ```sh
+  curl -fsSL https://pi.dev/roam/install.sh | sh
+  pi-roam restart
+  ```
+
+## Remove
+
+1. Unpair your phones while the plugin is still there. In the app, open this Pi's server settings and choose **Remove Server**: this signs the phone out on the computer too. If the computer doesn't answer, the app removes the server anyway and says that the sign-in may remain. End it then in Pi Roam, under **Settings → Oppi**, with **Unpair**; that also works for a phone you don't have at hand. A phone you leave paired can connect again if the plugin comes back.
+2. Remove the plugin on Pi Roam's **Plugins** page, or name it as you installed it:
+
+   ```sh
+   pi-roam plugin remove npm:oppi-roam
+   ```
+
+   A plugin from a download has [its own two lines](#update-or-remove-a-download).
+
+| Stays | Where |
+|---|---|
+| Your projects, chats, files and sign-ins | In Pi Roam, which owns them |
+| Schedules and the history of their runs | In Pi Roam's data. Nothing runs while the plugin is gone. Schedules that were active are active again when you install it again, so pause them first if you don't want that |
+| This Pi's key for phones, the list of paired devices, and what alerts need | In the folder `oppi.mobile` in Pi Roam's data folder |
+| Project icons, and what you chose on the page **Oppi** | In Pi Roam's data |
+| Settings files you wrote yourself | `oppi.mobile*.json` in Pi Roam's config folder |
+
+Usage leaves nothing behind. If you made an address for the phone, turn it off where you made it, for example in Tailscale.
+
+## What Oppi on Pi Roam doesn't have yet
+
+An Oppi server has these. Pi Roam with the plugins does not:
+
+- Saved agents with their own instructions, model and tools.
+- Messages an agent sends to your phone by itself. You do get alerts for questions, answers and failed chats.
+- Cost and usage over time.
+- Live streams of the Simulator, a browser or the screen, and Live Activities.
+- Dictation through the computer, read aloud, and Live Voice. Dictation on the device works, and so does [a dictation server of your own choice](settings.md#dictation-server).
+- A project's settings, except its name, its icon and what its new chats start with. Change the others in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
+- Incognito chats and sandbox workspaces.
+
+The list of all chats holds the 50 used last; search finds the others. Files that aren't text can be read and not changed.
+
+## I have an Oppi server
+
+It goes on working, and it gets fixes. [Update it](server-admin.md#update); this release fixes security problems. Nothing else changes: your phone stays paired, and your chats, saved agents and schedules stay where they are. You don't have to move to Pi Roam.
+
+**You can run Pi Roam beside it,** on the same computer too. They use different ports and different data folders. In the app, your Pi Roam is a second server with its own pairing and address, and you switch between the two at the top of the sidebar.
+
+These do not come along to Pi Roam:
+
+| In your Oppi server | In Pi Roam |
+|---|---|
+| Chats | They stay in the Oppi server, and you open them there. There is no tool to move them |
+| Saved agents | Not there yet |
+| Model sign-ins, skills, prompts, `AGENTS.md`, MCP servers | Set them up again, or copy the files: Pi Roam reads `~/.config/pi`, not `~/.pi/agent` |
+| Extensions and plugins | They don't load in Pi Roam, which has plugins of its own |
+| Schedules | They stay. You can [bring them over one by one](../pi-extensions/oppi-schedule/README.md#moving-from-oppi). One that is on in both runs twice |
+
+**Don't uninstall the Oppi server** while you want anything in it. Its chats, saved agents and schedules are only there.
+
+## For agents
+
+For an agent in somebody's Pi Roam that was asked to set up Oppi.
+
+### What this is
+
+Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam it is installed in. Both come from [github.com/duh17/oppi](https://github.com/duh17/oppi), not from Earendil.
+
+| npm package | Plugin name in Pi Roam | Does |
+|---|---|---|
+| `oppi-roam` | `oppi.mobile` | Connects the app; this is the one to install |
+| `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
+| `oppi-usage` | `oppi.usage` | Shows what is left of model limits; only when the person asks for it |
+
+Use these exact names. Don't search npm for Oppi: packages of other people may look alike, and a plugin gets access to all of this Pi's data. `oppi-server` and `oppi-mirror` are ours too, and are not for Pi Roam.
+
+### Steps
+
+1. Install the plugin source `npm:oppi-roam`. Your tool for it is `pi__control__plugins__install`; it needs Work on This device. If you lack that, tell the person. They can install it on the **Plugins** page, or run `pi-roam plugin install npm:oppi-roam` in a terminal.
+2. If the answer is that npm isn't available to this Pi, go to [When Pi Roam has no npm](#when-pi-roam-has-no-npm).
+3. Read the instructions the plugin brings with `pi__docs__tools__read`, document `oppi.mobile`. They belong to the installed version; where they differ from this page, follow them.
+4. Tell the person to open **Settings → Oppi** in Pi Roam. That page finds out what is still missing for the connection, says the one next step, and shows the code to scan. This is your last step.
+
+It is done when the person sees their projects in the app.
+
+### What only the person can do
+
+- Install the Oppi app on the phone.
+- Open **Settings → Oppi** in Pi Roam, and run the command it shows if one is missing.
+- Press **Pair a phone…** there and scan the code. The code is for the person alone; you don't need it.
+- Say yes to each further device.
+- Sign in to Tailscale, on the computer and in the Tailscale app on the phone.
+
+If one of these is still open, say which one, and stop there.
+
+### When Pi Roam has no npm
+
+A Pi Roam from its command-line installer brings no npm and refuses npm packages: "npm isn't available to this Pi". It does install a plugin from a folder. Each [release](https://github.com/duh17/oppi/releases/latest) has every plugin as a file with a fixed name and a SHA-256 checksum. Unpacked, it is the folder `~/.local/share/<package>`, such as `~/.local/share/oppi-roam`.
+
+- Take the file only from that release page. If the checksum doesn't match, don't install it, and tell the person.
+- Leave the folder where it is: Pi Roam runs the plugin from there. An update replaces the folder, so keep no changes of your own in it.
+- Tell the person that this plugin gets no update notices.
+
+Download the plugin, check it, unpack it and install the folder, while Pi Roam runs. `pi-roam plugin install` asks before it installs; an agent without a terminal can't answer that. It runs everything before the last line, without the `&&` at its end, and then gives the full path of the folder to `pi__control__plugins__install`.
+
+**Oppi**
+
+```sh
+cd "$(mktemp -d)" &&
+curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-roam-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-roam-0.61.0.tgz.sha256 &&
+(sha256sum -c oppi-roam-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-roam-0.61.0.tgz.sha256) &&
+mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-roam && tar -xzf oppi-roam-0.61.0.tgz -C ~/.local/share &&
+pi-roam plugin install ~/.local/share/oppi-roam
+```
+
+**Schedules**
+
+```sh
+cd "$(mktemp -d)" &&
+curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-schedule-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-schedule-0.61.0.tgz.sha256 &&
+(sha256sum -c oppi-schedule-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-schedule-0.61.0.tgz.sha256) &&
+mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-schedule && tar -xzf oppi-schedule-0.61.0.tgz -C ~/.local/share &&
+pi-roam plugin install ~/.local/share/oppi-schedule
+```
+
+**Usage**
+
+```sh
+cd "$(mktemp -d)" &&
+curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-usage-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-usage-0.61.0.tgz.sha256 &&
+(sha256sum -c oppi-usage-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-usage-0.61.0.tgz.sha256) &&
+mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-usage && tar -xzf oppi-usage-0.61.0.tgz -C ~/.local/share &&
+pi-roam plugin install ~/.local/share/oppi-usage
+```
+
+Where `sha256sum` is missing, "command not found" appears first and then "OK". That is fine.
+
+#### Update or remove a download
+
+Pi Roam doesn't look for updates of a folder. To update, remove the plugin and install the new version, with its commands above. What the plugin keeps, such as your schedules and paired phones, stays. To remove, for example:
+
+```sh
+pi-roam plugin remove ~/.local/share/oppi-roam
+rm -r ~/.local/share/oppi-roam
+```
