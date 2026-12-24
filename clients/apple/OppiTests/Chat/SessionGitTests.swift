@@ -11,6 +11,8 @@ import UIKit
 struct SessionGitTests {
     private static let serverId = "sha256:session-git"
     private nonisolated static let sha = "abc1234567890"
+    /// What a row of the graph opens its commit by.
+    private nonisolated static let shortSha = "abc1234"
 
     /// The Git requests that went out: path, and the chat each named.
     private typealias Asked = OSAllocatedUnfairLock<[(path: String, session: String?)]>
@@ -26,12 +28,12 @@ struct SessionGitTests {
             case "/workspaces/w/git/graph":
                 return try mockJSONResponse(encoding: CommitGraphResponse(
                     commits: [CommitGraphCommit(
-                        sha: sha, shortSha: "abc1234", parents: [], message: "Plant beans", date: "2026-08-03T00:00:00Z", refs: []
+                        sha: sha, shortSha: shortSha, parents: [], message: "Plant beans", date: "2026-08-03T00:00:00Z", refs: []
                     )],
                     hasMore: false,
                     worktrees: []
                 ), for: request)
-            case "/workspaces/w/git/commits/\(sha)":
+            case "/workspaces/w/git/commits/\(shortSha)":
                 return try mockJSONResponse(encoding: GitCommitDetail(
                     sha: sha, message: "Plant beans", date: "2026-08-03T00:00:00Z", author: "Ann", files: [], addedLines: 0, removedLines: 0
                 ), for: request)
@@ -85,23 +87,31 @@ struct SessionGitTests {
 
         let panel = chat.gitPanelController(hostedInPanel: true)()
         let navigation = UINavigationController(rootViewController: panel)
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 900))
+        // Without a scene a pushed page never appears, and it loads when it appears.
+        let window = makeSceneWindow()
         defer { hideTestWindow(window) }
         window.traitOverrides.appRootEnvironment = root
         window.rootViewController = navigation
         window.makeKeyAndVisible()
 
+        func shown() -> String {
+            "shown: \(navigation.viewControllers.map { "\(type(of: $0))" }), asked: \(asked.withLock { $0.map(\.path) })"
+        }
+
         try await tap("Plant beans", in: panel)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             navigation.topViewController is CommitDetailViewController
-                && asked.withLock { $0.contains { $0.path == "/workspaces/w/git/commits/\(Self.sha)" } }
-        })
+                && asked.withLock { $0.contains { $0.path == "/workspaces/w/git/commits/\(Self.shortSha)" } }
+        }, "\(shown())")
+        // UIKit takes no change of a stack that still moves.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { navigation.transitionCoordinator == nil })
         navigation.popViewController(animated: false)
+        #expect(navigation.topViewController === panel)
         try await tap("north.md", in: panel)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             navigation.topViewController is WorkspaceReviewFileDetailViewController
                 && asked.withLock { $0.contains { $0.path == "/workspaces/w/git/diff" } }
-        })
+        }, "\(shown())")
         let review = try #require(navigation.topViewController as? WorkspaceReviewFileDetailViewController)
         #expect(review.currentFileViewerConfiguration.source == .sessionFile(sessionId: "s"), "the file in the chat's folder")
 
