@@ -515,6 +515,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
 struct ProviderQuotasInfo: Codable, Sendable, Equatable {
     let providers: [ProviderQuota]
     let fetchedAt: Int
+    /// Why the server reports fewer providers than it has, or none.
+    var note: String? = nil
 
     func quota(forProviderId providerId: String) -> ProviderQuota? {
         let needle = providerId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

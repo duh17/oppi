@@ -29,6 +29,8 @@ export interface ProviderQuotasStatus {
   providers: ProviderQuota[];
   /** The oldest reading's `fetchedAt`, so "as of" never overstates freshness. */
   fetchedAt: number;
+  /** Why a host reports no usage for providers it has. The app shows it for each one not listed; Oppi servers send none. */
+  note?: string;
 }
 
 export type QuotaModelRuntime = Pick<ModelRuntime, "getAuth">;

@@ -337,7 +337,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     private func usage(for provider: ProviderAuthProviderStatus) -> ProviderUsage? {
         guard provider.authenticated else { return nil }
         guard let quotas else { return quotaReadFailed ? .unavailable : .loading }
-        guard let quota = quotas.quota(forProviderId: provider.id) else { return .notReported }
+        guard let quota = quotas.quota(forProviderId: provider.id) else { return .notReported(note: quotas.note) }
         return .reported(quota)
     }
 

@@ -177,6 +177,26 @@ struct ModelProvidersPageTests {
         #expect(ProviderUsage.unavailable.statusLine == .warning("Couldn't load usage. Pull to refresh."))
     }
 
+    /// The server says why it has no usage (a plugin that reads it is not running): the reply's note.
+    @Test("a provider missing from the reply shows the server's reason when it gives one")
+    func missingProviderShowsTheServersNote() async throws {
+        let note = "The Usage plugin isn't running on this server."
+        let answers = ProviderHostAnswers(
+            providers: [provider("gemini", name: "Gemini", authenticated: true)],
+            quotas: ProviderQuotasInfo(providers: [], fetchedAt: 0, note: note)
+        )
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            return Self.view(withIdentifier: "provider.quota.gemini.status", in: page.view)?.accessibilityLabel == "Gemini usage: \(note)"
+        })
+    }
+
     @Test("the API key sheet saves the trimmed key and refuses to be swiped away with one typed")
     func apiKeySheetSavesTheTrimmedKey() async throws {
         let routes = Self.useAnswers(["ready-server.test": ProviderHostAnswers(providers: [])])

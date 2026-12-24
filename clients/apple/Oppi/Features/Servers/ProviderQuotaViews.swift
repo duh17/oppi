@@ -205,8 +205,8 @@ enum ProviderUsage: Hashable {
     case loading
     /// The usage read failed before any reply arrived.
     case unavailable
-    /// The reply has no entry for this provider.
-    case notReported
+    /// The reply has no entry for this provider; the server's own reason, when it gives one.
+    case notReported(note: String?)
     case reported(ProviderQuota)
 
     var quota: ProviderQuota? {
@@ -221,8 +221,8 @@ enum ProviderUsage: Hashable {
             return .loading("Loading usage…")
         case .unavailable:
             return .warning("Couldn't load usage. Pull to refresh.")
-        case .notReported:
-            return .note("Usage not reported by this provider")
+        case .notReported(let note):
+            return .note(note ?? "Usage not reported by this provider")
         case .reported(let quota):
             if quota.isLoading { return .loading("Loading usage…") }
             if let error = quota.error { return .warning(error) }
