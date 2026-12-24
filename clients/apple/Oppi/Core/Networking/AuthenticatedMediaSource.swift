@@ -225,22 +225,39 @@ struct AuthenticatedMediaSource: Sendable {
     /// for a refused read (404: no cover).
     func loadArtwork(holding held: FileVersion?) async throws -> FileRead {
         guard let artworkURL else { throw FileDownloadError.rejected(status: 404, message: nil) }
+        return try await versionedRead(artworkURL, range: nil, holding: held)
+    }
+
+    /// The file's first `count` bytes, all of a shorter one, holding the
+    /// version last read: an unchanged file answers `304`. Throws
+    /// `FileDownloadError.rejected` with the status for a refused read.
+    func loadBeginning(_ count: Int, holding held: FileVersion?) async throws -> FileRead {
+        do {
+            return try await versionedRead(url, range: "bytes=0-\(count - 1)", holding: held)
+        } catch FileDownloadError.rejected(status: 416, _) {
+            // An empty file has no range.
+            return .modified(Data(), version: nil)
+        }
+    }
+
+    private func versionedRead(_ url: URL, range: String?, holding held: FileVersion?) async throws -> FileRead {
         let authorization = try await authorizationProvider()
         guard !authorization.isEmpty else {
             throw URLError(.userAuthenticationRequired)
         }
-        var request = URLRequest(url: artworkURL, cachePolicy: .reloadIgnoringLocalCacheData)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        request.setValue(held?.ifNoneMatch(for: artworkURL), forHTTPHeaderField: "If-None-Match")
+        request.setValue(range, forHTTPHeaderField: "Range")
+        request.setValue(held?.ifNoneMatch(for: url), forHTTPHeaderField: "If-None-Match")
         let (data, response) = try await pinnedData(for: request, configuration: .ephemeral)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if let held, held.ifNoneMatch(for: artworkURL) != nil, http.statusCode == 304 {
+        if let held, held.ifNoneMatch(for: url) != nil, http.statusCode == 304 {
             return .notModified(held)
         }
         guard (200..<300).contains(http.statusCode) else {
             throw FileDownloadError.rejected(status: http.statusCode, message: nil)
         }
-        return .modified(data, version: FileVersion(location: artworkURL, response: http))
+        return .modified(data, version: FileVersion(location: url, response: http))
     }
 
     /// One request through the client's pinned `session`, else a one-off

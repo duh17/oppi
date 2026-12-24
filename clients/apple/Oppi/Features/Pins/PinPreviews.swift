@@ -385,13 +385,20 @@ final class PinPreviewStore {
         return (summary, top)
     }
 
+    /// A PDF's first page, its longer side `pixels`, and how many it has; nil for one that can't be
+    /// read or is locked.
+    nonisolated static func firstPage(ofPDF data: Data, pixels: CGFloat) -> (image: UIImage, pageCount: Int)? {
+        guard let document = PDFDocument(data: data), !document.isLocked, let page = document.page(at: 0) else { return nil }
+        let bounds = page.bounds(for: .cropBox)
+        let scale = pixels / max(bounds.width, bounds.height, 1)
+        let image = page.thumbnail(of: CGSize(width: bounds.width * scale, height: bounds.height * scale), for: .cropBox)
+        return (image, document.pageCount)
+    }
+
     /// The first page and the page count.
     nonisolated private static func pdfPreview(_ data: Data, size: String) -> PinPreview? {
-        guard let document = PDFDocument(data: data), let page = document.page(at: 0) else { return nil }
-        let bounds = page.bounds(for: .cropBox)
-        let scale = thumbnailPixels / max(bounds.width, bounds.height, 1)
-        let image = page.thumbnail(of: CGSize(width: bounds.width * scale, height: bounds.height * scale), for: .cropBox)
-        let pages = document.pageCount == 1 ? String(localized: "1 page") : String(localized: "\(document.pageCount) pages")
+        guard let (image, pageCount) = firstPage(ofPDF: data, pixels: thumbnailPixels) else { return nil }
+        let pages = pageCount == 1 ? String(localized: "1 page") : String(localized: "\(pageCount) pages")
         return PinPreview(image: image, detail: "PDF \u{00B7} \(pages) \u{00B7} \(size)")
     }
 

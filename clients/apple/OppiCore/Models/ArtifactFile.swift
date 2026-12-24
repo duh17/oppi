@@ -2,12 +2,26 @@ import Foundation
 
 /// A file of the session as a card shows it: what an option stands for, or what was picked.
 struct ArtifactFile: Codable, Equatable, Sendable {
-    /// How the app draws it. A kind it does not know is a file that opens.
+    /// How the app draws it. A kind it does not know is a file that opens. A sender's kind may cover
+    /// files the app draws differently; the name tells those apart (`narrowed`).
     enum Kind: String, Codable, Sendable {
-        case picture, drawing, clip, sound, page, document, diff, file
+        case picture, drawing, clip, sound, page, document, table, diff, model, file
 
         init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .file
+        }
+
+        fileprivate func narrowed(by name: String) -> Self {
+            guard self == .picture || self == .document || self == .file else { return self }
+            let format = FileKindTable.row(forExtension: (name as NSString).pathExtension.lowercased())
+            return switch (self, format?.family) {
+            case (.picture, _): format?.id == .svg ? .drawing : self
+            case (_, .table): .table
+            case (_, .model3d): .model
+            case (.document, .html): .page
+            case (.document, _) where FileKind.detect(from: name).syntaxLanguage == .diff: .diff
+            default: self
+            }
         }
     }
 
@@ -17,6 +31,21 @@ struct ArtifactFile: Codable, Equatable, Sendable {
     let size: Int
     /// What a file read of the session's workspace takes, as a relative Markdown link does.
     let path: String
+
+    init(kind: Kind, name: String, size: Int, path: String) {
+        self.kind = kind.narrowed(by: name)
+        self.name = name
+        self.size = size
+        self.path = path
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            kind: try values.decode(Kind.self, forKey: .kind), name: try values.decode(String.self, forKey: .name),
+            size: try values.decode(Int.self, forKey: .size), path: try values.decode(String.self, forKey: .path)
+        )
+    }
 
     /// Whether the card draws it as an image: a picture, or a clip's still.
     var isImage: Bool { kind == .picture || kind == .clip }
@@ -42,9 +71,9 @@ extension ArtifactFile {
         case .clip: "Clip"
         case .sound: "Sound"
         case .page: "Web page"
-        case .document: "Document"
+        case .document, .table: "Document"
         case .diff: "Changes"
-        case .file: nil
+        case .model, .file: nil
         }
     }
 
@@ -54,9 +83,9 @@ extension ArtifactFile {
         case .clip: "play.rectangle"
         case .sound: "waveform"
         case .page: "globe"
-        case .document: "doc.text"
+        case .document, .table: "doc.text"
         case .diff: "plus.forwardslash.minus"
-        case .file: "doc"
+        case .model, .file: "doc"
         }
     }
 }

@@ -203,12 +203,15 @@ enum SandboxWebHost {
     ///
     /// When `allowInternet` is true (explicit per-view user consent), neither the dead-end
     /// proxy nor the network blocker is installed so http(s) requests reach the network.
+    ///
+    /// `runsPageScripts` is off for a still nobody opened (`FileShareService.htmlStill`).
     @MainActor
     static func makeHostedDocumentConfiguration(
         schemeHandler: any WKURLSchemeHandler,
-        allowInternet: Bool = false
+        allowInternet: Bool = false,
+        runsPageScripts: Bool = true
     ) -> WKWebViewConfiguration {
-        let configuration = makeBaseConfiguration(allowsContentJavaScript: true)
+        let configuration = makeBaseConfiguration(allowsContentJavaScript: runsPageScripts)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: viewScheme)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: cdnScheme)
         if !allowInternet {
@@ -298,12 +301,15 @@ enum SandboxWebHost {
     static func makeHostedDocumentWebView<View: WKWebView>(
         schemeHandler: any WKURLSchemeHandler,
         allowInternet: Bool = false,
+        runsPageScripts: Bool = true,
         frame: CGRect = .zero,
         _ make: (CGRect, WKWebViewConfiguration) -> View
     ) -> View {
         let webView = make(
             frame,
-            makeHostedDocumentConfiguration(schemeHandler: schemeHandler, allowInternet: allowInternet)
+            makeHostedDocumentConfiguration(
+                schemeHandler: schemeHandler, allowInternet: allowInternet, runsPageScripts: runsPageScripts
+            )
         )
         webView.isInspectable = hostedWebViewInspectable
         return webView

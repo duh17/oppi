@@ -47,13 +47,13 @@ final class PluginScreenArtifactsView: UIStackView {
             return control
         }
         let listed = Array(artifacts.enumerated())
-        let pictures = listed.filter { ArtifactPreviews.hasPreview($0.element.fileKind) }
+        let pictures = listed.filter { ArtifactPreviews.hasPreview($0.element.shared.kind) }
         for start in stride(from: 0, to: pictures.count, by: Self.across) {
             let line = pictures[start..<min(start + Self.across, pictures.count)].map { control($0.offset, $0.element, side: tileSide, isTile: true) }
             controls += line
             addArrangedSubview(ControlRowViews.stack(line + [ControlRowViews.spacer()], axis: .horizontal, spacing: Self.gap, alignment: .top))
         }
-        for (index, artifact) in listed where !ArtifactPreviews.hasPreview(artifact.fileKind) {
+        for (index, artifact) in listed where !ArtifactPreviews.hasPreview(artifact.shared.kind) {
             let row = control(index, artifact, side: Self.rowSide, isTile: false)
             controls.append(row)
             addArrangedSubview(row)

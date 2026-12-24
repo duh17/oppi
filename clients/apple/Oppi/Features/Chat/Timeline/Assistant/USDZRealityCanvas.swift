@@ -1,3 +1,4 @@
+import Metal
 import RealityKit
 import SwiftUI
 
@@ -44,6 +45,48 @@ struct USDZRealityCanvas: View {
                 .tint(Color(uiColor: .themeBlue))
         }
         .realityViewCameraControls(.none)
+    }
+
+    /// A still of `model` as the canvas opens it, a square `pixels` wide over nothing, drawn with no view.
+    @MainActor
+    static func still(of model: Entity, pixels: Int) async throws -> CGImage {
+        let root = inspectionRoot(for: model)
+        let renderer = try RealityRenderer()
+        renderer.entities.append(root)
+        renderer.activeCamera = root.findEntity(named: cameraName)
+        renderer.cameraSettings.colorBackground = .color(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0))
+        renderer.cameraSettings.antialiasing = .multisample4X
+        let format = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm_srgb, width: pixels, height: pixels, mipmapped: false
+        )
+        format.usage = [.renderTarget, .shaderRead]
+        format.storageMode = .shared
+        guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: format) else { throw StillError.noTexture }
+        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            do {
+                try renderer.updateAndRender(deltaTime: 0, cameraOutput: output, onComplete: { _ in continuation.resume() })
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+        let bytesPerRow = pixels * 4
+        var bytes = Data(count: bytesPerRow * pixels)
+        bytes.withUnsafeMutableBytes { buffer in
+            guard let start = buffer.baseAddress else { return }
+            texture.getBytes(start, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, pixels, pixels), mipmapLevel: 0)
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CGImage(
+                  width: pixels, height: pixels, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow, space: space,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+                  decode: nil, shouldInterpolate: true, intent: .defaultIntent
+              ) else { throw StillError.noTexture }
+        return image
+    }
+
+    private enum StillError: Error {
+        case noTexture
     }
 
     private static let gimbalName = "usdz-gimbal"

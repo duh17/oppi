@@ -714,6 +714,11 @@ final class AnimatedImageWebContainerView: UIView {
         webView.scrollView.bounces = false
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // Under a bar, these blur and darken the edge of a picture that never scrolls.
+        webView.scrollView.topEdgeEffect.isHidden = true
+        webView.scrollView.bottomEdgeEffect.isHidden = true
+        webView.scrollView.leftEdgeEffect.isHidden = true
+        webView.scrollView.rightEdgeEffect.isHidden = true
         webView.isUserInteractionEnabled = false
         webView.navigationDelegate = navigationDelegate
         navigationDelegate.onDidFinish = { [weak self] in

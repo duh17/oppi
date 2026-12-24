@@ -4,15 +4,15 @@ import UIKit
 /// plugin's page):
 ///
 /// ```
-/// ┌────────────┐  its picture, or a clip's first frame with a play sign and its length;
-/// │     ▶      │  else the sign of its kind, and with room its name, type and size.
+/// ┌────────────┐  its picture, a still of it, or a clip's first frame with a play sign and its
+/// │     ▶      │  length; else the sign of its kind, and with room its name, type and size.
 /// │ 0:06       │  A spinner while it loads; when it can't be shown, why (`trouble`).
 /// └────────────┘
 /// ```
 ///
-/// Give it a size and `apply` a file: it reads through its owner's `ArtifactLoader` from then on, off
-/// the main thread, and shows what it last had meanwhile. It takes no touch: what a tap does is its
-/// owner's, `retry()` included. `ArtifactPreviews` makes the pictures, and is where a kind gets its own.
+/// Give it a size and `apply` a file: it reads through its owner's `ArtifactLoader` while it is in a
+/// window, and shows what it last had meanwhile. It takes no touch: what a tap does is its owner's,
+/// `retry()` included. `ArtifactPreviews` makes the pictures, and is where a kind gets its own.
 @MainActor
 final class ArtifactPreviewView: UIView {
     /// Its colours and type, from its owner.
@@ -38,6 +38,9 @@ final class ArtifactPreviewView: UIView {
     private let wordsLabel = UILabel()
     private let signStack = UIStackView()
     private var shown: Shown?
+    /// Whether `shown` has still to be read, or was given up as the view left its window.
+    private var isWaiting = false
+    private var look: Look?
     private var loader: ArtifactLoader?
     private var task: Task<Void, Never>?
     private(set) var trouble: ArtifactPreviews.Trouble?
@@ -46,6 +49,8 @@ final class ArtifactPreviewView: UIView {
         let file: ArtifactFile
         let origin: String
         let side: CGFloat
+        /// What it is drawn in, when it has no colours of its own.
+        let theme: ThemeID?
     }
 
     override init(frame: CGRect) {
@@ -97,16 +102,27 @@ final class ArtifactPreviewView: UIView {
     /// Shows `file`, drawn at most `side` points wide.
     func apply(_ file: ArtifactFile, side: CGFloat, from loader: ArtifactLoader, look: Look) {
         self.loader = loader
+        self.look = look
         backgroundColor = look.backing
         spinner.color = look.text
-        symbolView.tintColor = ArtifactPreviews.hasPreview(file.kind) ? look.text : look.sign
+        symbolView.tintColor = trouble == nil ? look.sign : look.text
         wordsLabel.textColor = look.text
         wordsLabel.font = look.font
         lengthLabel.font = look.font
-        let next = Shown(file: file, origin: loader.origin, side: side)
+        let next = Shown(file: file, origin: loader.origin, side: side, theme: ArtifactPreviews.theme(for: file.kind))
         guard next != shown else { return }
         shown = next
         load()
+    }
+
+    /// Off screen nothing is read or drawn; back on it, what was given up starts again.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            task?.cancel()
+        } else if isWaiting {
+            load()
+        }
     }
 
     /// Reads the file once more after a read that failed.
@@ -117,29 +133,34 @@ final class ArtifactPreviewView: UIView {
 
     private func load() {
         task?.cancel()
+        isWaiting = false
         guard let shown, let loader else { return }
         let file = shown.file
         guard ArtifactPreviews.hasPreview(file.kind) else {
             show(nil, trouble: nil, of: file)
             return
         }
-        let pixels = shown.side * max(traitCollection.displayScale, 1)
+        let scale = max(traitCollection.displayScale, 1)
+        let pixels = shown.side * scale
         let last = ArtifactPreviews.last(file, from: loader, pixels: pixels)
         show(last, trouble: nil, of: file)
         if last == nil {
             signStack.isHidden = true
             spinner.startAnimating()
         }
+        isWaiting = true
+        guard window != nil else { return }
         task = Task { [weak self] in
             let made: ArtifactPreviews.Preview?, trouble: ArtifactPreviews.Trouble?
             do {
-                (made, trouble) = (try await ArtifactPreviews.preview(of: file, from: loader, pixels: pixels), nil)
+                (made, trouble) = (try await ArtifactPreviews.preview(of: file, from: loader, pixels: pixels, scale: scale), nil)
             } catch let found as ArtifactPreviews.Trouble {
                 (made, trouble) = (nil, found)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
+            self?.isWaiting = false
             self?.show(made, trouble: trouble, of: file)
         }
     }
@@ -160,6 +181,7 @@ final class ArtifactPreviewView: UIView {
         symbolView.image = trouble == nil
             ? UIImage(systemName: file.symbol, withConfiguration: configuration)
             : .icon(.statusWarning, configuration)
+        symbolView.tintColor = trouble == nil ? look?.sign : look?.text
         wordsLabel.text = trouble?.words ?? "\(file.name)\n\(file.typeAndSize)"
         wordsLabel.isHidden = !hasRoomForWords
         self.trouble = trouble

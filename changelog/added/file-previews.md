@@ -1,0 +1,1 @@
+- **Client:** Files in questions and on plugin pages show what is in them: the first page of a PDF, the first lines of a text, table or diff, and a still of a web page, drawing or 3D model.

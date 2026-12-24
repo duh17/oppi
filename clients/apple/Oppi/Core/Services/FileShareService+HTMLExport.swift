@@ -1,3 +1,4 @@
+import os
 import UIKit
 import WebKit
 
@@ -38,20 +39,79 @@ extension FileShareService {
             entryRelativePath: effectiveContext.entryRelativePath,
             entryHTMLOverride: source
         )
-        guard let entryURL = SandboxWebHost.pageURL(
-            viewHost: schemeHandler.viewHost,
-            relativePath: effectiveContext.entryRelativePath
-        ) else {
-            return Data()
+        let data: Data? = await withLoadedPage(
+            schemeHandler, entry: effectiveContext.entryRelativePath,
+            viewport: CGSize(width: layoutWidth, height: initialHeight)
+        ) { webView in
+            await withinDeadline(renderDeadline) {
+                await captureLoadedPage(webView, layoutWidth: layoutWidth, initialHeight: initialHeight)
+            }
         }
+        return data ?? Data()
+    }
 
+    /// A still of the top of a page as wide and high as `viewport`, drawn `width` points wide, for a
+    /// preview of a page nobody opened (`ArtifactStills`).
+    ///
+    /// Stricter than the reader and the export, whose sandbox it shares: no script of the page runs, so
+    /// nothing in it can act, ask or wait; it goes nowhere from its first load; and only the page itself
+    /// and what the app keeps of its CDN libraries already are there, nothing from a server or the
+    /// network. Nil for a page that wanted more than that: the still would not be the page. Throws when
+    /// it does not load or draw within `deadline` each.
+    static func htmlStill(
+        _ source: String,
+        fileName: String,
+        viewport: CGSize,
+        width: CGFloat,
+        style: UIUserInterfaceStyle,
+        deadline: Duration
+    ) async throws -> UIImage? {
+        let files = StillPageFiles()
+        let entry = SandboxWebPageContext.entryOnly(filePath: fileName).entryRelativePath
+        let schemeHandler = SandboxWebSchemeHandler(
+            pageSource: files,
+            cdnLoader: files,
+            entryRelativePath: entry,
+            // What a page says to a browser without scripts isn't the page. At its end: a doctype must stay
+            // first, and looking for a place inside would search a page nobody has checked.
+            entryHTMLOverride: source + "<style>noscript{display:none !important}</style>"
+        )
+        let image: UIImage? = await withLoadedPage(
+            schemeHandler, entry: entry, viewport: viewport, isStill: true, style: style, loadDeadline: deadline
+        ) { webView in
+            await withinDeadline(deadline) {
+                let configuration = WKSnapshotConfiguration()
+                configuration.snapshotWidth = NSNumber(value: Double(width))
+                return try? await webView.takeSnapshot(configuration: configuration)
+            }
+        }
+        guard let image else { throw URLError(.timedOut) }
+        return files.wantedMore ? nil : image
+    }
+
+    /// Loads a page off screen in the hosted sandbox, runs `work` on it and takes its web view down.
+    /// Nil when it does not load within `loadDeadline`. A page of a still runs no script and leaves its
+    /// first load for nowhere.
+    private static func withLoadedPage<Value: Sendable>(
+        _ schemeHandler: SandboxWebSchemeHandler,
+        entry: String,
+        viewport: CGSize,
+        isStill: Bool = false,
+        style: UIUserInterfaceStyle = .unspecified,
+        loadDeadline: Duration = .seconds(10),
+        _ work: (WKWebView) async -> Value?
+    ) async -> Value? {
+        guard let entryURL = SandboxWebHost.pageURL(viewHost: schemeHandler.viewHost, relativePath: entry) else {
+            return nil
+        }
         let webView = SandboxWebHost.makeHostedDocumentWebView(
             schemeHandler: schemeHandler,
-            frame: CGRect(x: 0, y: 0, width: layoutWidth, height: initialHeight),
+            runsPageScripts: !isStill,
+            frame: CGRect(origin: .zero, size: viewport),
             WKWebView.init(frame:configuration:)
         )
+        webView.overrideUserInterfaceStyle = style
         webView.isOpaque = false
-        webView.accessibilityElementsHidden = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.topEdgeEffect.isHidden = true
         webView.scrollView.bottomEdgeEffect.isHidden = true
@@ -60,11 +120,11 @@ extension FileShareService {
         guard await SandboxWebHost.installNetworkBlocker(
             in: webView.configuration.userContentController
         ) else {
-            return Data()
+            return nil
         }
 
-        let detach = attachWebViewForExport(webView)
-        let delegate = HostedExportNavigationDelegate(allowedViewHost: schemeHandler.viewHost)
+        let detach = attachForExport(webView)
+        let delegate = HostedExportNavigationDelegate(allowedViewHost: schemeHandler.viewHost, loadsOnce: isStill)
         webView.navigationDelegate = delegate
         webView.uiDelegate = delegate
         // WebKit holds its delegates weakly: `delegate` lives until the view is torn down.
@@ -76,29 +136,31 @@ extension FileShareService {
             withExtendedLifetime(delegate) {}
         }
 
-        let loaded = await loadHostedPage(webView: webView, url: entryURL, delegate: delegate)
-        guard loaded else { return Data() }
-
-        return await withRenderDeadline(renderDeadline) {
-            await captureLoadedPage(webView, layoutWidth: layoutWidth, initialHeight: initialHeight)
-        }
+        let loaded = await loadHostedPage(webView: webView, url: entryURL, delegate: delegate, timeout: loadDeadline)
+        guard loaded else { return nil }
+        return await work(webView)
     }
 
-    /// Runs `work` and returns its data, or empty data once `deadline` passes
-    /// first. On timeout `work` is cancelled; a WebKit call it is waiting on may
-    /// still never return, so the caller tears its web view down either way.
-    private static func withRenderDeadline(
+    /// Runs `work` and returns what it made, or nil once `deadline` passes
+    /// first or the caller is cancelled. Then `work` is cancelled; a WebKit
+    /// call it is waiting on may still never return, so the caller tears its
+    /// web view down either way.
+    static func withinDeadline<Value: Sendable>(
         _ deadline: Duration,
-        _ work: @escaping @MainActor () async -> Data
-    ) async -> Data {
-        let race = RenderDeadlineRace()
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
-            race.continuation = continuation
-            race.work = Task { @MainActor in race.finish(await work()) }
-            race.timer = Task { @MainActor in
-                try? await Task.sleep(for: deadline)
-                race.finish(Data())
+        _ work: @escaping @MainActor () async -> Value?
+    ) async -> Value? {
+        let race = RenderDeadlineRace<Value>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Value?, Never>) in
+                race.continuation = continuation
+                race.work = Task { @MainActor in race.finish(await work()) }
+                race.timer = Task { @MainActor in
+                    try? await Task.sleep(for: deadline)
+                    race.finish(nil)
+                }
             }
+        } onCancel: {
+            Task { @MainActor in race.finish(nil) }
         }
     }
 
@@ -210,27 +272,28 @@ extension FileShareService {
         return (try? await webView.pdf(configuration: WKPDFConfiguration())) ?? Data()
     }
 
-    /// Attaches an offscreen export web view to a real window behind the app UI
+    /// Attaches a web view, or a view that holds one, to a real window behind the app UI
     /// so WebKit runs Metal/WebGL compositing, `requestAnimationFrame`, and
     /// `takeSnapshot` without flashing on screen. Returns a cleanup closure.
-    private static func attachWebViewForExport(_ webView: WKWebView) -> () -> Void {
-        webView.isUserInteractionEnabled = false
+    static func attachForExport(_ view: UIView) -> () -> Void {
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         if let hostWindow = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first {
-            hostWindow.insertSubview(webView, at: 0)
-            return { webView.removeFromSuperview() }
+            hostWindow.insertSubview(view, at: 0)
+            return { view.removeFromSuperview() }
         }
         guard let activeScene else { return {} }
         let window = UIWindow(windowScene: activeScene)
         window.accessibilityElementsHidden = true
-        window.frame = webView.frame
+        window.frame = view.frame
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
         window.isUserInteractionEnabled = false
-        window.addSubview(webView)
+        window.addSubview(view)
         window.isHidden = false
         return {
-            webView.removeFromSuperview()
+            view.removeFromSuperview()
             window.isHidden = true
         }
     }
@@ -240,16 +303,20 @@ extension FileShareService {
         webView: WKWebView,
         url: URL,
         delegate: HostedExportNavigationDelegate,
-        timeout: Duration = .seconds(10)
+        timeout: Duration
     ) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            delegate.setContinuation(continuation)
-            let timeoutTask = Task { @MainActor in
-                try? await Task.sleep(for: timeout)
-                delegate.finish(false)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                delegate.setContinuation(continuation)
+                let timeoutTask = Task { @MainActor in
+                    try? await Task.sleep(for: timeout)
+                    delegate.finish(false)
+                }
+                delegate.onFinished = { timeoutTask.cancel() }
+                webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
             }
-            delegate.onFinished = { timeoutTask.cancel() }
-            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        } onCancel: {
+            Task { @MainActor in delegate.finish(false) }
         }
     }
 
@@ -318,38 +385,66 @@ extension FileShareService {
 
 // MARK: - Render Deadline
 
-/// One continuation shared by an export's capture and its deadline timer:
+/// One continuation shared by a drawing and its deadline timer:
 /// whichever finishes first resumes it and cancels the other.
 @MainActor
-private final class RenderDeadlineRace {
-    var continuation: CheckedContinuation<Data, Never>?
+private final class RenderDeadlineRace<Value: Sendable> {
+    var continuation: CheckedContinuation<Value?, Never>?
     var work: Task<Void, Never>?
     var timer: Task<Void, Never>?
 
-    func finish(_ data: Data) {
+    func finish(_ value: Value?) {
         guard let continuation else { return }
         self.continuation = nil
         work?.cancel()
         timer?.cancel()
         work = nil
         timer = nil
-        continuation.resume(returning: data)
+        continuation.resume(returning: value)
+    }
+}
+
+// MARK: - Still Page Files
+
+/// What a page's still finds besides the page: what the app keeps of its CDN libraries, and nothing
+/// else. Knows whether the page asked for more.
+private final class StillPageFiles: PageSource, SandboxWebCDNLoading {
+    private let asked = OSAllocatedUnfairLock(initialState: false)
+
+    var wantedMore: Bool { asked.withLock { $0 } }
+
+    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
+        asked.withLock { $0 = true }
+        throw PageSourceError.notFound
+    }
+
+    func cachedResponse(for validated: SandboxWebCDNPolicy.ValidatedURL) async -> SandboxWebCDNCachedResponse? {
+        await SandboxWebCDNLoader.shared.cachedResponse(for: validated)
+    }
+
+    func fetchAndCache(_ validated: SandboxWebCDNPolicy.ValidatedURL) async throws -> SandboxWebCDNCachedResponse {
+        asked.withLock { $0 = true }
+        throw SandboxWebCDNFetchError.offline
     }
 }
 
 // MARK: - Hosted HTML Export Navigation Delegate
 
 /// One-shot WKNavigationDelegate + WKUIDelegate for offscreen hosted HTML export.
-/// Allows only loads on the view's own `oppi-view://<viewHost>/` origin; cancels
-/// all external navigations, popups, and media capture requests.
+/// Allows only loads on the view's own `oppi-view://<viewHost>/` origin, or only the
+/// first of them (`loadsOnce`); cancels all external navigations, popups, and media
+/// capture requests.
 @MainActor
 private final class HostedExportNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let allowedViewHost: String
+    private let loadsOnce: Bool
+    private var hasLoaded = false
     private var continuation: CheckedContinuation<Bool, Never>?
     var onFinished: (() -> Void)?
 
-    init(allowedViewHost: String) {
+    init(allowedViewHost: String, loadsOnce: Bool) {
         self.allowedViewHost = allowedViewHost
+        self.loadsOnce = loadsOnce
     }
 
     func setContinuation(_ continuation: CheckedContinuation<Bool, Never>) {
@@ -375,7 +470,9 @@ private final class HostedExportNavigationDelegate: NSObject, WKNavigationDelega
             navigationType: navigationAction.navigationType,
             allowedViewHost: allowedViewHost
         )
-        decisionHandler(decision == .allow ? .allow : .cancel)
+        let isAllowed = decision == .allow && !(loadsOnce && hasLoaded)
+        hasLoaded = true
+        decisionHandler(isAllowed ? .allow : .cancel)
     }
 
     func webView(
