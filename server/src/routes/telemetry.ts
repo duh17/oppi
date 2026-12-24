@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 
-import { isSensitiveLogKey, redactLogString, REDACTED } from "../log-redact.js";
+import { isSensitiveLogKey, redactLogString, REDACTED } from "../shared/log-redact.js";
 import { createLogger, type Logger } from "../logger.js";
 import { TelemetryEventWriter } from "../telemetry/event-writer.js";
 import { sanitizeNameTag, validateEvent } from "../telemetry/validate.js";

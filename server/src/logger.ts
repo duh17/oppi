@@ -1,4 +1,4 @@
-import { redactLogValue } from "./log-redact.js";
+import { redactLogValue } from "./shared/log-redact.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 

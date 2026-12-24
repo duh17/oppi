@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, type RequestView, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, AskedFiles } from "../ask/contract.ts";
+import { errorLine, redactLogString } from "../core/oppi.js";
 import { refused } from "../phone/follow.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { allowed, sessionAt } from "../phone/session.ts";
@@ -34,6 +35,9 @@ export function questionOf({ type, input }: RequestView): Asked | undefined {
   const { question, choices } = input as unknown as Asked;
   return { question, ...(choices ? { choices: [...new Set(choices)] } : {}) };
 }
+
+/** Why `view`'s question is asked, in one line, without what looks like a secret; undefined when it doesn't say. */
+export const whyOf = (view: RequestView): string | undefined => (questionOf(view) ? errorLine(view.why, redactLogString) : undefined);
 
 /** Changes with anything a person decides by. */
 export const printOf = ({ type, description, why, input }: RequestView) =>

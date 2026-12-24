@@ -12,7 +12,7 @@ import { timeOf } from "../phone/new-devices.ts";
 import type { Pairings } from "../phone/phones.ts";
 import { whyFailed } from "../phone/places.ts";
 import { allowed, openSession, sessionAt } from "../phone/session.ts";
-import { askedIn, hidesSession, type Inbox, questionOf, sourceOf, waitingNow } from "./requests.ts";
+import { askedIn, hidesSession, type Inbox, questionOf, sourceOf, waitingNow, whyOf } from "./requests.ts";
 import type { Switch, Wanted } from "./store.ts";
 
 export type Due = {
@@ -47,9 +47,17 @@ export function wordless({ event, kind, sessionId, workspaceId }: SessionPush, {
 }
 
 const WORDS_MAX = 200;
-const clip = (words: string) => {
+/** Fewer characters than this say nothing of a reason. */
+const WHY_MIN = 20;
+const clip = (words: string, max = WORDS_MAX) => {
   const line = [...words.replaceAll(/\s+/g, " ").trim()];
-  return line.length > WORDS_MAX ? `${line.slice(0, WORDS_MAX - 1).join("")}…` : line.join("");
+  return line.length > max ? `${line.slice(0, max - 1).join("")}…` : line.join("");
+};
+/** `question` and, on a line of its own, as much of `why` as fits after it. */
+const withWhy = (question: string, why: string | undefined) => {
+  const asked = clip(question);
+  const room = WORDS_MAX - [...asked].length - 1;
+  return why && room >= WHY_MIN ? `${asked}\n${clip(why, room)}` : asked;
 };
 
 /** What every alert of session `id` says of it; undefined when the person can't open it any more. */
@@ -147,7 +155,7 @@ export async function dueNow({ person, wants, inbox, sessions, failedAt }: Sourc
             title: asked ? "Question" : "Request",
             // The app needs a session to open. A place's id opens none, and the app says so.
             ...(place ?? { sessionId: view.workspace, workspaceId: view.workspace, subtitle: clip(`${source.who} · ${source.place}`) }),
-            body: clip(asked?.question ?? view.description),
+            body: asked ? withWhy(asked.question, whyOf(view)) : clip(view.description),
           };
         },
       });

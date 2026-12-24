@@ -122,7 +122,7 @@ That is Oppi's own, which App Store and TestFlight builds need; a build you sign
 
 News of your devices has no switch: see [Pairing another device](#pairing-another-device).
 
-Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
+Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway. A question comes with as much of why it is asked as fits. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
 
 This Pi seals each alert for one phone; the relay and Apple see that one was sent, when, and to which device, never what it says (`protocol/push/spec.md`). It keeps the phone's registration and what it was told in `oppi.mobile/alerts.json` in the Pi's data folder.
 

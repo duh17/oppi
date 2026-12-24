@@ -135,7 +135,7 @@ export function isServerCriticalSource(path: string): boolean {
   if (rel.startsWith("storage/") || rel.startsWith("state-store")) return true;
   if (rel === "provider-auth" || rel.startsWith("provider-auth/")) return true;
   if (/^routes\/(?:identity|sessions|session-[^/]+)\.ts$/.test(rel)) return true;
-  if (rel === "app-event-stream.ts" || rel === "secret-patterns.ts") return true;
+  if (rel === "app-event-stream.ts") return true;
   if (base.endsWith("-worker.ts")) return true;
   return false;
 }

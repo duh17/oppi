@@ -21,7 +21,7 @@ describe("pre-push gate planning", () => {
     ["server storage source", ["server/src/storage/foo.ts"], ["full", "none", false]],
     ["server state store", ["server/src/state-store/foo.ts"], ["full", "none", false]],
     ["server app event stream", ["server/src/app-event-stream.ts"], ["full", "none", false]],
-    ["server secret patterns", ["server/src/secret-patterns.ts"], ["full", "none", false]],
+    ["server secret patterns", ["server/src/shared/secret-patterns.ts"], ["full", "none", false]],
     ["server code the plugin shares", ["server/src/shared/push/hpke.ts"], ["full", "none", false]],
     ["server pairing cli", ["server/src/cli/commands/pair-code.ts"], ["full", "none", false]],
     ["server tailscale source", ["server/src/tailscale-pair.ts"], ["full", "none", false]],

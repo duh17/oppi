@@ -344,6 +344,24 @@ it("sends nothing for what was dealt with, or is wanted no more, while the alert
   }
 });
 
+it("says why a question is asked, short and without secrets, in its alert and once it is answered", async () => {
+  const phone = await away("requests");
+  try {
+    const why = `The old key Bearer s3cr3t is out ${"again and ".repeat(25)}\nA second line`;
+    const { request } = (await pi.at(eve, shop, (held, ctx) => held.raise({ type: Question.name, input: { question: "Change the key?", choices: ["Yes", "No"] }, why }, ctx))) as { request: string };
+    await until("the alert", () => phone.relay.pushed.length === 1);
+    const body = String((await phone.read())[0]?.body);
+    assert.match(body, /^Change the key\?\nThe old key Bearer \[REDACTED\] is out again and .*…$/);
+    assert.equal([...body].length, 200);
+    await pi.as(ann, (ctx) => answer(request, undefined, { choice: 0 }, ctx));
+    const page = await (await pi.phone(ann)).watch("oppi.inbox", "list").until(({ sections }) => sections?.some(({ id, rows }: { id: string; rows: JsonRecord[] }) => id === "history" && rows.some(({ title }) => title === "Change the key?")));
+    const { subtitle } = page.sections.at(-1).rows.find(({ title }: JsonRecord) => title === "Change the key?");
+    assert.match(subtitle, /^The old key Bearer \[REDACTED\] is out (again and )+again and\nYour answer: Yes\nEve · Shop$/);
+  } finally {
+    await phone.close();
+  }
+});
+
 it("tells a request its open chat can't show", async () => {
   const chat = await session("Set up", calls("ask_elevation", { workspace: shop, why: "To install a tool." }), "I asked.");
   const phone = await away("requests");

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Storage } from "../src/storage.js";
-import { redactLogString } from "../src/log-redact.js";
+import { redactLogString } from "../src/shared/log-redact.js";
 import {
   ACCESS_TOKEN_TTL_MS,
   CLOCK_SKEW_MS,

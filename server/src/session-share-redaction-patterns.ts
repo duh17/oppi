@@ -1,4 +1,4 @@
-import { SECRET_PATTERNS as CATALOG_SECRET_PATTERNS } from "./secret-patterns.js";
+import { SECRET_PATTERNS as CATALOG_SECRET_PATTERNS } from "./shared/secret-patterns.js";
 import type {
   ShareRedactionFinding,
   ShareSecretFinding,

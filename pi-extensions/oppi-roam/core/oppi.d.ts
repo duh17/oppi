@@ -274,6 +274,10 @@ export declare function checkPushRegistration(input: {
 export declare function parseRelayOrigin(raw: unknown): { ok: true; value: string } | { ok: false; error: string };
 
 export declare function isPathWithinRoot(candidate: string, root: string): boolean;
+/** The first line of an error, as Oppi's lists show it: without control and direction marks, at most 512 characters; `redact` sees no more than its first 4,096. */
+export declare function errorLine(text: unknown, redact: (line: string) => string): string | undefined;
+/** `input` with the secrets Oppi knows by their shape blacked out, as in its log. */
+export declare function redactLogString(input: string): string;
 export declare function compareDirEntryNames(a: string, b: string): number;
 export declare const MAX_WORKSPACE_FILE_EDIT_BYTES: number;
 export declare function workspaceFileEtag(bytes: Uint8Array): string;

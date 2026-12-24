@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createLogger } from "../src/logger.js";
-import { isSensitiveLogKey, redactLogString, redactLogValue } from "../src/log-redact.js";
+import { isSensitiveLogKey, redactLogString, redactLogValue } from "../src/shared/log-redact.js";
 
 describe("logger", () => {
   afterEach(() => {

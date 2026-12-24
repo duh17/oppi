@@ -1,4 +1,4 @@
-import { isSensitiveLogKey, REDACTED, redactLogString } from "./log-redact.js";
+import { isSensitiveLogKey, REDACTED, redactLogString } from "./shared/log-redact.js";
 
 const STABLE_DEVICE_IDENTIFIER_KEYS = new Set(["deviceid"]);
 

@@ -10,7 +10,7 @@ import { keep, type Page } from "../phone/follow.ts";
 import type { Act, Acted, PhoneEntry } from "../phone/part-pages.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import type { Alerts } from "./alerts.ts";
-import { answer, type Asked, askedIn, openInbox, printOf, questionOf, readRequest, type Source, sourceOf } from "./requests.ts";
+import { answer, type Asked, askedIn, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
 export const INBOX = "oppi.inbox";
@@ -82,6 +82,7 @@ function outcomeOf({ outcome, youAnswered, youDeclined }: RequestView): JsonReco
 }
 
 function past(view: RequestView, source: Source): JsonRecord {
+  const why = whyOf(view);
   const { text } = (questionOf(view) && (view.yourAnswer as { text?: unknown } | null | undefined)) || {};
   const ask = askOf(view);
   const answered = ask && view.yourAnswer ? answerWords(ask, view.yourAnswer as AskAnswer) : text;
@@ -91,7 +92,7 @@ function past(view: RequestView, source: Source): JsonRecord {
     id: `past:${view.request}`,
     title: asked ? titled(view, asked).title : view.description,
     // Several answers each stand after their question.
-    subtitle: [...(typeof answered === "string" ? [ask && ask.questions.length > 1 ? answered : `Your answer: ${answered}`] : []), headerOf(source)].join("\n"),
+    subtitle: [...(why ? [why] : []), ...(typeof answered === "string" ? [ask && ask.questions.length > 1 ? answered : `Your answer: ${answered}`] : []), headerOf(source)].join("\n"),
     status: outcomeOf(view),
     ...(view.outcome ? { at: view.outcome.at } : {}),
     ...chatOf(source),

@@ -1,5 +1,5 @@
 import { SECRET_PATTERNS } from "./secret-patterns.js";
-import { isRecord } from "./shared/json-shape.js";
+import { isRecord } from "./json-shape.js";
 
 const DEFAULT_MAX_DEPTH = 6;
 const DEFAULT_MAX_STRING_LENGTH = 2_048;
