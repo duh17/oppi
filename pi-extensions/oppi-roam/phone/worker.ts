@@ -1,7 +1,7 @@
-// The phone part in a session's worker: `SessionContext`, what the agent's prompt and tools are made of, and the mention
-// that marks comments.
+// The phone part in a session's worker: `SessionContext`, what the agent's prompt and tools are made of, `AnsweringModel`,
+// and the mention that marks comments.
 
-import { type FacetHost, type FacetSelf, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import { allow, constant, deny, type FacetHost, type FacetSelf, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import {
   type Agent,
@@ -14,7 +14,7 @@ import {
 import { HarnessSettings, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { mentionExpander } from "@earendil-works/pi-roam/v1/worker/mentions";
 import { type Comments, CommentsMention } from "./comments.ts";
-import { type ContextParts, SessionContext } from "./context.ts";
+import { AnsweringModel, type ContextParts, SessionContext } from "./context.ts";
 
 type Section = ContextParts["sections"][number];
 
@@ -36,6 +36,23 @@ export function phoneWorker(host: FacetHost<PiRoamPrincipal>): void {
       };
     },
     { admit: admitBySessionAccess(SessionContext) },
+  );
+  host.serve(
+    AnsweringModel,
+    (_params, _principal, _admitted, self) => {
+      const harness = self.registry(SessionHarness);
+      return {
+        read: async ({ conversation }, ctx) => {
+          const open = (await until(harness, (found) => found !== undefined, ctx))!;
+          // What a message waits for too: the choices this worker has heard of are taken up.
+          await open.ready(ctx);
+          const found = await open.durable.conversation(conversationId(conversation), ctx);
+          const model = (await found?.agent(ctx))?.model;
+          return model ? { provider: model.provider, model: model.modelId } : null;
+        },
+      };
+    },
+    { admit: (_params, principal) => constant(principal.kind === "server" ? allow({}) : deny("oppi.mobile: only Pi Roam's server asks this")) },
   );
 }
 

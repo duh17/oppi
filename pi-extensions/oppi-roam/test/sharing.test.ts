@@ -643,20 +643,29 @@ const followed = <T>(value: T) => {
   return Object.assign(source, { watch: ending as never });
 };
 
-it("counts a model chosen a moment ago once the chat has it, and until then the one it has as well", async () => {
-  const [old, chosen] = ["old", "chosen"].map((model) => ({ provider: "p", model, thinking: "off" }));
+it("counts a model chosen a moment ago once the worker has it, and until then the one it has as well", async () => {
+  const [old, chosen] = ["old", "chosen"].map((model) => ({ provider: "p", model }));
   const rows = (model: object | undefined) => ({ rows: model ? [{ conversation: "1", model }] : [] });
-  const conversations = followed(rows(old));
-  const agent = { settings: followed(rows(chosen)), conversations, main: followed("1"), model: followed(chosen) };
-  const answering = () => answeringModels(agent as never, "1", context as never);
+  const settings = followed(rows(chosen));
+  let has: object | null = old;
+  let worker = async () => ({ read: async () => has });
+  const root = Object.assign(Object.create(context), { get: () => worker() }) as Ctx;
+  const answering = (next?: object) => answeringModels(root, { session: "s", agent: { settings } } as never, "1" as never, next as never);
   assert.deepEqual(await answering(), [chosen, old]);
   const soon = answering();
-  setTimeout(() => conversations.set(rows(chosen)), 100);
+  setTimeout(() => (has = chosen), 100);
   assert.deepEqual(await soon, [chosen]);
-  // One nobody chose anything for goes by the one it has, whatever new conversations start with.
-  agent.settings.set(rows(undefined));
-  conversations.set(rows(old));
-  assert.deepEqual(await answering(), [old]);
+  // One nobody chose anything for goes by the one it has, and one about to get the default by that too.
+  settings.set(rows(undefined));
+  has = old;
+  assert.deepEqual([await answering(), await answering(chosen)], [[old], [chosen, old]]);
+  has = null;
+  assert.deepEqual(await answering(chosen), [chosen]);
+  // Never by the choice alone: the worker has none, or can't be asked.
+  settings.set(rows(chosen));
+  await assert.rejects(answering(), /still starting this chat. Nothing was sent/);
+  worker = async () => Promise.reject(new Error("not served"));
+  await assert.rejects(answering(), /still starting this chat. Nothing was sent/);
 });
 
 /** Entries of `models.json` for pi-ai's providers whose sign-in could say an address, each with a model at `host`. */
@@ -746,6 +755,11 @@ it("waits for no other provider once the chosen model is listed, and no longer t
   await check("green", { providers: [{ id: "peas", hosts: ["peas.example"] }] });
   await assert.rejects(check("green", NOTHING), AiSharingRequiredError);
   assert.ok(performance.now() - began < 1_000);
+  // Nor does it pass over one that isn't listed for another that is.
+  complete.set(true);
+  const both = requireAllowed(((work: (root: never) => unknown) => work(Object.assign(Object.create(context), root) as never)) as never, { providers: [{ id: "peas" }] }, { workspace: "w" as never, agents: "own" }, () => [{ provider: "p", model: "green" }, { provider: "p", model: "gone" }], context as never);
+  await assert.rejects(both, /isn't offered here any more.*Nothing was sent/);
+  complete.set(false);
   await assert.rejects(check("yellow", NOTHING), /took too long.*Nothing was sent/);
   assert.ok(performance.now() - began < 3_700);
 });

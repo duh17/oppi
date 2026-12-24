@@ -960,7 +960,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               if (kept.made) {
                 // One a try that failed left: by the model it has now.
                 const { session, agent, conversation } = await openSession(ctx, kept.made.id);
-                await requireAllowed(asServer(ctx), sharing, { workspace: session, agents: "own" }, () => answeringModels(agent, conversation, ctx), ctx);
+                await requireAllowed(asServer(ctx), sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, conversation), ctx);
               } else if (start) await requireAllowed(asServer(ctx), sharing, { workspace: place, agents: "new" }, () => [start], ctx);
             }
             kept.made ??= { id: await createSession(ctx, place, { name, model: start }), choice: start, chosenModel: model ?? fallback?.model };

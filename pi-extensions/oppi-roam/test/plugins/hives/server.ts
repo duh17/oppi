@@ -1,11 +1,10 @@
-import { constant, defineFacet, editor, invalid, obj, plugin } from "@earendil-works/pi-roam/v1";
-import { DEFAULT_PROMPT_CACHE, type ModelId, ModelProvider, type ProviderTypeId } from "@earendil-works/pi-roam/v1/providers";
+import { constant, defineFacet, invalid } from "@earendil-works/pi-roam/v1";
+import { DEFAULT_PROMPT_CACHE, type ModelId, type ProviderTypeId } from "@earendil-works/pi-roam/v1/providers";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { ModelDefinitions, ModelRows, modelRows } from "@earendil-works/pi-roam/v1/server/providers";
+import { Hive, own } from "./kind.ts";
 import { hives } from "./world.ts";
 
-const own = plugin("acme.hives");
-const Hive = own.thing("hive", { implements: ModelProvider, version: 1, make: { atLeast: editor, for: "people" }, ticks: {}, input: obj({}) });
 const Rows = own.local("rows", { version: 1, params: {}, members: { rows: ModelRows } });
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const MODEL = { id: "honey", name: "honey", api: "openai-completions", provider: "acme-hive", baseUrl: "https://hive.example/v1", reasoning: false, input: ["text"], cost, contextWindow: 128_000, maxTokens: 4_096 };

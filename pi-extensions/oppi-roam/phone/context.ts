@@ -2,7 +2,7 @@
 // session's worker reads them (`worker.ts`); the totals are in the conversation's own documents. The worker loads this
 // file too, so it imports nothing but Roam and the plugin's names.
 
-import { type Ctx, method, obj, Session, SessionId, unknown } from "@earendil-works/pi-roam/v1";
+import { type Ctx, method, nul, obj, Session, SessionId, str, union, unknown } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { View } from "./chat.ts";
 import type { JsonRecord } from "../core/oppi.js";
@@ -16,6 +16,19 @@ export const SessionContext = oppiMobile.remote("session-context", {
   admission: obj({}),
   methods: { read: method(obj({ conversation: ConversationKey }), unknown()) },
   ticks: { configure: { gives: ["read"] } },
+});
+
+/**
+ * On a session's worker, for Roam's server alone: the model a conversation answers its next message with, as Roam names it;
+ * null while it has none. The worker reads it from the conversation before each request, so this decides. What the server
+ * knows of it is a choice still on its way there, or a word of an earlier one.
+ */
+export const AnsweringModel = oppiMobile.remote("answering-model", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: ({ session }) => Session({ session }),
+  admission: obj({}),
+  methods: { read: method(obj({ conversation: ConversationKey }), union([obj({ provider: str(), model: str() }), nul()])) },
 });
 
 /** Where a part comes from, in the app's words; `name` is empty when the kind says it all. */

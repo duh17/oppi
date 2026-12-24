@@ -629,7 +629,7 @@ class Chat {
   async #check(sharing: AiSharing | undefined, limit: AbortSignal, choice?: ModelChoice): Promise<void> {
     if (!sharing) return;
     const { session, agent, conversation } = this.#open;
-    await requireAllowed(this.#asServer, sharing, { workspace: session, agents: "own" }, () => (choice ? [choice] : answeringModels(agent, conversation, this.#ctx)), this.#ctx, limit);
+    await requireAllowed(this.#asServer, sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, conversation, choice), this.#ctx, limit);
   }
 
   #restagedAttachments(itemId: number, files: readonly ExtractedFileMention[]): JsonRecord[] {

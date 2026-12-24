@@ -2,12 +2,14 @@
 // decide what they see and may do.
 
 import {
+  awaitWithContext,
   type Ctx,
   idOf,
   isChordError,
   type PiRoamPrincipal,
   type SessionId,
   sessionOf,
+  sleep,
   ThingsList,
   until,
   withAbortSignal,
@@ -19,6 +21,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentConversation, AgentKind, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AnsweringModel } from "./context.ts";
 import { Gone, isGone, refused } from "./follow.ts";
 
 /** A chat id the app sends: either a session's main chat (`<session>`) or one of its subagents (`<session>.<conversation>`). */
@@ -63,34 +66,47 @@ export async function agentOf(ctx: Ctx, id: string) {
   return { session, name: held.info.value.name, agent, main };
 }
 
-/** How long a conversation may take to have the model chosen for it: a running one hears of it a moment later. */
+/** How long a session's worker may take to say which model it has; one that sleeps starts for it, as for a message. */
+const ASKED_MS = 2_500;
+/** How long it may take to have the one chosen: it hears of a choice a moment later. */
 const TAKES_UP_MS = 1_000;
-const isSame = (one: ModelChoice, other: ModelChoice) => one.provider === other.provider && one.model === other.model;
+const AGAIN_MS = 50;
+const STARTING = "Pi Roam is still starting this chat. Nothing was sent. Try again.";
+type Named = Pick<ModelChoice, "provider" | "model">;
 
 /**
- * Every model that may answer the next message of conversation `conversation`: the one it has once that is the one chosen
- * for it. Until then either may, as also when Roam can't offer the chosen one, so both are given when it takes too long.
+ * Every model that may answer the next message of conversation `conversation`, read as the server (`root`): the one its
+ * session's worker has, once that is the one chosen for it. Both when the worker still has another after a while. It
+ * throws when the worker has none or doesn't say, and never goes by the choice alone: the worker may answer with an
+ * earlier one, whatever the server was told. `next`: the default a chat without a model is about to get.
  */
-export async function answeringModels(agent: OpenSession["agent"], conversation: string, ctx: Ctx): Promise<ModelChoice[]> {
-  const modelIn = ({ rows }: { readonly rows: readonly { readonly conversation: string; readonly model?: ModelChoice | null }[] }) => rows.find((row) => row.conversation === conversation)?.model ?? undefined;
-  const [settings, conversations, main, model] = await Promise.all([
-    until(agent.settings, () => true, ctx),
-    until(agent.conversations, () => true, ctx),
-    until(agent.main, (key) => key !== null, ctx),
-    until(agent.model, () => true, ctx),
-  ]);
-  const has = modelIn(conversations);
-  // The session's own model is for a main conversation that has none yet.
-  const chosen = modelIn(settings) ?? (has === undefined && conversation === main ? (model ?? undefined) : undefined);
-  if (chosen === undefined) return has ? [has] : [];
-  const late = AbortSignal.timeout(TAKES_UP_MS);
-  try {
-    await until(agent.conversations, (now) => isSame(modelIn(now) ?? { provider: "", model: "", thinking: "" }, chosen), withAbortSignal(late, ctx));
-    return [chosen];
-  } catch (error) {
-    if (!late.aborted || ctx.abortSignal?.aborted) throw error;
-    const now = modelIn(await until(agent.conversations, () => true, ctx));
-    return now && !isSame(now, chosen) ? [chosen, now] : [chosen];
+export async function answeringModels(root: Ctx, { session, agent }: Pick<OpenSession, "session" | "agent">, conversation: ConversationKey, next?: Named): Promise<Named[]> {
+  const chosenNow = async () => (await until(agent.settings, () => true, root)).rows.find((row) => row.conversation === conversation)?.model ?? undefined;
+  const first = withAbortSignal(AbortSignal.timeout(ASKED_MS), root);
+  const worker = root.get(AnsweringModel, { session }, { readyTimeout: ASKED_MS });
+  // Awaited below, where a failure is told.
+  worker.catch(() => {});
+  let late: number | undefined;
+  for (;;) {
+    // First the choice: one made after it was read is a change after the check.
+    const chosen = await chosenNow();
+    let has: Named | null;
+    try {
+      const ctx = late === undefined ? first : root;
+      has = await awaitWithContext(worker.then((held) => held.read({ conversation }, ctx)), ctx);
+    } catch (error) {
+      if (root.abortSignal?.aborted) throw error;
+      // Its start failed or takes long, or it runs this plugin from before it could say.
+      throw new Error(STARTING);
+    }
+    late ??= Date.now() + TAKES_UP_MS;
+    if (has && (chosen === undefined || (chosen.provider === has.provider && chosen.model === has.model))) return next && !chosen ? [next, has] : [has];
+    if (!has && !chosen && next) return [next];
+    if (Date.now() >= late) {
+      if (!has || !chosen) throw new Error(`${STARTING} If it stays so, choose another model.`);
+      return [chosen, has];
+    }
+    await sleep(AGAIN_MS, root);
   }
 }
 
@@ -135,7 +151,8 @@ export async function placeForNewSession(ctx: Ctx, place: string) {
     if (refused(error) || isChordError(error, "invalid") || isChordError(error, "gone")) throw new Gone("This place is not available.");
     throw error;
   });
-  return allowed(held.makeWorkspace, "start a session here");
+  // One who may make other places here may not make sessions.
+  return allowed(held.makes?.value.includes(SessionWorkspace.name) ? held.makeWorkspace : undefined, "start a session here");
 }
 /** Whether `placeForNewSession` lets them. */
 export const mayStartIn = (ctx: Ctx, place: string): Promise<boolean> =>

@@ -144,10 +144,10 @@ export async function endpointHosts(root: Ctx, at: Agents, models: readonly Mode
 }
 
 type Choices = readonly Pick<ModelChoice, "provider" | "model">[];
-/** Refuses what `sharing` doesn't allow to go to any of `choices()`, the models that may answer. One that isn't offered can't. */
-export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at: Agents, choices: () => Choices | Promise<Choices>, ctx: Ctx, limit: AbortSignal = checkLimit()): Promise<void> {
+/** Refuses what `sharing` doesn't allow to go to any of `choices`, the models that may answer. */
+export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at: Agents, choices: (root: Ctx) => Choices | Promise<Choices>, ctx: Ctx, limit: AbortSignal = checkLimit()): Promise<void> {
   const check = async (root: Ctx) => {
-    const [offers, recipients, asked] = await Promise.all([offersAt(root, at), root.get(Recipients, {}), choices()]);
+    const [offers, recipients, asked] = await Promise.all([offersAt(root, at), root.get(Recipients, {}), choices(root)]);
     const rows = async () => namedProviders(await offers.list({}, root));
     let offered = await rows();
     const find = ({ provider, model }: Choices[number]) => offered.find((row) => row.provider === provider && row.models.some((each) => each.model === model));
@@ -156,17 +156,16 @@ export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at:
       await until(offers.complete, (done) => done, withAbortSignal(limit, root));
       offered = await rows();
     }
-    let known = false;
+    // Nobody can say who would get it: a worker may still have a model that left the list.
+    const gone = () => new Error("The model isn't offered here any more. Choose another. Nothing was sent.");
+    if (asked.length === 0) throw gone();
     for (const choice of asked) {
       const row = find(choice);
-      if (row === undefined) continue;
+      if (row === undefined) throw gone();
       const definition = await definitionOf(offers, choice, root);
       const recipient = await recipients.of({ provider: row.provider, definition, ...(at.agents === "own" ? { session: at.workspace } : {}) }, root);
       requireSharing(sharing, { ...recipient, provider: row.id });
-      known = true;
     }
-    // Nobody can say who would get it.
-    if (!known) throw new Error("The model isn't offered here any more. Choose another. Nothing was sent.");
   };
   await inTime(limit, asServer(check), ctx);
 }
@@ -187,7 +186,7 @@ export async function requireAnswerAllowed(asServer: AsServer, chat: string, { i
 /** Refuses what `sharing` doesn't allow to go to the model of the conversation that asked. */
 async function requireAskerAllowed(asServer: AsServer, sharing: AiSharing, { session: id, key }: { readonly session: string; readonly key: string }, ctx: Ctx, limit: AbortSignal): Promise<void> {
   const { session, agent } = await inTime(limit, agentOf(ctx, id), ctx);
-  await requireAllowed(asServer, sharing, { workspace: session, agents: "own" }, () => answeringModels(agent, key, ctx), ctx, limit);
+  await requireAllowed(asServer, sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, key as never), ctx, limit);
 }
 
 /** The same for an answer in the Inbox to request `view`, which the person may answer. What a person or a plugin asked goes to no model. */
