@@ -387,6 +387,9 @@ it("checks each message at the address of that moment, however it is sent", asyn
   // An app that says nothing of it is asked nothing.
   assert.equal((await open.send("Four", undefined)).success, true);
   assert.equal((await open.send("Five", { providers: [{}] })).success, false);
+  // Its requests name earlier words too: one that came late would count for the next test.
+  await until("Four", () => sentOn("Four").length);
+  await open.idle();
   open.close();
 });
 
