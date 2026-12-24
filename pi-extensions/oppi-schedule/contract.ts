@@ -160,9 +160,16 @@ export const Proposals = schedulePlugin.remote("proposals", {
   methods: { propose: method(Proposal, ProposalAnswer) },
 });
 
+/**
+ * What the kinds here have in common: nothing. Roam 1.11.0 lists a kind without an interface with a field left undefined,
+ * and then fails to tell open pages and working sessions of it when the plugin comes while Roam runs (`switched.test.ts`).
+ */
+export const Part = schedulePlugin.interface("part", { version: 1, ticks: {} });
+
 export const ScheduleView = schedulePlugin.view("schedule");
 
 export const ScheduleKind = schedulePlugin.thing("schedule", {
+  implements: Part,
   version: 1,
   // An agent may only propose one: nothing runs unattended that no person decided.
   make: { atLeast: editor, for: "people" },
@@ -232,6 +239,7 @@ export type Calendar = Static<typeof Calendar>;
 export const SchedulesView = schedulePlugin.view("schedules");
 
 export const SchedulesKind = schedulePlugin.thing("schedules", {
+  implements: Part,
   version: 1,
   /** Changes with anything the methods answer. */
   state: { revision: str() },

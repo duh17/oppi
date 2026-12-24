@@ -1,16 +1,17 @@
 // A real Pi Roam in this process with the plugin, the test clock and a scripted model.
 
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { AllPeople, BACKGROUND_CONTEXT as context, type Ctx, type PiRoamPrincipal, PI_WORKSPACE, Request, RequestInbox, type RequestView, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, ROOT_MAIN, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { Book } from "../book.ts";
 import { Clock } from "../clock.ts";
 import { type Definition, type Draft, type Proposal, type ProposalAnswer, type Run, ScheduleKind } from "../contract.ts";
 import { modelsAt } from "../models.ts";
+import { schedulePlugin } from "../plugin.ts";
 import { Runner } from "../runner.ts";
 import { type ScheduleId, Store } from "../store.ts";
 import { scriptedModel } from "./model.ts";
@@ -45,8 +46,11 @@ export function copyPlugins(dir: string, ...names: string[]): string[] {
   return ["schedule", ...names.map((name) => basename(name))].map((name) => join(dir, name));
 }
 
-/** `edit`: changes the copied plugin in the folder it is given before it starts; `self.dir`/schedule is that folder. */
-export async function roam({ plugins = [] as string[], edit = (_plugin: string): void => {} } = {}) {
+/**
+ * `edit`: changes the copied plugin in the folder it is given before it starts; `self.dir`/schedule is that folder.
+ * `switchable`: `self.switched` turns the plugin off and on, which Roam does only with one that lies in a shared folder.
+ */
+export async function roam({ plugins = [] as string[], edit = (_plugin: string): void => {}, switchable = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-schedule-test-"));
   const data = join(dir, "data");
   mkdirSync(data, { mode: 0o700 });
@@ -57,7 +61,12 @@ export async function roam({ plugins = [] as string[], edit = (_plugin: string):
   clock();
   const copied = copyPlugins(dir, "clock", ...plugins);
   edit(copied[0]!);
-  let server: TestServer = await testServer({ plugins: copied, dataDir: data }, context);
+  const shared = join(dir, "shared");
+  if (switchable) {
+    mkdirSync(shared);
+    renameSync(copied.shift()!, join(shared, "schedule"));
+  }
+  let server: TestServer = await testServer({ plugins: copied, dataDir: data, ...(switchable ? { sharedRoot: shared } : {}) }, context);
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
   /** The plugin's store, as its own server code holds it. */
@@ -173,6 +182,12 @@ export async function roam({ plugins = [] as string[], edit = (_plugin: string):
         clock();
       }
       server = await restarted;
+    },
+    /** Turns the plugin on or off while Roam runs; for a `switchable` one. */
+    switched: async (on: boolean) => {
+      const { plugins } = (await server.host.registry(ServerRuntime, context)).value;
+      const change = await plugins.change({ kind: "switch", request: { plugins: [schedulePlugin.name as never], on } }, context);
+      if (change.kind === "refused") throw new Error(`The switch was refused: ${JSON.stringify(change)}`);
     },
     /** Writes `text` in `session` as `person`, in its main conversation unless another is named. */
     write: (session: string | null, text: string, { to = "agent" as "agent" | "people", whenBusy = "followUp" as "followUp" | "steer", conversation = ROOT_MAIN as string, person = ann } = {}) =>

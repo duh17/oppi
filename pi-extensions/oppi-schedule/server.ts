@@ -2,13 +2,13 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { type Caller, defineFacet, forbidden, invalid, type PersonId } from "@earendil-works/pi-roam/v1";
-import { callerOf, People, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerOf, People, ServerRuntime, thingInterface, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { serveAsker } from "./asker.ts";
 import { Book, serveBook } from "./book.ts";
 import { pageCalendar } from "./calendar.ts";
 import { Clock, composeClock } from "./clock.ts";
-import { ScheduleKind, SchedulesKind } from "./contract.ts";
+import { Part, ScheduleKind, SchedulesKind } from "./contract.ts";
 import { entriesFor, seenBy } from "./entries.ts";
 import { messages } from "./messages.ts";
 import { servePhone } from "./phone.ts";
@@ -34,6 +34,7 @@ export default defineFacet((host) => {
   serveProposals(host);
   servePhone(host);
 
+  thingInterface(host, Part);
   thingServer(host, ScheduleKind, {
     making: async ({ thing, workspace, input, by }, ctx) => {
       const store = await ctx.get(Store, {});
