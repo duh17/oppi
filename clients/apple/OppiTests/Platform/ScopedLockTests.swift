@@ -275,6 +275,118 @@ struct ScopedLockServiceTests {
 
         #expect(harness.locks.access(incognito) == .unlocked)
     }
+
+    @Test func lockingAParentSessionGatesItsSubagentsAndRelocksWhenTheAppLeavesTheForeground() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.cancelled, .success])
+        let parent = makeTestSession(id: "sess-parent", workspaceId: "w1", status: .ready)
+        var subagent = makeTestSession(id: "sess-parent.1", workspaceId: "w1", status: .ready)
+        subagent.parentSessionId = parent.id
+        var grandchild = makeTestSession(id: "sess-grandchild", workspaceId: "w1", status: .ready)
+        grandchild.parentSessionId = subagent.id
+        let sessions = [parent.id: parent, subagent.id: subagent, grandchild.id: grandchild]
+        harness.locks.sessionLookup = { serverId, sessionId in
+            serverId == "srv" ? sessions[sessionId] : nil
+        }
+
+        harness.locks.lock(.session(serverId: "srv", sessionId: parent.id))
+
+        let subTarget = ScopedLockTarget.session(subagent, serverId: "srv")
+        let subById = harness.locks.sessionTarget(serverId: "srv", sessionId: subagent.id)
+        let grandTarget = harness.locks.sessionTarget(serverId: "srv", sessionId: grandchild.id)
+
+        #expect(harness.locks.isLocked(subTarget))
+        #expect(harness.locks.isLocked(subById))
+        #expect(harness.locks.isLocked(grandTarget))
+        #expect(harness.locks.badge(subTarget) == .locked)
+        #expect(harness.locks.hidesContentOutsideApp(subTarget))
+
+        // Cancelled auth keeps the subagent and parent locked.
+        #expect(await !harness.locks.authorize(subById))
+        #expect(harness.locks.isLocked(subById))
+
+        // Successful auth on the subagent unlocks the parent chain for this generation.
+        #expect(await harness.locks.authorize(subById))
+        #expect(harness.locks.access(subById) == .unlocked)
+        #expect(harness.locks.access(grandTarget) == .unlocked)
+        #expect(harness.locks.badge(subTarget) == .none)
+
+        // Leaving foreground relocks the parent and its subagents.
+        harness.appLock.appDidEnterBackground()
+        harness.appLock.sceneDidBecomeActive()
+        #expect(harness.locks.isLocked(subTarget))
+        #expect(harness.locks.isLocked(subById))
+        #expect(harness.locks.isLocked(grandTarget))
+    }
+
+    @Test func learnedParentLinksSurviveColdStartAndClearOnForgetServer() {
+        let harness = ScopedHarness(appLock: .off, outcomes: [])
+        let parent = makeTestSession(id: "sess-parent", workspaceId: "w1", status: .ready)
+        var subagent = makeTestSession(id: "sess-parent.1", workspaceId: "w1", status: .ready)
+        subagent.parentSessionId = parent.id
+        let sessions = [parent.id: parent, subagent.id: subagent]
+        harness.locks.sessionLookup = { serverId, sessionId in
+            serverId == "srv" ? sessions[sessionId] : nil
+        }
+        harness.locks.lock(.session(serverId: "srv", sessionId: parent.id))
+        // Learn the link while the record is in the store.
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: subagent.id)))
+
+        // Cold start: new ScopedLockService from defaults with empty sessionLookup (server hasn't answered yet).
+        let reloaded = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        #expect(
+            reloaded.isLocked(reloaded.sessionTarget(serverId: "srv", sessionId: subagent.id)),
+            "cold start lost the child-to-parent lock link before the server answered"
+        )
+
+        // Removing the server forgets its persisted parent links too.
+        reloaded.forgetServer("srv")
+        reloaded.lock(.session(serverId: "srv", sessionId: parent.id))
+        let afterForget = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        #expect(!afterForget.isLocked(afterForget.sessionTarget(serverId: "srv", sessionId: subagent.id)))
+    }
+
+    @Test func parentLoopsOrdinaryServerChildSessionsAndIncognitoChildrenAreHandledCleanly() {
+        let harness = ScopedHarness(appLock: .immediately, outcomes: [])
+        // Parent loop (a <-> b) and self-loop (c -> c) must terminate cleanly.
+        var loopA = makeTestSession(id: "loop-a", workspaceId: "w1", status: .ready)
+        loopA.parentSessionId = "loop-b"
+        var loopB = makeTestSession(id: "loop-b", workspaceId: "w1", status: .ready)
+        loopB.parentSessionId = "loop-a"
+        var selfLoop = makeTestSession(id: "loop-self", workspaceId: "w1", status: .ready)
+        selfLoop.parentSessionId = "loop-self"
+
+        // Ordinary server child session (UUID-like ids, no dots).
+        let ordinaryRoot = makeTestSession(id: "ordinary-root-uuid", workspaceId: "w1", status: .ready)
+        var ordinaryChild = makeTestSession(id: "ordinary-child-uuid", workspaceId: "w1", status: .ready)
+        ordinaryChild.parentSessionId = ordinaryRoot.id
+
+        // Incognito parent gates its child while App Lock is on.
+        var incogParent = makeTestSession(id: "incog-parent", workspaceId: "w1", status: .ready)
+        incogParent.ephemeral = true
+        var incogChild = makeTestSession(id: "incog-child", workspaceId: "w1", status: .ready)
+        incogChild.parentSessionId = incogParent.id
+
+        let sessions = [
+            loopA.id: loopA, loopB.id: loopB, selfLoop.id: selfLoop,
+            ordinaryRoot.id: ordinaryRoot, ordinaryChild.id: ordinaryChild,
+            incogParent.id: incogParent, incogChild.id: incogChild,
+        ]
+        harness.locks.sessionLookup = { serverId, id in serverId == "srv" ? sessions[id] : nil }
+
+        // Loops terminate cleanly and still enforce locks on any node in the cycle.
+        #expect(!harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: loopA.id)))
+        #expect(!harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: selfLoop.id)))
+        harness.locks.lock(.session(serverId: "srv", sessionId: loopB.id))
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: loopA.id)))
+
+        // Ordinary server child inherits parent lock.
+        harness.locks.lock(.session(serverId: "srv", sessionId: ordinaryRoot.id))
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: ordinaryChild.id)))
+        #expect(harness.locks.isLocked(.session(ordinaryChild, serverId: "srv")))
+
+        // Child of an Incognito parent is gated while App Lock is on.
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: incogChild.id)))
+    }
 }
 
 // MARK: - Locked launch

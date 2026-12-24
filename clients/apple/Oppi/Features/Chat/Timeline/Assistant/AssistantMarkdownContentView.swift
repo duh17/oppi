@@ -585,29 +585,28 @@ enum MarkdownLinkInteractionSupport {
         if scheme == ResourceReferenceURL.scheme,
            let reference = ResourceReferenceURL.parse(normalizedURL),
            ResourceReferenceTapScope.matches(reference, serverID: serverID, workspaceID: workspaceID) {
-            if routesFileReferencesThroughSession {
-                // The mounted reader owns origin. A serialized link supplies a
-                // path/anchor, never replacement server/workspace/session authority.
-                let pinned = ResourceReference(
-                    target: reference.target,
-                    sourceServerID: serverID,
-                    workspaceID: workspaceID,
-                    sourceSessionID: sessionID,
-                    fileCandidatePath: reference.fileCandidatePath,
-                    kind: reference.kind,
-                    lineAnchor: reference.lineAnchor,
-                    visibleLabel: reference.visibleLabel
-                )
-                if SessionOriginLinkedFileRouting.routesThroughSessionRaw(
-                    kind: reference.kind,
-                    workspaceRuntime: workspaceRuntime,
-                    routesFileReferencesThroughSession: true
-                ) {
-                    return .sessionFile(pinned)
-                }
-                return .resourceReference(pinned)
+            // The mounted chat or reader owns origin. A serialized link supplies a
+            // path/anchor, never replacement server, workspace, or session authority.
+            let pinned = ResourceReference(
+                target: reference.target,
+                sourceServerID: serverID,
+                workspaceID: workspaceID,
+                sourceSessionID: sessionID,
+                fileCandidatePath: reference.fileCandidatePath,
+                kind: reference.kind,
+                lineAnchor: reference.lineAnchor,
+                headingAnchor: reference.headingAnchor,
+                visibleLabel: reference.visibleLabel
+            )
+            if routesFileReferencesThroughSession,
+               SessionOriginLinkedFileRouting.routesThroughSessionRaw(
+                   kind: reference.kind,
+                   workspaceRuntime: workspaceRuntime,
+                   routesFileReferencesThroughSession: true
+               ) {
+                return .sessionFile(pinned)
             }
-            return .resourceReference(reference)
+            return .resourceReference(pinned)
         }
         if scheme == "file",
            normalizedURL.isFileURL,

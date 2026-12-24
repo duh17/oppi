@@ -31,7 +31,7 @@ import {
   readPiSessionHistory,
 } from "../src/durable-pi-import.js";
 import { durableStoreDir } from "../src/durable-store.js";
-import { CONTEXT_NOTE_ENTRY_KIND } from "../src/durable-ui.js";
+import { CONTEXT_NOTE_ENTRY_KIND } from "../src/transcript-card.js";
 import { getPiSessionsRoot } from "../src/local-sessions.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";

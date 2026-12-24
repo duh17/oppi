@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, ThingsList, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
-import { contextTokens } from "../chat.ts";
-import { spent } from "../context.ts";
+import { contextTokens } from "../phone/chat.ts";
+import { spent } from "../phone/context.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
-import { type Model, type OpenSession, openSession } from "../sessions.ts";
-import { appEvents, sessionSocket } from "../socket.ts";
-import { partsOf } from "../worker.ts";
+import { type Model, type OpenSession, openSession } from "../phone/session.ts";
+import { appEvents, sessionSocket } from "../phone/socket.ts";
+import { partsOf } from "../phone/worker.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const usage = (input: number, cost = 0) => ({ input, output: 10, cacheRead: 5, cacheWrite: 0, totalTokens: input + 15, cost: { total: cost } });
@@ -101,13 +101,24 @@ function phone() {
   return { socket, frames, say, heard, ask, close };
 }
 
-/** A real Pi Roam with a session, its chat and the app's list open on a phone; `without`: a file its plugin lacks. */
+/** A real Pi Roam with a session, its chat and the app's list open on a phone; `without`: a line its plugin's worker lacks. */
 async function opened(without?: string) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-roam-context-"));
   // A copy: Pi Roam refuses a plugin folder it lies in itself.
   cpSync(ROOT, join(dir, "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
-  if (without) rmSync(join(dir, "oppi", without));
+  if (without) {
+    const worker = join(dir, "oppi", "worker.ts");
+    const text = readFileSync(worker, "utf8");
+    assert.ok(text.includes(without));
+    writeFileSync(worker, text.replace(without, ""));
+  }
   const server = await testServer({ plugins: [join(dir, "oppi"), TEST_MODEL_PROVIDER] }, context);
+  // Seeded things (AGENTS.md files, Skills, Coding tools, Code mode, This device) are created asynchronously on startup.
+  await server.host.root(async (ctx) => {
+    const kinds = (await server.host.registry(ThingKinds, ctx)).value;
+    const seeded = [...kinds].filter(([, entry]) => entry.value.seed !== undefined).map(([kind]) => kind);
+    await Promise.all(seeded.map(async (kind) => until((await ctx.get(OneThing, { kind })).thing, (id) => id !== "", ctx)));
+  }, context);
   const me: PiRoamPrincipal = await owner(server, context);
   const folder = join(server.home, "orchard");
   mkdirSync(join(folder, ".pi/skills/prune"), { recursive: true });
@@ -175,7 +186,7 @@ describe("the Context panel of a session in a real Pi Roam", () => {
     assert.ok(fresh.contextWindow > 0);
     assert.equal(fresh.contextTokens, undefined);
     say({ type: "prompt", message: "Hi", clientTurnId: "0199aaaa-0000-7000-8000-000000000001", requestId: "p" });
-    const { session: answered } = await heard((frame) => frame.type === "state" && frame.session.status === "ready" && frame.session.contextTokens);
+    const { session: answered } = await heard((frame) => frame.type === "state" && frame.session.status === "ready" && frame.session.messageCount >= 2 && frame.session.contextTokens);
     assert.equal(answered.contextTokens, answered.tokens.total);
   });
 
@@ -278,7 +289,7 @@ describe("the Context panel of a session in a real Pi Roam", () => {
 });
 
 it("answers the totals, and Stop at once, while the session's worker doesn't serve the parts", async () => {
-  const { chat, close } = await opened("worker.ts");
+  const { chat, close } = await opened("  phoneWorker(host);\n");
   try {
     const asked = Date.now();
     const parts = Promise.all([chat.ask("get_session_stats"), chat.ask("get_prompt_section", { key: "project_context" })]).then((answers) => ({ answers, ms: Date.now() - asked }));

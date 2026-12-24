@@ -4,40 +4,16 @@ import UIKit
 /// (`PlaceItemPage`): the file viewer, a page of rows, or the server's own web page; else a message
 /// saying where it opens. The item may change, and change which of these it is, while it is open:
 /// the screen follows, and only an item that is gone leaves it.
-final class ServerItemViewController: UIViewController, PinnedServerRouting {
-    private let root: AppRootEnvironment
-    private let place: ServerPlaceNavTarget
+final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, PinnedServerRouting {
     private let itemId: String
-    private lazy var reading = PlaceReading<PlaceItemPage>(in: place, root: root, gone: ServerPlaceWords.thingGone) { [itemId] in
-        ScreenWatch(entry: ServerPlaces.itemEntry, page: itemId, draws: PlaceItemPage.draws, connection: $0)
-    }
-    private var isOnScreen = false
-    /// The connection `content` was made with.
-    private weak var drawnOn: ServerConnection?
-    /// What a line over the item says, and a tap on it answers.
-    private enum Notice: Equatable {
-        /// Why the item may be out of date.
-        case old(PlaceNotice)
-        /// The viewer holds the next version back.
-        case newer
-    }
-    private var notice: (says: Notice, theme: ThemeID, view: LargeFileNoteView)?
-    /// What draws the item: `FileViewerViewController`, `PluginScreenViewController`, `WebPageViewController`,
-    /// or the lock's cover; none while the screen says something itself.
-    private(set) var content: UIViewController?
 
-    init(item: PlaceItem, in place: ServerPlaceNavTarget, root: AppRootEnvironment) {
-        self.place = place
-        self.root = root
-        self.itemId = item.id
-        super.init(nibName: nil, bundle: nil)
-        traitOverrides.appRootEnvironment = root
-        navigationItem.largeTitleDisplayMode = .never
-        title = item.title
+    init(itemId: String, title: String, in place: ServerPlaceNavTarget, root: AppRootEnvironment) {
+        self.itemId = itemId
+        super.init(in: place, root: root, gone: ServerPlaceWords.thingGone) {
+            ScreenWatch(entry: ServerPlaces.itemEntry, page: itemId, draws: PlaceItemPage.draws, connection: $0)
+        }
+        self.title = title
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
 
     /// The web page and the page of rows write their bar into this screen's.
     var hostSwitcherItem: UIBarButtonItem? { nil }
@@ -52,77 +28,20 @@ final class ServerItemViewController: UIViewController, PinnedServerRouting {
         navigationController?.setToolbarHidden(true, animated: animated)
     }
 
-    override func viewIsAppearing(_ animated: Bool) {
-        super.viewIsAppearing(animated)
-        isOnScreen = true
-        setNeedsUpdateProperties()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        isOnScreen = false
-        reading.pause()
-    }
-
     override func updateProperties() {
         super.updateProperties()
-        view.backgroundColor = root.themeStore.backgroundColor
-        if isOnScreen { show() }
         (content as? FileViewerViewController)?.bar.apply(to: navigationItem)
     }
 
-    private func show() {
-        var notice: PlaceNotice?
-        switch reading.read() {
-        case .locked:
-            if !(content is ScopedLockCoverViewController) {
-                show(ScopedLockCoverViewController(target: place.lockTarget, title: title ?? ""))
-            }
-        case .says(let state, _):
-            say(state)
-        case .page(let page, let connection, let said):
-            notice = said
-            if connection !== drawnOn { show(nil) }
-            drawnOn = connection
-            title = page.title
-            draw(page, connection: connection)
-        }
-        let holdsNext = (content as? FileViewerViewController)?.nextVersion == .held
-        showNotice(content == nil ? nil : holdsNext ? .newer : notice.map(Notice.old))
+    /// The viewer holds the next version back.
+    override var ownLine: (says: String, tap: () -> Void)? {
+        guard let viewer = content as? FileViewerViewController, viewer.nextVersion == .held else { return nil }
+        return (String(localized: "Newer version. Tap to show."), { [weak viewer] in viewer?.showNextVersion() })
     }
-
-    // MARK: Notice
-
-    private func showNotice(_ next: Notice?) {
-        let theme = root.themeStore.activeThemeID
-        if let notice, notice.says == next, notice.theme == theme { return }
-        notice?.view.removeFromSuperview()
-        notice = next.map { says in
-            let message = switch says {
-            case .old(let notice): notice.text(retry: String(localized: "Tap to retry."))
-            case .newer: String(localized: "Newer version. Tap to show.")
-            }
-            let note = LargeFileNoteView(
-                message: message, action: nil, identifier: "serverItem.notice", palette: theme.palette
-            ) { [weak self] in self?.answer(says) }
-            note.accessibilityTraits = .button
-            note.pin(to: view)
-            return (says, theme, note)
-        }
-    }
-
-    private func answer(_ notice: Notice) {
-        switch notice {
-        case .newer: (content as? FileViewerViewController)?.showNextVersion()
-        case .old(.unpaired(let server)): PairAgainFlow.present(for: server, root: root)
-        case .old: Task { [reading] in await reading.retry() }
-        }
-    }
-
-    // MARK: Content
 
     /// Hands the item to what already draws it, or puts what draws it now in its place.
-    private func draw(_ page: PlaceItemPage, connection: ServerConnection) {
+    override func draw(_ page: PlaceItemPage, connection: ServerConnection) {
+        title = page.title
         switch (page.step, content) {
         case let (.file(name, rev, bytes), viewer as FileViewerViewController)
             where (viewer.currentFilePath as NSString).pathExtension == (name as NSString).pathExtension:
@@ -161,35 +80,10 @@ final class ServerItemViewController: UIViewController, PinnedServerRouting {
         }
     }
 
-    private func say(_ state: LoadState) {
-        show(nil)
-        contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(
-            state, palette: root.themeStore.activeThemeID.palette, background: root.themeStore.backgroundColor
-        )
-    }
-
-    private func show(_ next: UIViewController?) {
-        guard content != nil || next != nil else { return }
-        if let content {
-            (content as? WebPageViewController)?.close()
-            content.willMove(toParent: nil)
-            content.view.removeFromSuperview()
-            content.removeFromParent()
-            navigationItem.rightBarButtonItems = nil
-            navigationItem.additionalOverflowItems = nil
-        }
-        content = next
-        if let next {
-            contentUnavailableConfiguration = nil
-            addChild(next)
-            next.view.frame = view.bounds
-            next.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            // Under the notice.
-            view.insertSubview(next.view, at: 0)
-            next.didMove(toParent: self)
-        }
-        navigationItem.title = title
-        navigationController?.updateNavigationBar(for: self, animated: false)
+    override func willRemove(_ content: UIViewController) {
+        (content as? WebPageViewController)?.close()
+        navigationItem.rightBarButtonItems = nil
+        navigationItem.additionalOverflowItems = nil
     }
 
     /// A web page ends with its screen; a rotation moves the screen between stacks, so it is out for
@@ -203,11 +97,11 @@ final class ServerItemViewController: UIViewController, PinnedServerRouting {
         }
     }
 
-    /// A web page is signed in as this device: it ends as soon as the pairing, the experiment or the
+    /// A web page is signed in as this device: it ends as soon as the pairing, the capability or the
     /// server goes, also while a screen above hides it.
     private func closeWhenRefused(_ web: WebPageViewController) {
         let isAllowed = withObservationTracking {
-            web.connection.devicePairing != .rejected && web.connection.offersPlaces(settings: root.settings)
+            web.connection.devicePairing != .rejected && web.connection.offersPlaces
                 && PaneEntries.connection(place.serverId, root.coordinator) === web.connection
         } onChange: { [weak self, weak web] in
             // Before the change lands; read again on the next turn.

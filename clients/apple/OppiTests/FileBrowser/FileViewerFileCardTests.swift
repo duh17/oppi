@@ -74,6 +74,60 @@ struct FileViewerFileCardTests {
         #expect((retry != nil) == offersRetry)
     }
 
+    @Test(arguments: [
+        "Workspace not found",
+        "Worktree not found",
+        "Session not found",
+        "Session root not found",
+    ])
+    func ordinaryServer404ShowsMissingStateWithRetry(message: String) async throws {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard request.url?.path == "/files/current" else { return nil }
+            return try mockJSONResponse(status: 404, json: #"{"error":"\#(message)"}"#, for: request)
+        })
+        defer { routes.end() }
+
+        let (viewer, window) = try showViewer(path: "notes/plan.md", size: nil)
+        defer { window.isHidden = true }
+
+        let shown = await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.layoutIfNeeded()
+            return stateView(in: viewer.view) != nil
+        }
+        #expect(shown)
+        #expect(!allLabels(in: viewer.view).contains { $0.text == "Unable to Load" })
+        let retry = allButtons(in: viewer.view).first { $0.configuration?.title == "Retry" }
+        #expect(retry != nil)
+    }
+
+    @Test(arguments: [
+        "This project doesn't have a folder yet.",
+        "This folder is no longer on the computer.",
+    ])
+    func codedNoFolder404ShowsPlainMessageWithoutRetry(message: String) async throws {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard request.url?.path == "/files/current" else { return nil }
+            return try mockJSONResponse(
+                status: 404,
+                json: #"{"error":"\#(message)","code":"no_folder"}"#,
+                for: request
+            )
+        })
+        defer { routes.end() }
+
+        let (viewer, window) = try showViewer(path: "notes/plan.md", size: nil)
+        defer { window.isHidden = true }
+
+        let failed = await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.layoutIfNeeded()
+            return allLabels(in: viewer.view).contains { $0.text == "Unable to Load" }
+        }
+        #expect(failed)
+        #expect(allLabels(in: viewer.view).contains { $0.text == message })
+        let retry = allButtons(in: viewer.view).first { $0.configuration?.title == "Retry" }
+        #expect(retry == nil)
+    }
+
     /// The viewer installs its own back swipe on a page with no swipe of its
     /// own (here the load error) only when its host allows the swipe.
     @Test(arguments: [true, false])

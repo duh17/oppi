@@ -1,0 +1,1 @@
+- **Server:** Exports, HTML page folders, home-file editing, and sandbox mounts now also exclude Pi Roam's config secrets (`~/.config/pi`), data and state folders outside `scratch` and `uploads`, vault keys (`.*.secrets-key-*`), Pi identity keys, and private SSH keys by their usual names (`id_ed25519`, `id_rsa`) in any folder ([Viewers](docs/viewers.md#who-can-read-what)).

@@ -3,14 +3,15 @@ import UIKit
 // Navigation values and policy for the workspace file browser
 // (`FileBrowserViewController`). Routes carry `FileBrowserNavTarget`.
 
-/// Workspace file browser or the connected server's home directory.
+/// Workspace file browser, a session's own folder, or the connected server's home directory.
 enum FileBrowserScope: Hashable, Sendable {
     case workspace(workspaceId: String, worktreeId: String?)
+    case session(workspaceId: String, sessionId: String)
     case hostHome
 
     var breadcrumbRootLabel: String {
         switch self {
-        case .workspace:
+        case .workspace, .session:
             return "Files"
         case .hostHome:
             return "Home"
@@ -20,12 +21,15 @@ enum FileBrowserScope: Hashable, Sendable {
 
 enum FileBrowserDirectoryRequest: Equatable, Sendable {
     case workspace(workspaceId: String, path: String, worktreeId: String?)
+    case session(workspaceId: String, sessionId: String, path: String)
     case hostHome(path: String)
 
     static func make(scope: FileBrowserScope, path: String) -> Self {
         switch scope {
         case .workspace(let workspaceId, let worktreeId):
             return .workspace(workspaceId: workspaceId, path: path, worktreeId: worktreeId)
+        case .session(let workspaceId, let sessionId):
+            return .session(workspaceId: workspaceId, sessionId: sessionId, path: path)
         case .hostHome:
             return .hostHome(path: path)
         }
@@ -102,12 +106,21 @@ struct FileBrowserNavTarget: Hashable {
     }
 
     var workspaceId: String? {
-        if case .workspace(let workspaceId, _) = scope { return workspaceId }
-        return nil
+        switch scope {
+        case .workspace(let workspaceId, _), .session(let workspaceId, _):
+            return workspaceId
+        case .hostHome:
+            return nil
+        }
     }
 
     var worktreeId: String? {
         if case .workspace(_, let worktreeId) = scope { return worktreeId }
+        return nil
+    }
+
+    var sessionId: String? {
+        if case .session(_, let sessionId) = scope { return sessionId }
         return nil
     }
 

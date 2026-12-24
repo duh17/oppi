@@ -10,14 +10,12 @@ struct ServerPlaceScreenTests {
     private static let serverId = "sha256:tree"
     private static let tree = #"{"places":[{"id":"o","title":"Orchard"},{"id":"g","parent":"o","title":"Greenhouse"},{"id":"w","title":"Website"}]}"#
 
-    /// `idle` sessions that finished long ago, and one that works.
-    private static func page(_ title: String, path: [String], items: Int = 0, idle: Int = 0, places: String = "", more: String = "") -> String {
-        let sessions = (0...idle).filter { _ in idle > 0 }.map { index in
-            let status = index == 0 ? "busy" : "ready"
-            return #"{"id":"s\#(index)","workspaceId":"g","name":"Session \#(index)","status":"\#(status)","createdAt":1000,"lastActivity":\#(2000 + index),"messageCount":3,"tokens":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0},"cost":0,"engine":"durable"}"#
-        }.joined(separator: ",")
-        let items = (0..<items).map { #"{"id":"i\#($0)","title":"Item \#($0)","symbol":"doc","type":"Document"}"# }.joined(separator: ",")
-        return #"{"title":"\#(title)","path":[\#(path.map { "\"\($0)\"" }.joined(separator: ","))],"items":[\#(items)],"sessions":[\#(sessions)],"places":[\#(places)]\#(more)}"#
+    /// A page with `things` and `sessions`, as rows.
+    private static func page(_ title: String, things: Int = 0, sessions: Int = 1) -> String {
+        let things = (0..<things).map { #"{"kind":"item","id":"i\#($0)","title":"Thing \#($0)","place":"g","placeItem":"i\#($0)"}"# }
+        let sessions = (0..<sessions).map { #"{"kind":"session","id":"s\#($0)","title":"Session \#($0)","at":\#(2000 + $0),"place":"g"}"# }
+        return #"{"title":"\#(title)","sections":[{"id":"things","rows":[\#(things.joined(separator: ","))]},"#
+            + #"{"id":"sessions","header":"Sessions","rows":[\#(sessions.joined(separator: ","))]}]}"#
     }
 
     private struct Fixture {
@@ -35,21 +33,20 @@ struct ServerPlaceScreenTests {
             hideTestWindow(window)
             window.rootViewController = nil
             scope.end()
-            UserDefaults.standard.removeObject(forKey: AppPreferenceStore.Experiments.projectTreeKey)
             UserDefaults.standard.removeObject(forKey: PluginScreenDeviceMemory.key(
                 "folds", server: ServerPlaceScreenTests.serverId, entry: ServerPlaces.treeEntry, scope: "server"
             ))
         }
     }
 
-    private func open(experiment: Bool = true) async throws -> Fixture {
+    private func open(places offered: Bool = true) async throws -> Fixture {
         let scope = TestURLProtocol.routeScope { try mockJSONResponse(status: 404, json: "{}", for: $0) }
         let root = try await makeTestAppRoot(readyServerId: Self.serverId, apiClient: makeTestURLProtocolClient())
         let connection = try #require(root.coordinator.connection(for: Self.serverId))
         connection.setSplitStreamCapabilitiesForTesting()
         let places = ScriptedPlaces(on: connection)
         try places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.tree)
-        _ = await root.settings.set(SettingsCatalog.experimentProjectTree, experiment).value
+        if !offered { connection.serverCapabilities?.places = nil }
         let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         return Fixture(root: root, places: places, window: window, scope: scope)
@@ -69,10 +66,7 @@ struct ServerPlaceScreenTests {
         Self.views(in: fixture.window)
             .filter { $0.accessibilityIdentifier?.hasPrefix(prefix) == true && !($0.accessibilityIdentifier?.hasSuffix(".fold") ?? false) }
             .sorted { $0.convert(CGPoint.zero, to: nil).y < $1.convert(CGPoint.zero, to: nil).y }
-            .compactMap { view in
-                // A system row speaks its text, which it makes only as VoiceOver asks.
-                view.accessibilityLabel ?? ((view as? UICollectionViewListCell)?.contentConfiguration as? UIListContentConfiguration)?.text
-            }
+            .compactMap(\.accessibilityLabel)
     }
 
     @Test func theTreeStandsInForTheWorkspacesAndFollowsTheServer() async throws {
@@ -81,7 +75,7 @@ struct ServerPlaceScreenTests {
         fixture.show(WorkspaceSidebarViewController(root: fixture.root))
         #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Greenhouse", "Website"] })
         #expect(labels("workspace.sidebar.disclosure", in: fixture).isEmpty)
-        #expect(labels("workspace.create", in: fixture).isEmpty)
+        #expect(labels("workspace.create", in: fixture) == ["Create New Project"])
 
         try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"""
         {"places":[{"id":"w","title":"Website"},{"id":"g","parent":"w","title":"Glasshouse"},{"id":"o","title":"Orchard","archived":true}]}
@@ -102,33 +96,40 @@ struct ServerPlaceScreenTests {
         row("workspace.project.o")?.sendActions(for: .touchUpInside)
         #expect(fixture.root.navigation.currentPlace == .utility(.serverPlace(.init(serverId: Self.serverId, placeId: "o"))))
 
-        _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, false).value
+        fixture.root.coordinator.connection(for: Self.serverId)?.serverCapabilities?.places = nil
         #expect(await eventually { labels("workspace.sidebar.disclosure", in: fixture) == ["Workspaces"] })
         #expect(labels("workspace.project.", in: fixture).isEmpty)
+        #expect(labels("workspace.create", in: fixture) == ["Create New Workspace"])
         #expect(await eventually { fixture.places.watched.isEmpty })
     }
 
-    @Test func withTheExperimentOffTheSidebarAsksForNoTree() async throws {
-        let fixture = try await open(experiment: false)
+    @Test func aServerWithoutPlacesShowsWorkspacesAndAsksForNoTree() async throws {
+        let fixture = try await open(places: false)
         defer { fixture.end() }
         fixture.show(WorkspaceSidebarViewController(root: fixture.root))
         #expect(await eventually { labels("workspace.sidebar.disclosure", in: fixture) == ["Workspaces"] })
+        #expect(labels("workspace.create", in: fixture) == ["Create New Workspace"])
         #expect(fixture.places.watched.isEmpty)
     }
 
-    @Test func anOpenPlaceFollowsItsNameAndPathAndSaysWhenItIsGone() async throws {
+    private static let row = "screen.oppi.place.page.g."
+
+    @Test func anOpenPlaceFollowsItsNameAndPlaceAndSaysWhenItIsGone() async throws {
         let fixture = try await open()
         defer { fixture.end() }
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", path: ["Orchard"], items: 6))
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", things: 3))
         let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
         fixture.show(screen)
         #expect(await eventually { screen.navigationItem.titleView?.accessibilityLabel == "Greenhouse, inside Orchard" })
-        func items() -> Int { Self.views(in: screen.view).count { $0.accessibilityIdentifier?.hasPrefix("serverPlace.item.") == true } }
-        #expect(await eventually { items() == 4 })
+        func things() -> [String] { labels(Self.row + "things.", in: fixture) }
+        #expect(await eventually { things() == ["Thing 0", "Thing 1", "Thing 2"] })
+        let drawn = screen.content
 
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Glasshouse", path: ["Website"], items: 2))
-        #expect(await eventually { screen.navigationItem.titleView?.accessibilityLabel == "Glasshouse, inside Website" && items() == 2 })
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Glasshouse", path: []))
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"{"places":[{"id":"w","title":"Website"},{"id":"g","parent":"w","title":"Glasshouse"}]}"#)
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Glasshouse", things: 2))
+        #expect(await eventually { screen.navigationItem.titleView?.accessibilityLabel == "Glasshouse, inside Website" && things().count == 2 })
+        #expect(screen.content === drawn, "a new value is drawn in place")
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"{"places":[{"id":"g","title":"Glasshouse"}]}"#)
         #expect(await eventually { screen.navigationItem.titleView == nil && screen.navigationItem.title == "Glasshouse" })
 
         fixture.places.end(ServerPlaces.placeEntry, "g")
@@ -144,67 +145,63 @@ struct ServerPlaceScreenTests {
             let state = screen.contentUnavailableConfiguration as? UIContentUnavailableConfiguration
             return state?.text == "In the Archive" && state?.secondaryText == ServerPlaceWords.archived
         })
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Glasshouse", path: [], items: 1))
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Glasshouse", things: 1))
         try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.tree)
-        #expect(await eventually { screen.contentUnavailableConfiguration == nil && items() == 1 })
-    }
-
-    @Test func sessionsAreOneListWithTheirMarksAndLoadMoreShowsTheRest() async throws {
-        let fixture = try await open()
-        defer { fixture.end() }
-        // A list makes only the cells that fit.
-        fixture.window.frame.size.height = 1600
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", path: [], idle: 8, more: #","olderSessions":true"#))
-        let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
-        fixture.show(screen)
-        func sessions() -> [String] { labels("session.nav.", in: fixture).map { $0.components(separatedBy: ", ").prefix(2).joined(separator: ", ") } }
-        #expect(await eventually { sessions().count == 6 }, "\(sessions())")
-        #expect(sessions().first == "Session 0, Working")
-        #expect(!sessions().contains { $0.hasPrefix("Session 3") })
-        #expect(labels("serverPlace.loadMore", in: fixture) == ["Load more"])
-        let list = try #require(Self.views(in: screen.view).compactMap { $0 as? UICollectionView }.first)
-        list.delegate?.collectionView?(list, didSelectItemAt: IndexPath(item: 6, section: list.numberOfSections - 1))
-        #expect(await eventually { sessions().count == 9 && labels("serverPlace.loadMore", in: fixture).isEmpty })
-        #expect(labels("serverPlace.olderSessions", in: fixture) == ["Older sessions are in Pi Roam on your computer."])
-    }
-
-    /// A name uses the width up to the time, two lines of it, and every line at the accessibility text sizes.
-    @Test func aSessionsLongNameWrapsInTheWidthItHas() throws {
-        func name(_ title: String, large: Bool) throws -> UILabel {
-            let row = ServerPlaceRows.session(
-                .init(id: "s", title: title, time: "44m ago", mark: .needsYou, reason: nil, lock: .none), large: large, palette: ThemeID.dark.palette
-            )
-            row.translatesAutoresizingMaskIntoConstraints = false
-            row.widthAnchor.constraint(equalToConstant: 370).isActive = true
-            let host = UIView(frame: CGRect(x: 0, y: 0, width: 370, height: 400))
-            host.addSubview(row)
-            NSLayoutConstraint.activate([row.topAnchor.constraint(equalTo: host.topAnchor), row.leadingAnchor.constraint(equalTo: host.leadingAnchor)])
-            host.layoutIfNeeded()
-            return try #require(Self.views(in: row).compactMap { $0 as? UILabel }.first { $0.text == title })
-        }
-        let line = try name("Pump", large: false).bounds.height
-        #expect(try name("Order the new float switch", large: false).bounds.height == line)
-        let long = "Which rows were left unfinished last winter and why, and who prunes them"
-        #expect(try abs(name(long, large: false).bounds.height - 2 * line) < 2)
-        #expect(try name(long, large: true).bounds.height > 1.5 * line)
+        #expect(await eventually { screen.contentUnavailableConfiguration == nil && things().count == 1 })
+        #expect(screen.toolbarItems?.isEmpty == false)
     }
 
     /// The page keeps what it showed and says so; coming back to it asks the server again.
     @Test func aRefusedPageIsWatchedAgainAfterAScreenAboveItWent() async throws {
         let fixture = try await open()
         defer { fixture.end() }
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", path: [], items: 1))
+        fixture.root.coordinator.connection(for: Self.serverId)?.appEventStreamTransportState = .connected
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", things: 1))
         let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
         fixture.show(screen)
-        #expect(await eventually { labels("serverPlace.item.", in: fixture).count == 1 })
+        func things() -> Int { labels(Self.row + "things.", in: fixture).count }
+        #expect(await eventually { things() == 1 && labels("serverPlace.notice", in: fixture).isEmpty })
         fixture.places.refuse(ServerPlaces.placeEntry, "g", "Reloading")
         let stack = try #require(screen.navigationController)
-        #expect(await eventually { !labels("serverPlace.notice", in: fixture).isEmpty })
+        #expect(await eventually { labels("serverPlace.notice", in: fixture).first?.contains("Tap to retry.") == true })
+        #expect(things() == 1)
+        #expect(await eventually { screen.content?.additionalSafeAreaInsets.bottom ?? 0 > 30 }, "the last row scrolls clear of the line")
         stack.pushViewController(UIViewController(), animated: false)
-        #expect(await eventually { !fixture.places.watched.contains("oppi.place/g") })
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", path: [], items: 3))
+        #expect(await eventually { !fixture.places.watched.contains("oppi.place.page/g") })
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", things: 3))
         stack.popViewController(animated: false)
-        #expect(await eventually { labels("serverPlace.item.", in: fixture).count == 3 })
+        #expect(await eventually { things() == 3 && labels("serverPlace.notice", in: fixture).isEmpty })
+        #expect(await eventually { screen.content?.additionalSafeAreaInsets.bottom == 0 })
+    }
+
+    /// It has the tree, and calls the page it does not know gone.
+    @Test func aComputerFromBeforeThePageIsAskedToUpdate() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let connection = try #require(fixture.root.coordinator.connection(for: Self.serverId))
+        connection.serverCapabilities?.places = .init(version: 1)
+        let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually {
+            (screen.contentUnavailableConfiguration as? UIContentUnavailableConfiguration)?.text == "Update Oppi on Your Computer"
+        })
+        #expect(!fixture.places.watched.contains("oppi.place.page/g"))
+        // Updated, it draws the page by itself.
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", things: 2))
+        connection.serverCapabilities?.places = .init(version: 2)
+        #expect(await eventually { screen.contentUnavailableConfiguration == nil && labels(Self.row + "things.", in: fixture).count == 2 })
+    }
+
+    /// The rows stay, under the line that leads to pairing again.
+    @Test func aRefusedPairingKeepsTheRowsAndSaysSo() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", things: 2))
+        fixture.show(ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root))
+        #expect(await eventually { labels(Self.row + "things.", in: fixture).count == 2 })
+        fixture.root.coordinator.connection(for: Self.serverId)?.devicePairing = .rejected
+        #expect(await eventually { labels("serverPlace.notice", in: fixture) == [DevicePairingState.unpairedTitle(serverName: "Ready")] })
+        #expect(labels(Self.row + "things.", in: fixture).count == 2)
     }
 
     /// The server restores by listing the session as new; a late word about a deleted one stays unheard.
@@ -234,7 +231,7 @@ struct ServerPlaceScreenTests {
         )
         list.connection = fixture.root.coordinator.connection(for: Self.serverId)
         #expect(list.rowActions.archive(makeTestSession(id: "s")) != nil)
-        _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, false).value
+        list.connection?.serverCapabilities?.places = nil
         #expect(list.rowActions.archive(makeTestSession(id: "s")) == nil)
     }
 
@@ -270,7 +267,7 @@ struct ServerPlaceScreenTests {
     @Test func aPlaceStartsItsSessionsInItself() async throws {
         let fixture = try await open()
         defer { fixture.end() }
-        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse", path: ["Orchard"]))
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse"))
         let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
         fixture.show(screen)
         #expect(await eventually { screen.toolbarItems?.isEmpty == false })
@@ -278,5 +275,59 @@ struct ServerPlaceScreenTests {
         capsule.sendActions(for: .touchUpInside)
         let start = try #require(fixture.root.navigation.pendingQuickSessionStart)
         #expect(start.context?.workspaceId == "g" && start.context?.serverId == Self.serverId)
+    }
+
+    @Test func aPlaceShowsAndHidesFilesAndGitButtonsBySurfaceFlags() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let connection = try #require(fixture.root.coordinator.connection(for: Self.serverId))
+        try fixture.places.set(ServerPlaces.placeEntry, "g", Self.page("Greenhouse"))
+
+        // Start with files=false, hostFiles=false, git=false (neither button shown).
+        connection.serverCapabilities?.surfaces = .init(
+            version: 1, agents: false, extensions: false, pairingApprovals: true,
+            git: false, serverSettings: false, files: false, hostFiles: false
+        )
+        let screen = ServerPlaceViewController(target: .init(serverId: Self.serverId, placeId: "g"), root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.toolbarItems?.isEmpty == false })
+
+        func hasFilesButton() -> Bool {
+            screen.toolbarItems?.contains { $0.accessibilityIdentifier == "workspace.files.open" } == true
+        }
+        func hasGitButton() -> Bool {
+            let navItems = screen.navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
+            return navItems.contains { $0.accessibilityIdentifier == "serverPlace.git" }
+        }
+        #expect(!hasFilesButton())
+        #expect(!hasGitButton())
+        #expect(!connection.offersHostFiles)
+
+        // Turn files=true while keeping hostFiles=false and git=false (Pi Roam step 1):
+        // Files shows, Git stays hidden, and host files stay off.
+        connection.serverCapabilities?.surfaces?.files = true
+        #expect(await eventually { hasFilesButton() })
+        #expect(!hasGitButton())
+        #expect(!connection.offersHostFiles)
+
+        // Tapping Files opens the project's file browser.
+        let filesItem = try #require(screen.toolbarItems?.first { $0.accessibilityIdentifier == "workspace.files.open" })
+        if let action = filesItem.primaryAction {
+            action.performWithSender(filesItem, target: nil)
+        } else if let target = filesItem.target, let sel = filesItem.action {
+            _ = target.perform(sel, with: filesItem)
+        }
+        let openedBrowser = fixture.root.navigation.workspaceStackRouteElements.compactMap { element -> FileBrowserNavTarget? in
+            if case .fileBrowser(let target) = element { return target }
+            return nil
+        }.last
+        #expect(openedBrowser == FileBrowserNavTarget(serverId: Self.serverId, workspaceId: "g", path: ""))
+
+        // Turn git=true: Git button appears.
+        connection.serverCapabilities?.surfaces = .init(
+            version: 1, agents: false, extensions: false, pairingApprovals: true,
+            git: true, serverSettings: false, files: true, hostFiles: false
+        )
+        #expect(await eventually { hasGitButton() })
     }
 }

@@ -1,8 +1,8 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { readQueuedInput } from "../../src/durable-request-content.js";
+import { CONVERSATION_CLIENT_DOCS } from "../../src/durable-client-docs.js";
 import {
-  CONVERSATION_CLIENT_DOCS,
   projectEntry,
   renderToolCall,
   toolCallsOf,

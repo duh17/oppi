@@ -69,7 +69,8 @@ const log = createLogger({ base: { component: "screens_stream" } });
 
 /** Larger than any frame the app sends: a form's draft is a few kilobytes. */
 const MAX_CLIENT_FRAME_BYTES = 128 * 1024;
-const MAX_WATCHES_PER_SOCKET = 16;
+/** An open page is one, and so is each part of a long list the person asked for (`ScreenSection.more`). */
+const MAX_WATCHES_PER_SOCKET = 64;
 
 interface ScreensStreamOptions {
   /** The plugins' views and their objects; loads the plugins on first use. */

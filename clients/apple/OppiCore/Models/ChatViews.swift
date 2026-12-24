@@ -24,7 +24,7 @@ enum ChatViews {
                   case .panel(let session?, let id, .none, let page) = link.route, session == sessionId else { return nil }
             return ChatViewPill(
                 id: id, page: page, title: title, symbol: row.symbol, status: row.status,
-                since: row.since, progress: row.progress
+                since: row.since, progress: row.progress, tallies: row.tallies
             )
         }
     }
@@ -45,17 +45,29 @@ struct ChatViewPill: Equatable, Hashable, Sendable {
     var since: Double?
     /// Running work's progress, 0 to 1, shown as a percentage.
     var progress: Double?
+    /// Counts by state from the view's summary; zero values are never shown.
+    var tallies: [PluginScreenTally]?
+
+    /// Non-zero tallies in the server's order.
+    var visibleTallies: [PluginScreenTally] {
+        (tallies ?? []).filter { $0.value > 0 }
+    }
 
     /// The view's route beside chat `sessionId` (`oppi://panel`): its pane, its pin.
     func route(sessionId: String) -> PaneRoute {
         .panel(session: sessionId, id: id, page: page)
     }
 
-    /// The pill's words after its title, at `now`: the status word, the running count, and the
-    /// progress, as text. Nothing on a pill moves but this count.
+    /// The pill's words after its title, at `now`: tallies (or the status word), the running count,
+    /// and the progress, as text. Nothing on a pill moves but this count.
     func detail(at now: Date) -> String? {
         var parts: [String] = []
-        if let text = status?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { parts.append(text) }
+        let shown = visibleTallies
+        if !shown.isEmpty {
+            parts.append(contentsOf: shown.map { "\($0.value) \($0.title)" })
+        } else if let text = status?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            parts.append(text)
+        }
         if let since { parts.append(ElapsedCount.text(since: ElapsedCount.start(epochMilliseconds: since), at: now)) }
         if let progress, progress.isFinite {
             parts.append("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")

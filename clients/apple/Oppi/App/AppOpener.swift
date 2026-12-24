@@ -912,6 +912,9 @@ final class AppOpener {
         guard isCurrent(generation) else { return .finished }
 
         if hasLoadedWorkspace(sessionId, on: connection) {
+            if let outcome = await ensureLockAncestorsLoaded(
+                of: sessionId, on: connection, serverId: serverId, previousServerId: previousServerId, generation: generation
+            ) { return outcome }
             return await openLoadedSession(
                 serverId: serverId,
                 sessionId: sessionId,
@@ -927,11 +930,18 @@ final class AppOpener {
         // The lock scope comes from loaded session data (the record, a pending
         // ask, or a dialog), never from a URL hint. Read the record and ask
         // before anything focuses the session: a cancel then leaves focus, the
-        // stream, and seen state alone. This covers a record that only became
-        // readable after the pre-switch gate; an unknown workspace still
-        // checks the session and server scopes.
-        await timer.time("recordRefreshMs") { await connection.refreshSessionRecordIfPossible(sessionId: sessionId) }
+        // stream, and seen state alone. If the server has any session lock and
+        // cannot answer for an unknown record, do not open it unread.
+        let load = await timer.time("recordRefreshMs") { await connection.loadSessionRecord(sessionId: sessionId) }
         guard isCurrent(generation) else { return .finished }
+        if connection.sessionStore.session(id: sessionId) == nil, load == .failed, scopedLock.hasSessionLock(on: serverId) {
+            restoreServer(previousServerId, after: serverId)
+            toastUnreachableIfFirstAttempt(serverId)
+            return .unreachable
+        }
+        if let outcome = await ensureLockAncestorsLoaded(
+            of: sessionId, on: connection, serverId: serverId, previousServerId: previousServerId, generation: generation
+        ) { return outcome }
         let recordUnlocked = await timer.time("lockAuthorizeMs") {
             await scopedLock.authorize(scopedLock.sessionTarget(
                 serverId: serverId,
@@ -1051,6 +1061,9 @@ final class AppOpener {
         postOpenTask = Task { @MainActor [weak self, weak connection] in
             guard let self, let connection else { return }
             await connection.refreshSessionRecordIfPossible(sessionId: sessionId)
+            if scopedLock.hasSessionLock(on: serverId) {
+                _ = await loadMissingAncestors(of: sessionId, on: connection, generation: generation)
+            }
             let refreshed = scopedLock.sessionTarget(
                 serverId: serverId,
                 sessionId: sessionId,
@@ -1217,7 +1230,7 @@ final class AppOpener {
         }
 
         await timer.time("ancestorsMs") {
-            await loadMissingAncestors(of: open.sessionId, on: connection, generation: generation)
+            _ = await loadMissingAncestors(of: open.sessionId, on: connection, generation: generation)
         }
         guard isCurrent(generation) else { return .finished }
         guard let rootId = SessionThreadGrouping.rootId(of: open.sessionId, in: connection.sessionStore.sessions) else {
@@ -1231,21 +1244,6 @@ final class AppOpener {
         return .finished
     }
 
-    /// Reads each ancestor of `sessionId` that is not loaded, so its chain reaches the root. An
-    /// ancestor the server cannot give leaves the loaded top of the chain as the root.
-    private func loadMissingAncestors(
-        of sessionId: String,
-        on connection: ServerConnection,
-        generation: UInt64
-    ) async {
-        var asked: Set<String> = []
-        while let missing = SessionThreadGrouping.missingAncestorId(of: sessionId, in: connection.sessionStore.sessions),
-              asked.insert(missing).inserted {
-            _ = await connection.loadSessionRecord(sessionId: missing)
-            guard isCurrent(generation) else { return }
-        }
-    }
-
     /// The list, with the notice a thread link to an unknown session shows.
     private func showThreadNotFound(_ origin: OpenOrigin) {
         navigation.open(.place(.allSessions), from: origin)
@@ -1253,7 +1251,7 @@ final class AppOpener {
     }
 
     /// A cancelled lock prompt goes back to the server this open switched away from.
-    private func restoreServer(_ previousServerId: String?, after serverId: String) {
+    func restoreServer(_ previousServerId: String?, after serverId: String) {
         guard let previousServerId, previousServerId != serverId else { return }
         navigation.chooseServer(previousServerId, coordinator: coordinator)
     }

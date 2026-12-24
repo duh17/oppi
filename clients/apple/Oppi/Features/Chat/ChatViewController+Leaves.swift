@@ -182,7 +182,7 @@ extension ChatViewController {
     /// Git (`ChatBarItems.mayOfferGit`), from the status loaded for this
     /// workspace only.
     var mayHaveGit: Bool {
-        guard let workspaceId = session?.workspaceId else { return false }
+        guard connection.offersGit, let workspaceId = session?.workspaceId else { return false }
         let workspace = connection.workspaceStore.workspaces.first { $0.id == workspaceId }
         return ChatBarItems.mayOfferGit(gitStatusEnabled: workspace?.gitStatusEnabled, loadedStatus: loadedGitStatus)
     }
@@ -446,6 +446,17 @@ extension ChatViewController: ChatComposerSource {
         composerDraftController.repoPointers = value
     }
     func composerSetBusyStreamingBehavior(_ value: StreamingBehavior) { model.busyStreamingBehavior = value }
+
+    func composerInputFocusDidChange(_ focused: Bool) {
+        footerAbove?.setNeedsUpdateProperties()
+    }
+
+    func composerAskCollapsedDidChange(_ collapsed: Bool) {
+        if !collapsed {
+            model.extensionDrawerCollapseRequestID &+= 1
+        }
+        footerAbove?.setNeedsUpdateProperties()
+    }
 
     func composerSend() { sendComposerAction(draftClearance: .afterSuccess) }
     func composerStop() { stopTurn() }

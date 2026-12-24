@@ -1,9 +1,22 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 @Suite("ThinkingLevelMenuSource")
 struct ThinkingLevelMenuSourceTests {
+    @Test("A model that can't think has no thinking button", arguments: [
+        ([ThinkingLevel.off], ["session.toolbar.model"]),
+        ([.off, .high], ["session.toolbar.model", "session.toolbar.thinking"]),
+    ])
+    @MainActor func thinkingButton(_ levels: [ThinkingLevel], _ shown: [String]) {
+        let row = ComposerActionRow.sessionToolbar(
+            modelTitle: "Quick", modelProvider: nil, thinkingLevel: .medium, thinkingTint: .blue, supportedThinkingLevels: levels,
+            colors: ComposerThemeColors(palette: ThemeID.dark.palette), onModelTap: { _ in }, onThinkingSelect: { _ in }, onSaveThinkingAsDefault: nil
+        )
+        #expect(row.trailing.map(\.id) == shown)
+    }
+
     @Test func missingCatalogFallsBackToAllCases() {
         #expect(ThinkingLevelMenuSource.levels(for: nil) == ThinkingLevel.allCases)
         #expect(

@@ -139,7 +139,6 @@ struct WebPageScreenTests {
             page?.close()
             hideTestWindow(window)
             scope.end()
-            UserDefaults.standard.removeObject(forKey: AppPreferenceStore.Experiments.projectTreeKey)
         }
     }
 
@@ -174,9 +173,8 @@ struct WebPageScreenTests {
         connection.setSplitStreamCapabilitiesForTesting()
         let places = ScriptedPlaces(on: connection)
         try places.set(ServerPlaces.itemEntry, "board", Self.item)
-        _ = await root.settings.set(SettingsCatalog.experimentProjectTree, true).value
         let route = ServerItemViewController(
-            item: try JSONDecoder().decode(PlaceItem.self, from: Data(##"{"id":"board","title":"Board","symbol":"globe","type":"Board"}"##.utf8)),
+            itemId: "board", title: "Board",
             in: ServerPlaceNavTarget(serverId: Self.serverId, placeId: "p"), root: root
         )
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -213,7 +211,20 @@ struct WebPageScreenTests {
         #expect(fixture.page?.webView?.configuration.websiteDataStore !== store)
     }
 
-    @Test func turningTheExperimentOffEndsThePageAndItsConnections() async throws {
+    @Test func aStrokeInsideThePageIsThePagesAndNotBack() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let stack = try #require(fixture.route.navigationController)
+        #expect(stack.interactiveContentPopGestureRecognizer?.isEnabled == false)
+        #expect(stack.interactivePopGestureRecognizer?.isEnabled == true)
+
+        stack.pushViewController(UIViewController(), animated: false)
+        #expect(await eventually { stack.interactiveContentPopGestureRecognizer?.isEnabled == true })
+    }
+
+    @Test func losingPlacesEndsThePageAndItsConnections() async throws {
         let server = try PageServer(pages: ["/open": Self.bridged])
         let fixture = try await show(server)
         defer { fixture.end(); server.cancel() }
@@ -222,7 +233,7 @@ struct WebPageScreenTests {
         weak let store = webView?.configuration.websiteDataStore
         #expect(store != nil)
 
-        _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, false).value
+        fixture.root.windowConnection?.serverCapabilities?.places = nil
         #expect(await eventually { fixture.page == nil })
         #expect(await eventually { server.streams == 0 && webView == nil && store == nil })
     }
@@ -245,7 +256,7 @@ struct WebPageScreenTests {
         #expect(await eventually { page.webView == nil && server.streams == 0 })
     }
 
-    @Test(arguments: ["experiment", "pairing", "server"])
+    @Test(arguments: ["places", "pairing", "server"])
     func aCoveredPageEndsWithWhatLetItIn(_ what: String) async throws {
         let server = try PageServer(pages: ["/open": Self.bridged])
         let fixture = try await show(server)
@@ -256,7 +267,7 @@ struct WebPageScreenTests {
         #expect(await eventually { page.view.window == nil })
         #expect(page.webView != nil, "a screen above alone keeps the page")
         switch what {
-        case "experiment": _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, false).value
+        case "places": page.connection.serverCapabilities?.places = nil
         case "pairing": page.connection.devicePairing = .rejected
         default: await fixture.root.coordinator.removeServer(id: Self.serverId)
         }

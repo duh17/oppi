@@ -167,6 +167,41 @@ struct ServerInfoDecodingTests {
         ))
     }
 
+    @Test func surfacesHostFilesDefaultsToTrueAndRespectsFalse() throws {
+        let withHostFilesOff = try JSONDecoder().decode(
+            ServerInfo.ServerSurfacesCapability.self,
+            from: Data(#"{"version":1,"agents":false,"extensions":false,"pairingApprovals":true,"git":false,"serverSettings":false,"files":true,"hostFiles":false}"#.utf8)
+        )
+        var capabilities = ServerInfo.Capabilities(
+            sessionStream: nil, dictationStream: nil, appEventStream: nil, surfaces: withHostFilesOff
+        )
+        #expect(capabilities.offersFiles == true)
+        #expect(capabilities.offersHostFiles == false)
+        #expect(capabilities.offersGit == false)
+
+        // Oppi servers omit `files` and `hostFiles`: both default on.
+        let oppiDefaults = try JSONDecoder().decode(
+            ServerInfo.ServerSurfacesCapability.self,
+            from: Data(#"{"version":1,"agents":true,"extensions":true,"pairingApprovals":true,"git":true,"serverSettings":true}"#.utf8)
+        )
+        capabilities = ServerInfo.Capabilities(
+            sessionStream: nil, dictationStream: nil, appEventStream: nil, surfaces: oppiDefaults
+        )
+        #expect(capabilities.offersFiles == true)
+        #expect(capabilities.offersHostFiles == true)
+
+        // If `files` is false, `offersHostFiles` is also false even if `hostFiles` is omitted.
+        let filesOff = try JSONDecoder().decode(
+            ServerInfo.ServerSurfacesCapability.self,
+            from: Data(#"{"version":1,"agents":false,"extensions":false,"pairingApprovals":true,"git":false,"serverSettings":false,"files":false}"#.utf8)
+        )
+        capabilities = ServerInfo.Capabilities(
+            sessionStream: nil, dictationStream: nil, appEventStream: nil, surfaces: filesOff
+        )
+        #expect(capabilities.offersFiles == false)
+        #expect(capabilities.offersHostFiles == false)
+    }
+
     // MARK: - Helpers
 
     private func makeServerInfo(

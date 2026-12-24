@@ -159,13 +159,17 @@ enum SessionRowPresentationBuilder {
         searchSnippet: AttributedString? = nil,
         catalogModels: [ModelInfo] = []
     ) -> SessionRowPresentation {
-        SessionRowPresentation(
+        let status = SessionStatusKind.resolve(session: session, pendingAskCount: pendingAskCount, seenAt: seenAt)
+        // A server that marks its sessions says why one failed; what it waits for is its mark.
+        let attention = if let standing = session.standing {
+            status == .error ? standing.reason : nil
+        } else {
+            attentionText(for: pendingAsk) ?? attentionText(forPendingAskCount: pendingAskCount, status: status)
+        }
+        return SessionRowPresentation(
             session: session,
             pendingAskCount: pendingAskCount,
-            attentionText: attentionText(for: pendingAsk) ?? attentionText(
-                forPendingAskCount: pendingAskCount,
-                status: SessionStatusKind.resolve(session: session, pendingAskCount: pendingAskCount, seenAt: seenAt)
-            ),
+            attentionText: attention,
             workspaceContext: normalizedWorkspaceContext(workspaceContext),
             modelSummaries: modelSummaries(for: session, catalogModels: catalogModels),
             seenAt: seenAt,

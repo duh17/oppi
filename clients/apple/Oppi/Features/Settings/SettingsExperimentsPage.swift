@@ -2,9 +2,9 @@ import UIKit
 
 /// Settings > Experiments: features on trial, saved on this device, each off by
 /// default; where new panes open is Settings > Panes
-/// (`SettingsPanesViewController`). Calendar in Schedules, Live Activity and Project
-/// Tree are declared in `SettingsCatalog` (`experimentCalendarEvents`,
-/// `experimentLiveActivity`, `experimentProjectTree`) and read and
+/// (`SettingsPanesViewController`). Calendar in Schedules and Live Activity
+/// are declared in `SettingsCatalog` (`experimentCalendarEvents`,
+/// `experimentLiveActivity`) and read and
 /// written through the app's device `SettingsStore`, so a switch saves as it flips
 /// and the feature follows without a relaunch. Live Voice still writes its own
 /// default key here, as it did before the settings kit; it is the one row this page
@@ -19,9 +19,9 @@ import UIKit
 /// whose capabilities loaded lacks `capabilities.liveVoice`, shown before any has
 /// loaded. Hiding it keeps the stored choice for a server that offers it later.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
-    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity, projectTree }
+    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity }
     enum Item: Hashable, Sendable {
-        case liveVoice, calendarEvents, liveActivity, projectTree
+        case liveVoice, calendarEvents, liveActivity
         /// Which calendars Schedules shows; with access only.
         case calendars
         /// Access was refused: opens Oppi's page in the system Settings.
@@ -104,7 +104,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
-            AppPreferenceStore.Experiments.projectTreeEnabled,
         ].count { $0 }
     }
 
@@ -125,13 +124,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
                 footer: calendarFooter,
                 items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
             ),
-        ] + liveActivitySection + [
-            ListSection(
-                .projectTree,
-                footer: SettingsCatalog.experimentProjectTree.copy.footer,
-                items: settingRows(SettingsCatalog.experimentProjectTree, .projectTree) { .failure($0) }
-            ),
-        ]
+        ] + liveActivitySection
     }
 
     /// Left out once every loaded server lacks Live Voice (`serverOffersLiveVoice`).
@@ -176,7 +169,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         case .liveVoice: AnyHashable(isOn(AppPreferences.Experiments.liveVoiceKey))
         case .calendarEvents: settingInputs(SettingsCatalog.experimentCalendarEvents)
         case .liveActivity: settingInputs(SettingsCatalog.experimentLiveActivity)
-        case .projectTree: settingInputs(SettingsCatalog.experimentProjectTree)
         case .calendars: AnyHashable([
             settingInputs(SettingsCatalog.calendarEventsHiddenCalendars), AnyHashable(deviceCalendar.calendars().map(\.id)),
         ])
@@ -224,7 +216,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
-        case .liveVoice, .calendarEvents, .liveActivity, .projectTree:
+        case .liveVoice, .calendarEvents, .liveActivity:
             super.dequeue(item, at: indexPath)
         case .calendars: collectionView.dequeueConfiguredReusableCell(using: calendarsRow, for: indexPath, item: item)
         case .calendarAccess: collectionView.dequeueConfiguredReusableCell(using: calendarAccessRow, for: indexPath, item: item)
@@ -248,8 +240,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
             settingToggleRow(cell, SettingsCatalog.experimentCalendarEvents)
         case .liveActivity:
             settingToggleRow(cell, SettingsCatalog.experimentLiveActivity)
-        case .projectTree:
-            settingToggleRow(cell, SettingsCatalog.experimentProjectTree)
         case .liveVoice:
             toggleRow(cell, title: String(localized: "Live Voice"), isOn: isOn(AppPreferences.Experiments.liveVoiceKey), identifier: "settings.experiments.liveVoice") { [weak self] in
                 self?.set(AppPreferences.Experiments.liveVoiceKey, $0)

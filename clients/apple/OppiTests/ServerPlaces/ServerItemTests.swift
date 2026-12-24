@@ -34,7 +34,6 @@ struct ServerItemTests {
             hideTestWindow(window)
             window.rootViewController = nil
             scope.end()
-            UserDefaults.standard.removeObject(forKey: AppPreferenceStore.Experiments.projectTreeKey)
         }
     }
 
@@ -50,9 +49,7 @@ struct ServerItemTests {
         let connection = try #require(root.coordinator.connection(for: Self.serverId))
         connection.setSplitStreamCapabilitiesForTesting()
         let places = ScriptedPlaces(on: connection)
-        _ = await root.settings.set(SettingsCatalog.experimentProjectTree, true).value
-        let item = try JSONDecoder().decode(PlaceItem.self, from: Data(#"{"id":"i","title":"Plan","symbol":"doc","type":"Document"}"#.utf8))
-        let screen = ServerItemViewController(item: item, in: ServerPlaceNavTarget(serverId: Self.serverId, placeId: "p"), root: root)
+        let screen = ServerItemViewController(itemId: "i", title: "Plan", in: ServerPlaceNavTarget(serverId: Self.serverId, placeId: "p"), root: root)
         let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         window.rootViewController = UINavigationController(rootViewController: screen)
@@ -205,7 +202,7 @@ struct ServerItemTests {
         try fixture.file("1", Self.document())
         fixture.window.makeKeyAndVisible()
         #expect(await eventually { fixture.markdown.map { Self.texts(in: $0).count > 2 } == true })
-        func notice() -> UIView? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverItem.notice" } }
+        func notice() -> UIView? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverPlace.notice" } }
         let texts = Self.texts(in: try #require(fixture.markdown))
         await select(texts[0])
         await select(texts[1])
@@ -253,7 +250,7 @@ struct ServerItemTests {
         #expect(await eventually { fixture.viewer?.shownTextContent == "# Plan" })
         // Reached, so only the refusal is worth a word.
         fixture.root.coordinator.connection(for: Self.serverId)?.appEventStreamTransportState = .connected
-        func notice() -> UIView? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverItem.notice" } }
+        func notice() -> UIView? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverPlace.notice" } }
         #expect(await eventually { notice() == nil })
         fixture.places.refuse(ServerPlaces.itemEntry, "i", "Reloading")
         #expect(await eventually { notice()?.accessibilityLabel?.contains("Tap to retry.") == true })
@@ -273,7 +270,7 @@ struct ServerItemTests {
         try fixture.file("1", "# Plan")
         fixture.window.makeKeyAndVisible()
         #expect(await eventually { fixture.viewer?.shownTextContent == "# Plan" })
-        func notice() -> String? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverItem.notice" }?.accessibilityLabel }
+        func notice() -> String? { fixture.screen.view.subviews.first { $0.accessibilityIdentifier == "serverPlace.notice" }?.accessibilityLabel }
         #expect(await eventually { notice() == nil })
         // The app's other connections may take minutes to give up; the item's own knows at once.
         fixture.places.isDown = true
@@ -312,16 +309,17 @@ struct ServerItemTests {
         #expect(fixture.places.watched == ["oppi.item/i"])
     }
 
-    @Test func aDeletedItemSaysSoAndTheExperimentsSwitchEndsIt() async throws {
+    @Test func aDeletedItemSaysSoAndLosingPlacesEndsIt() async throws {
         let fixture = try await open()
         defer { fixture.end() }
         try fixture.file("1", "# Plan")
         fixture.window.makeKeyAndVisible()
         #expect(await eventually { fixture.viewer != nil })
         func says() -> String? { (fixture.screen.contentUnavailableConfiguration as? UIContentUnavailableConfiguration)?.text }
-        _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, false).value
-        #expect(await eventually { fixture.screen.content == nil && says() == "Project Tree Is Off" })
-        _ = await fixture.root.settings.set(SettingsCatalog.experimentProjectTree, true).value
+        let connection = try #require(fixture.root.coordinator.connection(for: Self.serverId))
+        connection.serverCapabilities?.places = nil
+        #expect(await eventually { fixture.screen.content == nil && says() == "Not Available Here" })
+        connection.serverCapabilities?.places = .init(version: 2)
         #expect(await eventually { fixture.viewer != nil })
         fixture.places.end(ServerPlaces.itemEntry, "i")
         #expect(await eventually { fixture.screen.content == nil && says() == "No Longer Here" })

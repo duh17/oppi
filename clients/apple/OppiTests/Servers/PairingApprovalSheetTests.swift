@@ -308,6 +308,52 @@ struct PairingApprovalSheetTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { anchor.presentedViewController == nil })
     }
 
+    @Test("The sheet opens with where the request comes from and how long is left in sight")
+    func theDecidingFactsNeedNoScrolling() async throws {
+        let controller = present([approval("pa_1")])
+        let (anchor, window, presentation) = try await presentSheet(controller)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet(on: anchor)?.viewIfLoaded?.window != nil })
+        let shown = try #require(sheet(on: anchor))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            shown.view.layoutIfNeeded()
+            return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.expiry" }
+        })
+        let buttons = ["approve", "deny"].compactMap { Self.button("pairing.approval.\($0)", in: shown.view) }
+        let bar = try #require(buttons.map { $0.convert($0.bounds, to: nil).minY }.min())
+        // Deny under Approve across the sheet, where a thumb knows it.
+        #expect(buttons[0].convert(buttons[0].bounds, to: nil).maxY < buttons[1].convert(buttons[1].bounds, to: nil).minY)
+        for id in ["pairing.approval.source", "pairing.approval.expiry"] {
+            let cell = try #require(shown.collectionView.visibleCells.first { $0.accessibilityIdentifier == id })
+            #expect(cell.convert(cell.bounds, to: nil).maxY <= bar, "\(id)")
+        }
+        _ = presentation
+    }
+
+    @Test("A tap meant for what was there before the sheet decides nothing")
+    func theFirstTapsDoNotCount() async throws {
+        let controller = present([approval("pa_1")])
+        let (anchor, window, presentation) = try await presentSheet(controller)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet(on: anchor)?.viewIfLoaded?.window != nil })
+        let shown = try #require(sheet(on: anchor))
+        let deny = try #require(Self.button("pairing.approval.deny", in: shown.view))
+        deny.sendActions(for: .touchUpInside)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!controller.hasQueuedDeny(serverId: "sha256:s", approvalId: "pa_1"))
+        // It came while the app was away: the person sees it only as the app comes back.
+        try await Task.sleep(for: .milliseconds(600))
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: window.windowScene)
+        deny.sendActions(for: .touchUpInside)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(controller.presented != nil && !controller.hasQueuedDeny(serverId: "sha256:s", approvalId: "pa_1"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            deny.sendActions(for: .touchUpInside)
+            return controller.presented == nil || controller.hasQueuedDeny(serverId: "sha256:s", approvalId: "pa_1")
+        }, "once it stands, a tap counts")
+        _ = presentation
+    }
+
     @Test("A sheet for a request that is already expired cannot approve")
     func expiredSheetDisablesApprove() async throws {
         let now = Date()

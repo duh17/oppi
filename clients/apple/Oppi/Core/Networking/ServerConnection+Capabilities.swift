@@ -16,8 +16,9 @@ extension ServerConnection {
     /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
     var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
     /// The server runs classic sessions, Incognito included (`capabilities.sessionEngines.engines`).
-    /// On until capabilities load, and on every server that lists no engines.
-    var classicSessionsAvailable: Bool { serverCapabilities?.offersClassicSessions ?? true }
+    /// On until capabilities load, but for a server known to have places, which runs none, and on every
+    /// server that lists no engines.
+    var classicSessionsAvailable: Bool { serverCapabilities?.offersClassicSessions ?? !hasPlaces }
     /// Whether `session` can be resumed here: durable always, classic while the server runs it.
     func resumes(_ session: Session) -> Bool {
         serverCapabilities?.resumes(session) ?? true
@@ -86,15 +87,22 @@ extension ServerConnection {
         serverCapabilities?.offers(feature) ?? true
     }
     /// Whether this server supports saved Agents (`capabilities.surfaces.agents`).
-    var offersAgents: Bool { serverCapabilities?.offersAgents ?? true }
+    var offersAgents: Bool { serverCapabilities?.offersAgents ?? !hasPlaces }
     /// Whether this server exposes server-managed Extensions (`capabilities.surfaces.extensions`).
-    var offersExtensions: Bool { serverCapabilities?.offersExtensions ?? true }
+    var offersExtensions: Bool { serverCapabilities?.offersExtensions ?? !hasPlaces }
     /// Whether this server supports pairing approvals (`capabilities.surfaces.pairingApprovals`).
     var offersPairingApprovals: Bool { serverCapabilities?.offersPairingApprovals ?? true }
     /// Whether this server shows Git status (`capabilities.surfaces.git`).
-    var offersGit: Bool { serverCapabilities?.offersGit ?? true }
+    var offersGit: Bool { serverCapabilities?.offersGit ?? !hasPlaces }
+    /// Whether this server serves files, its own and a workspace's (`capabilities.surfaces.files`).
+    /// One with places serves none until it says so.
+    var offersFiles: Bool { serverCapabilities?.offersFiles ?? !hasPlaces }
+    /// Whether this server serves computer-wide host files (`capabilities.surfaces.hostFiles`).
+    var offersHostFiles: Bool { serverCapabilities?.offersHostFiles ?? !hasPlaces }
+    /// Whether this server lists a session's whole outline (`capabilities.surfaces.sessionOutline`).
+    var offersSessionOutline: Bool { serverCapabilities?.offersSessionOutline ?? !hasPlaces }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
-    var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? true }
+    var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? !hasPlaces }
     /// Whether this host serves plugin screens (`capabilities.surfaces.pluginScreens`).
     var offersPluginScreens: Bool { serverCapabilities?.offersPluginScreens ?? true }
     /// Whether this host serves an HTML page's folder reads itself (`capabilities.surfaces.serverPageFolders`).
@@ -134,13 +142,19 @@ extension ServerConnection {
             $0.placement == "settings" && $0.settings?.topic == topic && $0.scopes.contains("server")
         } ?? []
     }
-    /// The app shows the server's tree of places in place of its workspaces: the server has one,
-    /// and the Project Tree experiment is on (`settings`, the device store). A new route reads the
-    /// capabilities again: a tree already here stays meanwhile.
-    func offersPlaces(settings: SettingsStore) -> Bool {
-        guard settings.read(SettingsCatalog.experimentProjectTree).current == true else { return false }
+    /// The server keeps its sessions in places (`capabilities.places`): its session lists are one list
+    /// under the server's own marks, a session is archived, and what holds it is a project. Before the
+    /// server says so, the sessions it marked before do (`Session.standing`).
+    var hasPlaces: Bool {
+        guard let serverCapabilities else { return sessionStore.listProjectionSessions.contains { $0.standing != nil } }
+        return serverCapabilities.hasPlaces
+    }
+    /// The app shows the server's tree of places in place of its workspaces: the server has one
+    /// (`capabilities.places`). A new route reads the capabilities again: a tree already here stays
+    /// meanwhile.
+    var offersPlaces: Bool {
         guard let serverCapabilities else { return heldPlaceTree?.value != nil }
-        return serverCapabilities.places?.version ?? 0 >= 1
+        return serverCapabilities.hasPlaces
     }
     /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
     var pushRelay: URL? { serverCapabilities?.pushRelay }

@@ -402,7 +402,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         guard isShellRoute, let serverId else { return nil }
         // Workspace files follow the workspace lock; the home folder the server's.
         switch scope {
-        case .workspace(let workspaceId, _):
+        case .workspace(let workspaceId, _), .session(let workspaceId, _):
             return .workspace(serverId: serverId, workspaceId: workspaceId)
         case .hostHome:
             return .server(serverId)
@@ -526,9 +526,18 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         return false
     }
 
+    private var supportsFileIndexSearch: Bool {
+        guard case .workspace = scope else { return false }
+        return services?.connection.hasPlaces != true
+    }
+
     private var workspaceId: String {
-        if case .workspace(let workspaceId, _) = scope { return workspaceId }
-        return ""
+        switch scope {
+        case .workspace(let workspaceId, _), .session(let workspaceId, _):
+            return workspaceId
+        case .hostHome:
+            return ""
+        }
     }
 
     private var worktreeId: String? {
@@ -662,7 +671,11 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     }
 
     private var contentSource: FileBrowserContentSource {
-        isHostHome ? .hostFile : .workspaceFile
+        switch scope {
+        case .hostHome: .hostFile
+        case .session(_, let sessionId): .sessionFile(sessionId: sessionId)
+        case .workspace: .workspaceFile
+        }
     }
 
     private func contentFilePath(_ relativePath: String) -> String {
@@ -755,6 +768,13 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                         worktreeId: worktreeId,
                         after: after
                     )
+                case .session(let workspaceId, let sessionId, let listingPath):
+                    page = try await api.listWorkspaceDirectory(
+                        workspaceId: workspaceId,
+                        path: listingPath,
+                        sessionId: sessionId,
+                        after: after
+                    )
                 case .hostHome(let listingPath):
                     page = try await api.listHostDirectory(path: listingPath, after: after)
                 }
@@ -788,7 +808,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     }
 
     private func ensureFileIndex(_ services: FileBrowserServices) {
-        guard !isHostHome, let api = services.apiClient else { return }
+        guard supportsFileIndexSearch, let api = services.apiClient else { return }
         services.fileIndexStore.ensureLoaded(workspaceId: workspaceId, worktreeId: worktreeId, apiClient: api)
     }
 
@@ -803,7 +823,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         Task { [weak self] in
             guard let self else { return }
             await loadDirectory(path: currentDirectoryPath)
-            if !isHostHome, let services, let api = services.apiClient {
+            if supportsFileIndexSearch, let services, let api = services.apiClient {
                 services.fileIndexStore.invalidate()
                 services.fileIndexStore.ensureLoaded(workspaceId: workspaceId, worktreeId: worktreeId, apiClient: api)
             }
@@ -854,7 +874,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     /// The scope bar's titles: Everywhere and the folder on screen, below
     /// the root of a workspace (the home folder has no index to search).
     private var searchScopeTitles: [String]? {
-        guard !isHostHome, !isRoot else { return nil }
+        guard supportsFileIndexSearch, !isRoot else { return nil }
         return FileBrowserSearchScope.titles(folderName: folderName(currentDirectoryPath))
     }
 
@@ -1092,8 +1112,8 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         appliedLayout = layout
         let column = layout == .column
         treeColumn.accessibilityIdentifier = column ? "fileBrowser.tree" : nil
-        // The tree searches in its own field (workspace files only).
-        let showsSearchField = column && !isHostHome
+        // The tree searches in its own field (workspace files with a file index only).
+        let showsSearchField = column && supportsFileIndexSearch
         columnSearch.isHidden = !showsSearchField
         collectionTopInList?.isActive = false
         collectionTopInColumn?.isActive = showsSearchField
@@ -1732,6 +1752,9 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             route = path.hasSuffix("/")
                 ? .files(workspace: workspaceId, path: String(path.dropLast()))
                 : .file(.workspace(id: workspaceId, worktree: worktreeId), path: path, line: nil)
+        case .session(_, let sessionId):
+            guard !path.hasSuffix("/") else { return nil }
+            route = .file(.session(sessionId), path: path, line: nil)
         case .hostHome:
             route = path.hasSuffix("/")
                 ? .hostFiles(path: FileBrowserHostHomePath.rawPath(relativePath: path))
@@ -1886,7 +1909,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
 
         // The bar's search lists files in place of the folder; the column
         // searches in its own field.
-        if layout == .list, !isHostHome {
+        if layout == .list, supportsFileIndexSearch {
             installSearch()
             search.keepsNavigationBarInWideWindow()
             search.setText(state.searchText)

@@ -2,7 +2,8 @@
 // Roam's own input entry (who sent it, what they said, what they mentioned) and its images, which come as references.
 
 import { inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
-import { type Entry, type EntryView, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "./core/oppi.js";
+import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
+import { type Entry, type EntryView, type JsonRecord, type MobileRendererRegistry, projectEntry, renderToolCall } from "../core/oppi.js";
 
 /** Roam's file mention type and the subject it stores. */
 export const FILE_MENTION = "pi.files.file";
@@ -86,23 +87,20 @@ function personMessage(entry: Entry, session: string): JsonRecord {
   };
 }
 
-/** Committed entry `entry` as the app shows it. */
-export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry): EntryView {
-  const author = inputAuthor(entry);
+/** A failed answer's words after what it had already said: the app shows an entry as a card or as its content, never both. */
+const quoted = (failure: string) => `\n\n${[`**${ANSWER_FAILED}**`, "", ...failure.split("\n")].map((line) => `> ${line}`).join("\n")}`;
+
+/** Committed entry `entry` as the app shows it. `about`: what the requests entries tell of were about. */
+export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry, about: About = () => undefined): EntryView {
   const call = (name: string, args: unknown) => renderToolCall(renderers, name, args);
   const tools = { call, committedCall: () => undefined };
-  if (author?.kind === "person")
-    return projectEntry({ id: entry.id, kind: "pi.user", model: [personMessage(entry, session)] }, renderers, tools);
-  if (author !== undefined) {
-    // Another agent's message, a subagent's report, a plugin's news: a card, so it never reads as the person's words.
-    const message = entry.model?.[0];
-    const parts = Array.isArray(message?.content) ? saidParts(message.content as JsonRecord[], entry) : [];
-    const body = parts.map((part) => (part.type === "text" ? String(part.text) : "")).join("").trim();
-    const at = typeof message?.timestamp === "number" ? message.timestamp : 0;
-    return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", title: author.name, body, at } };
-  }
+  const card = cardOf(entry, about);
+  if (card !== undefined) return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", ...card } };
+  if (inputAuthor(entry) !== undefined) return projectEntry({ id: entry.id, kind: "pi.user", model: [personMessage(entry, session)] }, renderers, tools);
+  const failure = failedAnswer(entry);
   const model = entry.model?.map((message, index) => {
-    const content = withAttachments(message.content, session, entry.id, index);
+    const shown = withAttachments(message.content, session, entry.id, index);
+    const content = failure !== undefined && index === 0 && Array.isArray(shown) ? [...shown, { type: "text", text: quoted(failure) }] : shown;
     if (content === message.content || message.role !== "toolResult") return { ...message, content };
     const media = (content as JsonRecord[]).flatMap((block) => (block.attachment ? [block.attachment] : []));
     return { ...message, content, details: { ...((message.details as JsonRecord | undefined) ?? {}), ...(media.length ? { media } : {}) } };

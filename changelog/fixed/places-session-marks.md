@@ -1,0 +1,1 @@
+- **Client:** On servers that keep sessions in projects, session lists show the server's own marks (Needs you, Failed with its reason, Working, Unread) in one list, so an answer given on another device clears the row. They showed Question, Done or Idle from what this device knew.

@@ -86,6 +86,9 @@ extension ChatViewController {
             model.nowPlayingDrawerExpanded = false
             collapseNotifyChip()
             dismissKeyboard()
+            if placement == .aboveEditor, composerAskRequest != nil {
+                composer.setAskCollapsed(true)
+            }
         }
     }
 

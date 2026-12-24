@@ -23,6 +23,7 @@ import {
   PAIRING_APPROVAL_TTL_MS,
   type PairingApprovalEvents,
 } from "../src/device-pairing.js";
+import { createLogger } from "../src/logger.js";
 import { pushCollapseId, PushSender } from "../src/push/push-sender.js";
 import type { RequestPrincipal } from "../src/request-principal.js";
 import { createRouteHelpers } from "../src/routes/http.js";
@@ -81,6 +82,7 @@ function createPairing(extra: Partial<ConstructorParameters<typeof DevicePairing
       emitPairingApprovalSettled: (approvalId, outcome) => events.push({ approvalId, outcome }),
     },
     now: () => clock,
+    log: createLogger({ base: { component: "device_pairing" } }),
     ...extra,
   });
   dispatch = createIdentityRoutes(

@@ -8,7 +8,12 @@ import { createHash } from "node:crypto";
 import { verifyDeviceSignature } from "../storage/device-auth.js";
 import type { DevicePublicKey, PushEvent, PushRegistrationRequest, PushSuite } from "../types.js";
 import { PUSH_PQ_PUBLIC_KEY_BYTES, PUSH_PUBLIC_KEY_BYTES, pushKeyId } from "./envelope.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
+import {
+  validatePushEvents,
+  validatePushLiveActivity,
+  validatePushSuites,
+} from "./registration-settings.js";
 
 /** How far `issuedAt` may be from the server clock. */
 export const PUSH_REGISTRATION_MAX_SKEW_MS = 10 * 60 * 1000;
@@ -100,9 +105,9 @@ export function checkPushRegistration(input: {
   let events: PushEvent[];
   let suites: PushSuite[];
   try {
-    liveActivity = validateSetting("pushLiveActivity", body.liveActivity);
-    events = validateSetting("pushEvents", body.events);
-    suites = validateSetting("pushSuites", body.suites);
+    liveActivity = validatePushLiveActivity(body.liveActivity);
+    events = validatePushEvents(body.events);
+    suites = validatePushSuites(body.suites);
   } catch (error) {
     if (!(error instanceof SettingValidationError)) throw error;
     return { ok: false, status: 400, error: error.message };

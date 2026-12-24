@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { activeEntries, ChatStream, type Frame, Projector, type View } from "../chat.ts";
+import { activeEntries, ChatStream, type Frame, Projector, type View } from "../phone/chat.ts";
 import type { Entry } from "../core/oppi.js";
-import { attachmentId, attachmentTarget } from "../entries.ts";
+import { attachmentId, attachmentTarget } from "../phone/entries.ts";
 
 const person = { kind: "person", person: "p1", name: "Ann" };
 const said = (id: number, text: string, mentions: object[] = [], extra: object[] = []): Entry => ({
@@ -58,10 +58,118 @@ describe("a phone's chat", () => {
     chat.detach();
   });
 
+  const failedWith = (id: number, content: object[], errorMessage?: string): Entry => ({
+    id,
+    kind: "pi.assistant",
+    model: [{ role: "assistant", timestamp: 5, stopReason: "error", content, ...(errorMessage ? { errorMessage } : {}) }],
+  });
+  type Shown = { id: number; card?: { title: string; body?: string; status?: string; accent?: string }; model?: { content: { type: string; text?: string }[] }[] };
+  const shownOf = (...entries: Entry[]) => {
+    const { chat, frames } = stream({ entries, docs: {} });
+    chat.attach({});
+    chat.detach();
+    return frames[0]?.entries as Shown[];
+  };
+
+  it("says why an answer failed in its provider's words, each try's, and keeps what it had said", () => {
+    const [first, second, cut] = shownOf(failedWith(4, [], "429 Too busy"), failedWith(5, [{ type: "text", text: " " }], "402 Out of credit"), failedWith(6, [{ type: "text", text: "Week 1" }], "Cut\noff"));
+    assert.deepEqual([first?.card?.title, first?.card?.body, first?.card?.accent], ["The answer failed", "429 Too busy", "error"]);
+    assert.equal(second?.card?.body, "402 Out of credit");
+    assert.equal(cut?.card, undefined);
+    assert.deepEqual(cut?.model?.[0]?.content.map(({ text }) => text), ["Week 1", "\n\n> **The answer failed**\n> \n> Cut\n> off"]);
+  });
+
+  it("ends with why a run gave no answer, until the next one, also for an app that comes back", async () => {
+    const entries = [said(3, "Hi")];
+    const ended = (runFailure: object, more: object = {}): View => ({ entries, docs: { "pi.live": { runFailure, ...more } } });
+    const noModel = { taskId: 4, inputs: [], reason: "no_model", detail: "No model x/y" };
+    const { chat, frames } = stream({ entries, docs: { "pi.live": { run: { taskId: 4 } } } });
+    const last = () => (frames.at(-1)?.entries as Shown[] | undefined)?.at(-1);
+    chat.attach({});
+    chat.advance(ended(noModel));
+    await settled();
+    assert.deepEqual([frames.at(-1)?.type, last()?.card?.title, last()?.card?.body], ["snapshot", "The run ended without an answer", "No model x/y"]);
+    const shown = last()?.id;
+    chat.advance(ended(noModel, { usage: 1 }));
+    await settled();
+    assert.equal(frames.filter(({ type }) => type === "snapshot").length, 2);
+    // Its newest is no entry of Roam's, so nothing that came meanwhile is taken for known.
+    chat.attach({ afterEntryId: shown! });
+    assert.deepEqual([frames.at(-1)?.type, last()?.id], ["snapshot", shown]);
+    chat.attach({ afterEntryId: 3 });
+    assert.equal(last()?.id, shown);
+    chat.advance({ entries: [...entries, said(5, "Again")], docs: { "pi.live": { run: { taskId: 6 } } } });
+    await settled();
+    assert.deepEqual([frames.at(-1)?.type, last()?.id], ["snapshot", 5]);
+    // Said already, or no failure at all.
+    chat.advance({ entries: [...entries, failedWith(7, [], "402")], docs: { "pi.live": { runFailure: { taskId: 6, reason: "model_error", detail: "402" } } } });
+    await settled();
+    assert.equal(last()?.id, 7);
+    chat.advance(ended({ taskId: 8, reason: "aborted" }));
+    await settled();
+    assert.notEqual(last()?.id, shown);
+    chat.detach();
+  });
+
+  it("shows nothing written for the agent as somebody's words", () => {
+    const input = (id: number, author: object, text: string, more: object = {}): Entry => ({ ...said(id, text), data: { author, ...more } });
+    const user = (id: number, kind: string, text: string, data?: unknown): Entry => ({ id, kind, ...(data ? { data } : {}), model: [{ role: "user", timestamp: 1, content: text }] });
+    const comments = { harness: "drawn", author: person, drawn: { document: "d", name: "Plan", comments: [{ quote: "row 2", deleted: false, text: "Prune it" }] } };
+    const shown = shownOf(
+      input(4, { kind: "plugin", plugin: "acme.hooks", name: "Hooks" }, "Deployed"),
+      user(5, "pi.user", "Go on until the tests pass"),
+      user(6, "acme.news.item", '{"raw":true}'),
+      user(7, "pi.things.reply", "Question status update (JSON): {}", { request: "gone", status: "expired", toolCall: "c" }),
+      user(8, "pi.things.request-status", "Request status update (JSON): {}", { request: "gone", status: "declined" }),
+      user(9, "pi.things.elevation-ended", "ended", { kind: "elevation", place: "Shop", why: "taken-back", by: "Ann" }),
+      { ...said(10, "<document-comments/>"), kind: "pi.markdown-documents.comments", data: comments },
+      { id: 11, kind: "pi.sessions.chat", data: { author: person, said: "Lunch?", mentions: [], sentAt: 5 } },
+    );
+    assert.deepEqual(shown.filter(({ model }) => model !== undefined), []);
+    assert.deepEqual(
+      shown.map(({ card }) => [card?.title, card?.status, card?.body]),
+      [
+        ["Hooks", undefined, "Deployed"],
+        ["Agent", undefined, "Go on until the tests pass"],
+        ["Someone", undefined, '{"raw":true}'],
+        ["Question expired", undefined, undefined],
+        ["Declined", undefined, undefined],
+        ["Ann took back the agent's Admin at Shop", undefined, undefined],
+        ["Plan", "Ann", "“row 2”\nPrune it"],
+        ["Ann", "Chat", "Lunch?"],
+      ],
+    );
+  });
+
   it("starts from a compaction, then the entries it keeps", () => {
     const compaction: Entry = { id: 6, kind: "pi.compaction", head: 4, model: [{ role: "user", content: "summary" }] };
     const view: View = { entries: [said(3, "old"), answered(4, "kept"), compaction, answered(7, "new")], docs: {} };
     assert.deepEqual(activeEntries(view).entries.map(({ id }) => id), [6, 4, 7]);
+  });
+
+  it("catches a throw in its update timer, detaches, and reports to onError", async () => {
+    let calls = 0;
+    let onFailed: (error: unknown) => void = () => {};
+    const failed = new Promise<unknown>((resolve) => {
+      onFailed = resolve;
+    });
+    const chat = new ChatStream(
+      1,
+      { entries: [said(1, "Hi")], docs: {} },
+      new Projector("s1", (thing) => thing),
+      () => {
+        if ((calls += 1) === 2) throw new Error("boom");
+      },
+      onFailed,
+    );
+    chat.attach({});
+    chat.advance({ entries: [said(1, "Hi"), answered(2, "Hello")], docs: {} });
+    const caught = await failed;
+    assert.match(String(caught), /boom/);
+    // Detached after error: further advances do not call send again.
+    chat.advance({ entries: [said(1, "Hi"), answered(2, "Hello"), answered(3, "More")], docs: {} });
+    await settled();
+    assert.equal(calls, 2);
   });
 });
 

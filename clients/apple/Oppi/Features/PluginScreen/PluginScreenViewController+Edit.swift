@@ -66,7 +66,7 @@ extension PluginScreenViewController {
               let section = content?.sections.first(where: { $0.id == id }) else { return }
         let folded = isFolded(section)
         let identifier = "screen.\(entry).\(page).\(id)"
-        let menu = section.menu?.isEmpty == false ? section.menu : nil
+        let menu = !isScopedChatLocked && section.menu?.isEmpty == false ? section.menu : nil
         let make: (() -> [UIMenuElement])? = menu.map { menu in
             { [weak self] in self?.menuElements(menu, row: nil, section: id, identifier: identifier) ?? [] }
         }
@@ -90,9 +90,9 @@ extension PluginScreenViewController {
         }
     }
 
-    /// The switcher the page shows now: none on a form or a page in its own state.
+    /// The switcher the page shows now: none on a form, a locked chat, or a page in its own state.
     var shownSwitcher: PluginScreenPage.Switcher? {
-        content?.state == nil && !isForm ? content?.switcher : nil
+        !isScopedChatLocked && content?.state == nil && !isForm ? content?.switcher : nil
     }
 
     /// The switcher goes in the window's toolbar, on a Mac page whose own item (or its pinned
@@ -162,6 +162,8 @@ extension PluginScreenViewController {
         shownPage = option.page
         failures = [:]
         expanded = []
+        showsAll = []
+        parts = [:]
         startWatching()
     }
 

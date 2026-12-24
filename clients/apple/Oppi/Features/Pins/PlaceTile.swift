@@ -33,10 +33,9 @@ struct PlaceTile: Equatable {
         } else {
             subtitle ?? route.placeLocation(names)
         }
-        var isLocked = false
-        if let serverID, let workspaceId = route.workspaceId {
-            isLocked = ScopedLockService.shared.isLocked(.workspace(serverId: serverID, workspaceId: workspaceId))
-        }
+        let isLocked = serverID.map {
+            ScopedLockService.shared.isLocked(PaneEntries.lockTarget(PaneStackEntry(serverId: $0, route: route)))
+        } ?? false
         return PinTilePlace(
             route: route,
             title: title ?? route.placeName(names),

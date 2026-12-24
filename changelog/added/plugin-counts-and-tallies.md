@@ -1,0 +1,1 @@
+- **Client/Server:** Plugin pages can show grouped counts that expand inline, chat view pills display non-zero tallies above the composer, and session lists show tallies for chat views that opt in. See [Views](docs/extensions/views.md#counts).

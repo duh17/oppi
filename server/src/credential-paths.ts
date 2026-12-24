@@ -5,7 +5,7 @@
  * `isCredentialPath` names, so a credential the editor refuses is never visible to a guest.
  */
 
-import { basename, relative, sep } from "node:path";
+import { basename, posix, relative, sep } from "node:path";
 
 import { isPathWithinRoot } from "./path-utils.js";
 
@@ -37,19 +37,37 @@ const CREDENTIAL_HOME_PATHS = [
   ".gem/credentials",
   ".terraform.d/credentials.tfrc.json",
   ".vault-token",
+  // Pi Roam default state folders on macOS and Linux (whole state folder is refused).
+  "library/logs/pi",
+  ".local/state/pi",
 ];
+
+/**
+ * Pi Roam's default data family folders on macOS, Linux, and Windows. Only `scratch` (sessions
+ * without a project) and `uploads` (attachments and generated files) are readable; everything else
+ * (`pis`, `env`, `tools`, `runtime`, `backups`, `install`, `logs`, `cache`, …) is refused.
+ */
+const ROAM_DATA_HOME_PATHS = [
+  "library/application support/pi",
+  ".local/share/pi",
+  "appdata/local/pi",
+];
+const ROAM_DATA_READABLE_SUBDIRS = new Set(["scratch", "uploads"]);
 
 /** Key-store folder names that are credentials anywhere in a path. */
 const CREDENTIAL_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".azure", ".kube"]);
+
+/** Pi Roam file-vault key folders (`fileVaultKeyPath`: `.<data-dir-name>.secrets-key-<scope>`). */
+const SECRETS_KEY_SEGMENT = /^\..+\.secrets-key-/;
 
 /**
  * Credential file names anywhere, in a checkout too: env files (but not the `.example`,
  * `.sample`, and `.template` copies a repository commits), login files (`.netrc`, `.npmrc`,
  * `.pypirc`, `.pgpass`, `.git-credentials`), auth stores (`auth.json`, `mcp-auth.json`), and key
- * material.
+ * material, an SSH key pair's private half by its usual names (`id_ed25519`, `id_rsa_work`; not `.pub`).
  */
 const CREDENTIAL_FILE_NAME =
-  /^(?:\.env(?:\.(?!(?:example|sample|template)$).*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|(?:.*[-_.])?auth\.json|.*\.(?:pem|key|p12|pfx))$/;
+  /^(?:\.env(?:\.(?!(?:example|sample|template)$).*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|(?:.*[-_.])?auth\.json|.*\.(?:pem|key|p12|pfx|ppk)|(?:id|identity)_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:[-_. ].*)?(?<!\.pub))$/;
 
 /** Docker's registry logins, wherever a `.docker` folder holds them (`DOCKER_CONFIG`). */
 const DOCKER_CONFIG = ".docker/config.json";
@@ -63,34 +81,63 @@ const DOCKER_CONFIG = ".docker/config.json";
 const HOME_CREDENTIAL_FILE_NAME =
   /^(?:\.?credentials(?:\.[a-z0-9]+)*|secrets?\.[a-z0-9]+|.*tokens?\.json)$/;
 
-/** Pi's config files that can hold literal API keys and headers, by agent-relative name. */
-const AGENT_DIR_CREDENTIALS = new Set(["models.json", "mcp.json"]);
+/** Pi and Pi Roam config files that can hold literal API keys, headers, or identity keys. */
+const AGENT_DIR_CREDENTIALS = /^(?:models\.json|mcp\.json|identity_ed25519.*)$/;
 
 /**
  * Oppi's own secrets in its data directory, by top-level name: the config
- * (auth tokens) and its copies, the identity, ssh, TLS, and iroh keys, the
- * server's environment file, and anything named a backup (`backups`, which
- * migrations fill with copies of the config, and an archive folder such as
- * `runtime-backups`), since a backup can hold any of them. The rest of the
+ * (auth tokens) and its copies, token files, the identity, ssh, TLS, and iroh
+ * keys, the server's environment file, and anything named a backup (`backups`,
+ * which migrations fill with copies of the config, and an archive folder such
+ * as `runtime-backups`), since a backup can hold any of them. The rest of the
  * directory (worktrees, sandbox mounts, Skills, prompts) reads like any other
  * file.
  */
 const DATA_DIR_CREDENTIALS =
-  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|env|ssh|tls|iroh|.*backup.*)$/;
+  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|.*tokens?\.json.*|env|ssh|tls|iroh|.*backup.*)$/;
 
 /** Canonical roots the credential and refusal lists are anchored at. */
 export interface ProtectedRoots {
   home: string;
   dataDir: string | null;
   agentDir: string | null;
+  /** Whole directories whose contents are always credentials (e.g. a custom Pi Roam state dir). */
+  credentialDirs?: readonly string[];
+  /** Pi Roam data directories whose contents are credentials except `scratch` and `uploads`. */
+  roamDataDirs?: readonly string[];
 }
 
 function isUnder(rel: string, prefix: string): boolean {
   return rel === prefix || rel.startsWith(`${prefix}/`);
 }
 
+function isRoamDataSecret(sub: string): boolean {
+  if (sub === "") return false;
+  return !ROAM_DATA_READABLE_SUBDIRS.has(sub.split("/")[0] ?? "");
+}
+
 function posixRelative(from: string, to: string): string {
   return relative(from, to).split(sep).join("/");
+}
+
+const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
+
+function normWindows(path: string): string {
+  const slashed = path.replace(/\\/g, "/");
+  const rest = posix.normalize(`/${slashed.slice(2)}`);
+  return `${slashed.slice(0, 2).toLowerCase()}${rest === "/" ? "" : rest.toLowerCase()}`;
+}
+
+function relativeWithin(candidate: string, root: string): string | null {
+  if (WINDOWS_DRIVE.test(candidate) || WINDOWS_DRIVE.test(root)) {
+    if (!WINDOWS_DRIVE.test(candidate) || !WINDOWS_DRIVE.test(root)) return null;
+    const c = normWindows(candidate);
+    const r = normWindows(root);
+    if (c === r) return "";
+    return c.startsWith(`${r}/`) ? c.slice(r.length + 1) : null;
+  }
+  if (!isPathWithinRoot(candidate, root)) return null;
+  return posixRelative(root, candidate).toLowerCase();
 }
 
 /**
@@ -103,22 +150,62 @@ function posixRelative(from: string, to: string): string {
  * more.
  */
 export function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean {
-  if (roots.dataDir && isPathWithinRoot(absolutePath, roots.dataDir)) {
-    const top = posixRelative(roots.dataDir, absolutePath).toLowerCase().split("/")[0];
-    if (DATA_DIR_CREDENTIALS.test(top)) return true;
+  if (roots.credentialDirs?.some((dir) => relativeWithin(absolutePath, dir) !== null)) {
+    return true;
   }
-  if (roots.agentDir && isPathWithinRoot(absolutePath, roots.agentDir)) {
-    const rel = posixRelative(roots.agentDir, absolutePath).toLowerCase();
-    if (AGENT_DIR_CREDENTIALS.has(rel)) return true;
+  if (roots.roamDataDirs) {
+    for (const dir of roots.roamDataDirs) {
+      const sub = relativeWithin(absolutePath, dir);
+      if (sub !== null && isRoamDataSecret(sub)) return true;
+    }
   }
-  const rel = posixRelative(roots.home, absolutePath).toLowerCase();
-  const segments = rel.split("/");
+  if (roots.dataDir) {
+    const sub = relativeWithin(absolutePath, roots.dataDir);
+    if (sub !== null && DATA_DIR_CREDENTIALS.test(sub.split("/")[0] ?? "")) return true;
+  }
+  if (roots.agentDir) {
+    const sub = relativeWithin(absolutePath, roots.agentDir);
+    if (sub !== null && AGENT_DIR_CREDENTIALS.test(sub)) return true;
+  }
+  const homeRel = relativeWithin(absolutePath, roots.home);
+  if (homeRel !== null) {
+    // Default Oppi data folder (`~/.config/oppi`), even when `dataDir` is null or overridden;
+    // worktrees and prompts under it stay readable.
+    if (isUnder(homeRel, ".config/oppi")) {
+      const sub = homeRel.slice(".config/oppi".length + 1);
+      const top = sub.split("/")[0] ?? "";
+      if (DATA_DIR_CREDENTIALS.test(top)) return true;
+    }
+    // Default Pi agent folder (`~/.pi/agent`) and Pi Roam config folder (`~/.config/pi` and `~/.config/pi/server/<name>`).
+    if (isUnder(homeRel, ".pi/agent")) {
+      const sub = homeRel.slice(".pi/agent".length + 1);
+      if (AGENT_DIR_CREDENTIALS.test(sub)) return true;
+    }
+    if (isUnder(homeRel, ".config/pi")) {
+      const sub = homeRel.slice(".config/pi".length + 1);
+      if (AGENT_DIR_CREDENTIALS.test(sub)) return true;
+      const serverMatch = /^server\/[^/]+\/(.+)$/.exec(sub);
+      if (serverMatch && AGENT_DIR_CREDENTIALS.test(serverMatch[1])) return true;
+    }
+    for (const prefix of ROAM_DATA_HOME_PATHS) {
+      if (isUnder(homeRel, prefix)) {
+        const sub = homeRel.length === prefix.length ? "" : homeRel.slice(prefix.length + 1);
+        if (isRoamDataSecret(sub)) return true;
+      }
+    }
+    if (CREDENTIAL_HOME_PATHS.some((path) => isUnder(homeRel, path))) return true;
+  }
+  const norm = WINDOWS_DRIVE.test(absolutePath)
+    ? normWindows(absolutePath)
+    : posix.normalize(absolutePath.split(sep).join("/")).toLowerCase();
+  const segments = norm.split("/");
   return (
-    CREDENTIAL_HOME_PATHS.some((path) => isUnder(rel, path)) ||
-    segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
+    segments.some(
+      (segment) => CREDENTIAL_SEGMENTS.has(segment) || SECRETS_KEY_SEGMENT.test(segment),
+    ) ||
     CREDENTIAL_FILE_NAME.test(segments[segments.length - 1] ?? "") ||
-    rel === DOCKER_CONFIG ||
-    rel.endsWith(`/${DOCKER_CONFIG}`)
+    norm === DOCKER_CONFIG ||
+    norm.endsWith(`/${DOCKER_CONFIG}`)
   );
 }
 

@@ -111,6 +111,8 @@ final class PluginScreenStream {
     private var watches: [String: Watch] = [:]
     private var calls: [String: CheckedContinuation<Result, Never>] = [:]
     private var nextId = 0
+    /// Last time `watch(...)` fired a `watch_ping` on the current socket (rate-limited).
+    private var lastWatchPingAt: ContinuousClock.Instant?
     /// Backgrounded: no socket until `resume`, the watches kept for it.
     private var suspended = false
     /// This reconnect loop's log decisions; a new loop starts a new failure run.
@@ -176,7 +178,11 @@ final class PluginScreenStream {
         watches[id] = Watch(entry: entry, scope: scope, page: page, draws: draws, onMessage: onMessage)
         if let socket {
             send(.watch(watch: id, entry: entry, scope: scope, page: page, draws: draws), on: socket)
-            checkAlive(socket, reason: "watch_ping")
+            let now = ContinuousClock.now
+            if lastWatchPingAt.map({ now - $0 >= .seconds(5) }) ?? true {
+                lastWatchPingAt = now
+                checkAlive(socket, reason: "watch_ping")
+            }
         } else {
             startIfNeeded()
         }
@@ -276,6 +282,7 @@ final class PluginScreenStream {
     }
 
     private func closeSocket() {
+        lastWatchPingAt = nil
         loop?.cancel()
         loop = nil
         keepAlive?.cancel()

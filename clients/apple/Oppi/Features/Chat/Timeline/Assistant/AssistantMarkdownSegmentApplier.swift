@@ -1452,7 +1452,8 @@ final class AssistantMarkdownSegmentApplier {
         )
         tableView.configureResourceReferenceScope(
             serverID: config.resourceAccess.identity.serverID,
-            workspaceID: config.resourceAccess.identity.workspaceID
+            workspaceID: config.resourceAccess.identity.workspaceID,
+            sessionID: config.resourceAccess.identity.sessionID
         )
         configureTableChrome(tableView, config: config)
         tableView.apply(headers: headers, rows: rows, alignments: alignments, palette: palette)

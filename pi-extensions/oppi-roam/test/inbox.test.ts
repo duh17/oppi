@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { after, before, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
+import { answerCard, cardsNow, followCards, Settled } from "../inbox/asks.ts";
+import { answer, sourceOf } from "../inbox/requests.ts";
+import { entryView } from "../phone/entries.ts";
+import { placesNow, sessionNow, sessionsNow } from "../phone/places.ts";
+import { openSession } from "../phone/session.ts";
+import { appEvents } from "../phone/socket.ts";
+import { GLOBAL, heldRun, type Roam, roam } from "./roam.ts";
+
+let pi: Roam;
+let ann: PagePerson;
+let eve: PagePerson;
+let shop: string;
+before(async () => {
+  pi = await roam(TEST_MODEL_PROVIDER, "plants");
+  ann = await owner(pi.server, context);
+  shop = await place("Shop");
+  eve = await person(pi.server, { name: "Eve", in: [shop as never], role: "participant" }, context);
+});
+after(async () => {
+  await pi.close();
+  assert.deepEqual(pi.errors(), []);
+});
+
+const place = async (name: string, inside = GLOBAL, kind: string = Project.name, input: object = { folder: pi.server.home }) =>
+  (await pi.at(ann, inside, (held, ctx) => held.makeWorkspace({ kind, name, input }, ctx))).workspace;
+const ask = async (question: string, choices?: string[], why = "", type: string = Question.name) =>
+  ((await pi.at(eve, shop, (held, ctx) => held.raise({ type, input: { question, ...(choices ? { choices } : {}) }, why }, ctx))) as { request: string }).request;
+/** An agent's answer that asks a question. */
+const asks = (args: object) => callAnswer("codemode", { code: `return await tools.pi__things__workspace__ask(${JSON.stringify(args)})` });
+/** A session of Ann's whose agent answers `script`, after her first message. */
+let models = 0;
+const working = (name: string, ...script: string[]) => workingIn(shop, name, ...script);
+const workingIn = async (inside: string, name: string, ...script: string[]) => {
+  const [global] = (await pi.as(ann, placesNow)).keys();
+  const provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script, name: `Faux ${(models += 1)}` }, context);
+  const session = await place(name, inside, SessionWorkspace.name, { model: { provider, model: "faux-1", thinking: "off" } });
+  await pi.as(ann, (ctx) => say(session, "Hi", ctx));
+  return session;
+};
+const say = async (session: string, words: string, ctx: Ctx) =>
+  void (await withTicks((await openSession(ctx, session)).feed, "send")?.submit({ parts: [words], whenBusy: "followUp", requestId: words as never }, ctx));
+
+type Row = { kind: string; id: string; title: string; subtitle?: string; push?: string; text?: string; action?: unknown; link?: string; status?: { text: string } };
+type Section = { id: string; header?: string; rows: Row[]; collapsed?: true };
+const rowsOf = (page: { sections?: Section[] }) => page.sections?.flatMap(({ rows }) => rows) ?? [];
+const sectionOf = (page: { sections?: Section[] }, title: string) => page.sections?.find(({ rows }) => rows[0]?.title === title);
+const past = (page: { sections?: Section[] }, title: string) => page.sections?.find(({ id }) => id === "history")?.rows.find((row) => row.title === title);
+
+it("says all is caught up before anyone asked", async () => {
+  const page = await (await pi.phone(ann)).watch("oppi.inbox", "list").until(({ state }) => state);
+  assert.deepEqual([page.title, page.state.kind, page.state.title], ["Inbox", "empty", "All caught up"]);
+});
+
+it("offers a switch for each kind of alert", async () => {
+  const page = await (await pi.phone(ann)).watch("oppi.inbox", "alerts").until(({ sections }) => sections);
+  assert.deepEqual(rowsOf(page).filter(({ kind }) => kind === "toggle").map(({ id }) => id), ["requests", "sessions"]);
+  assert.match(page.sections[0].footer, /One from a private project says only/);
+});
+
+it("answers a two-choice question from its own buttons, once, and moves it to History", async () => {
+  const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
+  await ask("Paint the door green?", ["Yes", "No"], "The old one is grey.");
+  const page = await list.until((value) => sectionOf(value, "Paint the door green?"));
+  const section = sectionOf(page, "Paint the door green?");
+  assert.deepEqual([section?.header, section?.rows[0]?.subtitle, section?.rows.slice(1).map(({ kind, title }) => [kind, title])], ["Eve · Shop", "The old one is grey.", [["button", "Yes"], ["button", "No"]]]);
+  // The question's own row names no choice.
+  assert.equal((await list.act("answer", section?.rows[0]?.id)).ok, false);
+  const taps = await Promise.all([list.act("answer", section?.rows[1]?.id), list.act("answer", section?.rows[2]?.id)]);
+  assert.equal(taps.filter(({ ok }) => ok).length, 1, JSON.stringify(taps));
+  assert.match(String(taps.find(({ ok }) => !ok)?.message), /already/);
+  const done = await list.until((value) => past(value, "Paint the door green?"));
+  assert.equal(sectionOf({ sections: done.sections.filter(({ id }: Section) => id !== "history") }, "Paint the door green?"), undefined);
+  assert.equal(past(done, "Paint the door green?")?.status?.text, "You answered");
+  assert.equal(done.sections.at(-1).collapsed, true);
+});
+
+it("answers more choices and free text on a page of their own", async () => {
+  const phone = await pi.phone(ann);
+  const list = phone.watch("oppi.inbox", "list");
+  await ask("Which colour?", ["Red", "Green", "Blue"]);
+  await ask("What is the door code?");
+  const page = await list.until((value) => sectionOf(value, "Which colour?") && sectionOf(value, "What is the door code?"));
+  const colour = phone.watch("oppi.inbox", sectionOf(page, "Which colour?")?.rows[1]?.push ?? "");
+  const buttons = (await colour.until(({ sections }) => sections?.length === 2)).sections[1].rows as Row[];
+  assert.deepEqual(buttons.map(({ title }) => title), ["Red", "Green", "Blue"]);
+  const code = phone.watch("oppi.inbox", sectionOf(page, "What is the door code?")?.rows[1]?.push ?? "");
+  const form = await code.until(({ submit }) => submit);
+  assert.deepEqual([rowsOf(form)[0]?.text, form.submit.requires], ["What is the door code?", ["answer"]]);
+  assert.equal((await code.act("submit", undefined, { answer: "  " })).ok, false);
+  assert.deepEqual((await colour.act("answer", buttons[1]?.id)).nav, { kind: "pop" });
+  assert.equal((await code.act("submit", undefined, { answer: "4711" })).ok, true);
+  const done = await list.until((value) => past(value, "Which colour?") && past(value, "What is the door code?"));
+  assert.match(String(past(done, "Which colour?")?.subtitle), /^Your answer: Green\n/);
+  assert.match(String(past(done, "What is the door code?")?.subtitle), /^Your answer: 4711\n/);
+  await code.until(({ state }) => state?.title === "You answered");
+});
+
+it("takes no answer to what the phone no longer shows", async () => {
+  const request = await ask("Close early?", ["Yes", "No"]);
+  await pi.as(ann, async (ctx) => {
+    await assert.rejects(answer(request, "other-words", { choice: 0 }, ctx), /changed/);
+    await assert.rejects(answer(request, undefined, { choice: 5 }, ctx), /empty/);
+    await assert.rejects(answer("no-such-request", undefined, "decline", ctx), /gone/);
+  });
+  const tom = await person(pi.server, { name: "Tom", in: [await place("Barn")] as never, role: "participant" }, context);
+  await assert.rejects(pi.as(tom, (ctx) => answer(request, undefined, { choice: 0 }, ctx)), /gone/);
+  await pi.as(ann, (ctx) => answer(request, undefined, "decline", ctx));
+  await (await pi.phone(ann)).watch("oppi.inbox", "list").until((value) => past(value, "Close early?")?.status?.text === "You declined");
+});
+
+it("sends another plugin's request to the computer, or declines it", async () => {
+  await ask("Water the fern", undefined, "It is dry.", "acme.plants.water");
+  const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
+  const section = sectionOf(await list.until((value) => sectionOf(value, "Water: Water the fern")), "Water: Water the fern");
+  assert.equal(section?.rows[1]?.text, "Answer it in Pi Roam on your computer.");
+  assert.equal((await list.act("decline", section?.rows[0]?.id)).ok, true);
+  await list.until((value) => past(value, "Water: Water the fern")?.status?.text === "You declined");
+});
+
+it("shows a session's question in its chat until it is answered, there or elsewhere", async () => {
+  const session = await working("Fix login", asks({ question: "Delete the old table?", choices: ["Keep", "Delete"], why: "It is empty." }), "I asked.");
+  await pi.as(ann, async (ctx) => {
+    const frames: JsonRecord[] = [];
+    const cards = await followCards(session, (frame) => frames.push(frame), ctx);
+    const until = async (is: () => unknown) => {
+      for (const end = Date.now() + 20_000; !is(); await new Promise((resolve) => setTimeout(resolve, 20))) if (Date.now() > end) throw new Error(`Never came: ${JSON.stringify(frames)}`);
+    };
+    await until(() => frames.length === 1);
+    const [{ id, ...card } = {}] = frames;
+    assert.deepEqual(card, { type: "extension_ui_request", title: "Delete the old table?", message: "It is empty.", method: "select", options: ["Keep", "Delete"] });
+    assert.equal((await sessionNow(ctx, session)).mark, "needs_you");
+    const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
+    const section = sectionOf(await list.until((value) => sectionOf(value, "Delete the old table?")), "Delete the old table?");
+    assert.deepEqual([section?.header, section?.rows[0]?.link], ["Fix login · Shop", `oppi://session/${session}`]);
+    cards.again();
+    await until(() => frames.length === 2);
+    const other = await working("Other", "Hello.");
+    assert.deepEqual(await cardsNow(other, ctx), []);
+    await assert.rejects(answerCard(other, { id, value: "Keep" }, ctx), /no longer/);
+    await assert.rejects(answerCard(session, { id, value: "Burn it" }, ctx), /offered/);
+    await answerCard(session, { id, value: "Keep" }, ctx);
+    await until(() => frames.at(-1)?.type === "extension_ui_settled");
+    assert.equal(frames.at(-1)?.id, id);
+    await assert.rejects(answerCard(session, { id, value: "Keep" }, ctx), /no longer/);
+    cards.stop();
+  });
+});
+
+it("says which subagent asks, and in which session", async () => {
+  const view = { asker: "Fix login's agent", place: "Root › Shop › Fix login", conversation: { session: "s1", key: "7" } };
+  const ctx = { get: async () => ({ name: { value: "Scout" } }) };
+  assert.deepEqual(await sourceOf(view as never, ctx as never), { who: "Scout, a subagent of Fix login", place: "Shop", session: "s1" });
+});
+
+it("marks a session as Roam does, live in its place, in the app's events and in its list", async () => {
+  const phone = await pi.phone(ann);
+  const page = phone.watch("oppi.place", shop);
+  const rows = phone.watch("oppi.place.page", shop);
+  await pi.as(ann, async (ctx) => {
+    const events: JsonRecord[] = [];
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord) });
+    await appEvents(socket as never, undefined as never, ctx as Ctx);
+    const held = heldRun();
+    const session = await working("Tidy up", asks({ question: "Now?" }), "I asked.", "Not now, then.", held.call, "And again.");
+    /** Waits until the page, the events and the list all say `mark`. */
+    const is = async (mark: string | null) => {
+      const own = ({ sessions = [] }: { sessions?: JsonRecord[] }) => sessions.find(({ id }) => id === session);
+      const told = () => events.findLast((event) => event.sessionId === session && event.summary)?.summary as JsonRecord | undefined;
+      await page.until((value) => own(value)?.mark === mark);
+      await rows.until(({ sections }) => {
+        const listed = sections?.find(({ id }: JsonRecord) => id === "sessions")?.rows as JsonRecord[] | undefined;
+        const at = listed?.findIndex(({ id }) => id === session) ?? -1;
+        // One with a mark stands first.
+        return at >= 0 && (listed?.[at]?.mark ?? null) === mark && (mark === null || at === 0);
+      });
+      for (const end = Date.now() + 10_000; told()?.mark !== mark; await new Promise((resolve) => setTimeout(resolve, 20)))
+        if (Date.now() > end) throw new Error(`The events never said ${mark}: ${JSON.stringify(told())}`);
+      assert.equal(own({ sessions: await sessionsNow(ctx as Ctx, shop) })?.mark, mark);
+    };
+    /** Waits for an answer after the one at `before`. */
+    const answered = async (before = 0) => {
+      for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+        const at = Number((await sessionNow(ctx as Ctx, session)).lastAgentReplyAt ?? 0);
+        if (at > before) return at;
+        if (Date.now() > end) throw new Error("No answer came");
+      }
+    };
+    const read = async () => (await ctx.get(MyMarks, {})).set({ workspace: session as never, row: session as never, mark: ReadAt.name, value: Date.now() }, ctx);
+    await is("needs_you");
+    const asked = await answered();
+    await answerCard(session, { id: (await cardsNow(session, ctx as Ctx))[0]?.id, cancelled: true }, ctx as Ctx);
+    await answered(asked);
+    // Never read before, so not unread either, as Roam has it.
+    await is(null);
+    await read();
+    await say(session, "Once more", ctx as Ctx);
+    await is("working");
+    held.release();
+    await is("unread");
+    // Read on the desktop.
+    await read();
+    await is(null);
+    socket.readyState = 3;
+    socket.emit("close");
+  });
+});
+
+it("says on a project's page which project inside it waits, however deep", async () => {
+  const mall = await place("Mall");
+  const floor = await place("Ground floor", mall);
+  const kiosk = await place("Kiosk", floor);
+  const page = (await pi.phone(ann)).watch("oppi.place.page", mall);
+  const inside = (status: unknown) =>
+    page.until(({ sections = [] }) => {
+      const row = sections.find(({ id }: JsonRecord) => id === "projects")?.rows[0];
+      return row?.id === floor && JSON.stringify(row.status) === JSON.stringify(status);
+    });
+  await inside(undefined);
+  await workingIn(kiosk, "Till roll", asks({ question: "Which width?" }));
+  await inside({ text: "Needs you", tone: "warning" });
+});
+
+it("says on a project's page how many sessions work in a project inside it", async () => {
+  const farm = await place("Farm");
+  const shed = await place("Shed", farm);
+  await place("Shelf", shed);
+  const page = (await pi.phone(ann)).watch("oppi.place.page", farm);
+  const says = (words: string) => page.until(({ sections = [] }) => sections.find(({ id }: JsonRecord) => id === "projects")?.rows[0].subtitle === words);
+  await says("1 project inside");
+  const held = heldRun();
+  await workingIn(shed, "Sharpen the saw", held.call, "Done.");
+  await says("1 working · 1 project inside");
+  held.release();
+  await says("1 project inside");
+});
+
+it("tells the app of a question in a chat it never opened, until it is settled anywhere, and after being away", async () => {
+  const connect = async (ctx: Ctx) => {
+    const events: JsonRecord[] = [];
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord) });
+    await appEvents(socket as never, undefined as never, ctx);
+    const of = (type: string, session: string) => events.find((event) => event.type === type && event.sessionId === session);
+    return {
+      until: async (type: string, session: string) => {
+        for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+          const event = of(type, session);
+          if (event) return event;
+          if (Date.now() > end) throw new Error(`No ${type} came`);
+        }
+      },
+      of,
+      close: () => {
+        socket.readyState = 3;
+        socket.emit("close");
+      },
+    };
+  };
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const first = await connect(ctx);
+    const session = await working("Never opened", asks({ question: "Which door?", choices: ["Left", "Right"] }), "Asked.", "Left, then.");
+    const request = await first.until("extension_ui_request", session);
+    assert.deepEqual([request.method, request.title, request.options, request.workspaceId], ["select", "Which door?", ["Left", "Right"], shop]);
+    // Builds from before `mark` count what waits on a row.
+    assert.equal((await sessionsNow(ctx, shop)).find(({ id }) => id === session)?.pendingAskCount, 1);
+    const [late, away] = [await connect(ctx), await connect(ctx)];
+    assert.equal((await late.until("extension_ui_request", session)).id, request.id);
+    away.close();
+    await answer(String(request.id), undefined, { choice: 0 }, ctx);
+    for (const each of [first, late]) assert.equal((await each.until("extension_ui_settled", session)).id, request.id);
+    // It may still show the question it was told of before it went away.
+    const back = await connect(ctx);
+    assert.equal((await back.until("extension_ui_settled", session)).id, request.id);
+    assert.equal(back.of("extension_ui_request", session), undefined);
+    assert.equal((await sessionsNow(ctx, shop)).find(({ id }) => id === session)?.pendingAskCount, 0);
+    for (const each of [first, late, back]) each.close();
+  });
+});
+
+it("shows an answered question in its chat as a card with both, never as the agent's data", async () => {
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const session = await working("Doors", asks({ question: "Which door?" }), "Asked.", "Fine.");
+    const cards = async () => {
+      for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+        const found = await cardsNow(session, ctx);
+        if (found.length) return found;
+        if (Date.now() > end) throw new Error("No question came");
+      }
+    };
+    await answerCard(session, { id: (await cards())[0]?.id, value: "The left one" }, ctx);
+    const { feed } = await openSession(ctx, session);
+    const { view } = withTicks(feed, "read")!;
+    const settled = new Settled();
+    const reply = ({ entries }: { entries: readonly Entry[] }) => entries.find(({ kind }) => kind === "pi.things.reply");
+    const { entries } = (await until(view, (value) => value !== null && reply(value as never) !== undefined, ctx)) as unknown as { entries: Entry[] };
+    await settled.learn(entries, ctx);
+    const shown = entryView(reply({ entries })!, session, new MobileRendererRegistry(), settled.about) as { card?: JsonRecord; model?: unknown };
+    assert.deepEqual([shown.card?.title, shown.card?.status, shown.card?.body, shown.model], ["Which door?", "You answered", "The left one", undefined]);
+  });
+});
+
+it("marks a session past Roam's first page of them, and says none for one whose read mark isn't known", async () => {
+  const loft = await place("Loft");
+  const oldest = await workingIn(loft, "Oldest", "Hello.");
+  await pi.as(ann, async (ctx) => {
+    const read = async (value: number) => (await ctx.get(MyMarks, {})).set({ workspace: oldest as never, row: oldest as never, mark: ReadAt.name, value }, ctx);
+    const page = (await pi.phone(ann)).watch("oppi.place", loft);
+    const own = ({ sessions = [] }: { sessions?: JsonRecord[] }) => sessions.find(({ id }) => id === oldest);
+    await page.until((value) => own(value)?.lastAgentReplyAt && own(value)?.mark === null);
+    await read(1);
+    await Promise.all(Array.from({ length: 53 }, (_, at) => place(`Chat ${at}`, loft, SessionWorkspace.name, {})));
+    const { sessions } = await page.until((value) => value.sessions?.length === 54 && own(value)?.mark === "unread");
+    assert.equal(sessions.at(-1).id, oldest);
+    const alone = await sessionNow(ctx as Ctx, oldest);
+    assert.deepEqual([alone.name, "mark" in alone], ["Oldest", false]);
+    await read(Date.now());
+    await page.until((value) => own(value)?.mark === null);
+  });
+});

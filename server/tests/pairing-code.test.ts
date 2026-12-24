@@ -19,6 +19,7 @@ afterAll(() => {
 
 import { DevicePairing } from "../src/device-pairing.js";
 import { mintPairingCode } from "../src/invite.js";
+import { createLogger } from "../src/logger.js";
 import { normalizePairingCode } from "../src/pairing-code.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
@@ -44,7 +45,10 @@ beforeEach(() => {
   storage = new Storage(dataDir);
   storage.ensurePaired();
   storage.mutateConfig(() => ({ publicUrl: "https://oppi.example.com" }));
-  pairing = new DevicePairing({ storage });
+  pairing = new DevicePairing({
+    storage,
+    log: createLogger({ base: { component: "device_pairing" } }),
+  });
   dispatch = createIdentityRoutes(
     { storage, pairing } as unknown as RouteContext,
     createRouteHelpers(),

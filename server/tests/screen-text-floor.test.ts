@@ -234,8 +234,49 @@ describe("rows for running work", () => {
     // A pane link holds to its own rules.
     expect(problem([item({ link: "oppi://file?path=a.md" })])).toBe("a item row's link is wrong");
     expect(problem([item({ link: "oppi://sessions", push: "list" })])).toBe(
-      "an item opens one of push, url, file or link",
+      "an item opens one of push, url, file, link or place",
     );
+  });
+
+  it("checks an item's place and past time, and a section's first rows", () => {
+    expect(problem([item({ place: "p-orchard", at: 1_764_316_800_000 })])).toBe(undefined);
+    expect(problem([item({ place: "p-orchard", placeItem: "i-plan" })])).toBe(undefined);
+    expect(problem([item({ place: "p-orchard", push: "list" })])).toMatch(/opens one of/);
+    expect(problem([item({ placeItem: "i-plan" })])).toBe("an item's placeItem needs its place");
+    expect(problem([item({ at: "today" })])).toBe("a item row's at is wrong");
+    expect(problem([item({ at: 1, since: 1 })])).toBe("an item has one of at or since");
+    const more = (value: unknown) =>
+      screenPageToSend({
+        title: "Orchard",
+        sections: [{ id: "main", rows: [item({})], more: value }],
+      }).problem;
+    expect(more({ after: 5, title: "Load more" })).toBe(undefined);
+    expect(more({ title: "Load more", page: "p-orchard/sessions/100" })).toBe(undefined);
+    expect(more({ after: 5 })).toBe("a section's more needs a title");
+    expect(more({ title: "Load more" })).toMatch(/or the page the next are on/);
+    expect(more({ title: "Load more", page: "a/b/c/d" })).toBe("a section's more names a page id");
+    for (const after of [0, 2.5, "5"])
+      expect(more({ after, title: "Load more" })).toBe(
+        "a section's more shows a count of rows first",
+      );
+  });
+
+  it("checks a session's row, and sends its words to an app from before it", () => {
+    const session = (fields: Record<string, unknown>) => ({
+      kind: "session",
+      id: "s-pump",
+      title: "Fix the pump",
+      at: 1_764_316_800_000,
+      ...fields,
+    });
+    const failed = session({ mark: "failed", reason: "Its sign-in has expired." });
+    expect(sent(onePage([failed])).sections[0]?.rows[0]?.fallback).toBe(
+      "Fix the pump · Failed · Its sign-in has expired.",
+    );
+    expect(sent(onePage([session({})])).sections[0]?.rows[0]?.fallback).toBe("Fix the pump");
+    expect(problem([session({ at: undefined })])).toBe("a session row's at is missing or wrong");
+    expect(problem([session({ mark: "toString" })])).toBe("a session row's mark is wrong");
+    expect(problem([session({ mark: "unread", reason: "No" })])).toMatch(/reason says why/);
   });
 
   it("checks an item's button: an action, a title, and values of text or switches", () => {
@@ -267,12 +308,15 @@ describe("rows for running work", () => {
   it("checks an item's swipe actions: one to three item actions, an allowed symbol, one values per id", () => {
     const stop = { id: "stop", title: "Stop", values: { job: "test" }, symbol: "stop" };
     const remove = { id: "remove", title: "Remove", values: { job: "test" }, role: "destructive" };
-    expect(problem([item({ action: stop, actions: [stop, remove] })])).toBe(undefined);
+    expect(
+      problem([item({ action: stop, actions: [stop, { ...remove, fullSwipe: false }] })]),
+    ).toBe(undefined);
     for (const bad of [
       [],
       [stop, remove, { ...remove, id: "a" }, { ...remove, id: "b" }],
       [{ ...stop, symbol: "not.a.symbol" }],
       [{ ...stop, title: "" }],
+      [{ ...stop, fullSwipe: true }],
       stop,
     ])
       expect([bad, problem([item({ actions: bad })])]).toEqual([
@@ -550,6 +594,10 @@ describe("collections", () => {
     expect(
       problem([section({ reorderable: true, rows: [{ kind: "text", id: "t", text: "x" }] })], edit),
     ).toBe('reorderable section "docs" holds rows other than items');
+    const more = (next: object) =>
+      problem([section({ reorderable: true, more: { title: "More", ...next } })], edit);
+    expect(more({ after: 1 })).toBeUndefined();
+    expect(more({ page: "docs/2" })).toBe('reorderable section "docs" goes on on another page');
   });
 
   it("reads the switcher, each section's layout, Edit and header menu in the page text", () => {

@@ -1,7 +1,8 @@
 import { arch, platform } from "node:os";
 
 import { parseBaseRevision, revisionConflictBody } from "../settings/config-settings.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import {
   parseServerMetricsRange,
   readServerMetricsHistory,

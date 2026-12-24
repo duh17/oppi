@@ -12,7 +12,8 @@ import {
   type ResourceOperation,
 } from "../server-resource-failures.js";
 import { isRevision } from "../settings/revision.js";
-import { SettingValidationError, validateSetting, type SettingKey } from "../settings/registry.js";
+import { validateSetting, type SettingKey } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
 import { decodePathSegment } from "../path-utils.js";

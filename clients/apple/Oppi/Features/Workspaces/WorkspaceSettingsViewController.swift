@@ -175,6 +175,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         super.updateProperties()
         // Read the theme and the lock, so a change to either re-runs this pass.
         _ = (root.themeStore.mode, root.themeStore.manualThemeID, locks.isAuthenticating)
+        if connection?.hasPlaces == true { title = String(localized: "Project Settings") }
         collectionView.isHidden = !showsWorkspace
         showLockCover()
         updateComposer()
@@ -225,7 +226,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
     /// It shows with the list on a server that has an API client, and a lock
     /// holds it back: nothing of a locked workspace stays usable.
     private func updateComposer() {
-        guard let connection else { return }
+        guard let connection, !connection.hasPlaces else { return }
         let composer = composer ?? makeComposer(connection)
         composer.model.isDisabled = isLocked
         composer.model.updateTarget(id: workspace.id, name: current.name, path: nil)
@@ -301,6 +302,9 @@ final class WorkspaceSettingsViewController: ListScreenController<
         // A locked workspace and one whose server is not ready show nothing: the
         // cover, or the whole screen's own state.
         guard showsWorkspace else { return [] }
+        let lock = lockScope == nil ? [] : [ListSection<Section, Item>(.lock, footer: footerText(.lock), items: [.lock])]
+        // A project's settings are changed on its own computer; the lock is this device's.
+        if connection?.hasPlaces == true { return lock }
         var sections = [
             ListSection<Section, Item>(.summary, items: [.summary]),
         ]
@@ -323,9 +327,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         if connection?.offersGit ?? true {
             sections.append(ListSection(.git, footer: footerText(.git), items: [.gitStatus]))
         }
-        if lockScope != nil {
-            sections.append(ListSection(.lock, footer: footerText(.lock), items: [.lock]))
-        }
+        sections += lock
         if model.error != nil {
             sections.append(ListSection(.error, items: [.error]))
         }
@@ -578,7 +580,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         case .git:
             String(localized: "Shows branch, changed files, and line stats above the chat.")
         case .lock:
-            ScopedLockToggleRow.footer(for: "this workspace and its sessions")
+            ScopedLockToggleRow.footer(for: connection?.hasPlaces == true ? "this project and its sessions" : "this workspace and its sessions")
         case .summary, .pages, .error, .delete:
             nil
         }

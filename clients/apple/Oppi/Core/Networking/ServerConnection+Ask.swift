@@ -54,6 +54,7 @@ extension ServerConnection {
             serverId: serverId,
             workspaceId: known?.workspaceId ?? ask.workspaceId,
             sessionId: ask.sessionId,
+            parentSessionIds: known?.parentSessionId.map { [$0] } ?? [],
             isIncognito: known?.ephemeral == true
         )
         let locks = scopedLocks

@@ -6,8 +6,8 @@ import { diffRevisions } from "@earendil-works/chord/delta";
 import type { JsonObject } from "@earendil-works/chord/json";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 
+import { CONVERSATION_CLIENT_DOCS } from "../src/durable-client-docs.js";
 import {
-  CONVERSATION_CLIENT_DOCS,
   projectEntry,
   renderToolCall,
   type DocPresenter,

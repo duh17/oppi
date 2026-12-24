@@ -1,0 +1,1 @@
+- **Client:** Drawing from left to right on a board no longer closes it. Back is the button, or a swipe from the screen's edge.

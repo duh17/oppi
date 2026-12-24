@@ -31,6 +31,13 @@ extension AISharingConsentPrompt {
            let api = connection.apiClient {
             await connection.chatState.refreshModelCache(api: api)
         }
+        // The server never said which models it has: choosing one could not help.
+        if !connection.chatState.modelsCacheReady,
+           modelSharingRecipients(modelId: modelId, liveVoice: liveVoice, connection: connection).contains(nil) {
+            let name = connection.unpairedServerName
+            showRefusal(String(localized: "\(name) isn\u{2019}t answering, so nothing was sent. Try again when it is back."), on: screen)
+            return false
+        }
         return await request(
             modelSharingRecipients(modelId: modelId, liveVoice: liveVoice, connection: connection),
             serverId: serverId,

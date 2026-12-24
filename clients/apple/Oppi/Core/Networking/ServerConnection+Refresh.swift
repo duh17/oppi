@@ -5,6 +5,13 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Conn
 
 // MARK: - Session & Workspace Refresh + Foreground Reconnect
 
+/// Per-connection state for background lock-ancestor link loading (beside list refresh).
+struct LockAncestorRefreshState {
+    var task: Task<Void, Never>?
+    var missingIds: Set<String> = []
+    var rootIds: Set<String> = []
+}
+
 extension ServerConnection {
 
     private static let globalSessionRefreshRecentDays = 3
@@ -222,6 +229,10 @@ extension ServerConnection {
                 let cachedSessions = self.sessionStore.listProjectionSessions
                 if let serverId = self.currentServerId {
                     await cache.saveSessionList(cachedSessions, serverId: serverId)
+                    self.scopedLocks.rememberParents(serverId: serverId, sessions: self.sessionStore.sessions)
+                    if self.scopedLocks.hasSessionLock(on: serverId) {
+                        self.startLoadingMissingLockAncestors(serverId: serverId, ownership: ownership)
+                    }
                 }
 
                 self.recordRefreshEvent(
@@ -261,6 +272,100 @@ extension ServerConnection {
 
         sessionListRefreshTask = task
         await task.value
+    }
+
+    func rememberSessionParent(_ session: Session) {
+        guard let serverId = currentServerId ?? workspaceStore.activeServerId else { return }
+        scopedLocks.rememberParent(
+            serverId: serverId,
+            childSessionId: session.id,
+            parentSessionId: session.parentSessionId
+        )
+    }
+
+    /// Runs apart from the list refresh (after `markSyncSucceeded`) to learn parent links of
+    /// unloaded ancestors without inserting old sessions into the session lists. Collects missing
+    /// parents in one pass, remembers 404s for this connection, and stops on the first network error.
+    private func startLoadingMissingLockAncestors(serverId: String, ownership: ListRefreshOwnership) {
+        let loaded = sessionStore.sessions
+        let loadedIds = Set(loaded.map(\.id))
+        var frontier: [String] = []
+        var seen: Set<String> = []
+        for session in loaded {
+            var next = session.parentSessionId
+            var visited: Set<String> = [session.id]
+            while let parentId = next, !parentId.isEmpty, visited.insert(parentId).inserted {
+                if loadedIds.contains(parentId) { break }
+                if let known = scopedLocks.knownParent(serverId: serverId, childSessionId: parentId) {
+                    next = known
+                    continue
+                }
+                if !lockAncestorState.missingIds.contains(parentId),
+                   !lockAncestorState.rootIds.contains(parentId),
+                   seen.insert(parentId).inserted {
+                    frontier.append(parentId)
+                }
+                break
+            }
+        }
+        guard !frontier.isEmpty else { return }
+        lockAncestorState.task?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.ownsListRefresh(ownership) { self.lockAncestorState.task = nil }
+            }
+            var learned: [(child: String, parent: String)] = []
+            defer {
+                if !learned.isEmpty {
+                    self.scopedLocks.rememberParentLinks(serverId: serverId, links: learned)
+                }
+            }
+            var queue = frontier
+            var asked = Set(frontier)
+            var index = 0
+            while index < queue.count {
+                guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
+                let missingId = queue[index]
+                index += 1
+                do {
+                    let record: Session
+                    if let fetchHook = self._getSessionRecordForTesting {
+                        record = try await fetchHook(missingId)
+                    } else if let apiClient = self.apiClient {
+                        record = try await apiClient.getSessionRecord(sessionId: missingId)
+                    } else {
+                        return
+                    }
+                    guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
+                    if let parentId = record.parentSessionId, !parentId.isEmpty, parentId != record.id {
+                        learned.append((child: record.id, parent: parentId))
+                        if !loadedIds.contains(parentId),
+                           self.scopedLocks.knownParent(serverId: serverId, childSessionId: parentId) == nil,
+                           !self.lockAncestorState.missingIds.contains(parentId),
+                           !self.lockAncestorState.rootIds.contains(parentId),
+                           asked.insert(parentId).inserted {
+                            queue.append(parentId)
+                        }
+                    } else {
+                        self.lockAncestorState.rootIds.insert(record.id)
+                    }
+                } catch {
+                    if Self.isNotFoundError(error) {
+                        self.lockAncestorState.missingIds.insert(missingId)
+                        continue
+                    }
+                    return
+                }
+            }
+        }
+        lockAncestorState.task = task
+    }
+
+    private static func isNotFoundError(_ error: Error) -> Bool {
+        if case APIError.server(let status, _) = error, status == 404 { return true }
+        if case APIError.codedServer(let status, _, _) = error, status == 404 { return true }
+        return false
     }
 
     /// Refresh workspaces + skills catalog with single-flight coalescing.

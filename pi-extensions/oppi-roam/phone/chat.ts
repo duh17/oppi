@@ -5,19 +5,22 @@
 import {
   type AttachRequest,
   calculateContextTokens,
-  CONVERSATION_CLIENT_DOCS,
   type DocPresenter,
   diffRevisions,
   type Entry,
   type EntryView,
   estimateMessageTokens,
   type JsonRecord,
+  liveView,
   MobileRendererRegistry,
   previewToolOutput,
+  queueView,
   renderToolCall,
   toolCallsOf,
-} from "./core/oppi.js";
+} from "../core/oppi.js";
+import { type About, failedAnswer } from "./cards.ts";
 import { entryView, saidText } from "./entries.ts";
+import { failureWords } from "./places.ts";
 
 /** Durable's conversation view as Roam sends it. */
 export type View = {
@@ -26,6 +29,34 @@ export type View = {
   readonly docs: Readonly<Record<string, JsonRecord>>;
 };
 export type Frame = { readonly type: "snapshot" | "update" | "older"; readonly [key: string]: unknown };
+
+/** The documents the app keeps a copy of, in Oppi's order; `live`: also for a phone that asked for the live tail alone. */
+const DOCS: readonly { readonly kind: string; readonly live?: true; project?(value: JsonRecord, presenter: DocPresenter): JsonRecord }[] = [
+  { kind: "pi.live", live: true, project: liveView },
+  { kind: "pi.inbox", live: true, project: queueView },
+  { kind: "pi.agent", project: (value) => value },
+  { kind: "pi.usage", project: (value) => value },
+  // Oppi's own, which no Roam conversation has: a phone that resumes is told so.
+  { kind: "oppi.extension-ui" },
+];
+
+/** Above every id Roam gives, so it stands last and is taken for none of them: a phone that has it starts over. */
+const RUN_FAILED = Number.MAX_SAFE_INTEGER;
+/** A run a person or a reset ended is no failure to tell of. */
+const QUIET: ReadonlySet<unknown> = new Set(["aborted", "reset"]);
+/**
+ * Why the newest run ended without an answer, as Roam's page shows it below the chat until the next run; undefined while
+ * one goes on, and when the failed answer above says it already.
+ */
+function runFailure({ docs, entries }: View): { readonly task: unknown; readonly view: EntryView } | undefined {
+  const { run, runFailure: failure } = docs["pi.live"] ?? {};
+  const { taskId, reason, detail } = (failure ?? {}) as { readonly taskId?: unknown; readonly reason?: string; readonly detail?: string };
+  if (run !== undefined || reason === undefined || QUIET.has(reason)) return undefined;
+  const last = entries.at(-1);
+  if (reason === "model_error" && failedAnswer(last) !== undefined) return undefined;
+  const card = { kind: "custom", title: "The run ended without an answer", body: detail?.trim() || (failureWords(reason) ?? reason), accent: "error", at: Number(last?.model?.[0]?.timestamp ?? 0) };
+  return { task: taskId, view: { id: RUN_FAILED, kind: "pi.live", inputCard: true, card } };
+}
 
 /** Durable commits partial text about this often; faster frames gain nothing. */
 const FRAME_MS = 100;
@@ -89,16 +120,18 @@ export class Projector {
   readonly #session: string;
   /** A model provider's name for the app, by its Roam thing id. */
   readonly #providerName: (provider: string) => string;
+  readonly #about: About;
 
-  constructor(session: string, providerName: (provider: string) => string) {
+  constructor(session: string, providerName: (provider: string) => string, about: About = () => undefined) {
     this.#session = session;
     this.#providerName = providerName;
+    this.#about = about;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = entryView(entry, this.#session, this.#renderers);
+      view = entryView(entry, this.#session, this.#renderers, this.#about);
       this.#views.set(entry, view);
     }
     return previewBytes === undefined ? view : previewToolOutput(view, previewBytes);
@@ -107,19 +140,18 @@ export class Projector {
   docs(view: View): Map<string, JsonRecord> {
     const presenter = this.#presenter(view);
     const docs = new Map<string, JsonRecord>();
-    for (const spec of CONVERSATION_CLIENT_DOCS) {
-      const value = view.docs[spec.kind];
-      if (value === undefined) continue;
-      docs.set(spec.kind, spec.project(spec.kind === "pi.agent" ? this.#agent(value) : value, presenter));
+    for (const { kind, project } of DOCS) {
+      const value = view.docs[kind];
+      if (value === undefined || project === undefined) continue;
+      docs.set(kind, project(kind === "pi.agent" ? this.#agent(value) : value, presenter));
     }
     return docs;
   }
 
   /** The messages waiting for the agent, as the app's queue shows them. */
   queue(view: View): JsonRecord {
-    const spec = CONVERSATION_CLIENT_DOCS.find(({ kind }) => kind === "pi.inbox");
     const inbox = view.docs["pi.inbox"];
-    return spec && inbox ? spec.project(inbox, this.#presenter(view)) : { steering: [], followUp: [] };
+    return inbox ? queueView(inbox, this.#presenter(view)) : { steering: [], followUp: [] };
   }
 
   #agent(agent: JsonRecord): JsonRecord {
@@ -157,19 +189,23 @@ export class ChatStream {
   readonly #conversation: number;
   readonly #projector: Projector;
   readonly #send: (frame: Frame) => void;
+  readonly #onError: ((error: unknown) => void) | undefined;
   #view: View;
   #attached: AttachRequest | undefined;
   #sentHead = 0;
   #sentTip = 0;
   #sentDocs = new Map<string, JsonRecord>();
+  /** The task whose failure the app shows last. */
+  #sentFailure: unknown;
   #timer: NodeJS.Timeout | undefined;
   #lastSentAt = 0;
 
-  constructor(conversation: number, view: View, projector: Projector, send: (frame: Frame) => void) {
+  constructor(conversation: number, view: View, projector: Projector, send: (frame: Frame) => void, onError?: (error: unknown) => void) {
     this.#conversation = conversation;
     this.#view = view;
     this.#projector = projector;
     this.#send = send;
+    this.#onError = onError;
   }
 
   /** Starts (or restarts) the stream: an `update` from the app's newest entry when it still holds, else a `snapshot`. */
@@ -182,6 +218,7 @@ export class ChatStream {
       this.#sentHead = head?.id ?? 0;
       this.#sentTip = after;
       this.#sentDocs = new Map();
+      this.#sentFailure = undefined;
       this.#update(true);
     } else this.#snapshot();
   }
@@ -199,7 +236,13 @@ export class ChatStream {
     this.#timer = setTimeout(
       () => {
         this.#timer = undefined;
-        if (this.#attached) this.#update(false);
+        if (!this.#attached) return;
+        try {
+          this.#update(false);
+        } catch (error) {
+          this.detach();
+          this.#onError?.(error);
+        }
       },
       Math.max(0, this.#lastSentAt + FRAME_MS - Date.now()),
     );
@@ -213,7 +256,7 @@ export class ChatStream {
   #docs(): Map<string, JsonRecord> {
     const docs = this.#projector.docs(this.#view);
     if (this.#attached?.mode === "live")
-      for (const { kind, live } of CONVERSATION_CLIENT_DOCS) if (!live) docs.delete(kind);
+      for (const { kind, live } of DOCS) if (!live) docs.delete(kind);
     return docs;
   }
 
@@ -223,12 +266,14 @@ export class ChatStream {
     this.#sentHead = head?.id ?? 0;
     this.#sentTip = Math.max(0, ...entries.map(({ id }) => id));
     this.#sentDocs = this.#docs();
+    const failure = live ? undefined : runFailure(this.#view);
+    this.#sentFailure = failure?.task;
     this.#emit({
       type: "snapshot",
       conversationId: this.#conversation,
       head: live ? 0 : this.#sentHead,
       hasOlder: !live && (head !== undefined || this.#view.before !== undefined),
-      entries: live ? [] : entries.map((entry) => this.#projector.entry(entry, this.#attached?.previewBytes)),
+      entries: live ? [] : [...entries.map((entry) => this.#projector.entry(entry, this.#attached?.previewBytes)), ...(failure ? [failure.view] : [])],
       docs: Object.fromEntries(this.#sentDocs),
     });
   }
@@ -236,7 +281,8 @@ export class ChatStream {
   #update(resume: boolean): void {
     const live = this.#attached?.mode === "live";
     const { head, entries: active } = activeEntries(this.#view);
-    if (!live && (head?.id ?? 0) !== this.#sentHead) {
+    // The app drops an entry only for a snapshot.
+    if (!live && ((head?.id ?? 0) !== this.#sentHead || runFailure(this.#view)?.task !== this.#sentFailure)) {
       this.#snapshot();
       return;
     }
@@ -246,7 +292,7 @@ export class ChatStream {
     this.#sentTip = Math.max(this.#sentTip, ...fresh.map(({ id }) => id));
     const next = this.#docs();
     const docs: Record<string, unknown> = {};
-    for (const { kind } of CONVERSATION_CLIENT_DOCS) {
+    for (const { kind } of DOCS) {
       const previous = this.#sentDocs.get(kind);
       const value = next.get(kind);
       if (value === undefined) {

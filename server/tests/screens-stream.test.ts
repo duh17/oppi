@@ -477,10 +477,10 @@ describe("plugin screens", () => {
     });
     const ws = new FakeScreensSocket();
     mux.handleWebSocket(ws as never);
-    for (let n = 1; n <= 17; n++)
+    for (let n = 1; n <= 65; n++)
       ws.emit("message", Buffer.from(JSON.stringify(watch({ watch: `w${n}` }))), false);
     await vi.waitFor(() =>
-      expect(ws.sent).toEqual([{ type: "failed", watch: "w17", message: "Too many open screens" }]),
+      expect(ws.sent).toEqual([{ type: "failed", watch: "w65", message: "Too many open screens" }]),
     );
     ws.terminate();
   });

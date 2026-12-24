@@ -34,22 +34,16 @@ import {
   BACKGROUND_POLICY,
   backgroundDisposition,
   bashBackgroundAdvice,
+  commandTitle,
   displayCommand,
   formatBackgroundNotice,
   formatForegroundResult,
+  outputTail,
   POLL_RULE,
 } from "./jobs.js";
 import { RESULT_GUIDANCE } from "./delivery.js";
 import { DurableJobs, type Job, type Status } from "./contract.js";
-import {
-  chatKey,
-  commandTitle,
-  jobsView,
-  outputTail,
-  requestJobStop,
-  runnerKey,
-  runningJobs,
-} from "./view.js";
+import { chatKey, jobsView, requestJobStop, runnerKey, runningJobs } from "./view.js";
 
 type Output = { output: string; truncated: boolean };
 /**

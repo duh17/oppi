@@ -129,16 +129,42 @@ extension SessionStatusKind {
     /// prompt; a `working` value on an errored session is a stale local hint. A ready session reads
     /// `working` as is: a pending wake keeps it working.
     /// `pendingAskCount` only matters without program status.
+    /// A server that marks its sessions (`Session.standing`) is the whole answer, whatever this
+    /// device has seen or been asked.
     static func resolve(
         session: Session,
         pendingAskCount: Int = 0,
         seenAt: Date?
     ) -> SessionStatusKind {
+        if let standing = session.standing { return resolve(standing: standing, status: session.status) }
         if let programStatus = session.programStatus,
            let kind = resolve(programStatus: programStatus, session: session, seenAt: seenAt) {
             return kind
         }
         return fromLifecycle(session: session, pendingAskCount: pendingAskCount, seenAt: seenAt)
+    }
+
+    private static func resolve(standing: SessionStanding, status: SessionStatus) -> SessionStatusKind {
+        // A run under way outranks a mark from before it started.
+        if status == .busy, standing.mark != .needsYou { return .working }
+        return switch standing.mark {
+        case .needsYou: .question
+        case .failed: .error
+        case .working: .working
+        case .unread: .done
+        case nil: .idle
+        }
+    }
+
+    /// The mark a server that marks its sessions would give this status.
+    var mark: SessionMark? {
+        switch self {
+        case .needsApproval, .question, .signIn: .needsYou
+        case .error: .failed
+        case .working: .working
+        case .done: .unread
+        case .idle, .stopped: nil
+        }
     }
 
     private static func resolve(

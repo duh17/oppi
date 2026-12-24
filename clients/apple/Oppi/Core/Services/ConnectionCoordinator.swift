@@ -706,6 +706,7 @@ final class ConnectionCoordinator {
     }
 
     private func initializeStores(for connection: ServerConnection, serverId: String) {
+        connection.listedServerName = { [serverStore] in serverStore.server(for: serverId)?.name }
         connection.sessionStore.switchServer(to: serverId)
         connection.askRequestStore.switchServer(to: serverId)
         connection.workspaceStore.switchServer(to: serverId)

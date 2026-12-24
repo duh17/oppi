@@ -296,6 +296,15 @@ extension ChatViewController {
             timelineWidth = width
             setNeedsUpdateProperties()
         }
+        if activeComposerAskRequest != nil, !chatViews.pills.isEmpty {
+            let shows = showsChatViewsWithActiveAsk
+            if shows != lastShowsChatViewsWithActiveAsk {
+                lastShowsChatViewsWithActiveAsk = shows
+                footerAbove?.setNeedsUpdateProperties()
+            }
+        } else {
+            lastShowsChatViewsWithActiveAsk = nil
+        }
     }
 
     /// Moving between a pane above another and one at the window's bottom
@@ -389,6 +398,9 @@ extension ChatViewController {
             handleExtensionEditorTextUpdate()
         }
         if previous.askRequestID != next.askRequestID {
+            if next.askRequestID != nil {
+                model.extensionDrawerCollapseRequestID &+= 1
+            }
             synchronizeComposerMode()
         }
         if previous.toolsExpanded != next.toolsExpanded {

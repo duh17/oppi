@@ -41,8 +41,11 @@ extension WorkspaceDetailViewController {
         let attention = { (session: Session) in
             SessionListAttentionCounts(askCount: detail.connection.sessionListAskCount(for: session.id))
         }
-        let split = SessionInboxGrouping.split(
-            items: entries(for: sessions.filter { !claimed.contains($0.id) }, connection: detail.connection),
+        let listed = entries(for: sessions.filter { !claimed.contains($0.id) }, connection: detail.connection)
+        let split = detail.connection.hasPlaces ? SessionListSplit(
+            yourTurn: SessionInboxGrouping.marked(listed, session: \.representative), working: [], stopped: []
+        ) : SessionInboxGrouping.split(
+            items: listed,
             session: \.representative,
             attention: { attention($0.session) },
             sectionKind: { $0.sectionKind(attention: attention) },
@@ -99,7 +102,8 @@ extension WorkspaceDetailViewController {
             foreignWorkspaceName: { foreignWorkspaceName(for: $0, connection: connection) },
             searchSnippet: searchStore.snippetsBySessionId[entry.session.id],
             lockTarget: rowActions.lockTarget,
-            callBadge: root.liveVoiceCalls.rowBadge(serverId: serverId, sessionId: entry.session.id)
+            callBadge: root.liveVoiceCalls.rowBadge(serverId: serverId, sessionId: entry.session.id),
+            tallies: list.tallies.tallies(for: entry.session.id, connection: connection)
         )
         SessionListPerf.recordRowCompute(
             durationMs: Int((SessionListPerf.timestampNs() &- rowStartNs) / 1_000_000),
@@ -199,7 +203,10 @@ extension WorkspaceDetailViewController {
                 )
             }
             if !data.yourTurn.isEmpty {
-                appendSessions(data.yourTurn, to: .yourTurn, title: SessionInboxSectionTitle.yourTurn)
+                appendSessions(
+                    data.yourTurn, to: .yourTurn,
+                    title: connection.hasPlaces ? SessionInboxSectionTitle.sessions : SessionInboxSectionTitle.yourTurn
+                )
             }
             if !data.working.isEmpty {
                 appendSessions(data.working, to: .working, title: SessionInboxSectionTitle.working)
@@ -301,7 +308,9 @@ extension WorkspaceDetailViewController {
                 .empty(
                     title: String(localized: "No Sessions"),
                     systemImage: "terminal",
-                    message: String(localized: "Tap Message to compose a Quick Session in this worktree.")
+                    message: connection?.hasPlaces == true
+                        ? String(localized: "None yet. Start one below.")
+                        : String(localized: "Tap Message to compose a Quick Session in this worktree.")
                 ),
                 palette: palette
             )

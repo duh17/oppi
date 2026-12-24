@@ -248,6 +248,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// The host's sessions live in a tree of places (`PlacesCapability` in
         /// `server/src/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil
+        var hasPlaces: Bool { places?.version ?? 0 >= 1 }
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -292,6 +293,22 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Whether the server can show Git status (`capabilities.surfaces.git`; defaults on).
         var offersGit: Bool {
             surfaces?.git ?? true
+        }
+
+        /// Whether the server serves files: its folders and a workspace's (`capabilities.surfaces.files`; defaults on).
+        var offersFiles: Bool {
+            surfaces?.files ?? true
+        }
+
+        /// Whether the server serves computer-wide host files (`capabilities.surfaces.hostFiles`;
+        /// defaults on while `files` is on).
+        var offersHostFiles: Bool {
+            offersFiles && (surfaces?.hostFiles ?? true)
+        }
+
+        /// Whether the server lists a session's whole outline (`capabilities.surfaces.sessionOutline`; defaults on).
+        var offersSessionOutline: Bool {
+            surfaces?.sessionOutline ?? true
         }
 
         /// Whether this server serves its Server Settings routes (`capabilities.surfaces.serverSettings`;
@@ -429,6 +446,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var reload: Bool? = nil
         /// Nil from Oppi servers, which answer `GET /sessions/search`.
         var sessionSearch: Bool? = nil
+        /// Nil from Oppi servers, which serve their files.
+        var files: Bool? = nil
+        /// Nil from Oppi servers, which serve computer-wide host files at `/host/contents` and `origin=host`.
+        var hostFiles: Bool? = nil
+        /// Nil from Oppi servers, which answer `GET …/sessions/{id}/outline`.
+        var sessionOutline: Bool? = nil
         /// Nil from Oppi servers, which serve plugin screens.
         var pluginScreens: Bool? = nil
         /// Nil from Oppi servers, which serve an HTML page's folder reads through the server.

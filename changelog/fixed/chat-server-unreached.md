@@ -1,0 +1,1 @@
+- **Client:** A chat says when its server can't be reached, and a message that can't go keeps its text and says why. It asked to choose a model.

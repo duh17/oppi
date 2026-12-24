@@ -1287,6 +1287,21 @@ export interface ServerSurfacesCapability {
    * sibling files.
    */
   serverPageFolders?: boolean;
+  /**
+   * Serves files: the server's own folders (`GET /files/current`) and a workspace's.
+   * `false`: the app offers no Files.
+   */
+  files?: boolean;
+  /**
+   * Serves computer-wide host files (`GET /host/contents`, `origin=host`). `false`: the app hides
+   * host-home file entry points while keeping workspace/session Files when `files` is on.
+   */
+  hostFiles?: boolean;
+  /**
+   * `GET /workspaces/{id}/sessions/{id}/trace-outline` lists a session's whole outline. `false`: the app
+   * offers no Outline.
+   */
+  sessionOutline?: boolean;
 }
 
 /**
@@ -1318,14 +1333,15 @@ export interface ModelJobsCapability {
 
 /**
  * The host's sessions live in a tree of places with items of their own (`capabilities.places`):
- * `WS /screens/stream` answers `oppi.places`, `oppi.place` and `oppi.item` (`types/screens.ts`), and
+ * `WS /screens/stream` answers `oppi.places`, `oppi.place.page` (since version 2) and `oppi.item`
+ * (`types/screens.ts`), and
  * `GET /items/{id}/content` an item's file. `DELETE` on a session archives it: the host keeps it, and
  * restoring it there sends `session_created` again. So the app offers Archive, without asking, in
  * place of Stop, Resume and Delete. Oppi servers have none.
  * @public
  */
 export interface PlacesCapability {
-  version: 1;
+  version: 2;
 }
 
 /**

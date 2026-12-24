@@ -72,6 +72,8 @@ struct SessionInboxStoppedDayPolicy {
 enum SessionInboxSectionTitle {
     static let yourTurn = "Your Turn"
     static let working = "Working"
+    /// The one list of a server that marks its sessions.
+    static let sessions = "Sessions"
 
     static func stopped(day: Date, now: Date, calendar: Calendar) -> String {
         "Stopped · \(SessionInboxStoppedDayPolicy.title(for: day, now: now, calendar: calendar))"
@@ -100,6 +102,23 @@ struct SessionListSplit<Item> {
 
 /// Shared session-list sectioning for iOS and Mac lists.
 enum SessionInboxGrouping {
+    /// The one list of a server that marks its sessions, as its project pages order them: those with a
+    /// mark above the rest, each group by what was used last.
+    static func marked<Item>(_ items: [Item], session: (Item) -> Session) -> [Item] {
+        items
+            .map { item in
+                let session = session(item)
+                let isMarked = SessionStatusKind.resolve(session: session, seenAt: nil).mark != nil
+                return (item: item, isMarked: isMarked, session: session)
+            }
+            .sorted { lhs, rhs in
+                if lhs.isMarked != rhs.isMarked { return lhs.isMarked }
+                if lhs.session.lastActivity != rhs.session.lastActivity { return lhs.session.lastActivity > rhs.session.lastActivity }
+                return lhs.session.id < rhs.session.id
+            }
+            .map(\.item)
+    }
+
     static func make<Item>(
         items: [Item],
         now: Date,

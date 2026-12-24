@@ -73,6 +73,9 @@ final class PinPreviewStore {
     /// already says, an extension's tile has no one else to ask); a folder's
     /// read says so either way.
     func preview(for route: PaneRoute, serverId: String, connection: ServerConnection, checksPresence: Bool) -> PinPreview? {
+        guard !ScopedLockService.shared.isLocked(
+            PaneEntries.lockTarget(PaneStackEntry(serverId: serverId, route: route))
+        ) else { return nil }
         let key = "\(serverId)|\(route.pinKey)"
         if !started.contains(key), let api = connection.apiClient {
             started.insert(key)

@@ -194,6 +194,8 @@ final class ChatViewController: UIViewController {
     var timelineTopOverlap: CGFloat = 0
     var footerHeight: CGFloat = 0
     var timelineWidth: CGFloat = 0
+    /// Last evaluated visibility of chat view pills while an inline Ask card is open.
+    var lastShowsChatViewsWithActiveAsk: Bool?
     var lastTimelineChrome: ChatTimelineChromeKey?
     var observed = ChatObservedValues()
     /// Whether this chat played its opening icon moment.
@@ -397,8 +399,9 @@ final class ChatViewController: UIViewController {
     /// The Agent's chat style on this device when it has one, else Settings →
     /// Chat → Style, at every width.
 
+    /// The defaults saved here are the server's own setting: none on a server without one.
     var canPersistSessionDefaults: Bool {
-        session?.supportsPersistingDefaults ?? true
+        connection.offersServerSettings && session?.supportsPersistingDefaults ?? true
     }
 
     lazy var canvasDestination = ComposerCanvasDestination(sessionId: sessionId) { [weak self] attachment, recognizedText in

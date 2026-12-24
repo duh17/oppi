@@ -4,14 +4,22 @@ import UIKit
 // button row's tap, and the form controls (fields, editors, choices, documents), each read from
 // the row's own fields and the page's draft.
 extension PluginScreenViewController {
+    /// An accessibility text size: what stands beside a title goes under it.
+    var drawsLargeText: Bool { traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
+
     /// What an item's element says after its title: its subtitle, status, count and progress.
     func itemValue(_ row: PluginScreenRow, at now: Date) -> String {
         [
+            row.mark.flatMap(SessionMark.init).map(ServerPlaceWords.mark),
+            reason(of: row),
+            row.kind == "session" ? sessionLock(row).accessibilityWord : nil,
+            row.kind == "session" ? sessionTallies.tallies(for: row.id, connection: connection).map { "\($0.value) \($0.title)" }.joined(separator: ", ") : nil,
             row.subtitle,
             row.status?.text,
+            row.since == nil ? row.at.map { ElapsedCount.start(epochMilliseconds: $0).relativeString(relativeTo: now) } : nil,
             row.since.map { ElapsedCount.spokenText(since: ElapsedCount.start(epochMilliseconds: $0), at: now) },
             row.progress.map { (min(max($0, 0), 1)).formatted(.percent.precision(.fractionLength(0))) },
-        ].compactMap { $0 }.joined(separator: ", ")
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// `content` in a view at least as tall as a list row's minimum (44 pt with the item's insets),
@@ -89,10 +97,16 @@ extension PluginScreenViewController {
         ) { [weak self] in self?.act(action, row: row.id, section: section) }
     }
 
-    /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, or
-    /// its detail in place. A gone item opens nothing: a tap runs its own action, after a centred
+    /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, its
+    /// place, or its detail in place. A gone item opens nothing: a tap runs its own action, after a centred
     /// alert asks, as for an unexpected problem (the item the person tapped to open is not there).
     func openItem(_ row: PluginScreenRow) {
+        if let lockTarget = scopedChatLockTarget, !scopedLocks.gate(lockTarget, onUnlock: { [weak self] in
+            guard let self, let fresh = self.locate(row.id)?.row else { return }
+            self.openItem(fresh)
+        }) {
+            return
+        }
         if row.gone == true {
             guard let action = row.itemAction, let section = locate(row.id)?.section else { return }
             let perform: () -> Void = { [weak self] in self?.act(action.id, row: row.id, section: section) }
@@ -112,13 +126,27 @@ extension PluginScreenViewController {
             openFile(file)
         } else if let link = row.link {
             openLink(link)
+        } else if let place = row.place {
+            open(place: place, item: row)
         } else if !row.detailRows.isEmpty {
             toggleDetail(row.id)
         }
     }
 
+    /// A place of the server's tree, or the item of it that `row` names.
+    private func open(place: String, item row: PluginScreenRow) {
+        guard let serverId = connection?.currentServerId else { return }
+        let target = ServerPlaceNavTarget(serverId: serverId, placeId: place)
+        if let item = row.placeItem {
+            Router.push(ServerItemViewController(itemId: item, title: row.title ?? "", in: target, root: root), from: self)
+        } else {
+            root.navigation.open(.page(.utility(.serverPlace(target))), from: .row(paneLeaf ?? root.navigation.panes.mainLeafID))
+        }
+    }
+
     /// VoiceOver's actions for an item: its menu's when it has one, else its swipe actions.
     func itemAccessibilityActions(_ row: PluginScreenRow, section: String) -> [UIAccessibilityCustomAction] {
+        guard !isScopedChatLocked else { return [] }
         if let menu = row.menu, !menu.isEmpty {
             return menuAccessibilityActions(menu, row: row.id, section: section) + linkOpenAccessibilityActions(row)
         }
@@ -126,6 +154,31 @@ extension PluginScreenViewController {
             UIAccessibilityCustomAction(name: action.title) { _ in
                 action.handler { _ in }
                 return true
+            }
+        }
+    }
+
+    /// An item's swipe actions: each asks first when its action has a confirmation, then sends
+    /// `act` for the row, as the row's button does. One whose action runs (`disabled`) is left out,
+    /// and so is every one while the row's own act is in flight.
+    func itemSwipeActions(for item: String) -> [ListRowAction] {
+        guard !isScopedChatLocked else { return [] }
+        guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id) else { return [] }
+        let id = identifier(row.id, in: section)
+        let style = SettingsStyle.current
+        return (row.itemActions ?? []).filter { $0.disabled != true }.map { action in
+            let destructive = action.role == "destructive"
+            // Its own colour keeps a destructive swipe from animating the row away before it asks.
+            return ListRowAction(
+                title: action.title, systemImage: action.symbol, style: destructive ? .destructive : .normal,
+                tint: destructive ? style.destructive : style.accent, performsWithFullSwipe: action.confirm == nil && action.fullSwipe != false
+            ) { [weak self] done in
+                done(false)
+                guard let self else { return }
+                ask(
+                    action.confirm, destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
+                    anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
+                ) { [weak self] in self?.act(action.id, row: row.id, section: section) }
             }
         }
     }
@@ -203,7 +256,7 @@ extension PluginScreenViewController {
     /// Its audio cards play through the connection's one player, as a chat's do, so a track
     /// started here is the one the now-playing pill shows and outlives the page.
     func configureMarkdown(_ cell: PluginScreenMarkdownCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
+        guard !isScopedChatLocked, let (row, section) = locate(id) else { return }
         let connection = connection
         let access = connection?.apiClient.map { api in
             FileViewerFileAccess(
@@ -232,4 +285,28 @@ extension PluginScreenViewController {
         guard let (row, section) = locate(id), let action = row.action else { return }
         act(action, row: id, section: section, values: [PluginScreenValue(field: id, value: value)])
     }
+
+    /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button
+    /// row's and an item's action ask the same way.
+    func ask(
+        _ confirm: PluginScreenRow.Confirm?, destructive: Bool, identifier: String, anchor: UIView?,
+        perform: @escaping () -> Void
+    ) {
+        guard let confirm else { return perform() }
+        Confirmation(
+            title: confirm.title, message: confirm.message, actionTitle: confirm.button,
+            isDestructive: destructive, actionIdentifier: identifier
+        ).present(from: self, anchor: anchor, onConfirm: perform)
+    }
+}
+
+/// A native row the page's holder puts above the server's sections, drawn as Settings' index rows are, with its own
+/// section footer. `inputs` is what it is drawn from, read on each pass, so a change redraws it.
+@MainActor
+struct PluginScreenLeadRow {
+    /// Draws the cell; the page is the screen a tap opens over.
+    var configure: (SettingsIndexRowCell, UIViewController) -> Void
+    var inputs: () -> AnyHashable
+    /// The line under the row's section; nil for none.
+    var footer: String?
 }

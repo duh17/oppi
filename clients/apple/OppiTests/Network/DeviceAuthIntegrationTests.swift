@@ -365,8 +365,9 @@ struct DeviceAuthSelfReferentialWiringTests {
 
         // The deadline proves the refresh does not deadlock: with the old
         // `authorizedToken()` re-entry this would suspend forever on its own
-        // in-flight refresh and the deadline task would win.
-        let user = try await withDeadline(seconds: 5) {
+        // in-flight refresh and the deadline task would win. It is no measure
+        // of speed: on a loaded machine four requests took over 5 seconds.
+        let user = try await withDeadline(seconds: 60) {
             try await client.me()
         }
 

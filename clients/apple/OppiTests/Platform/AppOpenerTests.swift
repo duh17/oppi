@@ -2381,6 +2381,121 @@ struct AppOpenerTests {
         #expect(harness.recorder.systemURLs == [web, mail])
         #expect(harness.opener._parkedRequestForTesting == nil)
     }
+
+    @Test("a link to a subagent of a locked parent session asks to unlock before opening")
+    func subagentLinkFromLockedParentSessionIsGated() async throws {
+        let server = makeServer("srv-subagent-lock")
+        let harness = await OpenerHarness(servers: [server], authOutcomes: [.cancelled, .success])
+        harness.addSession("parent-1", workspaceId: "w1", to: server.id)
+        // Subagent is not loaded locally yet: the server's session record supplies its parentSessionId.
+        let makeRecord: @MainActor (String) -> Session = { id in
+            var session = makeTestSession(id: id, workspaceId: "w1", status: .ready)
+            if id == "parent-1.2" { session.parentSessionId = "parent-1" }
+            return session
+        }
+        harness.coordinator._getSessionRecordForTesting = { serverId, id in
+            guard serverId == server.id else { throw APIError.server(status: 404, message: "Not found") }
+            return makeRecord(id)
+        }
+        harness.connection(server.id)._getSessionRecordForTesting = { id in makeRecord(id) }
+        harness.scopedLock.sessionLookup = { [weak harness] serverId, sessionId in
+            harness?.connection(serverId).sessionStore.session(id: sessionId)
+        }
+        harness.scopedLock.lock(.session(serverId: server.id, sessionId: "parent-1"))
+
+        let link = try #require(URL(string: "oppi://session/parent-1.2"))
+
+        // Cancelled authentication keeps the subagent closed.
+        harness.opener.follow(AppOpenRequest(url: link, origin: .link, sourceServerID: server.id))
+        await harness.settle()
+        #expect(harness.authenticator.prompts == 1)
+        #expect(harness.stackSessionIds.isEmpty)
+
+        // Successful authentication unlocks the parent and opens the subagent.
+        harness.opener.follow(AppOpenRequest(url: link, origin: .link, sourceServerID: server.id))
+        await harness.settle()
+        #expect(harness.authenticator.prompts == 2)
+        #expect(harness.stackSessionIds == ["parent-1.2"])
+    }
+
+    @Test("an outside link to an unknown session returns unreachable instead of opening when the server has a session lock")
+    func unknownSessionLinkIsUnreachableWhenServerCannotAnswerAndHasSessionLock() async throws {
+        let server = makeServer("srv-offline-lock")
+        let harness = await OpenerHarness(servers: [server], authOutcomes: [.cancelled])
+        harness.connection(server.id)._getSessionRecordForTesting = { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        harness.scopedLock.sessionLookup = { [weak harness] serverId, sessionId in
+            harness?.connection(serverId).sessionStore.session(id: sessionId)
+        }
+        harness.scopedLock.lock(.session(serverId: server.id, sessionId: "parent-1"))
+
+        let link = try #require(URL(string: "oppi://session/parent-1.9?server=\(server.id)"))
+        harness.opener.follow(AppOpenRequest(url: link, origin: .external))
+        await harness.settle()
+
+        #expect(harness.stackSessionIds.isEmpty, "unknown session opened while server was unreachable and a session lock existed")
+        #expect(harness.opener._parkedRequestForTesting != nil, "unreachable link was not parked for retry")
+    }
+
+    @Test("a link to a grandchild loads its unloaded middle ancestor before checking the parent lock")
+    func grandchildLinkLoadsUnloadedMiddleAncestorBeforeLockGate() async throws {
+        let server = makeServer("srv-chain-lock")
+        let harness = await OpenerHarness(servers: [server], authOutcomes: [.cancelled, .success])
+        // Root is locked; middle stopped and is NOT in sessionStore; grandchild IS loaded with parent = middle.
+        harness.addSession("root-1", workspaceId: "w1", to: server.id)
+        harness.addSession("grandchild-1", parent: "middle-1", workspaceId: "w1", to: server.id)
+        let makeRecord: @MainActor (String) -> Session = { id in
+            var session = makeTestSession(id: id, workspaceId: "w1", status: .stopped)
+            if id == "middle-1" { session.parentSessionId = "root-1" }
+            if id == "grandchild-1" { session.parentSessionId = "middle-1" }
+            return session
+        }
+        harness.coordinator._getSessionRecordForTesting = { serverId, id in
+            guard serverId == server.id else { throw APIError.server(status: 404, message: "Not found") }
+            return makeRecord(id)
+        }
+        harness.connection(server.id)._getSessionRecordForTesting = { id in makeRecord(id) }
+        harness.scopedLock.sessionLookup = { [weak harness] serverId, sessionId in
+            harness?.connection(serverId).sessionStore.session(id: sessionId)
+        }
+        harness.scopedLock.lock(.session(serverId: server.id, sessionId: "root-1"))
+
+        let link = try #require(URL(string: "oppi://session/grandchild-1"))
+
+        // Cancelled auth keeps grandchild closed after loading middle-1 -> root-1.
+        harness.opener.follow(AppOpenRequest(url: link, origin: .link, sourceServerID: server.id))
+        await harness.settle()
+        #expect(harness.authenticator.prompts == 1, "grandchild did not prompt after loading its unloaded middle ancestor")
+        #expect(harness.stackSessionIds.isEmpty, "grandchild opened without unlocking its locked root ancestor")
+
+        // Successful auth unlocks root-1 and opens grandchild-1.
+        harness.opener.follow(AppOpenRequest(url: link, origin: .link, sourceServerID: server.id))
+        await harness.settle()
+        #expect(harness.authenticator.prompts == 2)
+        #expect(harness.stackSessionIds == ["grandchild-1"])
+    }
+
+    @Test("a grandchild link returns unreachable if its unloaded middle ancestor fails to load while a session lock exists")
+    func grandchildLinkIsUnreachableWhenAncestorReadFailsAndSessionLockExists() async throws {
+        let server = makeServer("srv-ancestor-fail")
+        let harness = await OpenerHarness(servers: [server], authOutcomes: [.cancelled])
+        harness.addSession("grandchild-fail", parent: "middle-missing", workspaceId: "w1", to: server.id)
+        harness.connection(server.id)._getSessionRecordForTesting = { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        harness.scopedLock.sessionLookup = { [weak harness] serverId, sessionId in
+            harness?.connection(serverId).sessionStore.session(id: sessionId)
+        }
+        harness.scopedLock.lock(.session(serverId: server.id, sessionId: "root-locked"))
+
+        let link = try #require(URL(string: "oppi://session/grandchild-fail"))
+        harness.opener.follow(AppOpenRequest(url: link, origin: .link, sourceServerID: server.id))
+        await harness.settle()
+
+        #expect(harness.stackSessionIds.isEmpty, "grandchild opened even though its missing ancestor could not be read")
+        #expect(harness.opener._parkedRequestForTesting != nil)
+    }
 }
 
 /// `[[id]]` from outside any chat: every paired server's session with that id

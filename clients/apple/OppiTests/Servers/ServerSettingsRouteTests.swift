@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import Oppi
@@ -420,6 +421,115 @@ struct ServerSettingsRouteTests {
             model.loadError == nil && model.updateStartError == nil
                 && model.providerSetupState == .unknown
         }, "a cancelled load wrote nothing")
+    }
+
+    @Test("Hides server-settings switches and skips their routes when surfaces.serverSettings is false")
+    func hidesUnsupportedServerSettingsSwitches() async throws {
+        let requestedPaths = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let serverInfoJSON = #"""
+        {
+          "name": "External Host",
+          "version": "1.0.0",
+          "uptime": 10,
+          "os": "darwin",
+          "arch": "arm64",
+          "hostname": "host",
+          "nodeVersion": "v24",
+          "piVersion": "1.11.0",
+          "configVersion": 1,
+          "capabilities": {
+            "sessionStream": { "version": 1 },
+            "appEventStream": { "version": 1 },
+            "conversationStream": { "version": 3 },
+            "sessionEngines": { "version": 1, "default": "durable", "engines": ["durable"] },
+            "places": { "version": 2 },
+            "surfaces": {
+              "version": 1,
+              "agents": false,
+              "extensions": false,
+              "pairingApprovals": true,
+              "git": false,
+              "serverSettings": false
+            }
+          },
+          "features": { "schedules": false, "mcp": false, "liveStreams": false, "providerAuth": false },
+          "stats": { "workspaceCount": 1, "activeSessionCount": 0, "totalSessionCount": 0, "skillCount": 0, "modelCount": 0 }
+        }
+        """#
+        let scope = TestURLProtocol.routeScope { request in
+            let path = request.url?.path ?? ""
+            requestedPaths.withLock { $0.append(path) }
+            switch path {
+            case "/server/info":
+                return try mockJSONResponse(json: serverInfoJSON, for: request)
+            case "/provider-auth/status":
+                return try mockJSONResponse(json: #"{"providers":[]}"#, for: request)
+            default:
+                return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+            }
+        }
+        defer { scope.end() }
+
+        let info = try JSONDecoder().decode(ServerInfo.self, from: Data(serverInfoJSON.utf8))
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:no-srv-settings",
+            apiClient: makeTestURLProtocolClient(),
+            serverInfo: info
+        )
+        let server = try #require(root.coordinator.serverStore.server(for: "sha256:no-srv-settings"))
+        let page = ServerSettingsViewController(server: server, root: root)
+        let window = makeSceneWindow()
+        window.rootViewController = UINavigationController(rootViewController: page)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.updatePropertiesIfNeeded()
+            return page.model.info != nil
+        })
+
+        let sections = page.sections()
+        let sectionIDs = Set(sections.map(\.id))
+        let pageItems = sections.first { $0.id == .pages }?.items ?? []
+
+        // Device and supported server sections stay.
+        #expect(sectionIDs.contains(.summary))
+        #expect(sectionIDs.contains(.pages))
+        #expect(sectionIDs.contains(.badge))
+        #expect(sectionIDs.contains(.lock))
+        #expect(sectionIDs.contains(.remove))
+        #expect(pageItems.contains(.modelProviders))
+        #expect(pageItems.contains(.pairedDevices))
+        #expect(pageItems.contains(.about))
+        #expect(!pageItems.contains(.workspaces))
+
+        // None of the eight unsupported server-config / feature switches appear.
+        #expect(!sectionIDs.contains(.mobileOutputGuide))
+        #expect(!sectionIDs.contains(.oppiDocsPrompt))
+        #expect(!sectionIDs.contains(.oppiCliPrompt))
+        #expect(!sectionIDs.contains(.serverMetrics))
+        #expect(!sectionIDs.contains(.durableSessions))
+        #expect(!sectionIDs.contains(.startDurable))
+        for feature in ServerFeature.allCases {
+            #expect(!sectionIDs.contains(.feature(feature)))
+        }
+
+        // And none of their routes were ever requested.
+        let paths = requestedPaths.withLock { $0 }
+        let forbidden = [
+            "/server/mobile-output-guide",
+            "/server/oppi-docs-prompt",
+            "/server/oppi-cli-prompt",
+            "/server/metrics/settings",
+            "/server/durable-sessions/settings",
+            "/server/features",
+        ]
+        for path in forbidden {
+            #expect(!paths.contains(path), "unexpected request to \(path)")
+        }
     }
 }
 

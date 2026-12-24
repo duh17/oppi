@@ -47,10 +47,7 @@ enum AISharingConsentPrompt {
             case .send:
                 return true
             case .refuse(let message):
-                (screen ?? frontController())?.errorAlerts.show(
-                    title: String(localized: "Not Sent"),
-                    message: message
-                )
+                showRefusal(message, on: screen)
                 return false
             case .ask(let recipient):
                 guard let presenter = (screen ?? frontController()).map(Router.topPresenter(from:)) else { return false }
@@ -60,6 +57,10 @@ enum AISharingConsentPrompt {
                 consent.grant(recipient, serverId: serverId)
             }
         }
+    }
+
+    static func showRefusal(_ message: String, on screen: UIViewController?) {
+        (screen ?? frontController())?.errorAlerts.show(title: String(localized: "Not Sent"), message: message)
     }
 
     /// The foreground window's front-most controller, for an owner with no screen of its own

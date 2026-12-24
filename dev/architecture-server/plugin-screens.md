@@ -14,7 +14,7 @@ Built-in and owner plugins contribute views the app renders natively at its plac
 - `server/src/screens-stream.ts` (`WS /screens/stream`): one watch per page (full first snapshot, then `diffRevisions` ops). `ScreensStreamMux.featuresChanged` terminates watches when feature switches or listings change (`onSettingApplied` / reload emits `features_changed`).
 - `/server/info` (`routes/identity.ts`) separates `sidebar` (sidebar + Settings), `serverMenu`, `chat` (`opens`, `size`), `places`, and `capabilities.screens` (`v`, `entries`).
 - `markdown` rows read files in `folder` or live documents (`loadsLiveData`; [chart blocks](../vega-lite-views.md#data-and-live-documents)) via `PluginScreenMarkdownCell`.
-- Apple: `PluginScreenStream`, `PluginScreenReplica`, `PluginScreenViewController` (collections in `+Collections`; `PluginScreenEditOrder`; per-device folds and switcher choice in `PluginScreenDeviceMemory`), `HostSwitcherDestination.menuItems`, and `AppPlaceRouteViewController`.
+- Apple: `PluginScreenStream`, `PluginScreenReplica`, `PluginScreenViewController` (`+Collections`, `+Parts`, `+Sessions`; `PluginScreenEditOrder`; per-device folds and switcher choice in `PluginScreenDeviceMemory`), `HostSwitcherDestination.menuItems`, and `AppPlaceRouteViewController`.
 
 ## Invariants
 

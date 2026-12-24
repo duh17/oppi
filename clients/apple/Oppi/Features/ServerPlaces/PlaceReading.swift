@@ -14,16 +14,22 @@ final class PlaceReading<Value: Decodable & Equatable> {
     private let place: ServerPlaceNavTarget
     private let root: AppRootEnvironment
     private let gone: String
+    private let since: Int
     private let makeWatch: (ServerConnection) -> ScreenWatch<Value>
     /// The page and the tree on the server's connection; pairing again makes another connection.
     private var watch: ScreenWatch<Value>?
     private(set) var tree: ScreenWatch<PlaceTree>?
 
-    /// `gone`: what the person reads once the server has no such page.
-    init(in place: ServerPlaceNavTarget, root: AppRootEnvironment, gone: String, watch: @escaping (ServerConnection) -> ScreenWatch<Value>) {
+    /// `gone`: what the person reads once the server has no such page. `since`: the first version of
+    /// `capabilities.places` that answers it.
+    init(
+        in place: ServerPlaceNavTarget, root: AppRootEnvironment, gone: String, since: Int,
+        watch: @escaping (ServerConnection) -> ScreenWatch<Value>
+    ) {
         self.place = place
         self.root = root
         self.gone = gone
+        self.since = since
         makeWatch = watch
     }
 
@@ -33,12 +39,12 @@ final class PlaceReading<Value: Decodable & Equatable> {
             return .locked
         }
         guard let connection = PaneEntries.connection(place.serverId, root.coordinator) else { return .says(.serverUnavailable, isGone: false) }
-        if connection.serverCapabilities != nil, !connection.offersPlaces(settings: root.settings) {
+        if connection.serverCapabilities != nil, !connection.offersPlaces {
             (watch, tree) = (nil, nil)
             return .says(.empty(
-                title: String(localized: "Project Tree Is Off"),
+                title: String(localized: "Not Available Here"),
                 systemImage: IconRole.statusWarning.appleName,
-                message: String(localized: "Turn it on in Settings › Experiments to open this.")
+                message: String(localized: "This server doesn\u{2019}t serve project pages.")
             ), isGone: false)
         }
         if tree?.connection !== connection { tree = connection.placeTree }
@@ -49,6 +55,11 @@ final class PlaceReading<Value: Decodable & Equatable> {
             return .says(.missing(
                 title: ServerPlaceWords.inArchive, systemImage: IconRole.entityArchive.appleName, message: ServerPlaceWords.archived, retry: nil
             ), isGone: true)
+        }
+        // It would call a page it does not know gone.
+        if let version = connection.serverCapabilities?.places?.version, version < since {
+            watch = nil
+            return .says(.failed(title: String(localized: "Update Oppi on Your Computer"), message: ServerPlaceWords.olderServer, retry: askAgain), isGone: false)
         }
         let watch = watch.flatMap { $0.connection === connection ? $0 : nil } ?? makeWatch(connection)
         self.watch = watch
@@ -71,9 +82,11 @@ final class PlaceReading<Value: Decodable & Equatable> {
         } else {
             return .says(.loading(nil), isGone: false)
         }
-        return .says(.failed(title: String(localized: "Unable to Load"), message: message, retry: RetryAction { [weak self] in
-            Task { await self?.retry() }
-        }), isGone: false)
+        return .says(.failed(title: String(localized: "Unable to Load"), message: message, retry: askAgain), isGone: false)
+    }
+
+    private var askAgain: RetryAction {
+        RetryAction { [weak self] in Task { await self?.retry() } }
     }
 
     func pause() { watch?.pause() }

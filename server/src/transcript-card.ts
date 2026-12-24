@@ -1,4 +1,6 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
+import type { Message } from "@earendil-works/pi-ai";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { utf8Bytes } from "./utf8.js";
 
 /** Entry kind for Oppi's own failure cards; the only kind allowed to carry card `actions`. */
@@ -119,4 +121,58 @@ export function sanitizeTranscriptCard(
     }
   }
   return card;
+}
+
+/**
+ * A note from the server in a conversation's context. Its message is user-role, as the model
+ * reads it, but it is not `pi.user`: it starts no turn and is nobody's input.
+ */
+export const CONTEXT_NOTE_ENTRY_KIND = "oppi.context-note";
+
+/** pi-durable's `ResetEntry.kind`, by name: importing it would load the Durable runtime. */
+const RESET_ENTRY_KIND = "pi.reset";
+
+/**
+ * How an entry whose user-role text is nobody's message shows instead of that text. A context
+ * note, as classic shows the Pi entry it came from (`durable-pi-import.ts`): not at all when
+ * `data.display` is false, or as its `data.card`. A reset (`pi.reset`, a fresh start in the same
+ * conversation) as a "Fresh start" card whose body is its hand-off, which only the model reads as
+ * a user message. Undefined for any other entry, which shows its own content.
+ */
+export function entryDisplay(
+  entry: Pick<EntryRecord, "kind" | "data" | "model">,
+): { hidden: true } | { card: TranscriptCard & { kind: "custom" } } | undefined {
+  const { kind, data } = entry;
+  if (kind === RESET_ENTRY_KIND) {
+    const card = resetCard(entry.model?.[0]);
+    return card ? { card } : undefined;
+  }
+  if (kind !== CONTEXT_NOTE_ENTRY_KIND || !data || typeof data !== "object" || Array.isArray(data))
+    return undefined;
+  const record = data as Record<string, unknown>;
+  if (record.display === false) return { hidden: true };
+  const card = sanitizeTranscriptCard(record.card);
+  return card ? { card } : undefined;
+}
+
+/**
+ * The card a reset shows: its hand-off text, when it carries one, as the body. A plain reset
+ * (`Conversation.reset()` without a hand-off) has no message, so no time to date a card by, and
+ * shows none.
+ */
+function resetCard(
+  message: Message | undefined,
+): (TranscriptCard & { kind: "custom" }) | undefined {
+  if (message?.role !== "user") return undefined;
+  const handoff =
+    typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+  // Through the sanitizer, which bounds the body as for any card.
+  return sanitizeTranscriptCard({
+    title: "Fresh start",
+    ...(handoff.trim() ? { status: "hand-off", body: handoff } : {}),
+    accent: "info",
+    at: message.timestamp,
+  });
 }

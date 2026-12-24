@@ -457,6 +457,7 @@ export class Server {
     this.push = new PushSender(this.storage, {
       signingKey: createPrivateKey(identity.privateKeyPem),
       metrics: this.opsMetrics,
+      log: createLogger({ base: { component: "push" } }),
       ...(options?.pushFetch ? { fetch: options.pushFetch } : {}),
     });
     // Refuses network requests until start() loads a configured module.
@@ -634,6 +635,7 @@ export class Server {
       push: this.push,
       events: this.appEventStreamMux,
       authModule: this.authModule,
+      log: createLogger({ base: { component: "device_pairing" } }),
     });
     this.screensStreamMux = new ScreensStreamMux({
       views: () => this.sessions.pluginViews(),

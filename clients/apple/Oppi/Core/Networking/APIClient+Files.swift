@@ -137,7 +137,7 @@ extension APIClient {
         try await get(url: makeCurrentFileURL(.session(sessionId: sessionId), path: path))
     }
 
-    /// List entries in a workspace directory.
+    /// List entries in a workspace directory (or a session's own directory when `sessionId` is set).
     ///
     /// Pass an empty string or "/" for the workspace root. Subdirectory paths
     /// should include a trailing slash (e.g. "src/").
@@ -148,13 +148,15 @@ extension APIClient {
         workspaceId: String,
         path: String = "",
         worktreeId: String? = nil,
+        sessionId: String? = nil,
         after: String? = nil
     ) async throws -> DirectoryListingResponse {
-        try await get(
+        let sessionItems = sessionId.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "sessionId", value: $0)] } ?? []
+        return try await get(
             url: makeWorkspaceContentsURL(
                 workspaceId: workspaceId,
                 path: path,
-                queryItems: workspaceWorktreeQueryItems(worktreeId) + Self.listingCursorQueryItems(after),
+                queryItems: workspaceWorktreeQueryItems(worktreeId) + sessionItems + Self.listingCursorQueryItems(after),
                 directory: true
             ),
             as: DirectoryListingResponse.self

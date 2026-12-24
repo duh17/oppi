@@ -259,7 +259,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       });
     const runtimeManager = new WorkspaceRuntime(resolveRuntimeLimits(config));
     this.runtimeManager = runtimeManager;
-    this.mobileRenderers = new MobileRendererRegistry();
+    this.mobileRenderers = new MobileRendererRegistry(log);
     this.durableAccess = new DurableSessionAccess({
       storage,
       harness: () => this.durableHarness,

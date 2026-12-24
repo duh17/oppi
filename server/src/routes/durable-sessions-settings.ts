@@ -6,7 +6,8 @@ import {
   type RevisionedEnabled,
 } from "../settings/config-settings.js";
 import { DurableOnlyError } from "../server-profile.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /**

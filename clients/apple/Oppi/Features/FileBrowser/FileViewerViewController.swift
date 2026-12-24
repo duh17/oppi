@@ -1206,6 +1206,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// could succeed. A refusal the server repeats for the same request (a
     /// 4xx other than a timeout or rate limit) offers none.
     private static func failure(_ error: Error) -> Phase {
+        if case let APIError.codedServer(404, _, code) = error,
+           code == "no_folder" {
+            return .error(error.localizedDescription, retry: false)
+        }
         if isHTTPError(error, statusCodes: [404]) { return .missing }
         let refused = isHTTPError(error, statusCodes: Set(400..<500).subtracting([408, 429]))
         return .error(error.localizedDescription, retry: !refused)

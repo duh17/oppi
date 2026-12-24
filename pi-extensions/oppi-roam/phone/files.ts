@@ -1,0 +1,191 @@
+// Pictures and files between the app and Roam, through Roam's own file routes: the server moves the bytes over loopback
+// with the one-use addresses `Files` answers the signed-in person, so Roam's checks and its uploads folder apply.
+
+import { randomBytes } from "node:crypto";
+import { type Ctx, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { Machines } from "@earendil-works/pi-roam/v1/environments";
+import { Files } from "@earendil-works/pi-roam/v1/files";
+import { inputMentions } from "@earendil-works/pi-roam/v1/harness";
+import type { MentionPart } from "@earendil-works/pi-roam/v1/mentions";
+import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import type { Entry, JsonRecord } from "../core/oppi.js";
+import { streamDownload } from "./browse.ts";
+import { attachmentTarget, FILE_MENTION, type FileSubject, imageTypeOf } from "./entries.ts";
+import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
+
+export type AttachmentRef = { readonly id: string; readonly name: string };
+type Upload = {
+  readonly session: string;
+  readonly workspace: WorkspaceId;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly expectedSize?: number;
+  readonly until: number;
+  subject?: FileSubject;
+};
+
+/** How long an upload waits to be sent. */
+const UPLOAD_MS = 60 * 60_000;
+/** The largest file a phone sends: a photo or a short clip, not a movie. */
+const UPLOAD_MAX = 100 * 1024 * 1024;
+/** Pending uploads kept in memory at once. */
+const UPLOADS_MAX = 500;
+const uploads = new Map<string, Upload>();
+
+export async function createUpload(session: string, body: JsonRecord, ctx: Ctx): Promise<JsonRecord> {
+  const target = parseChatId(session);
+  await (target.kind === "subagent" ? openSession(ctx, session) : sessionAt(ctx, session));
+  const now = Date.now();
+  for (const [id, upload] of uploads) if (upload.until < now) uploads.delete(id);
+  while (uploads.size >= UPLOADS_MAX) {
+    const oldest = uploads.keys().next().value;
+    if (oldest === undefined) break;
+    uploads.delete(oldest);
+  }
+  const expectedSize = body.sizeBytes === null || body.sizeBytes === "" ? undefined : body.sizeBytes;
+  if (expectedSize !== undefined) {
+    if (typeof expectedSize !== "number" || !Number.isInteger(expectedSize) || expectedSize < 0) throw new Error("Invalid file size.");
+    if (expectedSize > UPLOAD_MAX) throw new Error("This file is larger than 100 MB.");
+  }
+  const id = `up_${randomBytes(16).toString("hex")}`;
+  const name = String(body.name ?? "file").replaceAll(/[/\\\0]/g, "_") || "file";
+  const expiresAt = now + UPLOAD_MS;
+  uploads.set(id, {
+    session,
+    workspace: target.session as WorkspaceId,
+    name,
+    mimeType: String(body.mimeType ?? "application/octet-stream"),
+    ...(expectedSize !== undefined ? { expectedSize } : {}),
+    until: expiresAt,
+  });
+  return { uploadId: id, contentUrl: `/attachments/${id}/content`, expiresAt };
+}
+
+/** Lands an upload's bytes in the session's uploads folder on its machine; answers what a message refers to. */
+export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx): Promise<JsonRecord> {
+  const upload = uploads.get(request.params.attachment ?? "");
+  if (upload === undefined || upload.session !== request.params.session) throw new Error("This upload is gone. Attach the file again.");
+  const workspace = upload.workspace;
+  const machines = await ctx.get(Machines, { workspace });
+  const [machine] = (await until(machines.machines, (list) => list.rows.length > 0, ctx)).rows;
+  if (machine === undefined) throw new Error("This session has no machine for files.");
+  const files = await ctx.get(Files, { workspace, machine: machine.machine });
+  const slot = await files.attach({ name: upload.name }, ctx);
+  const headerRaw = request.headers?.get("content-length");
+  const headerSize = headerRaw !== null && headerRaw !== undefined && /^\d+$/.test(headerRaw.trim()) ? Number(headerRaw.trim()) : undefined;
+  if (headerSize !== undefined && headerSize > UPLOAD_MAX) throw new Error("This file is larger than 100 MB.");
+  if (upload.expectedSize !== undefined && headerSize !== undefined && headerSize !== upload.expectedSize)
+    throw new Error("The upload was cut short. Attach the file again.");
+  const iterator = request.body(UPLOAD_MAX)[Symbol.asyncIterator]();
+  let sizeBytes = 0;
+  let streamError: unknown;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await iterator.next();
+        if (next.done) return controller.close();
+        sizeBytes += next.value.byteLength;
+        controller.enqueue(next.value);
+      } catch (error) {
+        streamError = error;
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      await iterator.return?.();
+    },
+  });
+  let landed: Response;
+  try {
+    landed = await fetch(new URL(slot.url, `http://127.0.0.1:${port}`), {
+      method: "PUT",
+      body,
+      duplex: "half",
+    } as RequestInit);
+  } catch (error) {
+    if (streamError !== undefined) {
+      const reason = streamError instanceof Error ? streamError.message : String(streamError);
+      throw new Error(`The upload was cut short: ${reason}`);
+    }
+    throw error;
+  }
+  if (streamError !== undefined) {
+    const reason = streamError instanceof Error ? streamError.message : String(streamError);
+    throw new Error(`The upload was cut short: ${reason}`);
+  }
+  const expected = upload.expectedSize ?? headerSize;
+  if (expected !== undefined && sizeBytes !== expected) throw new Error("The upload was cut short. Attach the file again.");
+  if (!landed.ok) throw new Error(`Pi Roam didn't take the file (${landed.status}).`);
+  upload.subject = { machine: machine.machine, path: slot.path };
+  return {
+    attachment: {
+      type: "attachment",
+      id: request.params.attachment,
+      source: "upload",
+      name: upload.name,
+      mimeType: upload.mimeType,
+      sizeBytes,
+      kind: upload.mimeType.startsWith("image/") ? "image" : "unknown",
+    },
+  };
+}
+
+/** The mentions a message carries for the uploads it refers to, bound to `session`. Call `consumeUploads` once accepted. */
+export function mentionsOf(session: string, attachments: readonly AttachmentRef[]): MentionPart[] {
+  return attachments.map(({ id }) => {
+    const upload = uploads.get(id);
+    if (upload?.subject === undefined || upload.session !== session)
+      throw new Error("An attachment didn't finish uploading. Attach it again.");
+    return { kind: "mention", type: FILE_MENTION as never, subject: upload.subject, label: upload.name };
+  });
+}
+
+/** Releases uploads after the message carrying them has been accepted. */
+export function consumeUploads(attachments: readonly AttachmentRef[]): void {
+  for (const { id } of attachments) uploads.delete(id);
+}
+
+/** An attachment's bytes, as the person may read them: an image in the conversation, or a file their message mentions. */
+export async function attachmentContent(request: HttpRequest, port: number, ctx: Ctx): Promise<HttpResponse | undefined> {
+  const target = attachmentTarget(request.params.attachment ?? "");
+  if (target === undefined) return undefined;
+  const { session, feed } = await openSession(ctx, request.params.session ?? "");
+  const read = allowed(withTicks(feed, "read"), "read it");
+  const at = target.entry as never;
+  const [entry] = (await read.entries({ minEntry: at, maxEntry: at, limit: 1 }, ctx)).items as Entry[];
+  if (entry === undefined) return undefined;
+  if (target.kind === "image") {
+    const content = entry.model?.[target.message]?.content as readonly JsonRecord[] | undefined;
+    const bytes = await read.image({ kind: "entry", entry: at, message: target.message, part: target.part }, ctx);
+    return bytesAnswer(String(content?.[target.part]?.mimeType ?? "image/png"), bytes);
+  }
+  const mention = inputMentions(entry)[target.index];
+  if (mention?.type !== FILE_MENTION) return undefined;
+  const { machine, path } = mention.subject as FileSubject;
+  const files = await ctx.get(Files, { workspace: session, machine: machine as never });
+  try {
+    const info = await files.info({ path }, ctx);
+    if (info.kind !== "file") return undefined;
+    const mime = imageTypeOf(mention.label) ?? "application/octet-stream";
+    const headers = { "Cache-Control": "private, max-age=31536000, immutable" };
+    if (request.method === "HEAD" || info.size === 0) {
+      return streamDownload({ size: info.size, mime, headers, port });
+    }
+    const { url } = await files.download({ path: info.path, lasts: "hour" }, ctx);
+    return streamDownload({ url, size: info.size, mime, headers, port });
+  } finally {
+    files.release();
+  }
+}
+
+export function bytesAnswer(mime: string, bytes: Uint8Array): HttpResponse {
+  return {
+    kind: "bytes",
+    mime,
+    size: bytes.length,
+    inline: true,
+    ranges: true,
+    read: async (offset, length) => bytes.subarray(offset, offset + length),
+    headers: { "Cache-Control": "private, max-age=31536000, immutable" },
+  };
+}

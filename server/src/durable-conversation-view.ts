@@ -1,27 +1,25 @@
 /**
- * Client projection of a durable conversation for the conversation stream:
- * which documents clients replicate, the fields entries and `pi.live` carry (tool presentation
- * included), and the queue `pi.inbox` shows. Pure functions over committed values and decided
- * presentation; the room in `durable-conversation-stream.ts` owns state and delivery.
+ * Client projection of a durable conversation for the conversation stream: the fields entries and
+ * `pi.live` carry (tool presentation included), and the queue `pi.inbox` shows. Pure functions over
+ * committed values and decided presentation, which load neither Durable nor the logger: the Pi Roam
+ * plugin bundles them. `durable-client-docs.ts` says which documents clients replicate; the room in
+ * `durable-conversation-stream.ts` owns state and delivery.
  */
 import type { Message } from "@earendil-works/pi-ai";
-import {
-  AgentDoc,
-  InboxDoc,
-  LiveDoc,
-  UsageDoc,
-  type ConversationDocToken,
-  type EntryRecord,
-  type InboxState,
-  type JsonObject,
-  type LiveState,
-  type NestedToolSlot,
-  type ToolSlot,
+import type {
+  EntryRecord,
+  InboxState,
+  LiveState,
+  NestedToolSlot,
+  ToolSlot,
 } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
-import { DurableUIClientDoc, entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
-import { DURABLE_FAILURE_ENTRY_KIND } from "./transcript-card.js";
+import {
+  DURABLE_FAILURE_ENTRY_KIND,
+  entryDisplay,
+  sanitizeTranscriptCard,
+} from "./transcript-card.js";
 import { agentMessageOrigin } from "../plugins/subagents/agent-message.js";
 import { userInputData } from "./prompt-context.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
@@ -45,19 +43,6 @@ import type {
 import { sanitizeToolResultDetails } from "./visual-schema.js";
 import { asRecord } from "./json-shape.js";
 import { utf8ByteLength, utf8Prefix } from "./utf8.js";
-
-/**
- * Visibility metadata: a conversation document clients replicate. Every other
- * document stays on the server. `view` projects the committed value for clients
- * and must be pure; without it the committed value is sent as is.
- */
-export interface ClientDoc<T extends JsonObject> {
-  readonly doc: ConversationDocToken<T>;
-  readonly client: true;
-  /** Part of the live tail: also sent to a `live` mode attach, which gets no entries. */
-  readonly live?: true;
-  readonly view?: (value: T, presenter: DocPresenter) => object;
-}
 
 /** Tool presentation shared by entry views and the live view. */
 export interface ToolPresenter {
@@ -87,41 +72,6 @@ export interface DocPresenter extends ToolPresenter {
   /** How a nested call to tool `name` is named and drawn, from its `details` when it has them. */
   nestedCallDisplay(name: string, details: unknown): ToolDisplay | undefined;
 }
-
-/** A client document with its value type erased, for iteration. */
-export interface ClientDocSpec {
-  readonly kind: string;
-  readonly live: boolean;
-  readonly doc: ConversationDocToken<JsonObject>;
-  project(value: JsonObject, presenter: DocPresenter): JsonObject;
-}
-
-function clientDoc<T extends JsonObject>(spec: ClientDoc<T>): ClientDocSpec {
-  const view = spec.view;
-  return {
-    kind: spec.doc.definition.kind,
-    live: spec.live === true,
-    doc: spec.doc as unknown as ConversationDocToken<JsonObject>,
-    project: (value, presenter) => (view ? view(value as T, presenter) : value) as JsonObject,
-  };
-}
-
-/**
- * The documents clients replicate. Pi built-ins Oppi shows (`pi.provider` stays
- * private), then extension documents that declare themselves client-visible.
- */
-export const CONVERSATION_CLIENT_DOCS: readonly ClientDocSpec[] = [
-  clientDoc({
-    doc: LiveDoc,
-    client: true,
-    live: true,
-    view: (value, presenter) => liveView(value, presenter, liveProjection),
-  }),
-  clientDoc({ doc: InboxDoc, client: true, live: true, view: queueView }),
-  clientDoc({ doc: AgentDoc, client: true }),
-  clientDoc({ doc: UsageDoc, client: true }),
-  clientDoc(DurableUIClientDoc),
-];
 
 function argsRecord(args: unknown): Record<string, unknown> {
   return asRecord(args) ?? {};
@@ -515,7 +465,7 @@ export function previewToolOutput(
  * follow-ups in inbox order. Writes and generated inputs stay out, and model content (image
  * data included) never leaves the server.
  */
-function queueView(value: InboxState, presenter: DocPresenter): ConversationQueueView {
+export function queueView(value: InboxState, presenter: DocPresenter): ConversationQueueView {
   const queue: ConversationQueueView = { steering: [], followUp: [] };
   for (const item of value.items) {
     if (item.mode === "write") continue;
@@ -531,7 +481,7 @@ function queueView(value: InboxState, presenter: DocPresenter): ConversationQueu
  * `nestedTools` leaves as `nestedCalls` (`LiveProjection.nestedCalls`), each running call with
  * its `startedAt`: their raw arguments and usage stay on the server, and details are sanitized.
  */
-function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): object {
+export function liveView(value: LiveState, tools: DocPresenter): object {
   const toolCalls: Record<string, ConversationToolCallView> = {};
   for (const call of toolCallsOf(value.generation?.message))
     toolCalls[call.id] = tools.call(call.name, call.args);
@@ -555,12 +505,12 @@ function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): 
   // Projected like an entry's messages, so provider replay state (signatures) and the raw
   // streaming `partialJson` stay on the server.
   let projected: object = value.generation
-    ? { ...value, generation: live.generation(value.generation) }
+    ? { ...value, generation: liveProjection.generation(value.generation) }
     : value;
   if (value.nestedTools) {
     const { nestedTools: _slots, ...rest } = projected as LiveState;
     const nestedCalls = withStartedAt(
-      live.nestedCalls(value.nestedTools, (name, details) =>
+      liveProjection.nestedCalls(value.nestedTools, (name, details) =>
         tools.nestedCallDisplay(name, details),
       ),
       value.nestedTools,

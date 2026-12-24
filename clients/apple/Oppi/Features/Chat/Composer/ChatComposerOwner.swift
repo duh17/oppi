@@ -23,6 +23,8 @@ protocol ChatComposerSource: AnyObject {
     /// The field gained or lost the keyboard. Most screens ignore it; the
     /// compact guided bar opens and closes its pills with it.
     func composerInputFocusDidChange(_ focused: Bool)
+    /// The inline Ask card folded or expanded.
+    func composerAskCollapsedDidChange(_ collapsed: Bool)
     func composerSend()
     func composerStop()
     func composerExpand()
@@ -49,6 +51,7 @@ protocol ChatComposerSource: AnyObject {
 extension ChatComposerSource {
     var composerAskAutoAdvanceController: AskInlineAutoAdvanceController? { nil }
     func composerInputFocusDidChange(_ focused: Bool) {}
+    func composerAskCollapsedDidChange(_ collapsed: Bool) {}
 }
 
 /// The chat input bar in UIKit: `ComposerBarController` with the dictation
@@ -65,6 +68,9 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     /// Whether the active Ask card already has a local submission claim in flight or completed.
     var isCurrentAskSubmitted: Bool { bar.isCurrentAskSubmitted }
+    /// Whether the active Ask card is folded to its compact bar.
+    var isAskCollapsed: Bool { bar.isAskCollapsed }
+    func setAskCollapsed(_ collapsed: Bool) { bar.setAskCollapsed(collapsed) }
 
     private let stack = UIStackView()
     private let failureView = ComposerDictationFailureView()
@@ -405,6 +411,10 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         source?.composerInputFocusDidChange(value)
         // The action row comes and goes with focus: measure again.
         updateHeight()
+    }
+
+    func askCollapsedDidChange(_ collapsed: Bool) {
+        source?.composerAskCollapsedDidChange(collapsed)
     }
 
     func performSend() { source?.composerSend() }

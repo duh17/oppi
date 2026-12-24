@@ -6,37 +6,125 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 
 ## What works
 
-- The session list, by project, updating live. Sessions in no project are under **Global**.
+- Your places, Global and projects in projects, as a live tree: new, renamed, moved, archived. Other plugins' places too.
+- A place's page: its documents and other things, all its sessions with the newest first, the places inside it.
+- Documents in the app's own reader, updating while someone edits them on the computer. Read-only for now.
+- The session list, updating live.
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
+- The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it.
+- Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
+- A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
+- What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; another agent's message, comments sent from a page.
+- A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
 - New sessions, renaming, model and thinking level, compacting. Deleting a session in Oppi archives it in Pi Roam.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 
-Not yet: push notifications, answering a question an agent asks, subagents' chats, terminals, file browsing, Git, search. The app hides or leaves empty what is not served. The list holds the 50 most recently used sessions. An answer that failed and was retried shows both attempts.
+Not yet: a place's settings, subagents' chats, terminals, file browsing, Git, search of Pi Roam's own sessions. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used, and the archive the newest 1,000 archived places and sessions.
 
 ## How it works
 
-The plugin speaks Oppi's own client protocol under `/x/oppi.mobile`, so the app needs no change. Each request acts as you, through Pi Roam's own objects, so its roles and rules decide what a phone may do. The chat frames come from the Oppi server's own code (`core/entry.ts`), bundled by `npm run build`.
+The plugin speaks Oppi's own client protocol under `/x/oppi.mobile`, so the app has no code for Pi Roam. Each request acts as you, through Pi Roam's own objects, so its roles and rules decide what a phone may do. The chat frames come from the Oppi server's own code (`core/entry.ts`), bundled by `npm run build`.
 
-A phone pairs with a one-use invite that lasts 10 minutes and proves itself with a key it never sends; its access tokens last 10 minutes. Behind it stands a Pi Roam sign-in named "Oppi · <device>". End that sign-in under **Your settings → Sign-ins and security** and the phone is unpaired and disconnected at once. A phone unused for 30 days must pair again, and so must every phone 400 days after pairing, when Pi Roam ends its sign-in. Only a paired phone gets in this way: a browser's Pi Roam sign-in is refused.
+A phone pairs with a one-use invite that lasts 10 minutes, and [a yes](#pairing-another-device) once another is paired. It proves itself with a key it never sends; its access tokens last 10 minutes. Behind it stands a Pi Roam sign-in named "Oppi · <device>". End that sign-in under **Your settings → Sign-ins and security** and the phone is unpaired and disconnected at once. A phone unused for 30 days must pair again, and so must every phone 400 days after pairing, when Pi Roam ends its sign-in. Only a paired phone gets in this way: a browser's Pi Roam sign-in is refused.
 
-Any program running as your user on this computer can ask for an invite, as it can for Pi Roam's own owner link.
+With `"pages": true`, the app opens the Pi Roam page of a thing it can't show itself, by a link that works once, within a minute. That signs one web view in as the phone: a cookie opens the gate to Pi Roam's page, and a separate token signs the page in to Pi Roam. Neither works without the other, neither is saved on this computer, and both end when the app stops renewing its access (within about 10 minutes) or at once when the phone's sign-in ends. Pi Roam's sign-in, invite and sign-out pages stay closed. A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
+
+Such a page can do what you can do in Pi Roam on this computer: use terminals, install plugins, invite people, say yes to another device. What it made outlives the phone, so after losing a phone also check your other sign-ins and invites.
+
+### Pairing another device
+
+The first device pairs with its invite alone. Every further one waits, up to two minutes, until you say yes:
+
+- **On a device already paired**: the app asks "Approve New Device?" and wants your Face ID or passcode. Its yes is signed with that device's own key.
+- **On this computer**, when the others are lost: a request in Pi Roam's Inbox, "Pair a device", for the owner alone. An agent's Roam tools can't answer it, and there is no command that does. It also works once the last lost device is unpaired, for two minutes from when the new one began to wait.
+
+**Say yes only if your new device says it is waiting for approval.** If it says that its invite is invalid, somebody else has used that: say no.
+
+Both name the device, the address it comes from and a code. The name is the device's own word. The code tells two waiting devices apart, on your other devices and here; the waiting device itself doesn't show it. At most eight wait at once, and ten tries a minute come through from one address. An update of this plugin forgets who waits: make a new invite.
+
+A yes on a phone counts at once, and the request here stays open until its two minutes are over: Decline then undoes nothing. To put a device out, end its sign-in, "Oppi · <device>", under Your settings, Sign-ins and security.
+
+Your other devices hear of both, "wants to pair" and "was paired". With a [push relay](#alerts) that is an alert, even with every switch off, which says the device's name and a time. Without one, the app asks as soon as it is open, and lists "New Device Paired" in its sidebar until you say OK there, each device for itself. The first device has no other to tell: it stands only in your sign-ins in Pi Roam. Somebody who unpaired all your devices could pair their own that way; each of yours then says that it is no longer paired.
+
+This keeps out someone who got hold of an invite. It does not keep out a program running as your user on this computer: it can ask for an invite and also for Pi Roam's own owner link, sign in with that as you, and answer the request itself, or change this plugin's files. That includes an agent that can run shell commands on this computer. Your other devices hear of a device paired by such a yes, but not of a file changed.
+
+## Alerts
+
+Name a push relay in `oppi.mobile.alerts.json`, beside `oppi.mobile.json`:
+
+```json
+{ "relay": "https://push.oppi.chaosdonkey.dev" }
+```
+
+That is Oppi's own, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](../../relay/README.md). Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
+
+| Alert | When |
+| --- | --- |
+| A request is waiting for me | An agent or a plugin asks something you can answer |
+| A session I wrote to answers or fails | Its run ends. Not when it asks you something: that is one alert, not two |
+
+News of your devices has no switch: see [Pairing another device](#pairing-another-device).
+
+Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
+
+This Pi seals each alert for one phone; the relay and Apple see that one was sent, when, and to which device, never what it says (`protocol/push/spec.md`). It keeps the phone's registration and what it was told in `oppi.mobile/alerts.json` in the Pi's data folder.
+
+An alert from a project you made Private in Pi Roam says only that something needs you or has ended.
+
+Without a relay nothing leaves this computer.
+
+## What the app shows, and how
+
+`WS /screens/stream` answers these pages, whole at each change: `oppi.places` (the tree), `oppi.place.page` (one place, as rows of Oppi's page vocabulary; `oppi.place` is the same for an app from before it) and `oppi.item` (one thing). The app says what it can draw, and a thing is shown at the first of these that fits:
+
+1. **A file** in the app's reader, when a display names its content. The stream carries its name, size and `rev` (a hash); the content, at most 20 MB, comes from `GET /items/<id>/content`.
+2. **A native page** of labelled values, when a display lists them.
+3. **Its web page**, with `"pages": true`.
+4. **A line** that says to open it on the computer.
+
+Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
+
+A place's page lists its content, not its settings. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
+
+### Show your plugin's things natively
+
+Contribute to the registry `oppi.mobile.displays`. Your plugin needs neither Oppi's code nor Oppi installed: without it, Pi Roam ignores the entry.
+
+```ts
+const OppiDisplays = plugin("oppi.mobile").registry<readonly object[], unknown>("displays", { version: 1 });
+self.contribute(OppiDisplays, [{ kind: "acme.recipes.recipe", symbol: "book", file: { extension: "md", from: "text" } }]);
+```
+
+`from` is a state member, or a method taking `{}` (with `follow`, the state member that changes with it), then fields: `readText.markdown`. It gives text or bytes, within 5 seconds. `extension` is up to 16 lowercase letters and digits. Instead of `file`, `rows: [{ label, from }]` makes a native page. The whole shape is `Display` in `phone/items.ts`.
+
+### Pi Roam contracts it imports
+
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Nineteen objects:
+
+- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ThingsList`, `TargetNames`.
+- The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
+- Places and sessions: `Workspace`, `AgentKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`.
+- Files in a chat, and a new project with its folder: `Machines`, `Files`, `Project`.
+- Signing in: `People`, `SignIns`. For a device that waits, `Things` and `RequestOutcomeOf`.
+
+And seven server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the request type `Question`, and helpers for mentions and default models.
 
 ## Reach it from a phone
 
-Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once `oppi.mobile.json` names an address. It passes requests to this plugin and to nothing else in Pi Roam. The app needs an HTTPS address that leads there. With Tailscale:
+Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once `oppi.mobile.json` names an address. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
 
 ```sh
 tailscale serve --bg --https=8443 http://127.0.0.1:8798
 ```
 
-Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` there: a path with `..` climbs out of such a mapping to Pi Roam's sign-in page. Then write `oppi.mobile.json` in the Pi's config folder (`pi-roam paths` says where); `port` moves the gate:
+Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` there: a path with `..` climbs out of such a mapping to Pi Roam's sign-in page. Configure the HTTPS front to strip/set `X-Forwarded-For` (`tailscale serve` does this automatically) so per-address pairing limits see the real client address. Then write `oppi.mobile.json` in the Pi's config folder (`pi-roam paths` says where); `port` moves the gate:
 
 ```json
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
+`"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
 
 ## Develop
 
@@ -44,7 +132,24 @@ Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` ther
 npm install                  # Pi Roam and Node's types; the build and types also use ../../server's packages
 npm run check                # build, types, tests
 bun scripts/dev-roam.ts      # an isolated Pi Roam with a fake model; writes an invite to /tmp/oppi-roam-dev
-bun scripts/dev-client.ts    # a scripted phone: pairing, chat, pictures, Stop, reconnect, unpairing
+bun scripts/dev-client.ts    # a scripted phone: pairing, places and documents, plugins that change, chat, Pi Roam's pages, unpairing
+bun scripts/dev-inbox.ts     # another: the Inbox, and alerts to a stand-in relay, through an update and a restart
+bun scripts/dev-pairing.ts   # two: a second device waits for a yes, and the first hears of it; needs a Pi without phones
 ```
 
+All of them read `OPPI_ROAM_DEV_DIR`, `OPPI_ROAM_DEV_PORTS` and `OPPI_ROAM_DEV_RELEASE` (`scripts/dev-roam.ts` says what they are), so copies can run side by side.
+
 Run `npm run build` after changing server code that `core/entry.ts` takes.
+
+### A Pi you work with
+
+It should not run this folder, where work goes on. `scripts/live-copy.ts` gives it a copy built from a commit, which was tried on a Pi Roam of its own first:
+
+```sh
+bun scripts/live-copy.ts make main --root <folder>   # build and try; touches no Pi
+bun scripts/live-copy.ts use <sha> --root <folder>   # put it to use; goes back by itself when it doesn't look right
+bun scripts/live-copy.ts back                        # the version before
+bun scripts/live-copy.ts status
+```
+
+The Pi has to load the plugin by a link in its own plugin folder. One added with `plugin install` is known by its real folder, which a changed link doesn't reach: `use` refuses then and prints the lines that move it, once. It also refuses while a session works. It can't see a worker part that is built but fails as it starts, which `make` does.

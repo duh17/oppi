@@ -9,15 +9,16 @@ struct SessionListRowActions {
     var toggleThread: (Session) -> Void = { _ in }
     /// Opens or closes the fold of an open thread's stopped members (`SessionThreadStoppedFold`).
     var toggleStoppedMembers: (SessionThreadStoppedFold) -> Void = { _ in }
-    var stop: (Session) -> Void = { _ in }
-    var resume: (Session) -> Void = { _ in }
+    /// Nil when this list stops or resumes no session.
+    var stop: ((Session) -> Void)?
+    var resume: ((Session) -> Void)?
     /// Whether the row's server can resume the session (`ServerConnection.resumes`): a server
     /// that runs no classic sessions offers no Resume on one.
     var resumes: (Session) -> Bool = { _ in true }
     /// Nil when this list cannot delete the session.
     var delete: (Session) -> (() -> Void)? = { _ in nil }
     /// Archives the session, on a server that keeps sessions in places
-    /// (`ServerConnection.offersPlaces`): the one lifecycle action there, in place of Stop, Resume,
+    /// (`ServerConnection.hasPlaces`): the one lifecycle action there, in place of Stop, Resume,
     /// Dismiss and Delete. Nil elsewhere.
     var archive: (Session) -> (() -> Void)? = { _ in nil }
     /// Dismisses the error the session stopped on; nil where the list's server offers no Dismiss
@@ -286,15 +287,17 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 hidesDetails: row.lockBadge(of: session) == .locked,
                 isDurable: row.isDurable,
                 callBadge: row.callBadge,
+                hasPlaces: row.hasPlaces,
                 compactDetail: AppPreferenceStore.Appearance.sessionRowDetail,
-                showsUnseenOutcome: entry.depth == 0
+                showsUnseenOutcome: entry.depth == 0,
+                tallies: row.tallies
             ),
             display: configuration.display,
             themeID: configuration.themeID,
             iconAssetCache: configuration.iconAssetCache
         )
         rowView.accessibilityIdentifier = "session.nav.\(session.id)"
-        rowView.accessibilityValue = status.isBlocked ? status.label : ""
+        rowView.accessibilityValue = status.isBlocked ? status.word(hasPlaces: row.hasPlaces) : ""
 
         if let thread = entry.thread {
             let strip = strip ?? addThreadControl(SessionThreadStripView()) { $0.toggleThread() }

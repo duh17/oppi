@@ -361,19 +361,20 @@ extension ComposerActionRow {
         onThinkingSelect: @escaping (ThinkingLevel) -> Void,
         onSaveThinkingAsDefault: (() -> Void)?
     ) -> ComposerActionRow {
-        ComposerActionRow(
-            trailing: [
-                .model(title: modelTitle, provider: modelProvider, colors: colors, chrome: chrome, onTap: onModelTap),
-                .thinking(
-                    level: thinkingLevel,
-                    supported: supportedThinkingLevels,
-                    tint: thinkingTint,
-                    colors: colors,
-                    chrome: chrome,
-                    onSelect: onThinkingSelect,
-                    onSaveDefault: onSaveThinkingAsDefault
-                ),
-            ]
-        )
+        var trailing: [ComposerAction] = [
+            .model(title: modelTitle, provider: modelProvider, colors: colors, chrome: chrome, onTap: onModelTap),
+        ]
+        if ThinkingLevelMenuSource.offersChoice(supportedThinkingLevels) {
+            trailing.append(.thinking(
+                level: thinkingLevel,
+                supported: supportedThinkingLevels,
+                tint: thinkingTint,
+                colors: colors,
+                chrome: chrome,
+                onSelect: onThinkingSelect,
+                onSaveDefault: onSaveThinkingAsDefault
+            ))
+        }
+        return ComposerActionRow(trailing: trailing)
     }
 }

@@ -251,6 +251,8 @@ struct Session: Identifiable, Sendable, Equatable {
     var currentTurnStartedAt: Date? = nil
     /// Server-derived program status; absent on servers that predate it.
     var programStatus: ProgramStatus? = nil
+    /// Nil where the server marks no sessions, or doesn't know this one's.
+    var standing: SessionStanding? = nil
     var model: String?
 
     var messageCount: Int
@@ -375,6 +377,7 @@ struct SessionSummary: Sendable, Equatable {
     var lastAgentReplyAt: Date?
     var currentTurnStartedAt: Date?
     var programStatus: ProgramStatus? = nil
+    var standing: SessionStanding? = nil
     var model: String?
     var messageCount: Int
     var tokens: TokenUsage
@@ -415,6 +418,7 @@ struct SessionSummary: Sendable, Equatable {
             lastAgentReplyAt: lastAgentReplyAt,
             currentTurnStartedAt: currentTurnStartedAt,
             programStatus: programStatus,
+            standing: standing,
             model: model,
             messageCount: messageCount,
             tokens: tokens,
@@ -448,6 +452,7 @@ extension SessionSummary {
         self.lastAgentReplyAt = session.lastAgentReplyAt
         self.currentTurnStartedAt = session.currentTurnStartedAt
         self.programStatus = session.programStatus
+        self.standing = session.standing
         self.model = session.model
         self.messageCount = session.messageCount
         self.tokens = session.tokens
@@ -473,7 +478,7 @@ extension SessionSummary {
 private enum SessionWireCodingKeys: String, CodingKey {
     case id, workspaceId, workspaceName, worktreeId
     case name, status, createdAt, lastActivity, lastAgentReplyAt, currentTurnStartedAt
-    case programStatus
+    case programStatus, mark, reason
     case model, messageCount, tokens, cost, changeStats
     case contextTokens, contextWindow, firstMessage, lastMessage
     case thinkingLevel, runtime, mirror, launch, agentId, agentIcon, parentSessionId, ephemeral, warnings
@@ -497,6 +502,7 @@ private struct DecodedSessionWireFields {
     let lastAgentReplyAt: Date?
     let currentTurnStartedAt: Date?
     let programStatus: ProgramStatus?
+    let standing: SessionStanding?
     let model: String?
     let messageCount: Int
     let tokens: TokenUsage
@@ -530,6 +536,7 @@ private struct DecodedSessionWireFields {
         currentTurnStartedAt = try container.decodeUnixMillisecondsIfPresent(forKey: .currentTurnStartedAt)
         // Malformed program status loses that field, never the row: status surfaces are display-only.
         programStatus = (try? container.decodeIfPresent(ProgramStatus.self, forKey: .programStatus)) ?? nil
+        standing = try container.decodeStanding()
         model = try container.decodeIfPresent(String.self, forKey: .model)
         messageCount = try container.decode(Int.self, forKey: .messageCount)
         tokens = try container.decode(TokenUsage.self, forKey: .tokens)
@@ -581,6 +588,7 @@ private extension DecodedSessionWireFields {
             lastAgentReplyAt: lastAgentReplyAt,
             currentTurnStartedAt: currentTurnStartedAt,
             programStatus: programStatus,
+            standing: standing,
             model: model,
             messageCount: messageCount,
             tokens: tokens,
@@ -610,6 +618,15 @@ private extension DecodedSessionWireFields {
 }
 
 private extension KeyedDecodingContainer where Key == SessionWireCodingKeys {
+    /// `mark: null` says the session is at rest; without the field, or with a mark this app does
+    /// not know, the server said nothing.
+    func decodeStanding() throws -> SessionStanding? {
+        guard contains(.mark) else { return nil }
+        guard let word = try decodeIfPresent(String.self, forKey: .mark) else { return SessionStanding(mark: nil) }
+        guard let mark = SessionMark(rawValue: word) else { return nil }
+        return SessionStanding(mark: mark, reason: try decodeIfPresent(String.self, forKey: .reason))
+    }
+
     func decodeUnixMilliseconds(forKey key: Key) throws -> Date {
         let milliseconds = try decode(Double.self, forKey: key)
         return Date(timeIntervalSince1970: milliseconds / 1000)
@@ -618,6 +635,14 @@ private extension KeyedDecodingContainer where Key == SessionWireCodingKeys {
     func decodeUnixMillisecondsIfPresent(forKey key: Key) throws -> Date? {
         guard let milliseconds = try decodeIfPresent(Double.self, forKey: key) else { return nil }
         return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+}
+
+private extension KeyedEncodingContainer where Key == SessionWireCodingKeys {
+    mutating func encodeStanding(_ standing: SessionStanding?) throws {
+        guard let standing else { return }
+        try encode(standing.mark, forKey: .mark)
+        try encodeIfPresent(standing.reason, forKey: .reason)
     }
 }
 
@@ -639,6 +664,7 @@ extension SessionSummary: Codable {
         try c.encodeIfPresent(name, forKey: .name)
         try c.encode(status, forKey: .status)
         try c.encodeIfPresent(programStatus, forKey: .programStatus)
+        try c.encodeStanding(standing)
         try c.encodeIfPresent(model, forKey: .model)
         try c.encode(messageCount, forKey: .messageCount)
         try c.encode(tokens, forKey: .tokens)
@@ -697,6 +723,7 @@ extension Session: Codable {
         try c.encode(cost, forKey: .cost)
         try c.encodeIfPresent(changeStats, forKey: .changeStats)
         try c.encodeIfPresent(programStatus, forKey: .programStatus)
+        try c.encodeStanding(standing)
         try c.encodeIfPresent(contextTokens, forKey: .contextTokens)
         try c.encodeIfPresent(contextWindow, forKey: .contextWindow)
         try c.encodeIfPresent(firstMessage, forKey: .firstMessage)

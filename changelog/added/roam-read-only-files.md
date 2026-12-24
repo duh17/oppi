@@ -1,0 +1,1 @@
+- **Client:** Browse and open read-only project and session files from Pi Roam, including a **Files** button on project pages, session-scoped **Files** in chats, and clickable relative file links in chat messages.

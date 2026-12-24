@@ -232,8 +232,9 @@ final class ChatBarItems {
     private func currentAvailability(of chat: ChatViewController) -> Set<ChatTopBarAction> {
         Self.availableActions(
             hasWorkspace: chat.session?.workspaceId != nil,
+            servesFiles: chat.connection.offersFiles,
             gitAvailable: chat.mayHaveGit,
-            showsOutline: chat.outlineAvailability.isAvailable,
+            showsOutline: chat.outlineAvailability.isAvailable && chat.connection.offersSessionOutline,
             hasTerminalFolder: chat.hasUsableTerminalFolder
         )
     }
@@ -304,19 +305,21 @@ final class ChatBarItems {
     }
 
     /// Which actions this chat can offer right now: the ring is always there,
-    /// Files, Git, and Terminal need a workspace, Outline needs a timeline, Git
+    /// Files, Git, and Terminal need a workspace, Files and Outline a server that serves
+    /// them (`servesFiles`, `showsOutline`), Outline also needs a timeline, Git
     /// needs a workspace that may be a Git repository (`gitAvailable`), and
     /// Terminal needs a workspace folder a shell can start in, so a sandbox
     /// workspace or a relative host mount offers no Terminal.
     static func availableActions(
         hasWorkspace: Bool,
+        servesFiles: Bool,
         gitAvailable: Bool,
         showsOutline: Bool,
         hasTerminalFolder: Bool
     ) -> Set<ChatTopBarAction> {
         var available: Set<ChatTopBarAction> = [.outline, .context]
         if hasWorkspace {
-            available.insert(.files)
+            if servesFiles { available.insert(.files) }
             if gitAvailable { available.insert(.git) }
             if hasTerminalFolder { available.insert(.terminal) }
         }

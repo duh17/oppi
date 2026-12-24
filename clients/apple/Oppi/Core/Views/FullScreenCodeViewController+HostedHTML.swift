@@ -40,17 +40,9 @@ extension FullScreenCodeViewController {
         if parent == nil { syncContentPopGesture(onScreen: false) }
     }
 
-    /// A hosted page on screen gets every drag that starts mid-page: the navigation
-    /// controller's full-width back gesture (`interactiveContentPopGestureRecognizer`)
-    /// stays off while it shows, so a left-to-right drag on a canvas does not leave the
-    /// page. The screen-edge back swipe keeps working. `contentPopSuppressedNavigation`
-    /// remembers whose gesture to turn back on when the page goes.
+    /// A hosted page on screen gets every drag that starts mid-page (`ContentPopHold`).
     func syncContentPopGesture(onScreen: Bool) {
-        let navigation = onScreen && isShowingHostedHTML ? navigationController : nil
-        guard navigation !== contentPopSuppressedNavigation else { return }
-        contentPopSuppressedNavigation?.interactiveContentPopGestureRecognizer?.isEnabled = true
-        navigation?.interactiveContentPopGestureRecognizer?.isEnabled = false
-        contentPopSuppressedNavigation = navigation
+        contentPop.hold(onScreen && isShowingHostedHTML ? navigationController : nil)
     }
 
     func syncHostedPageObserver(on bodyView: (any ReaderBody)?) {

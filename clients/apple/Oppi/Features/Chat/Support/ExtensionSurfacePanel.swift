@@ -365,7 +365,11 @@ class ExtensionStripPillControl: UIControl {
             padding.constant = regular ? metrics.regularVerticalPadding : metrics.verticalPadding
         }
         for part in scaledParts { restyle(part.view, part.style, part.weight) }
+        pillScaleDidChange()
     }
+
+    /// Hook for subclasses whose attributed text tracks the scaled fonts.
+    func pillScaleDidChange() {}
 
     /// A pill draws small, but touches land across at least a `hitSide` square centred on it.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -442,6 +446,9 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     private let subtitleLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private let mediaLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private let chevron = UIImageView()
+    private lazy var subtitleWidthCap = subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 150)
+    private var appliedTallies: [PluginScreenTally] = []
+    private var appliedPalette: ThemePalette?
     var onTap: (() -> Void)?
     /// Open in Pane (`ExtensionPanelPillRole.openInPane`): the pill's menu and its accessibility action.
     var openInPane: (() -> Void)? {
@@ -474,9 +481,16 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
             titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
-            subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 150),
+            subtitleWidthCap,
         ])
         addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
+    }
+
+    override func pillScaleDidChange() {
+        guard !appliedTallies.isEmpty, let palette = appliedPalette else { return }
+        subtitleLabel.attributedText = PluginScreenStyle.talliesText(
+            appliedTallies, font: subtitleLabel.font, palette: palette
+        )
     }
 
     override func contextMenuInteraction(
@@ -513,9 +527,22 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         titleLabel.text = entry.title
         titleLabel.textColor = palette.ui.fg
         let subtitle = entry.subtitle?.trimmedNonEmpty
-        subtitleLabel.text = subtitle
-        subtitleLabel.textColor = palette.ui.comment
-        subtitleLabel.isHidden = subtitle == nil
+        if !entry.tallies.isEmpty,
+           let attributed = PluginScreenStyle.talliesText(entry.tallies, font: subtitleLabel.font, palette: palette) {
+            appliedTallies = entry.tallies
+            appliedPalette = palette
+            subtitleWidthCap.isActive = false
+            subtitleLabel.attributedText = attributed
+            subtitleLabel.isHidden = false
+        } else {
+            appliedTallies = []
+            appliedPalette = nil
+            subtitleWidthCap.isActive = true
+            subtitleLabel.attributedText = nil
+            subtitleLabel.text = subtitle
+            subtitleLabel.textColor = palette.ui.comment
+            subtitleLabel.isHidden = subtitle == nil
+        }
         let media = entry.mediaSubtitle?.trimmedNonEmpty
         mediaLabel.text = media
         mediaLabel.textColor = palette.ui.fg

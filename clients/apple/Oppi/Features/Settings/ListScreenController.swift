@@ -1412,6 +1412,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {}
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {}
+
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         pageItem(at: indexPath).map(isSelectable) ?? false
     }

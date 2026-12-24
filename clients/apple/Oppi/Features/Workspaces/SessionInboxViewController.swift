@@ -130,7 +130,7 @@ final class SessionInboxViewController: UIViewController {
         archive: { [weak self] session in
             guard let self else { return nil }
             return SessionListLifecycle.archiveAction(
-                session, connection: item(for: session)?.connection, settings: root.settings
+                session, connection: item(for: session)?.connection
             ) { [weak self] in self?.showError($0) }
         },
         dismiss: { [weak self] session in
@@ -197,6 +197,7 @@ final class SessionInboxViewController: UIViewController {
         list.refreshControl.addAction(UIAction { [weak self] _ in self?.pullToRefresh() }, for: .valueChanged)
         list.onUserScroll = { [weak self] in self?.pendingThreadScroll = nil }
         list.togglePinnedFold = { [weak self] in self?.showsAllPins.toggle() }
+        list.connectionForSession = { [weak self] session in self?.item(for: session)?.connection }
 
         titleLabel.text = String(localized: "All Sessions")
         titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
@@ -237,6 +238,7 @@ final class SessionInboxViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
+        list.tallies.setActive(true)
         pinsSection?.retryUnreadSessions()
         // Like SwiftUI `.task(id:)`, the refresh starts again each time the
         // screen shows. The vertical bar edge is known only in the window.
@@ -259,6 +261,7 @@ final class SessionInboxViewController: UIViewController {
         // Leaving keeps what Pinned's Edit changed, as Done would.
         pinsSection?.finishEditing()
         isOnScreen = false
+        list.tallies.setActive(false)
         serverTask?.cancel()
         serverTask = nil
         serverTaskServerId = nil
@@ -393,7 +396,10 @@ final class SessionInboxViewController: UIViewController {
         let attention = { (session: Session) in
             SessionListAttentionCounts(askCount: connection?.sessionListAskCount(for: session.id) ?? 0)
         }
-        let grouped = SessionInboxGrouping.make(
+        // A server with places has one list, under its own marks.
+        let grouped = connection?.hasPlaces == true ? SessionInboxSections(
+            yourTurn: SessionInboxGrouping.marked(entries, session: \.representative), working: [], stoppedGroups: []
+        ) : SessionInboxGrouping.make(
             items: entries,
             now: Date(),
             calendar: Calendar.current,
@@ -495,7 +501,8 @@ final class SessionInboxViewController: UIViewController {
             ),
             searchSnippet: searchStore.snippetsBySessionId[item.session.id],
             lockTarget: rowActions.lockTarget,
-            callBadge: root.liveVoiceCalls.rowBadge(serverId: item.serverId, sessionId: item.session.id)
+            callBadge: root.liveVoiceCalls.rowBadge(serverId: item.serverId, sessionId: item.session.id),
+            tallies: list.tallies.tallies(for: item.session.id, connection: item.connection)
         )
     }
 
@@ -789,7 +796,8 @@ final class SessionInboxViewController: UIViewController {
                 )
             }
             if !data.yourTurn.isEmpty {
-                next.appendSection(.yourTurn, header: .title(SessionInboxSectionTitle.yourTurn))
+                let title = state.connection?.hasPlaces == true ? SessionInboxSectionTitle.sessions : SessionInboxSectionTitle.yourTurn
+                next.appendSection(.yourTurn, header: .title(title))
                 appendSessions(data.yourTurn, to: .yourTurn, item: Item.session)
             }
             if !data.working.isEmpty {
@@ -830,7 +838,9 @@ final class SessionInboxViewController: UIViewController {
         if state.refreshFailed || state.transportUnavailable, let server = state.selectedServer {
             return .unavailable(serverName: server.name, afterRetry: failedRetryServerId == state.activeServerId)
         }
-        return .noActiveSessions(serverName: state.selectedServer?.name ?? String(localized: "this server"))
+        return .noActiveSessions(
+            serverName: state.selectedServer?.name ?? String(localized: "this server"), hasPlaces: state.connection?.hasPlaces == true
+        )
     }
 
     private func configure(_ cell: UICollectionViewListCell, row: Row) {
@@ -919,20 +929,20 @@ final class SessionInboxViewController: UIViewController {
                 title: String(localized: "Server Data Unavailable"),
                 message: afterRetry
                     ? String(localized: "\(serverName) is still unavailable after retry.")
-                    : String(localized: "\(serverName)'s workspace and session data are unavailable."),
+                    : String(localized: "What is on \(serverName) can't be shown now."),
                 retry: RetryAction { [weak self] in
                     Task { await self?.retryVisibleServer() }
                 }
             )
         case .unpaired(let server):
             return UnpairedServerState.loadState(serverId: server.id, serverName: server.name, root: root)
-        case .noActiveSessions(let serverName):
+        case .noActiveSessions(let serverName, let hasPlaces):
             return .empty(
-                title: String(localized: "No Active Sessions"),
+                title: hasPlaces ? String(localized: "No Sessions") : String(localized: "No Active Sessions"),
                 systemImage: "text.bubble",
-                message: String(
-                    localized: "No active sessions on \(serverName). Start a quick session or choose a workspace from the sidebar."
-                )
+                message: hasPlaces
+                    ? String(localized: "No sessions on \(serverName) yet. Start one below, or choose a project from the sidebar.")
+                    : String(localized: "No active sessions on \(serverName). Start a quick session or choose a workspace from the sidebar.")
             )
         }
     }
@@ -1162,6 +1172,7 @@ final class SessionInboxViewController: UIViewController {
             hasServer: state.selectedServer != nil,
             showsNowPlaying: state.toolbar.showsNowPlayingPill && player != nil,
             parksNowPlayingNextToCompose: state.toolbar.parksNowPlayingNextToCompose,
+            showsFiles: state.connection?.offersHostFiles ?? true,
             canOpenFiles: SessionInboxComposeChrome.canOpenFiles(hasServer: state.activeServerId != nil),
             showsDictation: showsDictation,
             themeID: root.themeStore.activeThemeID
@@ -1190,12 +1201,14 @@ final class SessionInboxViewController: UIViewController {
                 trailing.append(bottomBar.railNowPlaying(tint: railTint))
             }
             // Bottom-anchored: spacers cannot push a rail item down.
-            bottom.append(SessionListBarItems.files(
-                isEnabled: bars.canOpenFiles,
-                accessibilityLabel: String(localized: "Open server files"),
-                railTitle: String(localized: "Files"),
-                palette: palette
-            ) { [weak self] in self?.openFiles() })
+            if bars.showsFiles {
+                bottom.append(SessionListBarItems.files(
+                    isEnabled: bars.canOpenFiles,
+                    accessibilityLabel: String(localized: "Open server files"),
+                    railTitle: String(localized: "Files"),
+                    palette: palette
+                ) { [weak self] in self?.openFiles() })
+            }
         } else {
             // The title leads, after the sidebar button. An empty title view
             // hides the centered system title but keeps `title` for Back.
@@ -1206,12 +1219,12 @@ final class SessionInboxViewController: UIViewController {
             bottom = bottomBar.items(
                 showsNowPlaying: bars.showsNowPlaying,
                 parksNowPlayingNextToCompose: bars.parksNowPlayingNextToCompose,
-                files: SessionListBarItems.files(
+                files: bars.showsFiles ? SessionListBarItems.files(
                     isEnabled: bars.canOpenFiles,
                     accessibilityLabel: String(localized: "Open server files"),
                     railTitle: nil,
                     palette: palette
-                ) { [weak self] in self?.openFiles() }
+                ) { [weak self] in self?.openFiles() } : nil
             )
         }
 
@@ -1252,6 +1265,7 @@ private extension SessionInboxViewController {
     struct ViewData {
         /// Pinned's rows (`SessionListPinned`); nil while searching or with no pins here.
         let pinned: SessionListPinned.Plan?
+        /// Every session, on a server with places.
         let yourTurn: [SessionListEntry]
         let working: [SessionListEntry]
         let stoppedGroups: [SessionInboxStoppedDayGroup<SessionListEntry>]
@@ -1341,7 +1355,7 @@ private extension SessionInboxViewController {
         case waking(serverName: String)
         case unavailable(serverName: String, afterRetry: Bool)
         case unpaired(PairedServer)
-        case noActiveSessions(serverName: String)
+        case noActiveSessions(serverName: String, hasPlaces: Bool)
     }
 
     /// An expandable stopped-day group's toggle.
@@ -1355,6 +1369,8 @@ private extension SessionInboxViewController {
         let hasServer: Bool
         let showsNowPlaying: Bool
         let parksNowPlayingNextToCompose: Bool
+        /// The server serves its folders.
+        let showsFiles: Bool
         let canOpenFiles: Bool
         /// The rail's Message item offers Dictate only with the mic.
         let showsDictation: Bool

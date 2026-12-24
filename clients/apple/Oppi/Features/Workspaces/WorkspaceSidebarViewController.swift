@@ -123,14 +123,17 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         var projects: [String: ProjectRow] = [:]
         var archiveFolded = true
         var server: PairedServer?
+        /// Its server calls them projects (`ServerConnection.hasPlaces`).
+        var hasPlaces = false
 
         func contentDiffers(_ item: Item, from previous: Self) -> Bool {
             switch item {
             case .place(let place): places[place] != previous.places[place]
             case .workspace(let id): workspaces[id] != previous.workspaces[id]
-            case .disclosure: workspacesExpanded != previous.workspacesExpanded
+            case .disclosure: workspacesExpanded != previous.workspacesExpanded || hasPlaces != previous.hasPlaces
             case .project(let id): projects[id] != previous.projects[id]
             case .archive: archiveFolded != previous.archiveFolded
+            case .newWorkspace, .loading, .empty, .stale, .unavailable: hasPlaces != previous.hasPlaces
             default: false
             }
         }
@@ -324,7 +327,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             model.places[item.place] = PlaceRow(item: item, isSelected: item.place == currentPlace)
             model.mainItems.append(.place(item.place))
         }
-        let showsTree = connection?.offersPlaces(settings: root.settings) == true
+        let showsTree = connection?.offersPlaces == true
+        model.hasPlaces = connection?.hasPlaces == true || showsTree
         if !showsTree {
             placeTree = nil
             model.mainItems.append(.disclosure)
@@ -385,7 +389,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             model.mainItems.append(.noServer)
         }
 
-        if server != nil, !showsTree { model.footerItems.append(.newWorkspace) }
+        if server != nil { model.footerItems.append(.newWorkspace) }
         let appSettings = WorkspaceSidebarPlaces.appSettings
         model.places[appSettings.place] = PlaceRow(item: appSettings, isSelected: appSettings.place == currentPlace)
         model.footerItems.append(.place(appSettings.place))
@@ -549,16 +553,16 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             if row.isSelected { cell.element.accessibilityTraits.insert(.selected) }
         case .loading:
             configureNotice(
-                cell, text: placeTree == nil ? "Loading workspaces…" : "Loading projects…", symbol: "arrow.triangle.2.circlepath",
+                cell, text: model.hasPlaces ? "Loading projects…" : "Loading workspaces…", symbol: "arrow.triangle.2.circlepath",
                 color: palette.ui.comment, margins: 12
             )
         case .unavailable:
             configureUnavailable(cell, palette: palette)
         case .empty:
-            configureNotice(cell, text: placeTree == nil ? "No workspaces" : "No projects", symbol: nil, color: palette.ui.comment, margins: 12)
+            configureNotice(cell, text: model.hasPlaces ? "No projects" : "No workspaces", symbol: nil, color: palette.ui.comment, margins: 12)
         case .stale:
             configureNotice(
-                cell, text: placeTree == nil ? "Saved workspaces may be out of date" : "Projects may be out of date",
+                cell, text: model.hasPlaces ? "Projects may be out of date" : "Saved workspaces may be out of date",
                 symbol: "exclamationmark.arrow.triangle.2.circlepath",
                 color: palette.ui.orange, margins: 8
             )
@@ -632,15 +636,16 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     private func configureDisclosure(_ cell: SidebarListCell, palette: ThemePalette) {
         let expanded = model.workspacesExpanded
         let comment = palette.ui.comment
-        cell.contentConfiguration = heading("Workspaces", palette: palette)
+        let title = model.hasPlaces ? ServerPlaceWords.projects : "Workspaces"
+        cell.contentConfiguration = heading(title, palette: palette)
         let chevron = UIImageView(image: Self.foldChevron(isFolded: !expanded))
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: Self.font(.caption1, .semibold))
         chevron.tintColor = comment
         cell.accessories = [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
         cell.element.accessibilityIdentifier = "workspace.sidebar.disclosure"
-        cell.element.accessibilityLabel = "Workspaces"
+        cell.element.accessibilityLabel = title
         cell.element.accessibilityValue = expanded ? "Expanded" : "Collapsed"
-        cell.element.accessibilityHint = expanded ? "Hides workspace rows" : "Shows workspace rows"
+        cell.element.accessibilityHint = "\(expanded ? "Hides" : "Shows") \(model.hasPlaces ? "project" : "workspace") rows"
     }
 
     private func heading(_ text: String, palette: ThemePalette) -> UIListContentConfiguration {
@@ -738,7 +743,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     /// element itself, so its label and the button stay separate.
     private func configureUnavailable(_ cell: SidebarListCell, palette: ThemePalette) {
         configureNotice(
-            cell, text: placeTree == nil ? "Workspaces unavailable" : "Projects unavailable", symbol: "exclamationmark.triangle.fill",
+            cell, text: model.hasPlaces ? "Projects unavailable" : "Workspaces unavailable", symbol: "exclamationmark.triangle.fill",
             color: palette.ui.orange, margins: 12
         )
         var configuration = UIButton.Configuration.tinted()
@@ -759,13 +764,13 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         content.imageProperties.tintColor = tint
         content.imageProperties.reservedLayoutSize = CGSize(width: 32, height: 32)
         content.imageToTextPadding = 10
-        content.text = "New Workspace"
+        content.text = model.hasPlaces ? "New Project" : "New Workspace"
         content.textProperties.font = Self.font(.body, .semibold)
         content.textProperties.color = tint
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
         cell.contentConfiguration = content
         cell.element.accessibilityIdentifier = "workspace.create.sidebar.open"
-        cell.element.accessibilityLabel = "Create New Workspace"
+        cell.element.accessibilityLabel = model.hasPlaces ? "Create New Project" : "Create New Workspace"
     }
 
     /// Selected destinations paint the theme's wash; every row dims while

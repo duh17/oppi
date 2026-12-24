@@ -27,7 +27,8 @@ import { isRecord } from "../json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { resolveInitialChatModel } from "../session-model-selection.js";
 import { isPiTuiTaskRecordSession } from "../pi-tui-session-classification.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import {
   assertWorkspaceSupportsWorktrees,
   claimInFlightWorkspaceCreate,

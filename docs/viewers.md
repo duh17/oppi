@@ -26,7 +26,7 @@ Reading a file is an owner action gated by device pairing:
 - **Host workspaces** can read any path the server process can read, including `.env` files and keys.
 - **Sandbox workspaces** stay confined to their VM mount.
 - File search and `@` suggestions skip Git-ignored files, but direct links and browsing still open them.
-- **Exports exclude credentials:** Image and PDF exports omit credential files (including through symlinks) and show **Credential file not included**. This covers the credentials under [Home files](#home-files), Oppi's keys/tokens/backups, and Pi's `models.json`/`mcp.json` (repo `secrets.*`, `*tokens.json`, and `credentials` inside a checkout remain normal files).
+- **Exports exclude credentials:** Image and PDF exports omit credential files (including through symlinks) and show **Credential file not included**. This covers the credentials under [Home files](#home-files), Oppi's keys/tokens/backups, Pi's `models.json`/`mcp.json`/`identity_ed25519*`, and Pi Roam's `~/.config/pi` secrets, data folders (`~/Library/Application Support/Pi`, `~/.local/share/pi`, `%LOCALAPPDATA%\Pi`) outside `scratch` and `uploads`, state folders (`~/Library/Logs/Pi`, `~/.local/state/pi`), and `.<name>.secrets-key-*` vault keys (repo `secrets.*`, `*tokens.json`, and `credentials` inside a checkout remain normal files).
 
 ### Size limits
 
@@ -143,8 +143,8 @@ Editing resolves the real file's owner in order: (1) Pi's `SYSTEM.md`, (2) user-
 
 Text files in the server account's home folder outside workspaces are editable, except protected paths that hold secrets or execute code:
 
-- **Credentials:** `.ssh`, `.aws`, `.gnupg`, `.kube`, `.env*` (except `.env.example`/`.sample`/`.template`), `.netrc`, `.npmrc`, `auth.json`, `*.pem`, `*.key`, `secrets.*`, `*tokens.json`, `credentials`.
-- **Oppi and Pi:** Oppi's data directory and `~/.pi`.
+- **Credentials:** `.ssh`, `.aws`, `.gnupg`, `.kube`, `.env*` (except `.env.example`/`.sample`/`.template`), `.netrc`, `.npmrc`, `auth.json`, `*.pem`, `*.key`, private SSH keys (`id_ed25519`, `id_rsa`), `secrets.*`, `*tokens.json`, `credentials`.
+- **Oppi, Pi, and Pi Roam:** Oppi's data directory, `~/.pi`, Pi Roam's `~/.config/pi` credential files (`models.json`, `mcp.json`, `identity_ed25519*`, including under `server/<name>`), Pi Roam's data folders (`~/Library/Application Support/Pi`, `~/.local/share/pi`, `%LOCALAPPDATA%\Pi`) outside `scratch` and `uploads`, its state folders (`~/Library/Logs/Pi`, `~/.local/state/pi`), and `.<name>.secrets-key-*` vault keys.
 - **Executable / startup paths:** shell rc files, `PATH` bins and toolchains (`.local/bin`, `.cargo`, `node_modules`, `.venv`), tool configs (`.claude`, `.codex`, `.vscode`, `.config/git`), `.git` folders, executable files, `~/Library` (except iCloud Drive), symlinks, and multi-hard-link files.
 
 To make all home files read-only: `oppi config set fileEditing.hostFiles false` and restart. Saves log path and device only, never contents.

@@ -3,9 +3,20 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
   type webcrypto,
 } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { expandHome } from "./path-utils.js";
 
@@ -47,20 +58,84 @@ function fingerprintForPublicKeyRaw(publicKeyRaw: string): string {
   return `sha256:${digest}`;
 }
 
-function readExistingIdentity(privatePath: string, publicPath: string): IdentityMaterial | null {
-  if (!existsSync(privatePath)) return null;
+const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL", "EXDEV"]);
 
-  const privateKeyPem = readFileSync(privatePath, "utf-8");
+function writeExclusiveDirect(path: string, content: string, mode: number): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, "wx", mode);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    writeFileSync(fd, content, "utf-8");
+    fsyncSync(fd);
+  } catch (error) {
+    closeSync(fd);
+    try {
+      unlinkSync(path);
+    } catch {}
+    throw error;
+  }
+  closeSync(fd);
+  return true;
+}
+
+function writeAtomic(path: string, content: string, mode: number, exclusive = false): boolean {
+  const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(temporary, "wx", mode);
+  try {
+    writeFileSync(fd, content, "utf-8");
+    fsyncSync(fd);
+  } catch (error) {
+    closeSync(fd);
+    try {
+      unlinkSync(temporary);
+    } catch {}
+    throw error;
+  }
+  closeSync(fd);
+  try {
+    if (exclusive) {
+      linkSync(temporary, path);
+      unlinkSync(temporary);
+    } else {
+      renameSync(temporary, path);
+    }
+    return true;
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {}
+    const code = (error as NodeJS.ErrnoException).code;
+    if (exclusive && code === "EEXIST") return false;
+    if (exclusive && code !== undefined && NO_HARD_LINK_CODES.has(code)) {
+      return writeExclusiveDirect(path, content, mode);
+    }
+    throw error;
+  }
+}
+
+function readExistingIdentity(privatePath: string, publicPath: string): IdentityMaterial | null {
+  let privateKeyPem: string;
+  try {
+    privateKeyPem = readFileSync(privatePath, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
   const privateKey = createPrivateKey(privateKeyPem);
 
   let publicKeyPem: string;
-  if (existsSync(publicPath)) {
+  try {
     publicKeyPem = readFileSync(publicPath, "utf-8");
-  } else {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     const publicKey = createPublicKey(privateKey);
     publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
     mkdirSync(dirname(publicPath), { recursive: true, mode: 0o700 });
-    writeFileSync(publicPath, publicKeyPem, { mode: 0o644 });
+    writeAtomic(publicPath, publicKeyPem, 0o644);
   }
 
   const publicKeyRaw = getPublicKeyRaw(publicKeyPem);
@@ -94,8 +169,12 @@ export function ensureIdentityMaterial(identity: IdentityConfig): IdentityMateri
   const privateKeyPem = generated.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const publicKeyPem = generated.publicKey.export({ type: "spki", format: "pem" }).toString();
 
-  writeFileSync(privatePath, privateKeyPem, { mode: 0o600 });
-  writeFileSync(publicPath, publicKeyPem, { mode: 0o644 });
+  if (!writeAtomic(privatePath, privateKeyPem, 0o600, true)) {
+    const raced = readExistingIdentity(privatePath, publicPath);
+    if (raced) return { ...raced, keyId: identity.keyId, algorithm: "ed25519" };
+    throw new Error(`Identity private key exists but cannot be read: ${privatePath}`);
+  }
+  writeAtomic(publicPath, publicKeyPem, 0o644);
 
   const publicKeyRaw = getPublicKeyRaw(publicKeyPem);
   return {

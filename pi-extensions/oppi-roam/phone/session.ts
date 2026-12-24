@@ -1,0 +1,254 @@
+// One session (or one of its subagents, `<session>.<conversation>`), held as the signed-in person: Roam's own rules
+// decide what they see and may do.
+
+import {
+  type Ctx,
+  idOf,
+  isChordError,
+  type PiRoamPrincipal,
+  type SessionId,
+  sessionOf,
+  ThingsList,
+  until,
+  withAbortSignal,
+  Workspace,
+  type WorkspaceId,
+  withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
+import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Gone, isGone, refused } from "./follow.ts";
+
+/** A chat id the app sends: either a session's main chat (`<session>`) or one of its subagents (`<session>.<conversation>`). */
+export type ChatTarget =
+  | { readonly kind: "session"; readonly id: string; readonly session: string }
+  | { readonly kind: "subagent"; readonly id: string; readonly session: string; readonly conversation: ConversationKey };
+
+const CONVERSATION_KEY = /^[1-9]\d*$/;
+
+/** Parses an Oppi chat id; rejects malformed subagent ids with `Gone`. */
+export function parseChatId(id: string): ChatTarget {
+  if (!id) throw new Gone("This is no session.");
+  if (!id.includes(".")) return { kind: "session", id, session: id };
+  const parts = id.split(".");
+  if (parts.length !== 2) throw new Gone("This is no subagent.");
+  const [session = "", conversation = ""] = parts;
+  if (!session || !CONVERSATION_KEY.test(conversation)) throw new Gone("This is no subagent.");
+  return { kind: "subagent", id, session, conversation: conversation as ConversationKey };
+}
+
+/** Session `id`'s workspace. A place's id is refused: what a phone does to a session must never reach a project. */
+export async function sessionAt(ctx: Ctx, id: string) {
+  const held = await ctx.get(Workspace, { workspace: id as WorkspaceId }).catch((error) => {
+    if (refused(error) || isChordError(error, "invalid") || isChordError(error, "gone")) throw new Gone("This session is not available.");
+    throw error;
+  });
+  if (held.info.value.kind !== SessionWorkspace.name) throw new Gone("This is no session.");
+  return held;
+}
+
+/**
+ * Session `id`'s agent and conversation (main, or the named subagent for `<session>.<conversation>`).
+ * Roam refuses a session the person may not read, and a subagent id must name a registered subagent of that exact session.
+ */
+export async function openSession(ctx: Ctx, id: string) {
+  const target = parseChatId(id);
+  await sessionAt(ctx, target.session);
+  const session: SessionId = sessionOf(target.session as WorkspaceId);
+  const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+  const [row] = (await until(things.list, (list) => list.rows.length > 0, ctx)).rows;
+  const thing = row && idOf(AgentKind, row);
+  if (!thing) throw new Error("This session has no agent.");
+  const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
+  const main = await until(agent.main, (key) => key !== null, ctx);
+  if (main === null) throw new Error("This session has no conversation.");
+  if (target.kind === "subagent") {
+    if (target.conversation === main) throw new Gone("This is not a subagent.");
+    const setting = (await until(agent.settings, () => true, ctx)).rows.find(
+      (each) => each.conversation === target.conversation && each.name !== undefined,
+    );
+    if (setting?.name === undefined) throw new Gone("This subagent is not in this session.");
+    const feed = await ctx.get(AgentConversation, { session, conversation: target.conversation });
+    return { id: target.id, session, agent, conversation: target.conversation, feed, subagentName: setting.name };
+  }
+  const feed = await ctx.get(AgentConversation, { session, conversation: main });
+  return { id: target.id, session, agent, conversation: main, feed, subagentName: undefined };
+}
+export type OpenSession = Awaited<ReturnType<typeof openSession>>;
+
+/** What a tick gives (`withTicks`), or an error in the reader's words when their role doesn't give it. */
+export function allowed<T>(held: T | undefined, act: string): T {
+  if (held === undefined) throw new Error(`Your role here doesn't let you ${act}.`);
+  return held;
+}
+
+/**
+ * Checks as the person (`ctx`) that `place` exists, is visible to them, and lets them create a session.
+ * Refused/missing/invalid places throw `Gone` (404) so nothing leaks through server-privileged reads.
+ */
+export async function placeForNewSession(ctx: Ctx, place: string) {
+  const held = await ctx.get(Workspace, { workspace: place as WorkspaceId }).catch((error) => {
+    if (refused(error) || isChordError(error, "invalid") || isChordError(error, "gone")) throw new Gone("This place is not available.");
+    throw error;
+  });
+  return allowed(held.makeWorkspace, "start a session here");
+}
+
+export async function createSession(
+  ctx: Ctx,
+  place: string,
+  { name, model }: { name?: string | undefined; model?: { provider: string; model: string; thinking: string } | undefined },
+): Promise<string> {
+  const make = await placeForNewSession(ctx, place);
+  const made = await make(
+    {
+      kind: SessionWorkspace.name,
+      name: name ?? "New session",
+      input: { ...(model ? { model } : {}), ...(name ? {} : { nameFromFirstMessage: true }) },
+    },
+    ctx,
+  );
+  return made.workspace;
+}
+
+export async function rename(ctx: Ctx, session: string, name: string): Promise<void> {
+  const target = parseChatId(session);
+  if (target.kind === "subagent") throw new Error("Subagents can't be renamed.");
+  const trimmed = name.trim();
+  if (trimmed === "") throw new Error("A session needs a name.");
+  const held = allowed(withTicks(await sessionAt(ctx, target.session), "rename"), "rename it");
+  await held.setName({ name: trimmed }, ctx);
+}
+
+/** Archives the session — or the subagent alone when `session` is `<session>.<conversation>`, never its parent session. */
+export async function archive(ctx: Ctx, session: string): Promise<void> {
+  const target = parseChatId(session);
+  if (target.kind === "subagent") {
+    const { agent, conversation } = await openSession(ctx, session);
+    await allowed(withTicks(agent, "archive"), "archive it").archiveAgent({ conversation, archived: true }, ctx);
+    return;
+  }
+  const { parent } = (await sessionAt(ctx, target.session)).info.value;
+  const place = allowed(withTicks(await ctx.get(Workspace, { workspace: parent as WorkspaceId }), "move"), "archive it");
+  await place.archiveWorkspace({ workspace: target.session as WorkspaceId, archived: true }, ctx);
+}
+
+/** A model as the app names it: `<provider>/<model>`, the provider a short name for Roam's provider thing. */
+export type Model = {
+  readonly id: string;
+  readonly provider: string;
+  readonly thing: string;
+  readonly model: string;
+  readonly name: string;
+  readonly contextWindow: number;
+  readonly reasoning: boolean;
+};
+
+/** Runs `work` as the server, for the few reads Roam gives only to server code. */
+export type AsServer = <T>(work: (root: Ctx) => Promise<T>) => Promise<T>;
+
+/** How long to wait for every model provider to finish loading before listing what is ready. */
+const MODELS_WAIT_MS = 5_000;
+
+type ProviderRow = {
+  readonly provider: unknown;
+  readonly providerName: string;
+  readonly models: readonly { readonly model: unknown; readonly name: string; readonly contextWindow: number; readonly reasoning: boolean }[];
+};
+
+function namedProviders<T extends { readonly providerName: string }>(rows: readonly T[]) {
+  const ids = new Set<string>();
+  // Nearest last in Roam's list, and the nearest login of a provider keeps its plain name.
+  return rows.toReversed().map((row) => {
+    const plain = row.providerName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
+    let id = plain;
+    for (let count = 2; ids.has(id); count += 1) id = `${plain}-${count}`;
+    ids.add(id);
+    return { ...row, id };
+  });
+}
+
+function flattenModels(rows: readonly (ProviderRow & { readonly id: string })[]): Model[] {
+  return rows.flatMap((row) =>
+    row.models.map((model) => ({
+      id: `${row.id}/${model.model}`,
+      provider: row.id,
+      thing: row.provider as string,
+      model: model.model as string,
+      name: model.name,
+      contextWindow: model.contextWindow,
+      reasoning: model.reasoning,
+    })),
+  );
+}
+
+/** A model choice as Pi Roam's session defaults and agents store it. */
+export type ModelChoice = { readonly provider: string; readonly model: string; readonly thinking: string };
+
+/**
+ * The model a new session or an unchosen chat starts with at `workspace`, matching Roam's own start composer
+ * (`defaults.model ?? firstOffered(models)`): the nearest Session defaults' model if set, else the first model of the
+ * nearest provider with models. When `thinking` is named, it applies over the configured default (else the configured
+ * level stays, or `"medium"` for the first offered model). `undefined` only when Roam has no model at all.
+ */
+export async function defaultModelIn(
+  ctx: Ctx,
+  workspace: WorkspaceId,
+  models: readonly Model[],
+  thinking?: string,
+): Promise<{ readonly choice: ModelChoice; readonly model: Model | undefined } | undefined> {
+  const { model: configured } = await nearestDefaults(workspace, ctx as Ctx<PiRoamPrincipal>);
+  if (configured !== null) {
+    return {
+      choice: thinking === undefined ? configured : { ...configured, thinking },
+      model: models.find((each) => each.thing === configured.provider && each.model === configured.model),
+    };
+  }
+  const first = models[0];
+  if (first === undefined) return undefined;
+  return { choice: { provider: first.thing, model: first.model, thinking: thinking ?? "medium" }, model: first };
+}
+
+async function readProviders(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs: number, onIncomplete?: () => void) {
+  const models = await ctx.get(SessionModels, { workspace, agents });
+  const worker = allowed(withTicks(models, "worker"), "list models");
+  const limit = AbortSignal.timeout(waitMs);
+  try {
+    await until(worker.complete, (done) => done, withAbortSignal(limit, ctx));
+  } catch (error) {
+    if (!limit.aborted || ctx.abortSignal?.aborted) throw error;
+    onIncomplete?.();
+  }
+  return namedProviders(await worker.list({}, ctx));
+}
+
+/**
+ * The model providers agents in `workspace` may use, with their models: a session's own agents, or a new session's. `id`
+ * is the plain name the app knows a provider by. Read as the server (`ctx`): Roam gives people the same list only in
+ * pieces. Call it only for a workspace the person was let in to.
+ */
+export async function providersIn(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs = MODELS_WAIT_MS) {
+  return readProviders(ctx, workspace, agents, waitMs);
+}
+
+/** The models of `providersIn`, one list. Calls `onIncomplete` if providers had not finished loading within `waitMs`. */
+export async function modelsIn(
+  ctx: Ctx,
+  workspace: WorkspaceId,
+  agents: "own" | "new",
+  waitMs = MODELS_WAIT_MS,
+  onIncomplete?: () => void,
+): Promise<Model[]> {
+  return flattenModels(await readProviders(ctx, workspace, agents, waitMs, onIncomplete));
+}
+
+/** Waits for every model provider in `workspace` to finish loading and returns the complete model list. */
+export async function modelsWhenComplete(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", signal?: AbortSignal): Promise<Model[]> {
+  const models = await ctx.get(SessionModels, { workspace, agents });
+  const worker = allowed(withTicks(models, "worker"), "list models");
+  const scoped = signal ? withAbortSignal(signal, ctx) : ctx;
+  await until(worker.complete, (done) => done, scoped);
+  return flattenModels(namedProviders(await worker.list({}, scoped)));
+}

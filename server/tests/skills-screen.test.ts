@@ -273,7 +273,9 @@ describe("Skills plugin screen", () => {
       undefined,
     );
     expect(page({ file: "relative.md" })).toMatch(/file is wrong/);
-    expect(page({ push: "p", file: "/a" })).toBe("an item opens one of push, url, file or link");
+    expect(page({ push: "p", file: "/a" })).toBe(
+      "an item opens one of push, url, file, link or place",
+    );
     expect(page({ symbol: "not.a.symbol" })).toMatch(/symbol is wrong/);
     expect(page({}, { search: {} })).toBe("search needs a prompt");
   });

@@ -34,8 +34,11 @@ import {
 } from "./trace-paging.js";
 import { readSessionTraceOutlineFromEntries, type TraceOutlineResult } from "./trace-outline.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
-import { entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
-import { DURABLE_FAILURE_ENTRY_KIND } from "./transcript-card.js";
+import {
+  DURABLE_FAILURE_ENTRY_KIND,
+  entryDisplay,
+  sanitizeTranscriptCard,
+} from "./transcript-card.js";
 import type { NoticeSource } from "./notices.js";
 import {
   compactionSummary,

@@ -15,7 +15,7 @@ import { FreshStart } from "../plugins/fresh-start/server.js";
 import { SessionHost } from "../src/durable-harness.js";
 import { projectEntry } from "../src/durable-conversation-view.js";
 import { readDurableTrace } from "../src/durable-history.js";
-import { entryDisplay } from "../src/durable-ui.js";
+import { entryDisplay } from "../src/transcript-card.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";

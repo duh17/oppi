@@ -303,6 +303,8 @@ struct WorkspaceSidebarSessionStatus: Equatable {
     let errorCount: Int
     let workingCount: Int
     let doneCount: Int
+    /// A server that marks its sessions counts the answers nobody has read instead.
+    var countsUnread = false
 
     init(
         blockedCount: Int = 0,
@@ -344,7 +346,7 @@ struct WorkspaceSidebarSessionStatus: Equatable {
             case .working:
                 workingCount += 1
             case .done, .idle:
-                if !session.isAwaitingFirstPrompt { doneCount += 1 }
+                if session.standing == nil ? !session.isAwaitingFirstPrompt : status == .done { doneCount += 1 }
             case .stopped:
                 break
             }
@@ -354,6 +356,7 @@ struct WorkspaceSidebarSessionStatus: Equatable {
         self.errorCount = errorCount
         self.workingCount = workingCount
         self.doneCount = doneCount
+        countsUnread = sessions.contains { $0.standing != nil }
     }
 
     var attentionCount: Int {
@@ -374,7 +377,7 @@ struct WorkspaceSidebarSessionStatus: Equatable {
             sessionAttentionLabel(errorCount, state: "has an error", pluralState: "have errors"),
             sessionAttentionLabel(blockedCount, state: "needs attention", pluralState: "need attention"),
             sessionCountLabel(workingCount, state: "working"),
-            sessionCountLabel(doneCount, state: "done"),
+            sessionCountLabel(doneCount, state: countsUnread ? "unread" : "done"),
         ]
         .compactMap { $0 }
         .joined(separator: ", ")

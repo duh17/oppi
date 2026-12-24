@@ -4,7 +4,8 @@ import {
   readConfigSetting,
   revisionConflictBody,
 } from "../settings/config-settings.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /** Each prompt hint's route, by the config.json block that stores it. */

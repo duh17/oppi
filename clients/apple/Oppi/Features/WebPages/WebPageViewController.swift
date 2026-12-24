@@ -10,6 +10,7 @@ import WebKit
 ///   credentials never reach the page.
 /// - The main frame stays on the server's origin (`WebOrigin`); a web link elsewhere goes to the
 ///   app's opener once the person confirms it (`WebLinkConfirm`). The paired certificate rule answers for that origin alone.
+/// - A stroke inside the page is the page's: Back is the button, or a swipe from the very edge (`ContentPopHold`).
 /// - A cover hides the page until it says it is ready (`WebPageBridge`), or `coverLimit` after it
 ///   started, for a page without the bridge.
 /// - A page that lost its sign-in, or whose web process ended, is opened again once, at the place it
@@ -40,6 +41,7 @@ final class WebPageViewController: UIViewController {
     private var limit: Task<Void, Never>?
     private var lastReopen: ContinuousClock.Instant?
     private let linkConfirm = WebLinkConfirm()
+    private var contentPop = ContentPopHold()
     private let stateView = UIContentUnavailableView(loadState: .loading(nil))
 
     init(title: String, path: String, connection: ServerConnection, root: AppRootEnvironment, coverLimit: Duration = .seconds(10)) {
@@ -79,6 +81,18 @@ final class WebPageViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         if state == .closed { open() }
+        contentPop.hold(navigationController)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        contentPop.hold(nil)
+    }
+
+    /// A parent that swaps this page out sends no appearance change.
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil { contentPop.hold(nil) }
     }
 
     override func updateProperties() {

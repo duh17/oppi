@@ -164,6 +164,17 @@ extension ServerConnection {
         return false
     }
 
+    /// What a chat says while its server doesn't answer: only once an attempt failed, so nothing while the
+    /// app starts to connect, and no blinking as later attempts come and go.
+    var unreachedNotice: String? {
+        switch availability {
+        case .connected, .unpaired: nil
+        case .waking(let serverName): ConnectionAvailability.wakingTitle(serverName: serverName)
+        case .offline, .reconnecting, .wireGuardUnavailable:
+            route.hasFailed ? String(localized: "\(unpairedServerName) can\u{2019}t be reached. What you write stays here.") : nil
+        }
+    }
+
     var isFocusedSessionStreamRecovering: Bool {
         focusedStreamBinder.isRecovering(focusedSessionId: focusedSessionId)
     }
@@ -227,9 +238,9 @@ extension ServerConnection {
         }
     }
 
-    /// The name the unpaired state names: the committed route's server, or the
-    /// one the attempt in flight is for.
-    var unpairedServerName: String { credentials?.name ?? pairingServerName ?? "" }
+    /// The server's name where it can't be used now: as the app lists the paired server; without a list,
+    /// the committed route's, or the one the attempt in flight is for.
+    var unpairedServerName: String { listedServerName() ?? credentials?.name ?? pairingServerName ?? "" }
 
     /// The server the unpaired state's Pair Again opens: the committed route's, or,
     /// when a refusal came before any route committed (a cold launch), the server
@@ -317,6 +328,8 @@ extension ServerConnection {
         sessionListRefreshTask = nil
         workspaceCatalogRefreshTask?.cancel()
         workspaceCatalogRefreshTask = nil
+        lockAncestorState.task?.cancel()
+        lockAncestorState.task = nil
     }
 
     /// One cache per server, created as soon as the connection knows which server

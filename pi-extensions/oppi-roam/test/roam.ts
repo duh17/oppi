@@ -1,0 +1,180 @@
+// A real Pi Roam in memory with this plugin and the made-up ones, and phones on its screens socket.
+
+import { EventEmitter } from "node:events";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, type NativeWatchable, PI_WORKSPACE, type PiRoamPrincipal, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ThingKinds } from "@earendil-works/pi-roam/v1/server";
+import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import type { JsonRecord } from "../core/oppi.js";
+import { type Display, Displays, type Kinds } from "../phone/items.ts";
+import { PhoneEntries } from "../phone/part-pages.ts";
+import { type Screens, screensSocket } from "../phone/screens.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+
+type Handle<T> = Awaited<ReturnType<NativeWatchable<T>["watch"]>>;
+/** A value a test changes, followed as Roam's are. */
+export function changing<T>(value: T) {
+  const listeners = new Set<Parameters<Handle<T>["start"]>[0]>();
+  const tell = (call: Parameters<Parameters<Handle<T>["start"]>[0]>[0]) => {
+    for (const listener of listeners) void listener(call, context);
+  };
+  const source = {
+    value,
+    watch: async (): Promise<Handle<T>> => ({
+      value: source.value,
+      start: (listener) => void listeners.add(listener),
+      stop: async () => ({ kind: "stopped" }),
+      closed: new Promise(() => {}),
+    }),
+    set: (now: T) => {
+      source.value = now;
+      tell({ kind: "value", value: now });
+    },
+    fail: (error: unknown) => tell({ kind: "failed", error }),
+  };
+  return source;
+}
+type Switch = ReturnType<typeof changing<boolean>>;
+
+/** `plugins`: the made-up ones by name, others by their path. */
+export const roam = (...plugins: string[]) => start(plugins);
+async function start(plugins: readonly string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "oppi-roam-test-"));
+  // Copies: Pi Roam refuses a plugin folder it lies in itself, and a test changes them.
+  cpSync(ROOT, join(dir, "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
+  for (const name of plugins) if (!isAbsolute(name)) cpSync(join(ROOT, "test/plugins", name), join(dir, name), { recursive: true });
+  const server = await testServer({ plugins: ["oppi", ...plugins].map((name) => resolve(dir, name)) }, context);
+  const kinds = { kinds: server.host.usableRegistry(ThingKinds), displays: server.host.usableRegistry(Displays) } as Kinds;
+  const as = <T>(principal: PiRoamPrincipal, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, { principal });
+  const phones: Awaited<ReturnType<typeof phone>>[] = [];
+  return {
+    server,
+    kinds,
+    dir,
+    as,
+    /** `displays` stand in for what plugins contribute. */
+    phone: async (principal: PiRoamPrincipal, { displays = [], ...options }: { webPages?: Switch; displays?: Display[] } = {}) => {
+      const stand = {
+        get value() {
+          return new Map([...kinds.displays.value, ...displays.map((each) => [each.kind, { value: each, plugin: "test" as string }] as const)]);
+        },
+        watch: (ctx: Context) => kinds.displays.watch(ctx),
+      };
+      const made = await phone(server, displays.length ? { ...kinds, displays: stand } : kinds, principal, options);
+      phones.push(made);
+      return made;
+    },
+    /** Runs `work` with place `place` held as `principal`. */
+    at: <T>(principal: PiRoamPrincipal, place: string, work: (held: Place, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
+      as(principal, async (ctx) => work((await ctx.get(Workspace, { workspace: place as WorkspaceId })) as unknown as Place, ctx)),
+    /** What went wrong in Roam; not a read cut off because its phone left the page meanwhile. */
+    errors: () => server.errors.filter((each) => !(each.kind === "host" && each.error.kind === "transaction_cancelled" && isChordError(each.error.error, "released"))),
+    close: async () => {
+      await Promise.all(phones.map((each) => each.close()));
+      await server.close(context);
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+/**
+ * A run a test holds: `call`, as a made-up agent's answer, keeps it going until `release`. The mark "working" is gone
+ * faster than a page tells it on a computer that is busy or quick.
+ */
+export function heldRun() {
+  const file = join(mkdtempSync(join(homedir(), "held-")), "go");
+  return { call: callAnswer("bash", { command: `until [ -e '${file}' ]; do sleep 0.05; done` }), release: () => writeFileSync(file, "") };
+}
+export type Roam = Awaited<ReturnType<typeof roam>>;
+export const GLOBAL: string = PI_WORKSPACE;
+
+/** `Workspace`'s methods an owner has, by plain ids. */
+type Call<A, R = null> = (args: A, ctx: Ctx<PiRoamPrincipal>) => Promise<R>;
+export type Place = {
+  makeWorkspace: Call<{ kind: string; name: string; input: object }, { workspace: string }>;
+  makeThing: Call<{ kind: string; name: string; input: object }, { thing: string }>;
+  moveWorkspace: Call<{ workspace: string; to: string }>;
+  archiveWorkspace: Call<{ workspace: string; archived: boolean }>;
+  setName: Call<{ name: string }>;
+  renameThing: Call<{ thing: string; name: string }>;
+  removeThing: Call<{ thing: string }>;
+  unsetRole: Call<{ party: object }>;
+  raise: Call<{ type: string; input: object; why: string }, unknown>;
+};
+
+/** One phone's screens socket: `watch` answers the newest frame of a page once `is` holds for it. */
+async function phone(server: TestServer, kinds: Kinds, principal: PiRoamPrincipal, { webPages = changing(false) }) {
+  const frames: JsonRecord[] = [];
+  const told = new EventEmitter();
+  const socket = Object.assign(new EventEmitter(), {
+    OPEN: 1,
+    readyState: 1,
+    bufferedAmount: 0,
+    send: (words: string) => {
+      frames.push(JSON.parse(words) as JsonRecord);
+      told.emit("frame");
+    },
+  });
+  const closed = new AbortController();
+  const screens: Screens = {
+    ...kinds,
+    settings: webPages,
+    webPages: () => webPages.value,
+    host: server.host,
+    entries: () => server.host.usableRegistry(PhoneEntries)?.value ?? [],
+  };
+  const raw = (words: string) => socket.emit("message", words);
+  const say = (frame: JsonRecord) => raw(JSON.stringify(frame));
+  const running = server.host.root(
+    async (ctx) => {
+      await screensSocket(socket as never, undefined as never, ctx, screens);
+      told.emit("ready");
+      await new Promise((resolve) => closed.signal.addEventListener("abort", resolve));
+    },
+    context,
+    { principal },
+  );
+  await new Promise((resolve) => told.once("ready", resolve));
+  let count = 0;
+  return {
+    frames,
+    raw,
+    say,
+    watch: (entry: string, page: string, draws: string[] = ["file", "page", "web"], scope = "server") => {
+      const watch = `w${(count += 1)}`;
+      say({ type: "watch", watch, entry, scope, page, v: 1, draws });
+      const newest = () => frames.findLast((frame) => frame.watch === watch);
+      return {
+        frames: () => frames.filter((frame) => frame.watch === watch),
+        end: () => say({ type: "unwatch", watch }),
+        /** Taps a button, or changes a row; answers the result. */
+        act: async (action: string, row?: string, values: Record<string, unknown> = {}): Promise<JsonRecord> => {
+          const call = `c${(count += 1)}`;
+          say({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })) });
+          for (const end = Date.now() + 10_000; ; ) {
+            const result = frames.find((frame) => frame.type === "result" && frame.call === call);
+            if (result) return result;
+            if (Date.now() > end) throw new Error(`No result of ${action}`);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        },
+        until: async (is: (value: any, frame: JsonRecord) => unknown): Promise<any> => {
+          for (const end = Date.now() + 10_000; ; ) {
+            const frame = newest();
+            if (frame && is(frame.value ?? {}, frame)) return frame.value;
+            if (Date.now() > end) throw new Error(`Never came; the newest: ${JSON.stringify(frame)}`);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        },
+      };
+    },
+    close: async () => {
+      socket.readyState = 3;
+      socket.emit("close");
+      closed.abort();
+      await running;
+    },
+  };
+}

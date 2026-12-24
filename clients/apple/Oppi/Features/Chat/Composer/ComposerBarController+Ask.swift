@@ -20,6 +20,16 @@ extension ComposerBarController {
 
     var askSubmittedRequestID: String? { askClearing.submittedRequestID }
 
+    var isAskCollapsed: Bool { askClearing.isCollapsed }
+
+    func setAskCollapsed(_ collapsed: Bool) {
+        guard askClearing.isCollapsed != collapsed else { return }
+        askClearing.isCollapsed = collapsed
+        refreshAskCard()
+        applyAskViewport()
+        host?.askCollapsedDidChange(collapsed)
+    }
+
     func askFailed(for request: AskRequest) -> Bool {
         if case .failed(let id) = askClearing.submission.phase { return id == request.id }
         return false
@@ -44,6 +54,7 @@ extension ComposerBarController {
         }
         card.onCollapsedChange = { [weak self] collapsed in
             self?.askClearing.isCollapsed = collapsed
+            self?.host?.askCollapsedDidChange(collapsed)
         }
         card.onSubmit = { [weak self] answers, complete in
             self?.submitAskResponse(request: request, answers: answers, completion: complete)

@@ -52,7 +52,7 @@ Serialized presentation passes hold subscriber flushes until decided; failed pas
 
 ## Documents
 
-`CONVERSATION_CLIENT_DOCS` exposes `pi.live`, `pi.inbox`, `pi.agent`, `pi.usage`, and `oppi.extension-ui` (allowlisted); everything else stays server-side. Diffs use `@earendil-works/chord/delta` (`diffRevisions`; `null` = deleted), decoded by `OppiCore/Models/ConversationStream.swift`.
+`CONVERSATION_CLIENT_DOCS` (`durable-client-docs.ts`) exposes `pi.live`, `pi.inbox`, `pi.agent`, `pi.usage`, and `oppi.extension-ui` (allowlisted); everything else stays server-side. Diffs use `@earendil-works/chord/delta` (`diffRevisions`; `null` = deleted), decoded by `OppiCore/Models/ConversationStream.swift`.
 
 ## Delivery
 

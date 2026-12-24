@@ -14,7 +14,7 @@
  * `mobile-renderer-files.ts`.
  */
 
-import { createLogger } from "./logger.js";
+import type { Logger } from "./logger.js";
 import type {
   StyledSegment,
   ToolDisplay,
@@ -46,11 +46,11 @@ export interface MobileToolRenderer {
 }
 
 export class MobileRendererRegistry {
-  private readonly log = createLogger();
   private readonly invalidWarnings = new Set<string>();
   private renderers = new Map<string, MobileToolRenderer>();
 
-  constructor() {
+  /** `log` hears of a renderer whose output is refused; without one the refusal is silent. */
+  constructor(private readonly log?: Pick<Logger, "warn">) {
     // Load built-in renderers
     for (const [name, renderer] of Object.entries(BUILTIN_RENDERERS)) {
       this.renderers.set(name, {
@@ -179,7 +179,7 @@ export class MobileRendererRegistry {
     const key = `${toolName}\u0000${phase}\u0000${reason}`;
     if (this.invalidWarnings.has(key)) return;
     this.invalidWarnings.add(key);
-    this.log.warn("mobile_renderer.invalid_segments", { toolName, phase, reason });
+    this.log?.warn("mobile_renderer.invalid_segments", { toolName, phase, reason });
   }
 
   /** Number of registered renderers. */

@@ -1,0 +1,979 @@
+// The phone part on Roam's server: Oppi's client protocol under `BASE`, each request and socket acting as the person whose
+// phone it is. What isn't served here answers 404, and `/server/info` tells the app which parts to hide.
+
+import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import {
+  bool,
+  type Context,
+  contribute,
+  type Ctx,
+  type FacetHost,
+  type FacetSelf,
+  int,
+  obj,
+  opt,
+  PI_WORKSPACE,
+  type PiRoamPrincipal,
+  reportError,
+  type SignInId,
+  str,
+  TOKEN_PROTOCOL,
+  until,
+  untilAborted,
+  uuidv7,
+  withTicks,
+  type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
+  Authenticators,
+  type ConfigState,
+  configFile,
+  defineConfigFile,
+  Http,
+  type HttpRequest,
+  type HttpResponse,
+  type HttpRoute,
+  type HttpRouteOptions,
+  People,
+  raiseAsServer,
+  RequestOutcomeOf,
+  ServerCommands,
+  ServerRuntime,
+  serveRequestTypes,
+  serveSelections,
+  ThingKinds,
+  Things,
+  type WebSocketHandle,
+} from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { type Admitted, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, SourceRateLimiter } from "../core/oppi.js";
+import { type Address, Devices, type Phone } from "./devices.ts";
+import { answerCard, cardsNow } from "../inbox/asks.ts";
+import { currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
+import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpload } from "./files.ts";
+import { isGone, refused } from "./follow.ts";
+import { Folders } from "./folders.ts";
+import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
+import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
+import { type News, newDevicesEntry } from "./new-devices.ts";
+import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
+import { PairDevice } from "./pair-request.ts";
+import { placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
+import { BASE, oppiMobile } from "../plugin.ts";
+import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
+import { answers, composeCapabilities, composePairings, composePhones, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
+import { type Screens, screensSocket } from "./screens.ts";
+import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn } from "./session.ts";
+import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
+import { subagentsEntry } from "./subagents.ts";
+
+/** Oppi's HTTP protocol, as its server says it in `/health`. */
+const PROTOCOL = 2;
+const REPORTER = oppiMobile.id("app");
+/** The provider name of a phone's Roam sign-in. */
+const PROVIDER = "oppi.mobile";
+
+/** The loopback port phones come in by (`gate.ts`) when `oppi.mobile.json` names none. */
+const GATE_PORT = 8798;
+
+/** Tries to pair from one address in a minute, right or wrong. */
+const PAIRS_A_MINUTE = 10;
+const PAIRS_GLOBAL_A_MINUTE = 40;
+/** Auth challenges from one address in a minute, matching Oppi's ordinary server. */
+const CHALLENGES_A_MINUTE = 8;
+const MINUTE_MS = 60_000;
+
+/** The header that marks a request as come by the gate, with a secret of this run. */
+const MARK = "x-forwarded-oppi-gate";
+/** The gate as Roam names it in the provenance of a request so marked. */
+const GATE_RELAY = oppiMobile.id("gate");
+
+/** `oppi.mobile.json`: where phones reach this plugin, the loopback port that address leads to, and Roam's own pages. */
+export const AddressFile = defineConfigFile({
+  name: "oppi.mobile.json",
+  format: "jsonc",
+  schema: obj({
+    url: opt(str({ min: 1, max: 1024 })),
+    tlsCertFingerprint: opt(str({ min: 1, max: 200 })),
+    port: opt(int({ min: 1024, max: 65_535 })),
+    pages: opt(bool()),
+  }),
+  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value" },
+  reporters: [REPORTER],
+});
+type FileValue = {
+  url?: string | undefined;
+  tlsCertFingerprint?: string | undefined;
+  port?: number | undefined;
+  pages?: boolean | undefined;
+};
+
+function valueOf(state: ConfigState<FileValue, FileValue>): FileValue | undefined {
+  const layer = state.layers.pi;
+  return layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined;
+}
+
+function addressOf(state: ConfigState<FileValue, FileValue>): Address | undefined {
+  const value = valueOf(state);
+  if (value?.url === undefined || !URL.canParse(value.url) || new URL(value.url).protocol !== "https:") return undefined;
+  return { url: value.url, ...(value.tlsCertFingerprint ? { tlsCertFingerprint: value.tlsCertFingerprint } : {}) };
+}
+
+/** The address phones load Roam's own pages at; undefined while those are off. */
+function pagesOf(state: ConfigState<FileValue, FileValue>): string | undefined {
+  const at = addressOf(state);
+  return at && valueOf(state)?.pages ? new URL(at.url).origin : undefined;
+}
+
+const isLocked = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM";
+};
+const pause = (ms: number, signal: AbortSignal | undefined) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) return void resolve();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", done, { once: true });
+  });
+
+const json = (value: unknown, status = 200): HttpResponse => ({ kind: "json", status, value: value as never });
+const failed = (status: number, error: string): HttpResponse => json({ error }, status);
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** A socket's close takes at most 123 bytes of words, and throws at more. */
+const closeReason = (error: unknown) => Buffer.from(said(error)).subarray(0, 120).toString().replace(/\uFFFD$/, "");
+const bodyOf = async (request: HttpRequest) => ((await request.json()) ?? {}) as JsonRecord;
+
+/** The place a request names. App builds from before `capabilities.places` know Global as `global`; goes with them. */
+const placeIn = ({ params }: HttpRequest) => (params.workspace === "global" ? PI_WORKSPACE : (params.workspace ?? "")) as WorkspaceId;
+/** The access token a request carries. */
+const tokenOf = (request: HttpRequest) => /^Bearer (at_\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+/** The token of Roam's own page: a bearer token, or its link's second subprotocol. */
+const pageTokenOf = (request: HttpRequest) =>
+  /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ??
+  request.headers
+    .get("sec-websocket-protocol")
+    ?.split(/, */)
+    .find((each) => each.startsWith(TOKEN_PROTOCOL))
+    ?.slice(TOKEN_PROTOCOL.length);
+
+/** Paths the app may still ask for, by why there is nothing. */
+const NOT_SERVED: Readonly<Record<string, readonly string[]>> = {
+  "Pi Roam doesn't serve computer-wide files here. Open them in Pi Roam on your computer.": ["/host/contents/*"],
+  "Pi Roam doesn't index workspace file paths in this app yet.": ["/workspaces/:workspace/paths"],
+  "Pi Roam doesn't show Git in this app yet. Open it in Pi Roam on your computer.": ["/workspaces/:workspace/git/*"],
+  "Pi Roam doesn't show a session's outline in this app yet.": ["/workspaces/:workspace/sessions/:session/trace-outline"],
+  "Manage paired devices in Pi Roam on your computer under Your settings → Sign-ins and security.": ["/auth/devices"],
+};
+
+type Answer = (request: HttpRequest, ctx: Ctx) => Promise<HttpResponse | JsonRecord | undefined>;
+
+/** Grace period after a polite close frame before forcibly terminating an unresponsive revoked/expired socket. */
+const CLOSE_GRACE_MS = 1_000;
+
+/** Closes a socket politely, then forcibly terminates it after `graceMs` if the peer ignores the close frame. */
+export function closeSocket(
+  handle: Pick<WebSocketHandle, "close" | "terminate" | "once" | "readyState" | "CLOSED">,
+  code: number,
+  reason: string,
+  graceMs = CLOSE_GRACE_MS,
+): void {
+  handle.close(code, reason);
+  if (handle.readyState === handle.CLOSED) return;
+  const force = setTimeout(() => {
+    if (handle.readyState !== handle.CLOSED) handle.terminate();
+  }, graceMs);
+  force.unref?.();
+  handle.once("close", () => clearTimeout(force));
+}
+
+/** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. */
+export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
+  serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
+  host.serve(Displays, { compose: composeDisplays });
+  self.contribute(Displays, ROAM_DISPLAYS);
+  host.serve(PhoneEntries, { compose: composeEntries });
+  host.serve(PairedPhones, { compose: composePhones });
+  host.serve(PhoneCapabilities, { compose: composeCapabilities });
+  host.serve(PairingNews, { compose: composePairings });
+  serveRequestTypes(self, [PairDevice]);
+  const running: { news?: News } = {};
+  contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
+  contribute(host, oppiMobile.id("subagents"), (own) => own.contribute(PhoneEntries, subagentsEntry()));
+  contribute(host, REPORTER, (own) => {
+    const runtime = own.registry(ServerRuntime);
+    const people = own.get(People, {});
+    const signIns = own.get(SignIns, {});
+    const file = configFile(own, AddressFile);
+    const address = own.follow(file.attach);
+    let addressGen: number | undefined;
+    let locked: string | undefined;
+    const reportAddress = () => {
+      if (addressGen === undefined) return;
+      file.report({ generation: addressGen, reporter: REPORTER, entries: locked ? [{ at: "", status: "not-applied", text: locked }] : [] });
+    };
+    own.on(address, ({ value }) => {
+      addressGen = value.generation;
+      reportAddress();
+    });
+    /** The app event streams phones have open. */
+    const apps = new Set<WebSocketHandle>();
+    const tellApps = (event: JsonRecord) => {
+      for (const app of apps) sendFrame(app, { ...event, emittedAt: Date.now() });
+    };
+    /** Asks the owner at the desktop too, whose phones may all be lost; undefined while this part isn't running. */
+    let askDesktop: ((approval: PairingApproval) => void) | undefined;
+    let reconcileMissing: (() => Promise<void>) | undefined;
+    let devices: Devices | undefined;
+    const loadDevices = (): Devices | undefined => {
+      if (devices !== undefined) return devices;
+      try {
+        devices = new Devices(join(runtime.value.dataDir, "oppi.mobile"), {
+          events: {
+            emitPairingApprovalRequested: (approval) => {
+              tellPairings({ type: "pairing_approval_requested", approval });
+              askDesktop?.(approval);
+            },
+            emitPairingApprovalSettled: (approvalId, outcome) => tellPairings({ type: "pairing_approval_settled", approvalId, outcome }),
+          },
+          log: (words) => console.error(`oppi.mobile: ${words}`),
+        });
+        if (locked !== undefined) {
+          locked = undefined;
+          console.error("oppi.mobile: paired devices file is readable again; phone access resumed.");
+          reportAddress();
+          tellPhones();
+          tellPairings();
+          void reconcileMissing?.();
+        }
+        return devices;
+      } catch (error) {
+        if (!isLocked(error)) throw error;
+        if (locked === undefined) {
+          locked = "Can't read paired devices or server identity (the Mac may be locked). Phone access will resume once readable.";
+          console.error(`oppi.mobile: ${locked}`);
+          reportAddress();
+        }
+        return undefined;
+      }
+    };
+    loadDevices();
+    const pairingsNow = (): Pairings => ({ waiting: devices?.pairing.list() ?? [], paired: devices?.newly() ?? [] });
+    const pairings = own.writable(pairingsNow());
+    own.contribute(PairingNews, pairings);
+    /** After a change of the devices that wait or are paired. The app reads its sidebar again at `features_changed`. */
+    const tellPairings = (event: JsonRecord = { type: "features_changed" }) => {
+      try {
+        pairings.set(pairingsNow());
+        tellApps(event);
+      } catch {
+        // This part has ended, and a timer's last word came after it: thrown on, it would end Roam.
+      }
+    };
+    const phoneOf = (signIn: SignInId | undefined) => (signIn && devices?.bySignIn().get(signIn)) ?? "";
+    running.news = {
+      changed: pairings,
+      unseen: (signIn) => devices?.unseen(phoneOf(signIn)) ?? [],
+      seen: (signIn, at) => {
+        devices?.see(phoneOf(signIn), at);
+        tellPairings();
+      },
+    };
+    const epoch = `roam-${uuidv7()}`;
+    const startedAt = Date.now();
+    const sockets = new Map<SignInId, Set<WebSocketHandle>>();
+    const pages = new Pages();
+    let pagesOrigin: string | undefined;
+    const mark = randomBytes(32).toString("hex");
+    const parts = own.registry(PhoneEntries);
+    const capabilities = own.registry(PhoneCapabilities);
+    /** The sockets phones have open, for the other parts (`PairedPhones`). */
+    const showing = new Map<OpenSocket, string>();
+    const phonesNow = (): readonly PairedPhone[] | undefined =>
+      devices === undefined
+        ? undefined
+        : devices.paired().map((phone) => ({ ...phone, open: [...showing].flatMap(([socket, device]) => (device === phone.device ? [socket] : [])) }));
+    const pairedPhones = own.writable(phonesNow());
+    own.contribute(PairedPhones, pairedPhones);
+    const tellPhones = () => {
+      try {
+        pairedPhones.set(phonesNow());
+      } catch {
+        // This part has ended, and a socket's last event came after it: thrown on, it would end Roam.
+      }
+    };
+    own.onLive(async (ctx) => {
+      while (devices === undefined && !ctx.abortSignal?.aborted) {
+        if (loadDevices() !== undefined) break;
+        await pause(2_000, ctx.abortSignal);
+      }
+    });
+    const screens: Screens = {
+      kinds: own.registry(ThingKinds),
+      displays: own.registry(Displays),
+      settings: address,
+      webPages: () => pagesOf(address.value) !== undefined,
+      host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
+      entries: () => parts.value,
+    };
+
+    /** Whether the Roam sign-in behind paired phone `device` still exists, read from Roam at the moment of asking. */
+    const alive = async (device: string, ctx: Context) => {
+      const { items } = await signIns.rows.ofIdentity.page({ provider: PROVIDER, subject: device }, 1, ctx);
+      return items.length > 0;
+    };
+    /** Unpairs phone `device` and closes what it has open. */
+    const endPhone = (device: string) => {
+      const store = loadDevices();
+      if (store === undefined) return;
+      const signIn = store.phone(device)?.signIn;
+      // First the sockets: a failed write of the phone's end must not keep them open.
+      for (const socket of (signIn && sockets.get(signIn)) ?? []) closeSocket(socket, 4001, "auth_expired");
+      pages.end(device);
+      store.revoke(device, tellPhones);
+    };
+    // Ending a phone's sign-in in Roam unpairs it: Roam closes only its own page's links. Every request reads the sign-in
+    // itself (`Authenticators` below); this closes the sockets already open, which else end with their token.
+    const phones = own.list("phones", [[signIns.rows.ofProvider, { provider: PROVIDER }]], { first: 500 });
+    own.onLive(async (ctx) => {
+      const watch = await phones.value.watch(ctx);
+      const endMissing = async (rows: readonly { readonly signIn: SignInId }[]) => {
+        const store = loadDevices();
+        if (store === undefined) return;
+        const listed = new Set(rows.map((row) => row.signIn));
+        // The list may lag a phone just paired, or stop at its page: the sign-in itself decides.
+        for (const [signIn, device] of store.bySignIn()) {
+          try {
+            if (!listed.has(signIn) && !(await alive(device, ctx))) endPhone(device);
+          } catch (error) {
+            // Thrown on, it would end the watch, and no later ending would be seen.
+            reportError("oppi.mobile: ending a phone", error, ctx);
+          }
+        }
+      };
+      reconcileMissing = () => endMissing(watch.value.rows);
+      watch.start(async (call) => {
+        if (call.kind === "value") await endMissing(call.value.rows);
+      });
+      await endMissing(watch.value.rows);
+      try {
+        await untilAborted(ctx);
+      } finally {
+        reconcileMissing = undefined;
+        await watch.stop();
+      }
+    });
+
+    /** Unpairs phone `device` when it was away too long, its Roam sign-in with it. */
+    const endUnused = async (device: string, ctx: Ctx) => {
+      const store = loadDevices();
+      const phone = store?.phone(device);
+      if (store === undefined || phone === undefined || !store.unused(device)) return;
+      endPhone(device);
+      await signIns.revoke({ person: phone.person as never, signIn: phone.signIn }, ctx);
+    };
+
+    own.contribute(Authenticators, async (request: HttpRequest, ctx: Context) => {
+      const store = loadDevices();
+      if (store === undefined) return undefined;
+      const access = request.path.startsWith(`${BASE}/`) ? store.access(tokenOf(request)) : undefined;
+      // A page's token counts only by the gate, which asks for its cookie too and closes what it opened: Roam may answer
+      // at other addresses.
+      const { provenance } = request;
+      const gated = provenance.kind === "relayed" && provenance.relay === GATE_RELAY;
+      const page = gated ? pages.byToken(pageTokenOf(request) ?? "") : undefined;
+      const device = access?.device ?? page?.device;
+      const phone = device === undefined ? undefined : store.phone(device);
+      if (device === undefined || phone === undefined || !(await alive(device, ctx))) return undefined;
+      if (access !== undefined) pages.seen(device, access.expiresAt);
+      return { kind: "person" as const, person: phone.person, name: phone.name, signIn: phone.signIn };
+    });
+    /** A phone's route: no other Roam sign-in gets in by it, and refusals come back in words the app shows. */
+    const route =
+      (answer: Answer): HttpRoute =>
+      async (request, ctx) => {
+        const store = loadDevices();
+        if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+        if (store.access(tokenOf(request)) === undefined) return failed(401, "Unauthorized");
+        try {
+          const value = await answer(request, ctx);
+          if (value === undefined) return failed(404, "Not found");
+          return typeof value.kind === "string" ? (value as HttpResponse) : json(value);
+        } catch (error) {
+          if (isGone(error) || refused(error)) return failed(404, "Not found");
+          return failed(400, said(error));
+        }
+      };
+
+    // Asked over the data directory's private socket, as Roam's own owner link is: the owner's processes only.
+    own.contribute(ServerCommands, {
+      name: "oppi-pair",
+      run: async () => {
+        const store = loadDevices();
+        if (store === undefined) throw new Error(locked ?? "Can't read paired devices right now.");
+        const at = addressOf(address.value);
+        if (at === undefined) throw new Error('Set "url" (https) in oppi.mobile.json first: where a phone reaches this Pi.');
+        return store.invite(at, "Pi Roam");
+      },
+    });
+
+    const asServer =
+      (ctx: Ctx): AsServer =>
+      (work) =>
+        runtime.value.host.root((root) => work(root as Ctx), ctx) as never;
+    own.onLive(async (ctx) => {
+      const ask = async (approval: PairingApproval, root: Ctx) => {
+        const things = await root.get(Things, {});
+        const [pi, person] = await Promise.all([things.pi({}, root), things.owner({}, root)]);
+        const { request } = await raiseAsServer(
+          things,
+          PairDevice,
+          {
+            workspace: pi,
+            input: { device: approval.deviceName, from: approval.source ?? "" },
+            why: "It has an invite of this Pi. Allow it only if your new device says it is waiting for approval: it can then do what you can do in Pi Roam. One of your paired devices can say yes too.",
+            by: { kind: "plugin", plugin: "oppi.mobile" as never, name: "Oppi" },
+            to: [person],
+          },
+          root,
+        );
+        const { outcome } = await root.get(RequestOutcomeOf, { request });
+        const { kind } = await until(outcome, (now) => now.kind !== "open", root);
+        if (kind === "resolved") devices?.approveAtDesktop(approval);
+        else if (kind === "declined") devices?.pairing.deny(approval.id, "desktop");
+      };
+      askDesktop = (approval) =>
+        void runtime.value.host.root((root) => ask(approval, root as Ctx), ctx).catch((error: unknown) => {
+          if (!ctx.abortSignal?.aborted) reportError("oppi.mobile: asking about a device at the desktop", error, ctx);
+        });
+      try {
+        await untilAborted(ctx);
+      } finally {
+        askDesktop = undefined;
+        devices?.dispose();
+      }
+    });
+
+    const port = () => {
+      const listening = runtime.value.listening();
+      if (listening === undefined) throw new Error("Pi Roam isn't listening yet.");
+      return listening.port;
+    };
+    // The gate, open while the plugin serves and phones have an address; a change of its port moves it.
+    own.onLive(async (ctx) => {
+      const gatePages = { session: (cookie: string | undefined) => pages.byCookie(cookie), mark: [MARK, mark] as const };
+      let open: { readonly port: number; readonly gate: Gate } | undefined;
+      const place = (state: ConfigState<FileValue, FileValue>) => {
+        const at = addressOf(state);
+        const origin = pagesOf(state);
+        if (origin !== pagesOrigin) pages.end();
+        pagesOrigin = origin;
+        const wanted = at && (valueOf(state)?.port ?? GATE_PORT);
+        if (open?.port === wanted) return;
+        open?.gate.close();
+        open = undefined;
+        if (wanted === undefined) return;
+        const gate = makeGate(BASE, port, () => (pagesOrigin === undefined ? undefined : gatePages));
+        gate.server.on("error", (error) => reportError(`oppi.mobile: port ${wanted}`, error, ctx));
+        gate.server.listen(wanted, "127.0.0.1");
+        open = { port: wanted, gate };
+      };
+      const watch = await address.watch(ctx);
+      watch.start(async (call) => {
+        if (call.kind === "value") place(call.value);
+      });
+      place(watch.value);
+      try {
+        await untilAborted(ctx);
+      } finally {
+        await watch.stop();
+        open?.gate.close();
+        pages.end();
+      }
+    });
+    /**
+     * A phone's socket. It lives as long as the access token it opened with, and `GRACE_MS` more; the app sends a newer
+     * token before that (`auth_renew`). It closes at once when the phone's sign-in ends.
+     */
+    const socket =
+      (serve: (socket: WebSocketHandle, request: HttpRequest, ctx: Ctx) => Promise<void>) =>
+      async (handle: WebSocketHandle, request: HttpRequest, ctx: Ctx) => {
+        const store = loadDevices();
+        const access = store?.access(tokenOf(request));
+        const signIn = access && store?.phone(access.device)?.signIn;
+        if (store === undefined || access === undefined || signIn === undefined) return closeSocket(handle, 4001, "auth_expired");
+        const expire = (expiresAt: number) =>
+          setTimeout(() => closeSocket(handle, 4001, "auth_expired"), expiresAt + GRACE_MS - Date.now());
+        let deadline = expire(access.expiresAt);
+        const open = sockets.get(signIn) ?? new Set();
+        sockets.set(signIn, open.add(handle));
+        const { session } = request.params;
+        const shown: OpenSocket = { ...(session ? { session } : {}), answers: () => answers(handle) };
+        showing.set(shown, access.device);
+        tellPhones();
+        handle.once("close", () => {
+          clearTimeout(deadline);
+          showing.delete(shown);
+          tellPhones();
+          open.delete(handle);
+          if (open.size === 0) sockets.delete(signIn);
+        });
+        /** Moves the deadline to a newer token's, while the phone's sign-in still exists. */
+        const renew = async (token: string) => {
+          const next = store.access(token);
+          if (next?.device !== access.device || !(await alive(access.device, ctx))) return undefined;
+          pages.seen(next.device, next.expiresAt);
+          clearTimeout(deadline);
+          if (handle.readyState === handle.OPEN) deadline = expire(next.expiresAt);
+          return next.expiresAt;
+        };
+        handle.on("message", (raw: unknown) => {
+          const token = renewalOf(raw);
+          if (token === undefined || handle.readyState !== handle.OPEN) return;
+          // Caught whole: what this listener throws would end Roam.
+          renew(token)
+            .catch((error: unknown) => void reportError("oppi.mobile: renewing a socket", error, ctx))
+            .then((expiresAt) => {
+              const answer = expiresAt === undefined ? { ok: false, reason: "unknown_token" } : { ok: true, expiresAt };
+              sendFrame(handle, { type: "auth_renew_result", ...answer });
+            })
+            .catch(() => {});
+        });
+        try {
+          await serve(handle, request, ctx);
+        } catch (error) {
+          if (isGone(error) || refused(error)) return handle.close(4004, closeReason(error));
+          reportError("oppi.mobile: a socket", error, ctx);
+          handle.close(1011, closeReason(error));
+        }
+      };
+
+    const pairTries = new SourceRateLimiter(MINUTE_MS, PAIRS_A_MINUTE);
+    const pairGlobalTries = new SourceRateLimiter(MINUTE_MS, PAIRS_GLOBAL_A_MINUTE);
+    const fileReads = new FileReadLimiter();
+    const localMachine = () => ({ home: runtime.value.home, dataDir: runtime.value.dataDir, stateDir: runtime.value.stateDir });
+    const challengeTries = new SourceRateLimiter(MINUTE_MS, CHALLENGES_A_MINUTE);
+    const fromOf = (request: HttpRequest) => request.headers.get(FROM) ?? "";
+    /** The Roam sign-in of a device being paired: the owner's, whose phones all are. */
+    const signInFor =
+      (ctx: Context) =>
+      async ({ id, name }: { id: string; name: string }): Promise<Phone> => {
+        const owner = await people.owner({}, ctx);
+        const { signIn } = await signIns.issue(
+          { person: owner.person as never, name: owner.name, provider: PROVIDER, subject: id, label: `Oppi · ${name}`, kind: "device" },
+          ctx,
+        );
+        return { person: owner.person, name: owner.name, signIn };
+      };
+    /** What a device that pairs, or waits to, is told, as Oppi's server says it. */
+    const admitted = (outcome: Admitted | ApprovalStatus): HttpResponse => {
+      switch (outcome.kind) {
+        case "enrolled":
+          tellPhones();
+          tellPairings();
+          return json(outcome.result);
+        case "approval_required":
+          return json({ status: outcome.kind, approvalId: outcome.approvalId, pendingToken: outcome.pendingToken, expiresAt: outcome.expiresAt }, 202);
+        case "pending":
+          return json({ status: outcome.kind, expiresAt: outcome.expiresAt }, 202);
+        case "invalid":
+          return failed(401, "Invalid or expired pairing token");
+        case "busy":
+          return failed(429, "Too many pending pairing approvals");
+        case "denied":
+          return failed(403, "pairing_denied");
+        case "expired":
+          return failed(410, "pairing_expired");
+        case "unknown":
+          return failed(404, "unknown_approval");
+      }
+    };
+
+    const open = (handler: HttpRoute): HttpRouteOptions => ({ handler, public: true });
+    const at = (method: string, path: string) => `${method} ${BASE}${path}`;
+    const session = "/workspaces/:workspace/sessions/:session";
+
+    own.contribute(Http, {
+      maxPayload: 16 * 1024 * 1024,
+      // What comes by the gate comes from the phones' address, which Roam's page checks its own requests against.
+      relays: [
+        {
+          name: GATE_RELAY,
+          verify: ({ headers }) => {
+            const sent = Buffer.from(headers.get(MARK) ?? "");
+            const came = sent.length === mark.length && timingSafeEqual(sent, Buffer.from(mark));
+            return came && pagesOrigin !== undefined ? { origin: pagesOrigin } : undefined;
+          },
+        },
+      ],
+      sockets: {
+        [`${BASE}/app/events/stream`]: socket((handle, request, ctx) => {
+          apps.add(handle);
+          handle.once("close", () => apps.delete(handle));
+          return appEvents(handle, request, ctx);
+        }),
+        [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
+        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx))),
+      },
+      routes: {
+        // Pairing and token refresh: no sign-in yet, or an expired one.
+        [at("GET", "/health")]: open(async () => json({ ok: true, protocol: PROTOCOL })),
+        [at("POST", "/pair")]: open(async (request, ctx) => {
+          const store = loadDevices();
+          if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+          if (pairTries.tooMany(fromOf(request)) || pairGlobalTries.tooMany("*"))
+            return failed(429, "Too many invalid pairing attempts. Try again later.");
+          const body = await bodyOf(request);
+          if (typeof body.pairingToken !== "string" || body.devicePublicKey === undefined)
+            return failed(400, "pairingToken and devicePublicKey required");
+          // Only a number to tell two apart that wait under one name: the same on the paired phones and at the desktop.
+          const code = String(randomInt(1_000_000)).padStart(6, "0");
+          const from = [fromOf(request), `Code ${code}`].filter(Boolean).join(" · ");
+          return admitted(await store.pair({ pairingToken: body.pairingToken, devicePublicKey: body.devicePublicKey, deviceName: body.deviceName, from }, signInFor(ctx)));
+        }),
+        [at("POST", "/pair/approval-status")]: open(async (request, ctx) => {
+          const store = loadDevices();
+          if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+          const { approvalId, pendingToken } = await bodyOf(request);
+          if (typeof approvalId !== "string" || typeof pendingToken !== "string") return failed(400, "approvalId and pendingToken required");
+          return admitted(await store.waited(approvalId, pendingToken, signInFor(ctx)));
+        }),
+        // The devices that wait, for a paired phone: Oppi's approval sheet, which signs a yes with the phone's own key.
+        [at("GET", "/auth/pairing-approvals")]: route(async () => ({ approvals: devices!.pairing.list() })),
+        [at("POST", "/auth/pairing-approvals/:approval/approve")]: route(async (request) => {
+          const { signature } = await bodyOf(request);
+          const device = devices!.access(tokenOf(request))?.device ?? "";
+          switch (devices!.pairing.approve(request.params.approval ?? "", device, signature)) {
+            case "approved":
+              return { ok: true };
+            case "bad_signature":
+              return failed(401, "bad_signature");
+            case "inactive_device":
+              return failed(403, "Unknown or revoked device");
+            case "not_found":
+              return failed(404, "unknown_approval");
+          }
+        }),
+        [at("POST", "/auth/pairing-approvals/:approval/deny")]: route(async (request) =>
+          devices!.pairing.deny(request.params.approval ?? "", devices!.access(tokenOf(request))?.device ?? "") ? { ok: true } : failed(404, "unknown_approval"),
+        ),
+        [at("POST", "/auth/challenge")]: open(async (request, ctx) => {
+          const store = loadDevices();
+          if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+          if (challengeTries.tooMany(fromOf(request))) return failed(429, "Too many challenge requests");
+          const deviceId = String((await bodyOf(request)).deviceId ?? "");
+          await endUnused(deviceId, ctx);
+          const challenge = store.challenge(deviceId);
+          return challenge ? json(challenge) : failed(404, "unknown_device");
+        }),
+        [at("POST", "/auth/refresh")]: open(async (request, ctx) => {
+          const store = loadDevices();
+          if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+          const { deviceId, nonce, signature } = await bodyOf(request);
+          if (typeof deviceId !== "string" || typeof nonce !== "string") return failed(400, "deviceId and nonce required");
+          await endUnused(deviceId, ctx);
+          const fresh = store.refresh({ deviceId, nonce, signature });
+          if (!fresh.ok) {
+            const status = { unknown_device: 404, revoked: 403, rate_limited: 429 }[fresh.code] ?? 401;
+            return failed(status, fresh.code);
+          }
+          const refreshChallenge = store.challenge(deviceId);
+          return json({ accessToken: fresh.accessToken, expiresAt: fresh.expiresAt, ...(refreshChallenge ? { refreshChallenge } : {}) });
+        }),
+
+        // The app forgetting this Pi: the phone's own sign-in ends, which unpairs it (`endMissing`).
+        [at("DELETE", "/auth/devices/:device")]: route(async (request, ctx) => {
+          const phone = devices!.phone(request.params.device ?? "");
+          const { signIn } = ctx.principal as { signIn?: SignInId };
+          if (phone === undefined || phone.signIn !== signIn) return undefined;
+          await signIns.revoke({ person: phone.person as never, signIn: phone.signIn }, ctx);
+          return { ok: true };
+        }),
+
+        // An item's own page in Roam: a one-use link for the app's web view, and the page it leads to (`linkPage`).
+        [at("POST", "/web-pages/open")]: route(async (request) => {
+          const device = devices!.access(tokenOf(request))?.device ?? "";
+          const signIn = devices!.phone(device)?.signIn;
+          if (pagesOrigin === undefined || signIn === undefined) return undefined;
+          const { path } = await bodyOf(request);
+          if (typeof path !== "string" || !isItemAddress(path)) return failed(400, "path must be an item's page");
+          return { url: `/web-pages/sign-in#${pages.link(device, signIn, path)}` };
+        }),
+        [at("GET", "/web-pages/sign-in")]: open(async (request) =>
+          pagesOrigin === undefined ? { kind: "error", status: 401 } : { kind: "html", body: linkPage(request.nonce) },
+        ),
+        [at("POST", "/web-pages/sign-in")]: open(async (request) => {
+          const opened = pagesOrigin === undefined ? undefined : pages.redeem(String((await bodyOf(request)).code));
+          if (opened === undefined) return { kind: "error", status: 401 };
+          const { session, path } = opened;
+          return { kind: "json", value: { token: session.token, path }, headers: { "Set-Cookie": cookieOf(session) } };
+        }),
+
+        [at("GET", "/me")]: route(async (_request, ctx) => ({
+          user: "owner",
+          name: (ctx.principal as { name?: string } | undefined)?.name ?? "",
+        })),
+        [at("GET", "/server/info")]: route(async (_request, ctx) => {
+          const [places, sessions] = await Promise.all([placesNow(ctx), sessionsNow(ctx)]);
+          const entries = listed(parts.value, ctx);
+          return {
+            name: "Pi Roam",
+            version: oppiVersion,
+            uptime: Math.max(1, Math.floor((Date.now() - startedAt) / 1000)),
+            os: process.platform,
+            arch: process.arch,
+            hostname: hostname(),
+            nodeVersion: process.version,
+            piVersion: "1.11.0",
+            configVersion: 1,
+            identity: { fingerprint: devices!.identity.fingerprint, keyId: devices!.identity.keyId, algorithm: "ed25519" },
+            uploadProtocol: { version: 1 },
+            capabilities: {
+              sessionStream: { version: 1 },
+              appEventStream: { version: 1 },
+              conversationStream: { version: 3 },
+              sessionEngines: { version: 1, default: "durable", engines: ["durable"] },
+              sessionCommands: { version: 1, commands: [...SESSION_COMMANDS] },
+              host: { version: 1, sandbox: false, shell: false },
+              places: { version: 2 },
+              ...entries.capability,
+              ...capabilities.value,
+              surfaces: {
+                version: 1,
+                agents: false,
+                extensions: false,
+                pairingApprovals: true,
+                git: false,
+                files: true,
+                hostFiles: false,
+                sessionOutline: false,
+                serverSettings: false,
+                piExtensions: false,
+                reload: false,
+                sessionSearch: false,
+                pluginScreens: entries.sidebar.length > 0 || entries.chat.length > 0,
+                serverPageFolders: false,
+              },
+            },
+            features: { schedules: false, mcp: false, liveStreams: false, providerAuth: false },
+            sidebar: entries.sidebar,
+            serverMenu: [],
+            chat: entries.chat,
+            places: [],
+            stats: {
+              workspaceCount: places.size,
+              activeSessionCount: sessions.length,
+              totalSessionCount: sessions.length,
+              skillCount: 0,
+              modelCount: 0,
+            },
+          };
+        }),
+
+        [at("GET", "/items/:item/content")]: route((request, ctx) => itemContent(request.params.item ?? "", screens, ctx)),
+        [at("GET", "/workspaces")]: route((_request, ctx) => workspacesNow(ctx)),
+        [at("POST", "/workspaces")]: route(async (request, ctx) => {
+          const { name, hostMount } = await bodyOf(request);
+          return json({ workspace: await (await Folders.open(ctx, asServer(ctx))).project(String(name ?? ""), String(hostMount ?? "")) }, 201);
+        }),
+        [at("GET", "/host/directories")]: route(async (_request, ctx) => ({ directories: await (await Folders.open(ctx, asServer(ctx))).projects() })),
+        [at("GET", "/host/path/status")]: route(async (request, ctx) => ({ status: await (await Folders.open(ctx, asServer(ctx))).status(request.query.get("path") ?? "") })),
+        [at("GET", "/host/path/completions")]: route(async (request, ctx) => ({
+          completions: await (await Folders.open(ctx, asServer(ctx))).complete(request.query.get("prefix") ?? "", Number(request.query.get("limit") ?? 12)),
+        })),
+        [at("POST", "/host/path/create")]: route(async (request, ctx) => (await Folders.open(ctx, asServer(ctx))).make(String((await bodyOf(request)).path ?? ""))),
+        [at("GET", "/sessions/recent")]: route(async (_request, ctx) => ({ sessions: await sessionsNow(ctx) })),
+        [at("GET", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => ({
+          serverNow: Date.now(),
+          workspaceId: request.params.workspace,
+          sessions: await sessionsNow(ctx, placeIn(request)),
+        })),
+        [at("GET", "/workspaces/:workspace/session-buckets")]: route(async (request) => ({
+          workspaceId: request.params.workspace,
+          status: "stopped",
+          beforeMs: Number(request.query.get("beforeMs") ?? Date.now()),
+          serverNow: Date.now(),
+          buckets: [],
+        })),
+        [at("GET", "/workspaces/:workspace/attention")]: route(async (request) => ({
+          workspaceId: request.params.workspace,
+          serverNow: Date.now(),
+          attention: { asks: [] },
+        })),
+        [at("GET", "/workspaces/:workspace/worktrees")]: route(async () => ({ worktrees: [] })),
+        [at("GET", "/workspaces/:workspace/contents/*")]: route((request, ctx) =>
+          listContents(request, ctx, placeIn(request), localMachine()),
+        ),
+        [at("GET", "/files/current")]: route((request, ctx) =>
+          currentFile(request, port(), ctx, localMachine(), fileReads),
+        ),
+        [at("HEAD", "/files/current")]: route((request, ctx) =>
+          currentFile(request, port(), ctx, localMachine(), fileReads),
+        ),
+        [at("GET", "/files/current/sidecars")]: route((request, ctx) =>
+          currentFileSidecars(request, ctx, localMachine()),
+        ),
+        [at("GET", "/files/current/media-info")]: route((request, ctx) =>
+          currentFileMediaInfo(request, ctx, localMachine()),
+        ),
+        [at("GET", "/skills")]: route(async () => ({ skills: [] })),
+        [at("GET", "/server/provider-quotas")]: route(async () => ({ providers: [], fetchedAt: Date.now() })),
+        // Signing in and out stays on Roam's own page (`features.providerAuth`), so a provider listed is one in use.
+        [at("GET", "/provider-auth/status")]: route(async (_request, ctx) => ({
+          providers: (await asServer(ctx)((root) => providersIn(root, PI_WORKSPACE, "new"))).map(({ id, name }) => ({ id, name, supportsApiKey: false, authenticated: true })),
+        })),
+        [at("GET", "/models")]: route(async (_request, ctx) => {
+          const { models, fallback } = await asServer(ctx)(async (root) => {
+            const list = await modelsIn(root, PI_WORKSPACE, "new");
+            return { models: list, fallback: await defaultModelIn(root, PI_WORKSPACE, list) };
+          });
+          const defaultId = fallback?.model?.id;
+          return {
+            // A model that can't think offers no levels: without a word of it, the app offers all.
+            models: models.map(({ id, name, provider, contextWindow, reasoning }) => ({
+              id, name, provider, contextWindow,
+              ...(reasoning ? {} : { thinkingLevels: ["off"] }),
+              ...(id === defaultId ? { isDefault: true } : {}),
+            })),
+          };
+        }),
+
+        [at("POST", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
+          const body = await bodyOf(request);
+          const place = placeIn(request);
+          // Check as the person before any server-privileged read of the place's models or defaults.
+          await placeForNewSession(ctx, place);
+          const wanted = typeof body.model === "string" ? body.model : undefined;
+          const thinking = typeof body.thinking === "string" ? body.thinking : undefined;
+          const models = await asServer(ctx)((root) => modelsIn(root, place, "new"));
+          const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
+          if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
+          const fallback = model ? undefined : await asServer(ctx)((root) => defaultModelIn(root, place, models, thinking));
+          const prompt = typeof body.prompt === "string" ? body.prompt : "";
+          // Roam keeps such a message unanswered and says why only on its own page.
+          if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
+          const choice = model ? { provider: model.thing, model: model.model, thinking: thinking ?? "medium" } : fallback?.choice;
+          const chosenModel = model ?? fallback?.model;
+          const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
+          const id = await createSession(ctx, place, { name, model: choice });
+          // Without a model in the request, the person agreed to the provider of Global's default, which /models marks: a
+          // message for another provider waits in the chat, where the app asks about that one.
+          const asked = model || !prompt.trim() ? undefined : await asServer(ctx)(async (root) => defaultModelIn(root, PI_WORKSPACE, await modelsIn(root, PI_WORKSPACE, "new")));
+          const sends = prompt.trim() !== "" && (model !== undefined || asked?.choice.provider === choice?.provider);
+          if (sends) {
+            const { feed } = await openSession(ctx, id);
+            const attachments = (body.attachments as { id: string; name: string }[] | undefined) ?? [];
+            const mentions = mentionsOf(id, attachments);
+            const parts = [prompt, ...mentions.flatMap((mention) => [" ", mention])];
+            await allowed(withTicks(feed, "send"), "send to it").submit({ parts, whenBusy: "followUp", requestId: uuidv7() }, ctx);
+            consumeUploads(attachments);
+          }
+          const now = Date.now();
+          const project = request.params.workspace ?? "";
+          return json(
+            {
+              session: {
+                id, workspaceId: project, name: typeof body.name === "string" && body.name ? body.name : "New session",
+                status: sends ? "busy" : "ready", createdAt: now, lastActivity: now, messageCount: 0,
+                tokens: { input: 0, output: 0 }, cost: 0, runtime: "oppi", engine: "durable", ...(chosenModel ? { model: chosenModel.id } : {}),
+              },
+              prompted: sends,
+            },
+            201,
+          );
+        }),
+        ...Object.fromEntries(
+          ["/sessions/:session", session].map((path) => [
+            at("GET", path),
+            route(async (request, ctx) => {
+              try {
+                return { session: await sessionNow(ctx, request.params.session ?? "") };
+              } catch (error) {
+                // Gone, archived or not the person's to see: Roam refuses all in one way.
+                if (isGone(error) || refused(error)) return undefined;
+                throw error;
+              }
+            }),
+          ]),
+        ),
+        [at("GET", "/sessions/:session/dialogs")]: route(async (request, ctx) => {
+          const id = request.params.session ?? "";
+          await openSession(ctx, id);
+          return { dialogs: await cardsNow(id, ctx), serverNow: Date.now() };
+        }),
+        // A command to a chat whose stream isn't open: the app sends only an Ask card's answer so.
+        [at("POST", `${session}/command`)]: route(async (request, ctx) => {
+          const frame = await bodyOf(request);
+          if (frame.type !== "extension_ui_response") return undefined;
+          const id = request.params.session ?? "";
+          await openSession(ctx, id);
+          await answerCard(id, frame, ctx);
+          return { messages: [{ type: "command_result", command: frame.type, success: true, ...(frame.requestId ? { requestId: frame.requestId } : {}) }] };
+        }),
+        [at("POST", `${session}/stop`)]: route(async (request, ctx) => {
+          const { id, feed } = await openSession(ctx, request.params.session ?? "");
+          await allowed(withTicks(feed, "stop"), "stop it").abort(ctx);
+          return { ok: true, session: { ...(await sessionNow(ctx, id)), status: "ready" } };
+        }),
+        [at("DELETE", session)]: route(async (request, ctx) => {
+          await archive(ctx, request.params.session ?? "");
+          return { ok: true };
+        }),
+        [at("GET", `${session}/tool-output/:call`)]: route((request, ctx) => toolOutput(request, ctx)),
+        [at("POST", `${session}/attachments`)]: route(async (request, ctx) =>
+          json(await createUpload(request.params.session ?? "", await bodyOf(request), ctx), 201),
+        ),
+        [at("PUT", `${session}/attachments/:attachment/content`)]: route((request, ctx) => receiveUpload(request, port(), ctx)),
+        // The app loads a picture by its session alone, and an upload's bytes by the full path.
+        ...Object.fromEntries(
+          ["/sessions/:session/attachments/:attachment", `${session}/attachments/:attachment/content`].map((path) => [
+            at("GET", path),
+            route((request, ctx) => attachmentContent(request, port(), ctx)),
+          ]),
+        ),
+        // What the app is told to hide (`surfaces`), for builds that offer it all the same: a reason instead of "Not found".
+        ...Object.fromEntries(
+          Object.entries(NOT_SERVED).flatMap(([why, paths]) => paths.map((path) => [at("GET", path), route(async () => failed(404, why))])),
+        ),
+        // Without these, Roam answers an address nobody serves with its own page, which the app can't read.
+        ...Object.fromEntries(
+          ["GET", "POST", "PUT", "DELETE", "HEAD"].map((method) => [at(method, "/*"), route(async () => undefined)]),
+        ),
+      },
+    });
+  });
+}
+
+/** Most transcript pages `toolOutput` scans (100 entries each) when searching for a tool call result. */
+const TOOL_OUTPUT_PAGES = 50;
+
+/** A tool result's whole text, for a row that got only its start. */
+export async function toolOutput(request: HttpRequest, ctx: Ctx, maxPages = TOOL_OUTPUT_PAGES): Promise<JsonRecord | undefined> {
+  const { feed } = await openSession(ctx, request.params.session ?? "");
+  const read = allowed(withTicks(feed, "read"), "read it");
+  let maxEntry: number | undefined;
+  for (let pages = 0; pages < maxPages; pages += 1) {
+    const page = await read.entries({ order: "descending", limit: 100, ...(maxEntry ? { maxEntry: maxEntry as never } : {}) }, ctx);
+    const entries = page.items as Entry[];
+    for (const entry of entries)
+      for (const message of entry.model ?? [])
+        if (message.role === "toolResult" && message.toolCallId === request.params.call) {
+          const blocks = (message.content as readonly JsonRecord[] | undefined) ?? [];
+          const output = blocks.flatMap((block) => (block.type === "text" ? [String(block.text)] : [])).join("\n");
+          return { toolCallId: request.params.call, output, isError: message.isError === true };
+        }
+    if (entries.length === 0) return undefined;
+    const oldest = Math.min(...entries.map(({ id }) => id));
+    if (!page.more || oldest <= 1) return undefined;
+    maxEntry = oldest - 1;
+  }
+  return undefined;
+}

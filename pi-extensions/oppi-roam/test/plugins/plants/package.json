@@ -1,0 +1,1 @@
+{ "name": "acme-plants", "version": "0.1.0", "type": "module", "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0" } }

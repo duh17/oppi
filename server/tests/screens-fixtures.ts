@@ -48,6 +48,7 @@ import type {
   PlaceSession,
   PlacesCapability,
   PlaceTree,
+  ScreenItemRow,
   ScreenPage,
   ScreenRow,
   ScreenSection,
@@ -64,7 +65,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * from its host folder), and `runningWork`, background jobs as a view would draw them (no plugin
  * draws one yet): a summary, items with `since`, `progress`, a Stop button and an output tail
  * behind a disclosure, a collapsed section, and a `tiles` section. `pageNote` is a test-only page
- * with a page-level `note`. Every row kind appears. `groups`
+ * with a page-level `note`, and `project` a made-up project's: its things and inner projects (`place`),
+ * when each last did something (`at`), and a section that shows its first rows and goes on in `projectMore` (`more`). Every row kind appears. `groups`
  * and `groupsWork` are the example-groups plugin's real pages: a switcher of pages, sections of
  * tiles and of rows with header menus (a submenu with checkmarks), item menus that move an item to
  * each section, Edit's reorderable sections, and in a chat, the chat's own session as a tile. Chat views:
@@ -116,6 +118,9 @@ export function buildScreensFixture() {
     liveDocument: liveDocumentPage(),
     runningWork: runningWorkPage(),
     pageNote: pageNote(),
+    project: projectPage(),
+    projectMore: projectMorePage(),
+    counts: countsPage(),
     ...dictionaryPages(),
     ...chatPages(),
     ...groupsPages(),
@@ -266,7 +271,7 @@ export function buildScreensFixture() {
  * each step.
  */
 function placesContract() {
-  const capability: PlacesCapability = { version: 1 };
+  const capability: PlacesCapability = { version: 2 };
   const watch = (entry: string, page: string): ScreensClientMessage => ({
     type: "watch",
     watch: "w1",
@@ -353,7 +358,7 @@ function placesContract() {
     capability,
     watches: {
       tree: watch("oppi.places", "tree"),
-      place: watch("oppi.place", "p-greenhouse"),
+      place: watch("oppi.place.page", "p-greenhouse"),
       item: { ...watch("oppi.item", "i-vents"), draws: ["file", "page", "web"] },
     },
     tree,
@@ -616,12 +621,172 @@ function pageNote(): ScreenPage {
           { kind: "text", id: "two", text: "A row on the first section's card." },
         ],
       },
-      { id: "second", header: "Second", rows: [{ kind: "value", id: "three", label: "State", value: "Ready" }] },
+      {
+        id: "second",
+        header: "Second",
+        rows: [{ kind: "value", id: "three", label: "State", value: "Ready" }],
+      },
     ],
   };
 }
 
 /** The Skills plugin's pages: a searchable list, a Skill, and its files by folder. */
+/** A project's page as rows: what it holds, the newest first few, and the projects inside it. */
+export const PROJECT_AT = 1_766_394_000_000;
+/** One thing counted by state: the rows of a count in place, a page for the many, none of a third. */
+function countsPage(): ScreenPage {
+  const worker = (id: string, more: object): ScreenItemRow => ({
+    kind: "item",
+    id,
+    title: id,
+    link: `oppi://session/s-release.${id}`,
+    ...more,
+  });
+  return {
+    title: "Subagents",
+    summary: {
+      title: "Subagents",
+      symbol: "person.2",
+      tallies: [
+        { title: "Needs you", value: 1, tone: "warning" },
+        { title: "Working", value: 2, tone: "accent" },
+        { title: "Done", value: 281, tone: "secondary" },
+      ],
+    },
+    sections: [
+      {
+        id: "subagents",
+        rows: [
+          {
+            kind: "counts",
+            id: "states",
+            closed: ["migration-plan", "sync-engine"],
+            counts: [
+              {
+                id: "needs",
+                title: "Needs you",
+                value: 1,
+                tone: "warning",
+                rows: [
+                  worker("migration-plan", {
+                    subtitle: "Drop the old cache table now, or keep it for one more release?",
+                  }),
+                ],
+              },
+              {
+                id: "working",
+                title: "Working",
+                value: 2,
+                tone: "accent",
+                push: "working",
+                rows: [worker("sync-engine", { subtitle: "bash", since: PROJECT_AT })],
+              },
+              { id: "failed", title: "Failed", value: 0, tone: "danger", push: "failed" },
+              { id: "done", title: "Done", value: 281, tone: "secondary", push: "done" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function projectPage(): ScreenPage {
+  const thing = (id: string, title: string, subtitle: string, symbol: string): ScreenRow => ({
+    kind: "item",
+    id,
+    title,
+    subtitle,
+    symbol,
+    place: "p-orchard",
+    placeItem: id,
+  });
+  const session = (id: string, title: string, minutes: number, more = {}): ScreenRow => ({
+    kind: "session",
+    id,
+    title,
+    at: PROJECT_AT - minutes * 60_000,
+    place: "p-orchard",
+    ...more,
+  });
+  const note = (id: string, title: string, minutes: number): ScreenRow => ({
+    kind: "item",
+    id,
+    title,
+    at: PROJECT_AT - minutes * 60_000,
+    actions: [{ id: "archive", title: "Archive", symbol: "archivebox", fullSwipe: false }],
+  });
+  return {
+    title: "Orchard",
+    sections: [
+      {
+        id: "things",
+        header: "Things",
+        rows: [
+          thing("i-plan", "Planting plan", "Document", "doc.text"),
+          thing("i-sketch", "Irrigation sketch", "Board · on computer", "rectangle.3.group"),
+        ],
+      },
+      {
+        id: "notes",
+        header: "Notes",
+        rows: [
+          note("n-crates", "Count the crates", 3),
+          note("n-pump", "Fix the pump", 42),
+          note("n-frost", "Frost alarm by text", 1_500),
+        ],
+        more: { after: 2, title: "Load more", page: "p-orchard/notes/3" },
+      },
+      {
+        id: "sessions",
+        header: "Sessions",
+        rows: [
+          session("s-switch", "Order the new float switch", 3, { mark: "needs_you" }),
+          session("s-pump", "Fix the pump", 5, {
+            mark: "failed",
+            reason: "The model's sign-in has expired.",
+          }),
+          session("s-heat", "Heating costs", 9, { mark: "working" }),
+          session("s-trays", "Count the trays", 20, { mark: "unread" }),
+          session("s-frost", "Frost alarm", 42),
+        ],
+      },
+      {
+        id: "projects",
+        header: "Projects",
+        rows: [
+          {
+            kind: "item",
+            id: "p-greenhouse",
+            title: "Greenhouse",
+            subtitle: "1 working",
+            symbol: "folder",
+            place: "p-greenhouse",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** The notes past the page's own: the last part, so it names no page after it. */
+function projectMorePage(): ScreenPage {
+  return {
+    title: "Orchard",
+    sections: [
+      {
+        id: "notes",
+        rows: [
+          // On the part before it too: it moved up as this one was read.
+          { kind: "item", id: "n-frost", title: "Frost alarm by text", at: PROJECT_AT },
+          { kind: "item", id: "n-saw", title: "Sharpen the saw", at: PROJECT_AT - 200_000_000 },
+        ],
+        footer: "Older notes are on your computer.",
+      },
+    ],
+  };
+}
+
 function skillsPages() {
   const release = skill("release");
   const broken = skill("diagram", { state: "error", loadError: "Missing description" });

@@ -52,15 +52,16 @@ extension QuickSessionViewController {
         let bar = controls.workspace.style == .bar
         let symbolStyle: UIFont.TextStyle = bar ? .body : .caption2
         let workspace = model.selectedWorkspace
+        let word = model.selectedServerConnection()?.hasPlaces == true ? "Project" : "Workspace"
         controls.workspace.apply(QuickSessionPillButton.Content(
             icon: .choice(workspace?.icon, purpose: .workspace, sandbox: workspace?.runtime == .sandbox),
             iconAssetCache: model.selectedServerIconAssetCache,
-            title: workspace?.name ?? "Workspace",
+            title: workspace?.name ?? word,
             titleColor: colors.fg,
             trailingSymbol: "chevron.down"
         ), colors: colors)
-        controls.workspace.accessibilityLabel = workspace.map { "Workspace picker, current workspace \($0.name)" }
-            ?? "Workspace picker"
+        controls.workspace.accessibilityLabel = workspace.map { "\(word) picker, current \(word.lowercased()) \($0.name)" }
+            ?? "\(word) picker"
         controls.workspace.isEnabled = enabled
 
         controls.worktree.setHiddenIfChanged(!model.showsWorktreePicker)

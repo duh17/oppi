@@ -7,6 +7,7 @@ import type {
   ScreenRow,
   ScreenRowKind,
   ScreenSection,
+  ScreenSessionMark,
   ScreenSummary,
 } from "./types/screens.js";
 
@@ -33,6 +34,9 @@ export const SCREEN_PAGE_MAX_DEPTH = 3;
 const BAR_MAX_ITEMS = 2;
 /** An item's swipe actions: as many as a phone's row shows in one swipe. */
 export const SCREEN_ITEM_MAX_ACTIONS = 3;
+/** A `counts` row's counts, and the rows one shows in place before **Show all**. */
+export const SCREEN_COUNTS_MAX = 5;
+export const SCREEN_COUNT_MAX_ROWS = 8;
 /** A menu's entries, its submenus' included, and how deep its submenus nest. */
 export const SCREEN_MENU_MAX_ENTRIES = 64;
 const MENU_MAX_DEPTH = 3;
@@ -158,17 +162,25 @@ function checkScreenVocabulary(value: unknown): string | undefined {
     const collection = collectionProblem(section, value.edit !== undefined);
     if (collection) return collection;
     if (!Array.isArray(section.rows)) return `section ${section.id as string} has no rows`;
-    // An item's detail rows count toward its section's budget: the app draws them in it.
-    const count = section.rows.reduce<number>(
-      (n, row) => n + 1 + (isObject(row) && Array.isArray(row.detail) ? row.detail.length : 0),
-      0,
-    );
+    // Rows inside a row count toward its section's budget: the app draws them in it.
+    const count = section.rows.reduce<number>((n, row) => n + 1 + innerRows(row).length, 0);
     if (count > SCREEN_SECTION_MAX_ROWS)
       return `section ${section.id as string} has ${count} rows; the budget is ${SCREEN_SECTION_MAX_ROWS}`;
     if (section.namesHost !== undefined && !isBool(section.namesHost))
       return "a section's namesHost must be true or false";
     if (section.collapsed !== undefined && !isBool(section.collapsed))
       return "a section's collapsed must be true or false";
+    if (section.more !== undefined) {
+      const more = section.more as Record<string, unknown>;
+      if (!isObject(more) || !isText(more.title)) return "a section's more needs a title";
+      if (more.after === undefined && more.page === undefined)
+        return "a section's more needs a count of rows to show first, or the page the next are on";
+      if (more.after !== undefined && !(Number.isInteger(more.after) && (more.after as number) > 0))
+        return "a section's more shows a count of rows first";
+      const next = more.page;
+      if (next !== undefined && (typeof next !== "string" || screenPageIdProblem(next)))
+        return "a section's more names a page id";
+    }
     if (section.when !== undefined) {
       const when = section.when as Record<string, unknown>;
       if (!isObject(when) || !isText(when.field) || typeof when.is !== "string")
@@ -182,15 +194,25 @@ function checkScreenVocabulary(value: unknown): string | undefined {
   return undefined;
 }
 
+/** The rows inside `row`, wellformed or not: an item's detail, or those of a `counts` row's counts. */
+function innerRows(row: unknown): unknown[] {
+  if (!isObject(row)) return [];
+  if (Array.isArray(row.detail)) return row.detail;
+  if (row.kind !== "counts" || !Array.isArray(row.counts)) return [];
+  return row.counts.flatMap((count) =>
+    isObject(count) && Array.isArray(count.rows) ? count.rows : [],
+  );
+}
+
 /** A row's fields, as a kind's check reads them before the row is known to be well formed. */
 interface RowFields {
   need(field: string, test: (value: unknown) => boolean): string | undefined;
   optional(field: string, test: (value: unknown) => boolean): string | undefined;
   /**
-   * An optional list of rows inside this one, each checked as a row of the page (its id unique
-   * among the page's rows). One level only: a row inside another carries no rows of its own.
+   * An optional list of rows inside this one (`field`'s, or `inner`), each checked as a row of the
+   * page (its id unique among the page's rows). One level only: a row inside another carries no rows of its own.
    */
-  rows(field: string): string | undefined;
+  rows(field: string, inner?: unknown): string | undefined;
   readonly row: Record<string, unknown>;
 }
 
@@ -220,7 +242,14 @@ type RowKinds = { readonly [K in ScreenRowKind]: RowKind<Extract<ScreenRow, { ki
  */
 export const SCREEN_ROW_FLOOR_MAX = 300;
 
-// Today's eight kinds predate the text floor, so every app that reads a `fallback` already draws
+const SESSION_MARKS: Readonly<Record<ScreenSessionMark, string>> = {
+  needs_you: "Needs you",
+  failed: "Failed",
+  working: "Working",
+  unread: "Unread",
+};
+
+// All but `session` predate the text floor, so every app that reads a `fallback` already draws
 // them, and their floors are computed only on demand (`screenPageText`). A new field on one of them
 // (an item's `since`) needs no floor of its own: an older app draws the row without it.
 const ROW_KINDS: RowKinds = {
@@ -236,10 +265,20 @@ const ROW_KINDS: RowKinds = {
       optional("url", isUrl) ??
       optional("file", isHostPath) ??
       optional("link", isOppiLink) ??
-      ([row.push, row.url, row.file, row.link].filter((target) => target !== undefined).length > 1
-        ? "an item opens one of push, url, file or link"
+      optional("place", isText) ??
+      optional("placeItem", isText) ??
+      ([row.push, row.url, row.file, row.link, row.place].filter((target) => target !== undefined)
+        .length > 1
+        ? "an item opens one of push, url, file, link or place"
+        : undefined) ??
+      (row.placeItem !== undefined && row.place === undefined
+        ? "an item's placeItem needs its place"
         : undefined) ??
       optional("status", isStatus) ??
+      optional("at", isEpoch) ??
+      (row.at !== undefined && row.since !== undefined
+        ? "an item has one of at or since"
+        : undefined) ??
       optional("since", isEpoch) ??
       optional("progress", isFraction) ??
       optional("action", isItemAction) ??
@@ -253,6 +292,7 @@ const ROW_KINDS: RowKinds = {
       ) ??
       itemActionValuesProblem(row) ??
       (row.menu === undefined ? undefined : menuProblem(row.menu, "an item's menu")) ??
+      optional("tallies", isTallies) ??
       rows("detail"),
     // One line: the title, the subtitle's lines, the status's word, how far it is.
     floor: (row) =>
@@ -264,6 +304,39 @@ const ROW_KINDS: RowKinds = {
       ]
         .filter((part): part is string => Boolean(part?.trim()))
         .join(" · "),
+  },
+  counts: {
+    check: ({ need, row, rows }) =>
+      need(
+        "counts",
+        (counts) =>
+          Array.isArray(counts) &&
+          counts.length > 0 &&
+          counts.length <= SCREEN_COUNTS_MAX &&
+          counts.every(isTally) &&
+          counts.every(({ id }) => isText(id)) &&
+          new Set(counts.map(({ id }) => id)).size === counts.length,
+      ) ?? countsProblem(row, rows),
+    floor: (row) =>
+      row.counts
+        .filter(({ value }) => value > 0)
+        .map(({ title, value }) => `${value} ${title.toLowerCase()}`)
+        .join(", "),
+    sendsFloor: true,
+  },
+  session: {
+    check: ({ need, optional, row }) =>
+      need("title", isText) ??
+      need("at", isEpoch) ??
+      optional("mark", (mark) => Object.hasOwn(SESSION_MARKS, mark as string)) ??
+      optional("reason", isText) ??
+      (row.reason !== undefined && row.mark !== "failed"
+        ? "a session's reason says why it failed"
+        : undefined) ??
+      optional("place", isText),
+    floor: (row) =>
+      [row.title, row.mark && SESSION_MARKS[row.mark], row.reason].filter(Boolean).join(" · "),
+    sendsFloor: true,
   },
   value: {
     check: ({ need, optional }) =>
@@ -352,6 +425,29 @@ const ROW_KINDS: RowKinds = {
   },
 };
 
+/** Why the insides of a `counts` row's counts are wrong, or undefined. */
+function countsProblem(row: Record<string, unknown>, rows: RowFields["rows"]): string | undefined {
+  const ids = new Set<string>();
+  for (const { id, rows: inner, push } of row.counts as Record<string, unknown>[]) {
+    const name = `count ${JSON.stringify(id)}`;
+    if (inner === undefined && push === undefined) return `${name} needs rows or a page to open`;
+    if (push !== undefined && (typeof push !== "string" || screenPageIdProblem(push)))
+      return `${name}'s push names no page`;
+    const problem = rows("rows", inner);
+    if (problem) return problem;
+    const items = (inner ?? []) as Record<string, unknown>[];
+    if (items.length > SCREEN_COUNT_MAX_ROWS)
+      return `${name} shows ${items.length} rows; at most ${SCREEN_COUNT_MAX_ROWS} stand in place`;
+    if (!items.every((item) => item.kind === "item")) return `${name} holds rows other than items`;
+    for (const item of items) ids.add(item.id as string);
+  }
+  const { closed } = row;
+  if (closed === undefined) return undefined;
+  if (!Array.isArray(closed) || !closed.every((id) => ids.has(id as string)))
+    return "a counts row's closed names a row that is in none of its counts";
+  return undefined;
+}
+
 /**
  * Why a section's collection fields are wrong, or undefined: a `layout`, a header `menu` (only on
  * a section with a layout and a header), and `reorderable` (only items, only with the page's
@@ -377,6 +473,9 @@ function collectionProblem(section: Record<string, unknown>, edits: boolean): st
   if (layout === "tiles" && !items) return `tiles section ${id} holds rows other than items`;
   if (reorderable === true && !items)
     return `reorderable section ${id} holds rows other than items`;
+  // Edit's order goes to this page, which does not have the next page's items.
+  if (reorderable === true && isObject(section.more) && section.more.page !== undefined)
+    return `reorderable section ${id} goes on on another page`;
   if (layout === "tiles")
     for (const row of rows as Record<string, unknown>[]) {
       const problem = typeof row.link === "string" ? pinLinkProblem(row.link) : undefined;
@@ -454,8 +553,7 @@ function checkRow(row: unknown, unique: UniqueId, nested: boolean): string | und
       row[field] === undefined || test(row[field])
         ? undefined
         : `a ${kind} row's ${field} is wrong`,
-    rows: (field) => {
-      const inner = row[field];
+    rows: (field, inner = row[field]) => {
       if (inner === undefined) return undefined;
       if (nested) return `a ${field} row carries no ${field} of its own`;
       if (!Array.isArray(inner)) return `a ${kind} row's ${field} is not a list of rows`;
@@ -529,10 +627,8 @@ export function screenPageText(page: ScreenPage): string {
         section.menu && `⋯ ${menuText(section.menu)}`,
         ...section.rows.flatMap((row) => [
           rowText(row),
-          // An item's detail rows under it, indented: the text has no disclosure to fold them.
-          ...(row.kind === "item" && row.detail
-            ? row.detail.map((detail) => indent(rowText(detail)))
-            : []),
+          // The rows inside it under it, indented: the text has no disclosure to fold them.
+          ...(innerRows(row) as ScreenRow[]).map((inner) => indent(rowText(inner))),
         ]),
         section.footer,
       ]),
@@ -570,6 +666,7 @@ function summaryText(summary: ScreenSummary): string {
     summary.title,
     summary.subtitle,
     summary.status?.text,
+    ...(summary.tallies ?? []).map(({ title, value }) => `${value} ${title.toLowerCase()}`),
     summary.progress === undefined ? undefined : percent(summary.progress),
   ]
     .filter((part): part is string => Boolean(part?.trim()))
@@ -606,6 +703,14 @@ const isStatus = (status: unknown): boolean =>
   isText(status.text) &&
   (status.symbol === undefined || isIcon(status.symbol)) &&
   (status.tone === undefined || isTone(status.tone));
+const isTally = (tally: unknown): boolean =>
+  isObject(tally) &&
+  isText(tally.title) &&
+  Number.isInteger(tally.value) &&
+  (tally.value as number) >= 0 &&
+  (tally.tone === undefined || isTone(tally.tone));
+const isTallies = (tallies: unknown): boolean =>
+  Array.isArray(tallies) && tallies.length <= SCREEN_COUNTS_MAX && tallies.every(isTally);
 const isEpoch = (value: unknown): boolean =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 const isFraction = (value: unknown): boolean =>
@@ -626,7 +731,8 @@ const isItemAction = (action: unknown): boolean =>
   (action.symbol === undefined || isIcon(action.symbol)) &&
   (action.role === undefined || action.role === "destructive") &&
   (action.confirm === undefined || isConfirm(action.confirm)) &&
-  (action.disabled === undefined || isBool(action.disabled));
+  (action.disabled === undefined || isBool(action.disabled)) &&
+  (action.fullSwipe === undefined || action.fullSwipe === false);
 /**
  * Within an item, an action id names one set of values: the server finds the values an `act`
  * runs with by the row and the action alone.
@@ -654,6 +760,7 @@ const isSummary = (summary: unknown): boolean =>
   (summary.symbol === undefined || isIcon(summary.symbol)) &&
   (summary.status === undefined || isStatus(summary.status)) &&
   (summary.since === undefined || isEpoch(summary.since)) &&
+  (summary.tallies === undefined || isTallies(summary.tallies)) &&
   (summary.progress === undefined || isFraction(summary.progress));
 /**
  * An `oppi:` link for the app's link router: a pane link must follow its rules; any other `oppi:`

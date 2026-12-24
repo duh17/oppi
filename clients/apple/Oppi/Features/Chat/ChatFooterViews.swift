@@ -247,13 +247,16 @@ final class ChatFooterAboveView: UIView {
         let showsMessageQueue = chat.showsMessageQueue
         let notifyState = chat.notifyChipState
         let chatViews = chat.chatViews.pills
-        let showsStrip = !chat.hasBlockingExtensionInput && ReviewCommentStripChrome.shouldShowAboveEditorStrip(
+        let blocking = chat.hasBlockingExtensionInput
+        let showsFullStrip = !blocking && ReviewCommentStripChrome.shouldShowAboveEditorStrip(
             showsReviewCommentPill: showsReviewPill,
             showsNowPlayingPill: showsNowPlayingPill,
             hasAboveEditorSurface: surface.hasVisibleContent(in: .aboveEditor) || !chatViews.isEmpty,
             showsMessageQueue: showsMessageQueue,
             showsNotifyChip: notifyState != nil
         )
+        let showsChatViewsDuringBlocking = blocking && !chatViews.isEmpty && chat.showsChatViewsWithActiveAsk
+        let showsStrip = showsFullStrip || showsChatViewsDuringBlocking
         let reconnectFailure = chat.actionHandler.reconnectFailureMessage
         let turnRefusal = chat.actionHandler.turnRefusal
         // The chat keeps its cached timeline; where it would reconnect silently it
@@ -262,8 +265,10 @@ final class ChatFooterAboveView: UIView {
             ? DevicePairingState.unpairedTitle(serverName: chat.connection.unpairedServerName)
             : nil
 
+        let unreached = unpaired == nil ? chat.connection.unreachedNotice : nil
+
         panelRow.setHiddenIfChanged(!showsStrip)
-        if showsStrip {
+        if showsFullStrip {
             var leading: [UIView] = []
             if showsReviewPill {
                 reviewPill.apply(
@@ -298,25 +303,38 @@ final class ChatFooterAboveView: UIView {
                 chatViews: chatViews,
                 chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews)
             ))
+        } else if showsChatViewsDuringBlocking {
+            panel.actions = chat.extensionDrawerActions()
+            panel.setStripAccessories(leading: [], trailing: [])
+            panel.apply(ExtensionSurfacePanelView.Content(
+                surface: ExtensionSurfaceState(),
+                messageQueue: nil,
+                themeID: themeID,
+                collapseRequestID: chat.model.extensionDrawerCollapseRequestID,
+                sessionLiveTails: chat.drawerSessionLiveTails,
+                paneSurfaceId: chat.shownPanelSurfaceId,
+                chatViews: chatViews,
+                chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews)
+            ))
         }
 
-        let showsReviewDrawer = showsStrip && showsReviewPill && chat.model.reviewCommentDrawerExpanded
+        let showsReviewDrawer = showsFullStrip && showsReviewPill && chat.model.reviewCommentDrawerExpanded
         reviewDrawerRow.setHiddenIfChanged(!showsReviewDrawer)
         if showsReviewDrawer {
             reviewDrawer.apply(comments: chat.reviewComments.stagedComments, themeID: themeID)
         }
-        let showsNowPlayingDrawer = showsStrip && showsNowPlayingPill && chat.model.nowPlayingDrawerExpanded
+        let showsNowPlayingDrawer = showsFullStrip && showsNowPlayingPill && chat.model.nowPlayingDrawerExpanded
         nowPlayingDrawerRow.setHiddenIfChanged(!showsNowPlayingDrawer)
         // The drawer reads the player's clock itself, so playback ticks repaint
         // the drawer, not this footer; a closed drawer reads nothing.
         nowPlayingDrawer.audioPlayer = showsNowPlayingDrawer ? chat.audioPlayer : nil
-        let showsNotifyDrawer = showsStrip && notifyState?.isExpanded == true
+        let showsNotifyDrawer = showsFullStrip && notifyState?.isExpanded == true
         notifyDrawerRow.setHiddenIfChanged(!showsNotifyDrawer)
         if showsNotifyDrawer, let notifyState {
             notifyDrawer.apply(notifyState, themeID: themeID)
         }
 
-        let notices = Notices(unpaired: unpaired, reconnectFailure: reconnectFailure, turnRefusal: turnRefusal, themeID: themeID)
+        let notices = Notices(unpaired: unpaired, unreached: unreached, reconnectFailure: reconnectFailure, turnRefusal: turnRefusal, themeID: themeID)
         if notices != shownNotices {
             shownNotices = notices
             for view in noticeStack.arrangedSubviews { view.removeFromSuperview() }
@@ -336,6 +354,14 @@ final class ChatFooterAboveView: UIView {
                               let server = root.coordinator.serverStore.server(for: serverId) else { return }
                         PairAgainFlow.present(for: server, root: root)
                     }
+                ))
+            }
+            if let unreached {
+                noticeStack.addArrangedSubview(ChatFooterNoticeView(
+                    text: unreached,
+                    color: palette.ui.orange,
+                    palette: palette,
+                    identifier: "chat.unreached.message"
                 ))
             }
             if let reconnectFailure {
@@ -375,15 +401,16 @@ final class ChatFooterAboveView: UIView {
     /// The notices shown; rebuilt only when they change.
     private struct Notices: Equatable {
         let unpaired: String?
+        let unreached: String?
         let reconnectFailure: String?
         let turnRefusal: TurnRefusalNotice?
         let themeID: ThemeID
 
-        var isEmpty: Bool { unpaired == nil && reconnectFailure == nil && turnRefusal == nil }
+        var isEmpty: Bool { unpaired == nil && unreached == nil && reconnectFailure == nil && turnRefusal == nil }
     }
 }
 
-/// A notice above the composer: a reconnect failure, or a refused send with the one action
+/// A notice above the composer: a server that doesn't answer, a reconnect failure, or a refused send with the one action
 /// that resolves it (`TurnRefusalNotice`).
 private final class ChatFooterNoticeView: UIView {
     struct Action {

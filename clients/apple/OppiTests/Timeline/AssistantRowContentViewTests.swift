@@ -1875,19 +1875,22 @@ struct NativeTableMarkdownLinkRoutingTests {
         )
     }
 
+    /// The link's own session is not taken: the chat the table stands in names it, here none.
     @Test func wikiCellDeliversTheResourceReference() throws {
-        let reference = ResourceReference(
-            target: "RV97TbYj",
-            sourceServerID: "server-1",
-            workspaceID: "workspace-1",
-            sourceSessionID: "session-source",
-            fileCandidatePath: "RV97TbYj.md"
-        )
-        let url = try #require(ResourceReferenceURL.make(reference))
+        func reference(session: String?) -> ResourceReference {
+            ResourceReference(
+                target: "RV97TbYj",
+                sourceServerID: "server-1",
+                workspaceID: "workspace-1",
+                sourceSessionID: session,
+                fileCandidatePath: "RV97TbYj.md"
+            )
+        }
+        let url = try #require(ResourceReferenceURL.make(reference(session: "session-source")))
         try expectTableRequest(
             on: makeClipTable(linkURL: url.absoluteString),
             url: url,
-            expected: .resourceReference(reference)
+            expected: .resourceReference(reference(session: nil))
         )
     }
 

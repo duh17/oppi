@@ -1,5 +1,6 @@
 import { serverFeatures } from "../server-features.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /**

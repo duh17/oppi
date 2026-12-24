@@ -1,0 +1,189 @@
+// What alerts must not forget: each phone's push registration, what it was told, and which alerts each person wants.
+// Private to the owner, like the phones' own file beside it.
+
+import { randomBytes } from "node:crypto";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import type { PushRegistration } from "../core/oppi.js";
+
+export type Switch = "requests" | "sessions";
+/** An alert someone wants: of what comes after `since`. `working`: the sessions with a run under way then. */
+export type Wanted = { readonly since: number; readonly working?: readonly string[] };
+type PhoneAlerts = {
+  /** None since the relay retired its send token: the app registers anew when it next connects, and hears then. */
+  readonly registration?: PushRegistration;
+  /** The relay its send token is for: it goes to no other. */
+  readonly relay: string;
+  /** When it first registered: it gets nothing older. */
+  readonly from: number;
+  /** The newest things it was told of, or was seen to show. */
+  readonly told: readonly string[];
+};
+/** A registration no longer used, and the relay its send token is for. */
+export type Retired = { readonly registration: PushRegistration; readonly relay: string };
+type Stored = {
+  readonly phones: Readonly<Record<string, PhoneAlerts>>;
+  readonly wants: Readonly<Record<string, Partial<Record<Switch, Wanted>>>>;
+  /** When each failed run was first seen, by its alert's key, the newest last. */
+  readonly failures: Readonly<Record<string, number>>;
+};
+
+/** Far more than can still come up again: a session has one newest answer, and old requests are answered or expired. */
+const TOLD_MAX = 1000;
+const FAILURES_MAX = 200;
+const RETRY_MS = 500;
+const RETRY_MAX_MS = 30_000;
+
+function readStored(file: string): Stored {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as Stored;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { phones: {}, wants: {}, failures: {} };
+    throw error;
+  }
+}
+
+export class AlertStore {
+  readonly #file: string;
+  readonly #log: (words: string) => void;
+  #stored: Stored;
+  #dirty = false;
+  #retry: NodeJS.Timeout | undefined;
+  #waitMs = RETRY_MS;
+  #stopped = false;
+
+  constructor(file: string, log: (words: string) => void = () => {}) {
+    this.#file = file;
+    this.#log = log;
+    this.#stored = readStored(file);
+  }
+
+  /** Stops any pending write retry after this store's owner closes, making one last attempt if dirty. */
+  stop(): void {
+    this.#stopped = true;
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
+    if (!this.#dirty) return;
+    try {
+      this.#write(this.#stored);
+    } catch (error) {
+      this.#log(`saving alerts: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  #write(stored: Stored): void {
+    const temporary = `${this.#file}.${randomBytes(6).toString("hex")}.tmp`;
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      writeFileSync(fd, JSON.stringify(stored), "utf8");
+      fsyncSync(fd);
+    } catch (error) {
+      closeSync(fd);
+      try { unlinkSync(temporary); } catch {}
+      throw error;
+    }
+    closeSync(fd);
+    try {
+      renameSync(temporary, this.#file);
+    } catch (error) {
+      try { unlinkSync(temporary); } catch {}
+      throw error;
+    }
+    this.#dirty = false;
+    this.#waitMs = RETRY_MS;
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
+  }
+
+  #scheduleRetry(): void {
+    if (this.#stopped || this.#retry !== undefined) return;
+    const delay = this.#waitMs;
+    this.#waitMs = Math.min(RETRY_MAX_MS, this.#waitMs * 2);
+    this.#retry = setTimeout(() => {
+      this.#retry = undefined;
+      if (this.#stopped || !this.#dirty) return;
+      try {
+        this.#write(this.#stored);
+      } catch (error) {
+        this.#log(`saving alerts: ${error instanceof Error ? error.message : String(error)}`);
+        this.#scheduleRetry();
+      }
+    }, delay);
+    this.#retry.unref?.();
+  }
+
+  #save(change: Partial<Stored>, soft = false): void {
+    const stored = { ...this.#stored, ...change };
+    if (!soft) {
+      this.#write(stored);
+      this.#stored = stored;
+      return;
+    }
+    this.#stored = stored;
+    this.#dirty = true;
+    try {
+      this.#write(stored);
+    } catch (error) {
+      this.#log(`saving alerts: ${error instanceof Error ? error.message : String(error)}`);
+      this.#scheduleRetry();
+    }
+  }
+
+  get devices(): readonly string[] {
+    return Object.keys(this.#stored.phones);
+  }
+
+  phone(device: string): PhoneAlerts | undefined {
+    return Object.hasOwn(this.#stored.phones, device) ? this.#stored.phones[device] : undefined;
+  }
+
+  /** Keeps `registration` for `relay` in place of the phone's earlier one, which it returns when its send token is another. */
+  register(registration: PushRegistration, relay: string): Retired | undefined {
+    const before = this.phone(registration.deviceId);
+    const kept = { registration, relay, from: before?.from ?? Date.now(), told: before?.told ?? [] };
+    this.#save({ phones: { ...this.#stored.phones, [registration.deviceId]: kept } });
+    return before?.registration && before.registration.sendToken !== registration.sendToken ? { registration: before.registration, relay: before.relay } : undefined;
+  }
+
+  /** Drops phone `device`'s registration while `sendToken` is still its own, and keeps what it was told. */
+  retire(device: string, sendToken: string | undefined): PushRegistration | undefined {
+    const phone = this.phone(device);
+    if (phone?.registration === undefined || phone.registration.sendToken !== sendToken) return undefined;
+    const { registration, ...kept } = phone;
+    this.#save({ phones: { ...this.#stored.phones, [device]: kept } }, true);
+    return registration;
+  }
+
+  /** Forgets phone `device` with all it was told: unpaired, or its alerts turned off. */
+  forget(device: string): Retired | undefined {
+    const phone = this.phone(device);
+    if (phone === undefined) return undefined;
+    const { [device]: _gone, ...phones } = this.#stored.phones;
+    this.#save({ phones }, true);
+    return phone.registration && { registration: phone.registration, relay: phone.relay };
+  }
+
+  told(device: string, key: string): void {
+    const phone = this.phone(device);
+    if (phone === undefined || phone.told.includes(key)) return;
+    this.#save({ phones: { ...this.#stored.phones, [device]: { ...phone, told: [...phone.told, key].slice(-TOLD_MAX) } } }, true);
+  }
+
+  /** When the failed run of alert `key` was first seen: now, unless it was before. */
+  failedAt(key: string): number {
+    const known = this.#stored.failures[key];
+    if (known !== undefined) return known;
+    const now = Date.now();
+    this.#save({ failures: Object.fromEntries([...Object.entries(this.#stored.failures), [key, now] as const].slice(-FAILURES_MAX)) }, true);
+    return now;
+  }
+
+  wants(person: string): Partial<Record<Switch, Wanted>> {
+    return Object.hasOwn(this.#stored.wants, person) ? (this.#stored.wants[person] ?? {}) : {};
+  }
+
+  /** Turns alert `which` of `person` on, or off without `wanted`. */
+  want(person: string, which: Switch, wanted: Wanted | undefined): void {
+    const { [which]: _before, ...others } = this.wants(person);
+    this.#save({ wants: { ...this.#stored.wants, [person]: { ...others, ...(wanted ? { [which]: wanted } : {}) } } });
+  }
+}

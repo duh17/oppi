@@ -1,0 +1,702 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, until as untilValue, withAbortSignal, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
+import { Alerts } from "../inbox/alerts.ts";
+import { answerTo, dueNow } from "../inbox/due.ts";
+import { lasting } from "../inbox/lasting.ts";
+import { markReading } from "../inbox/reading.ts";
+import { answer } from "../inbox/requests.ts";
+import { AlertStore, type Switch } from "../inbox/store.ts";
+import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
+import { openSessions, placesNow, sessionNow, whyFailed } from "../phone/places.ts";
+import { openSession } from "../phone/session.ts";
+import { openPush, registration, standInRelay, VECTORS } from "./relay.ts";
+import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
+
+const PACE = { quiet: 300, looking: 1200, again: 400 };
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (what: string, is: () => unknown | Promise<unknown>) => {
+  for (const end = Date.now() + 20_000; !(await is()); await wait(20)) if (Date.now() > end) throw new Error(`Never came: ${what}`);
+};
+
+let pi: Roam;
+let ann: PagePerson;
+let eve: PagePerson;
+let shop: string;
+let global: string;
+before(async () => {
+  pi = await roam(TEST_MODEL_PROVIDER);
+  ann = await owner(pi.server, context);
+  global = [...(await pi.as(ann, placesNow)).keys()][0] ?? "";
+  shop = (await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Shop", input: { folder: pi.server.home } }, ctx))).workspace;
+  eve = await person(pi.server, { name: "Eve", in: [shop as never], role: "participant" }, context);
+});
+after(async () => {
+  await pi.close();
+  assert.deepEqual(pi.errors(), []);
+});
+
+const ask = async (question: string) => ((await pi.at(eve, shop, (held, ctx) => held.raise({ type: Question.name, input: { question }, why: "" }, ctx))) as { request: string }).request;
+/** A call of one of Roam's tools for places, as a made-up agent's answer. */
+const calls = (tool: string, args: object) => callAnswer("codemode", { code: `return await tools.pi__things__workspace__${tool}(${JSON.stringify(args)})` });
+/** Whether a process runs for session `id` now. */
+const runs = (id: string) => pi.server.host.usableRegistry(ServerRuntime)?.value.currentWorker(id as never) !== undefined;
+let models = 0;
+const providers = new Map<string, string>();
+const session = async (name: string, ...script: string[]) => {
+  const provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script, name: `Faux ${(models += 1)}` }, context);
+  const { workspace } = await pi.at(ann, shop, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name, input: { model: { provider, model: "faux-1", thinking: "off" } } }, ctx));
+  providers.set(workspace, provider);
+  return workspace;
+};
+const say = (to: string, words: string, by = ann) =>
+  pi.as(by, async (ctx) => void (await withTicks((await openSession(ctx as Ctx, to)).feed, "send")?.submit({ parts: [words], whenBusy: "followUp", requestId: `${to}${words}` as never }, ctx)));
+const markOf = async (id: string) => (await pi.as(ann, (ctx) => sessionNow(ctx, id))).mark;
+
+/** Ann's phone away from a relay that keeps what it gets; each `start` is the alerts part started anew over what it stored. */
+async function away(...wanted: Switch[]) {
+  const folder = mkdtempSync(join(tmpdir(), "oppi-roam-alerts-"));
+  const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
+  const relay = await standInRelay();
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
+  const phones = changing<readonly PairedPhone[] | undefined>([paired]);
+  const pairings = changing<Pairings | undefined>({ waiting: [], paired: [] });
+  const shown = { inbox: false };
+  const start = () => {
+    const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: pi.server.host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => shown.inbox, log: () => {}, pace: PACE });
+    alerts.setRelay(relay.origin);
+    const stop = new AbortController();
+    const done = pi.server.host.root((ctx) => alerts.run(ctx as Ctx), withAbortSignal(stop.signal, context));
+    return {
+      alerts,
+      stop: async () => {
+        stop.abort();
+        await done.catch(() => {});
+        await alerts.settled();
+      },
+    };
+  };
+  const signed = (sendToken: string, to = relay.origin) => registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: to, sendToken });
+  const body = (change: JsonRecord = {}) => ({ ...signed("osp1.r.p.one"), ...change });
+  let running = start();
+  assert.equal((running.alerts.register("s1" as never, body()) as { status: number }).status, 200);
+  for (const each of wanted) await pi.as(ann, (ctx) => running.alerts.want(each, true, ctx));
+  return {
+    folder,
+    relay,
+    pairings,
+    shown,
+    body,
+    registers: (sendToken: string, to?: string) => (running.alerts.register("s1" as never, signed(sendToken, to)) as { status: number }).status,
+    get alerts() {
+      return running.alerts;
+    },
+    /** The app's sockets now. */
+    opens: (...open: OpenSocket[]) => phones.set([{ ...paired, open }]),
+    phones,
+    restart: async () => {
+      await running.stop();
+      running = start();
+    },
+    read: () => Promise.all(relay.pushed.map(({ envelope }) => openPush(envelope, identity.publicKeyRaw))),
+    close: async () => {
+      await running.stop();
+      await relay.close();
+      rmSync(folder, { recursive: true });
+    },
+  };
+}
+const socket = (chat?: string, alive = true): OpenSocket => ({ ...(chat ? { session: chat } : {}), answers: async () => alive });
+
+it("reads and refuses the app's own test envelopes as the app does", async () => {
+  for (const { valid, invalid } of [VECTORS, VECTORS.xwing]) {
+    for (const each of valid) assert.deepEqual(await openPush(each.envelope, VECTORS.server.publicKey, VECTORS.now), each.plaintext, each.name);
+    for (const each of invalid) await assert.rejects(openPush(each.envelope, VECTORS.server.publicKey, VECTORS.now), new RegExp(`^Error: ${each.reason}$`), each.name);
+  }
+});
+
+it("registers only a paired phone, by its own key and for this relay", async () => {
+  const phone = await away();
+  try {
+    const status = (signIn: string, body: JsonRecord) => (phone.alerts.register(signIn as never, body) as { status: number }).status;
+    assert.deepEqual(
+      [status("s2", phone.body()), status("s1", phone.body({ sendToken: "osp1.r.p.other" })), status("s1", phone.body({ events: "blocked" })), phone.alerts.reach("s1" as never), phone.alerts.reach("s2" as never)],
+      [403, 401, 400, "on", "phoneOff"],
+    );
+    assert.equal(statSync(join(phone.folder, "alerts.json")).mode & 0o777, 0o600);
+    phone.alerts.setRelay("https://other.example");
+    assert.deepEqual([phone.alerts.reach("s1" as never), status("s1", phone.body())], ["phoneOff", 409]);
+    phone.alerts.setRelay(undefined);
+    assert.deepEqual([phone.alerts.reach("s1" as never), status("s1", phone.body())], ["noRelay", 409]);
+    phone.alerts.setRelay(phone.relay.origin);
+    // The phone part not being there says nothing; a phone it no longer lists is unpaired.
+    phone.phones.set(undefined);
+    await wait(500);
+    phone.phones.set([]);
+    await until("the relay forgets it", () => phone.relay.released.length === 1);
+    assert.ok(!readFileSync(join(phone.folder, "alerts.json"), "utf8").includes("osp1."));
+  } finally {
+    await phone.close();
+  }
+});
+
+it("tells a waiting request once, sealed, and nothing before it is wanted or once it is answered", async () => {
+  const phone = await away();
+  try {
+    await ask("Before you wanted any?");
+    await pi.as(ann, (ctx) => phone.alerts.want("requests", true, ctx));
+    const quick = await ask("Answered at once?");
+    await pi.as(ann, (ctx) => answer(quick, undefined, { text: "Yes" }, ctx));
+    await ask("Shall we open on Sunday?");
+    await until("an alert", () => phone.relay.pushed.length > 0);
+    await phone.restart();
+    await wait(1500);
+    const { ts: _ts, ...words } = (await phone.read())[0] ?? {};
+    assert.equal(phone.relay.pushed.length, 1);
+    assert.deepEqual(words, { v: 1, event: "blocked", kind: "question", sessionId: shop, workspaceId: shop, title: "Question", subtitle: "Eve · Shop", body: "Shall we open on Sunday?" });
+    assert.ok(!JSON.stringify(phone.relay.pushed).includes("Sunday"));
+    await pi.as(ann, (ctx) => phone.alerts.want("requests", false, ctx));
+    await ask("After you wanted none?");
+    await wait(1000);
+    assert.equal(phone.relay.pushed.length, 1);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("holds a request while the app is open, and drops it once its page showed it", async () => {
+  const phone = await away("requests");
+  try {
+    phone.opens(socket());
+    await ask("In front of you?");
+    await wait(1000);
+    assert.equal(phone.relay.pushed.length, 0);
+    phone.opens();
+    await until("the held alert", () => phone.relay.pushed.length === 1);
+    // A socket that no longer answers is no open app.
+    phone.opens(socket(undefined, false));
+    await ask("Lost your network?");
+    await until("the second", () => phone.relay.pushed.length === 2);
+    phone.opens(socket());
+    phone.shown.inbox = true;
+    await ask("Read in the Inbox?");
+    await wait(2000);
+    phone.shown.inbox = false;
+    phone.opens();
+    await wait(1000);
+    assert.equal(phone.relay.pushed.length, 2);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("tries again what the relay didn't take, also after a restart, and never twice what it took", async () => {
+  const phone = await away("requests");
+  try {
+    phone.relay.how.status = 500;
+    await ask("Is the relay down?");
+    await wait(1000);
+    await phone.restart();
+    phone.relay.how.status = 200;
+    await until("the alert", () => phone.relay.pushed.length === 1);
+    // Stopped while a push is on its way: it is waited for and noted.
+    phone.relay.how.slow = 800;
+    await ask("In the middle of an update?");
+    await until("the push", () => phone.relay.pushed.length === 2);
+    await phone.restart();
+    await wait(1500);
+    assert.equal(phone.relay.pushed.length, 2);
+    // The relay forgot the phone: so does this Pi, until it registers again with another token.
+    Object.assign(phone.relay.how, { slow: 0, status: 410 });
+    await ask("Is the phone gone?");
+    await until("the phone forgotten", () => phone.alerts.reach("s1" as never) === "phoneOff");
+    assert.deepEqual((phone.alerts.register("s1" as never, phone.body()) as { value: unknown }).value, { error: "send_token_gone" });
+    phone.relay.how.status = 200;
+    assert.equal(phone.registers("osp1.r.p.two"), 200);
+    await until("the request still open", () => phone.relay.pushed.length === 3);
+    await wait(1000);
+    assert.deepEqual((await phone.read()).map(({ body }) => body), ["Is the relay down?", "In the middle of an update?", "Is the phone gone?"]);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("tells of sessions the person wrote to, once each, when they have not read them", async () => {
+  const [mine, read, theirs] = [await session("Fix login", "All fixed.", "Fixed again."), await session("Read here", "You saw this."), await session("Eve's", "Not for Ann.")];
+  const phone = await away("sessions");
+  try {
+    await say(theirs, "Hello", eve);
+    await say(read, "Hello");
+    await until("the answer", async () => Number((await pi.as(ann, (ctx) => sessionNow(ctx, read))).lastAgentReplyAt) > 0);
+    await pi.as(ann, async (ctx) => (await ctx.get(MyMarks, {})).set({ workspace: read as never, row: read as never, mark: ReadAt.name, value: Date.now() }, ctx));
+    await say(mine, "Fix it");
+    await until("an alert", () => phone.relay.pushed.length > 0);
+    await wait(1500);
+    const { ts: _ts, ...words } = (await phone.read())[0] ?? {};
+    assert.deepEqual([phone.relay.pushed.length, words], [1, { v: 1, event: "notify", sessionId: mine, workspaceId: shop, title: "Fix login", subtitle: "Answered", body: "All fixed." }]);
+    await say(mine, "And again");
+    await until("the next answer's", () => phone.relay.pushed.length === 2);
+    // One session's alerts take each other's place.
+    assert.equal(phone.relay.pushed[0]?.collapseId, phone.relay.pushed[1]?.collapseId);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("takes a failed run once, one under way when alerts were turned on too, and no session at work or stopped", async () => {
+  const since = 1000;
+  const row = (id: string, touchedAt: number, summary: object, read?: number) => ({ row: id, touchedAt, summary: { busy: 0, answeredAt: 0, ...summary }, marks: read ? { [ReadAt.name]: read } : {} });
+  const sessions = [
+    row("failed", 2000, { run: "failed" }),
+    row("failed-before", 500, { run: "failed" }),
+    row("was-working", 500, { run: "failed" }),
+    row("working", 2000, { run: "busy", busy: 1 }),
+    row("subagent-working", 2000, { run: "idle", busy: 1, answeredAt: 2000 }),
+    row("stopped", 2000, { run: "stopped", answeredAt: 500 }),
+    row("answered", 2000, { run: "idle", answeredAt: 3000 }, 2999),
+    row("read", 2000, { run: "idle", answeredAt: 3000 }, 3000),
+  ];
+  const due = await dueNow({ person: "p", wants: { sessions: { since, working: ["was-working", "stopped"] } }, inbox: {} as never, sessions: sessions as never, failedAt: () => 1500 }, context as Ctx);
+  assert.deepEqual(due.filter(({ at }) => at === 1500).length, 2);
+  assert.deepEqual(due.map(({ key }) => key).sort(), ["session:answered:3000", "session:failed:failed:2000", "session:was-working:failed:500"]);
+});
+
+it("says why a run failed in words, and nothing for a code it doesn't know", () => {
+  const known = ["model_error", "no_model", "interrupted", "restart_limit", "turn_limit", "nothing_to_answer", "faulted", "orphaned"];
+  for (const reason of known) assert.match(whyFailed({ reason }) ?? "", /^[A-Z][A-Za-z' ]{10,40}$/, reason);
+  assert.deepEqual([whyFailed({ reason: "new_code" }), whyFailed({ reason: "toString" }), whyFailed({}), whyFailed(null)], [undefined, undefined, undefined, undefined]);
+});
+
+it("tells a session's question, and not also that it answered", async () => {
+  const asking = await session("Clean up", calls("ask", { question: "Delete the old table?", choices: ["Keep", "Delete"] }), "I asked.");
+  const phone = await away("requests", "sessions");
+  try {
+    await say(asking, "Clean up");
+    await until("an alert", () => phone.relay.pushed.length > 0);
+    await wait(1500);
+    const all = await phone.read();
+    assert.deepEqual(all.map(({ event, sessionId, workspaceId, subtitle, body }) => [event, sessionId, workspaceId, subtitle, body]), [["blocked", asking, shop, "Clean up", "Delete the old table?"]]);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("leaves no session's process running for its alert", async () => {
+  const chats = [await session("One", "First."), await session("Two", "Second.")];
+  const phone = await away("sessions");
+  try {
+    for (const chat of chats) await say(chat, "Hello");
+    await until("both alerts", () => phone.relay.pushed.length === 2);
+    await until("their processes to end", () => !chats.some(runs));
+  } finally {
+    await phone.close();
+  }
+});
+
+it("tells a failure once, and not to a phone that registers after it", async () => {
+  const chat = await session("Broken", "Never said.");
+  const phone = await away("sessions");
+  try {
+    await pi.at(ann, GLOBAL, (held, ctx) => held.removeThing({ thing: providers.get(chat) ?? "" }, ctx));
+    await say(chat, "Hello");
+    await until("the failure", () => phone.relay.pushed.length === 1);
+    const [{ event, title, subtitle, body } = {}] = await phone.read();
+    assert.deepEqual([event, title, subtitle, body], ["error", "Failed", "Broken", "Its model isn't available"]);
+    const { mark, reason } = await pi.as(ann, (ctx) => sessionNow(ctx, chat));
+    assert.deepEqual([mark, reason], ["failed", "Its model isn't available"]);
+    // Push turned off and on again in the app: nothing it was told is kept, and what is old stays untold.
+    phone.alerts.unregister("s1" as never);
+    await wait(500);
+    assert.equal(phone.registers("osp1.r.p.two"), 200);
+    await phone.restart();
+    await wait(1500);
+    assert.equal(phone.relay.pushed.length, 1);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("sends nothing for what was dealt with, or is wanted no more, while the alert before it went out", async () => {
+  const phone = await away("requests");
+  try {
+    phone.relay.how.slow = 1500;
+    for (const after of [(second: string, ctx: Ctx) => answer(second, undefined, "decline", ctx), (_: string, ctx: Ctx) => phone.alerts.want("requests", false, ctx)]) {
+      const before = phone.relay.pushed.length;
+      const [first, second] = [await ask("The first?"), await ask("The second?")];
+      await until("the first", () => phone.relay.pushed.length === before + 1);
+      await pi.as(ann, (ctx) => after(second, ctx as Ctx));
+      await wait(3000);
+      assert.equal(phone.relay.pushed.length, before + 1);
+      await pi.as(ann, (ctx) => answer(first, undefined, "decline", ctx));
+    }
+  } finally {
+    await phone.close();
+  }
+});
+
+it("tells a request its open chat can't show", async () => {
+  const chat = await session("Set up", calls("ask_elevation", { workspace: shop, why: "To install a tool." }), "I asked.");
+  const phone = await away("requests");
+  try {
+    phone.opens(socket(chat));
+    await say(chat, "Set up");
+    await until("the request", async () => (await markOf(chat)) === "needs_you");
+    await wait(2500);
+    assert.equal(phone.relay.pushed.length, 0);
+    phone.opens();
+    await until("an alert", () => phone.relay.pushed.length === 1);
+    const [{ kind, title, sessionId } = {}] = await phone.read();
+    assert.deepEqual([kind, title, sessionId], ["permission", "Request", chat]);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("takes a run too long to look through for one the person wrote to", async () => {
+  const entries = (count: number, author?: string) => async ({ maxEntry = count, limit }: { maxEntry?: number; limit: number }) => {
+    const items = Array.from({ length: Math.min(limit, maxEntry) }, (_, at) => maxEntry - at).map((id) =>
+      id === 1 && author
+        ? { id, kind: "pi.harness.input", data: { author: { kind: "person", person: author, name: "" } } }
+        : { id, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: `Step ${id}` }] }] },
+    );
+    return { items, more: maxEntry > limit };
+  };
+  const answered = (count: number, author?: string) => answerTo("ann", entries(count, author) as never, context as Ctx);
+  assert.deepEqual([await answered(900, "ann"), await answered(900, "eve"), await answered(900), await answered(5000, "ann")], ["Step 900", undefined, undefined, "Step 5000"]);
+});
+
+it("redacts push alerts for projects marked Private in Pi Roam, not normal unshared sessions", async () => {
+  const vault = (await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Vault", input: { folder: pi.server.home, private: true } }, ctx))).workspace;
+  const prov1 = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Secret vault answer."], name: `Faux ${(models += 1)}` }, context);
+  const inVault = (await pi.at(ann, vault, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Vault chat", input: { model: { provider: prov1, model: "faux-1", thinking: "off" } } }, ctx))).workspace;
+  const prov2 = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Normal personal answer."], name: `Faux ${(models += 1)}` }, context);
+  const unshared = (await pi.at(ann, shop, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Personal chat", input: { model: { provider: prov2, model: "faux-1", thinking: "off" }, shared: false } }, ctx))).workspace;
+  const phone = await away("sessions");
+  try {
+    await say(inVault, "Hello");
+    await until("vault alert", () => phone.relay.pushed.length === 1);
+    await say(unshared, "Hello");
+    await until("unshared alert", () => phone.relay.pushed.length === 2);
+    const said = await phone.read();
+    assert.deepEqual(
+      said.map(({ sessionId, title, body }) => [sessionId, title, body]),
+      [
+        [inVault, "Answered", "A session has answered."],
+        [unshared, "Personal chat", "Normal personal answer."],
+      ],
+    );
+  } finally {
+    await phone.close();
+  }
+});
+
+it("redacts every alert under Global once it is Private, which it isn't on a fresh Pi", async () => {
+  const held = (ctx: Ctx) => ctx.get(Workspace, { workspace: GLOBAL as never });
+  const close = (closed: boolean) => pi.as(ann, async (ctx) => void (await withTicks(await held(ctx as Ctx), "share")?.setPrivate({ private: closed }, ctx)));
+  const isPrivate = () =>
+    pi.as(ann, async (ctx) => {
+      const info = (await held(ctx as Ctx)).info.value;
+      return info.present ? info.private : undefined;
+    });
+  assert.equal(await isPrivate(), false);
+  const chat = await session("Hedges", "Open answer.", "Closed answer.");
+  const phone = await away("sessions");
+  try {
+    await say(chat, "One");
+    await until("an alert", () => phone.relay.pushed.length === 1);
+    await close(true);
+    assert.equal(await isPrivate(), true);
+    await say(chat, "Two");
+    await until("a second alert", () => phone.relay.pushed.length === 2);
+    assert.deepEqual(
+      (await phone.read()).map(({ title, body }) => [title, body]),
+      [
+        ["Hedges", "Open answer."],
+        ["Answered", "A session has answered."],
+      ],
+    );
+  } finally {
+    await close(false);
+    await phone.close();
+  }
+});
+
+it("marks a session read in Roam when the phone opens it, and an answer when it stayed or left in front", async () => {
+  const chat = await session("Reading", "One.", "Two.", "Three.", "Four.");
+  const phones = changing<readonly PairedPhone[] | undefined>([]);
+  const opens = (...open: OpenSocket[]) => phones.set([{ device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: {}, open }]);
+  const stop = new AbortController();
+  const done = pi.server.host.root(
+    (ctx) => markReading({ host: pi.server.host as never, phones, lookingMs: 1000, clock: changing<object>({}) }, ctx as Ctx),
+    withAbortSignal(stop.signal, context),
+  );
+  const answered = async (words: string) => {
+    const before = Number((await pi.as(ann, (ctx) => sessionNow(ctx, chat))).lastAgentReplyAt ?? 0);
+    await say(chat, words);
+    await until("the answer", async () => Number((await pi.as(ann, (ctx) => sessionNow(ctx, chat))).lastAgentReplyAt) > before);
+  };
+  /** Up to when it is read in Roam. */
+  const readAt = () =>
+    pi.as(ann, async (ctx) => Number((await untilValue(await openSessions(ctx as Ctx), () => true, ctx)).rows.find(({ row }) => (row as string) === chat)?.marks[ReadAt.name] ?? 0));
+  const unread = () => until("unread", async () => (await markOf(chat)) === "unread");
+  const read = (how: string) => until(`read by ${how}`, async () => (await markOf(chat)) === null);
+  try {
+    await answered("1");
+    // A chat whose app doesn't answer is read by opening it, and by nothing after: however long the next answer takes.
+    opens(socket(chat, false));
+    await until("read by opening", async () => (await readAt()) > 0);
+    // Put away with the chat open, as iOS does it: every socket closes at once.
+    await answered("2");
+    opens();
+    await unread();
+    await wait(300);
+    assert.equal(await markOf(chat), "unread");
+    // Opened again; then it left the chat with the app in front.
+    const app = socket();
+    opens(app, socket(chat, false));
+    await read("opening");
+    await answered("3");
+    await unread();
+    opens(app);
+    await read("leaving");
+    opens(app, socket(chat));
+    await wait(300);
+    await answered("4");
+    await read("staying");
+  } finally {
+    stop.abort();
+    await done.catch(() => {});
+  }
+});
+
+it("sends what is due in the order it happened", async () => {
+  const chats = [await session("One", "1."), await session("Two", "2."), await session("Three", "3.")];
+  const phone = await away("sessions");
+  try {
+    for (const chat of chats) {
+      await say(chat, "Hello");
+      await until("its answer", async () => Number((await pi.as(ann, (ctx) => sessionNow(ctx, chat))).lastAgentReplyAt ?? 0) > 0);
+    }
+    await until("all three", () => phone.relay.pushed.length === 3);
+    assert.deepEqual((await phone.read()).map(({ title }) => title), ["One", "Two", "Three"]);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("reads alerts of one batch side by side, and sends them in their order", async () => {
+  const since = Date.now() - 1;
+  const chats = [await session("Batch One", "1."), await session("Batch Two", "2."), await session("Batch Three", "3.")];
+  for (const chat of chats) {
+    await say(chat, "Hello");
+    await until("its answer", async () => Number((await pi.as(ann, (ctx) => sessionNow(ctx, chat))).lastAgentReplyAt ?? 0) > 0);
+  }
+  // Register first so `from` is before the three answers, then start Alerts once all three have answered.
+  const folder = mkdtempSync(join(tmpdir(), "oppi-roam-batch-"));
+  const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
+  const relay = await standInRelay();
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
+  const store = new AlertStore(join(folder, "alerts.json"));
+  store.want(ann.person, "sessions", { since });
+
+  let readsStarted = 0;
+  let releaseFirst = () => {};
+  const allThreeStarted = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let watchStarted = false;
+  const host = {
+    root: async <T>(work: (ctx: unknown) => Promise<T>, ctx: unknown, options?: { principal?: unknown }) => {
+      if (options?.principal !== undefined) {
+        if (!watchStarted) {
+          watchStarted = true;
+        } else {
+          const nth = (readsStarted += 1);
+          if (nth === 3) releaseFirst();
+          if (nth === 1) {
+            await Promise.race([
+              allThreeStarted,
+              wait(10_000).then(() => assert.fail("alerts in one batch were read one after another")),
+            ]);
+          }
+        }
+      }
+      return pi.server.host.root(work as never, ctx as never, options as never);
+    },
+  };
+  const setupAlerts = new Alerts({
+    store,
+    identity,
+    host: host as never,
+    phones: changing<readonly PairedPhone[] | undefined>([paired]),
+    pairings: changing<Pairings | undefined>({ waiting: [], paired: [] }),
+    changed: changing<object>({}),
+    inboxOpen: () => false,
+    log: () => {},
+    pace: { quiet: 0, looking: 1200, again: 400 },
+  });
+  setupAlerts.setRelay(relay.origin);
+  assert.equal(
+    (setupAlerts.register("s1" as never, registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: relay.origin, sendToken: "osp1.r.p.batch" })) as { status: number }).status,
+    200,
+  );
+  // Make registration `from` older than the three answers so all three are due immediately in one batch.
+  const saved = JSON.parse(readFileSync(join(folder, "alerts.json"), "utf8"));
+  saved.phones.dev_1.from = since;
+  store.stop();
+  writeFileSync(join(folder, "alerts.json"), JSON.stringify(saved), { mode: 0o600 });
+  const batchAlerts = new Alerts({
+    store: new AlertStore(join(folder, "alerts.json")),
+    identity,
+    host: host as never,
+    phones: changing<readonly PairedPhone[] | undefined>([paired]),
+    pairings: changing<Pairings | undefined>({ waiting: [], paired: [] }),
+    changed: changing<object>({}),
+    inboxOpen: () => false,
+    log: () => {},
+    pace: { quiet: 0, looking: 1200, again: 400 },
+  });
+  batchAlerts.setRelay(relay.origin);
+
+  const stop = new AbortController();
+  const done = pi.server.host.root((ctx) => batchAlerts.run(ctx as Ctx), withAbortSignal(stop.signal, context));
+  try {
+    await until("all three batch alerts pushed", () => relay.pushed.length === 3);
+    assert.ok(readsStarted >= 3);
+    const read = await Promise.all(relay.pushed.map(({ envelope }) => openPush(envelope, identity.publicKeyRaw)));
+    assert.deepEqual(read.map(({ title }) => title), ["Batch One", "Batch Two", "Batch Three"]);
+  } finally {
+    stop.abort();
+    await done.catch(() => {});
+    await batchAlerts.settled();
+    await relay.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it("takes a request of a session Roam hides for a private one", async () => {
+  const view = { request: "r1", type: "acme.plants.water", asker: "Agent", place: "Root › Shop", workspace: shop, description: "Secret words", why: "", input: {}, raisedAt: 2, canWithdraw: false };
+  const from = async (more: object) => (await dueNow({ person: "p", wants: { requests: { since: 1 } }, inbox: { actionablePage: async () => ({ rows: [{ ...view, ...more }] }) } as never, sessions: [], failedAt: () => 0 }, context as Ctx))[0]?.from;
+  assert.deepEqual([await from({}), await from({ asker: "Fix login's agent" }), await from({ asker: "Eve" }), await from({ asker: "Fix login's agent", conversation: { session: "s1", key: "1" } })], [undefined, undefined, shop, "s1"]);
+});
+
+it("releases a send token only at the relay it was made for", async () => {
+  const phone = await away();
+  const second = await standInRelay();
+  try {
+    phone.alerts.setRelay(second.origin);
+    assert.equal(phone.registers("osp1.r.p.two", second.origin), 200);
+    await until("the first relay's release", () => phone.relay.released.length > 0);
+    phone.alerts.unregister("s1" as never);
+    await until("the second's", () => second.released.length > 0);
+    await wait(300);
+    assert.deepEqual([phone.relay.released, second.released], [["osp1.r.p.one"], ["osp1.r.p.two"]]);
+  } finally {
+    await phone.close();
+    await second.close();
+  }
+});
+
+it("tells every paired phone of a device that waits and one that paired, at once, with every switch off", async () => {
+  const phone = await away();
+  const { quiet } = PACE;
+  try {
+    // What other alerts wait first: longer than this test does.
+    PACE.quiet = 60_000;
+    phone.opens(socket());
+    const at = Date.now() + 1;
+    const waiting = { id: "pa_1", deviceName: "Ann's iPad", method: "invite", source: "100.64.0.7 · Code 123456", requestedAt: at, expiresAt: at + 120_000, keyThumbprint: "t" };
+    phone.pairings.set({ waiting: [waiting], paired: [{ device: "dev_0", name: "Older", at: at - 60_000 }] });
+    await until("the first", () => phone.relay.pushed.length === 1);
+    // Paired; so was the phone itself, which is no news to it.
+    phone.pairings.set({ waiting: [], paired: [{ device: "dev_1", name: "Ann's iPhone", at }, { device: "dev_2", name: "Ann's iPad", at: at + 1 }] });
+    await until("the second", () => phone.relay.pushed.length === 2);
+    await phone.restart();
+    await wait(600);
+    const [first, second, ...more] = (await phone.read()).map(({ v: _v, ts: _ts, ...words }) => words);
+    assert.deepEqual(first, { event: "pairing_approval", approvalId: "pa_1", title: "Approve New Device?", body: "Ann's iPad wants to pair." });
+    assert.deepEqual([second?.event, second?.deviceId, second?.title, more], ["device_enrolled", "dev_2", "New Device Paired", []]);
+    assert.match(String(second?.body), /^Ann's iPad was paired \d+ \w+, \d\d:\d\d\.$/);
+  } finally {
+    PACE.quiet = quiet;
+    await phone.close();
+  }
+});
+
+it("asks for no yes any more once the device stopped waiting", async () => {
+  const phone = await away();
+  try {
+    phone.relay.how.status = 500;
+    const at = Date.now() + 1;
+    phone.pairings.set({ waiting: [{ id: "pa_1", deviceName: "iPad", method: "invite", requestedAt: at, expiresAt: at + 120_000, keyThumbprint: "t" }], paired: [] });
+    await wait(300);
+    phone.pairings.set({ waiting: [], paired: [] });
+    phone.relay.how.status = 200;
+    await wait(1200);
+    assert.equal(phone.relay.pushed.length, 0);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("ends its loops with their object, however they fail", async () => {
+  for (const work of [async () => {}, async () => Promise.reject(new Error("down"))]) {
+    const stop = new AbortController();
+    let runs = 0;
+    const ctx = withAbortSignal(stop.signal, context) as Ctx;
+    const done = lasting("a test", ctx, () => {
+      // A loop that never lets go would hang this test instead of failing it.
+      if ((runs += 1) > 100) return new Promise(() => {});
+      return work();
+    });
+    await wait(50);
+    stop.abort();
+    await Promise.race([done, wait(2000).then(() => assert.fail("still running"))]);
+    const was = runs;
+    await wait(100);
+    assert.ok(runs === was && runs <= 2, `${runs} runs`);
+  }
+});
+
+it("does not duplicate or block alerts when alerts.json cannot be written, and retries writing later", async () => {
+  const broken = await session("Readonly fail", "Never said.");
+  await pi.at(ann, GLOBAL, (held, ctx) => held.removeThing({ thing: providers.get(broken) ?? "" }, ctx));
+  const phone = await away("requests", "sessions");
+  try {
+    chmodSync(phone.folder, 0o500);
+    await say(broken, "Hello");
+    await ask("First while read-only?");
+    await ask("Second while read-only?");
+    await until("failure and both questions pushed", () => phone.relay.pushed.length >= 3);
+    await ask("Third while read-only?");
+    await until("third question pushed", () => phone.relay.pushed.length >= 4);
+    const bodies = (await phone.read()).map(({ body }) => body);
+    assert.equal(bodies.length, 4);
+    assert.equal(new Set(bodies).size, 4, `expected 4 distinct alerts, got ${JSON.stringify(bodies)}`);
+    assert.ok(bodies.includes("First while read-only?"));
+    assert.ok(bodies.includes("Second while read-only?"));
+    assert.ok(bodies.includes("Third while read-only?"));
+    chmodSync(phone.folder, 0o700);
+    await until("alerts.json written on retry", () => {
+      const saved = JSON.parse(readFileSync(join(phone.folder, "alerts.json"), "utf8")) as {
+        phones: Record<string, { told: string[] }>;
+        failures: Record<string, number>;
+      };
+      return (saved.phones.dev_1?.told.length ?? 0) >= 4 && Object.keys(saved.failures).length >= 1;
+    });
+  } finally {
+    try { chmodSync(phone.folder, 0o700); } catch {}
+    await phone.close();
+  }
+});

@@ -26,6 +26,8 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     /// Advances every second so the countdown row is drawn again.
     private var tick = 0
     private var barHeight: CGFloat = 0
+    /// When the sheet stood still: a tap meant for what was there before decides nothing.
+    private var shownAt: ContinuousClock.Instant?
 
     init(presented: PairingApprovalController.Presented, controller: PairingApprovalController, root: AppRootEnvironment) {
         self.presented = presented
@@ -66,10 +68,17 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
         ])
         actionBar.onApprove = { [weak self] in self?.approve() }
         actionBar.onDeny = { [weak self] in self?.deny() }
+        // A request that came while the app was away is first seen now.
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated), name: UIScene.didActivateNotification, object: nil)
+    }
+
+    @objc private func sceneActivated() {
+        if shownAt != nil { shownAt = .now }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        shownAt = .now
         expiryTimer?.invalidate()
         // In the common modes, so the countdown keeps ticking while the list scrolls.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -126,7 +135,10 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
 
     // MARK: - Actions
 
+    private var takesTaps: Bool { shownAt.map { .now - $0 >= .milliseconds(500) } ?? false }
+
     private func approve() {
+        guard takesTaps else { return }
         let id = presented.id
         Task { [controller, coordinator = root.coordinator] in
             await controller.approve(presentedId: id, coordinator: coordinator)
@@ -134,6 +146,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     }
 
     private func deny() {
+        guard takesTaps else { return }
         let id = presented.id
         Task { [controller, coordinator = root.coordinator] in
             await controller.deny(presentedId: id, coordinator: coordinator)
@@ -143,13 +156,28 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     // MARK: - Rows
 
     override func sections() -> [ListSection<Section, Item>] {
-        var facts: [Item] = [.method]
-        if PairingApprovalPromptFormatting.source(presented.approval.source) != nil { facts.append(.source) }
-        facts.append(contentsOf: [.requested, .expires])
+        // First what decides it: where it asks from, with the code it shows, and how long is left.
+        var facts: [Item] = [.expires, .method, .requested]
+        if PairingApprovalPromptFormatting.source(presented.approval.source) != nil { facts.insert(.source, at: 0) }
         return [
             ListSection(.header, items: [.header]),
             ListSection(.facts, items: facts),
         ]
+    }
+
+    /// The device's name stands close under the title, and the facts close under it.
+    override func layoutSection(for section: Section, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
+        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+        config.backgroundColor = .clear
+        let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        layout.contentInsets.top = 0
+        layout.contentInsets.bottom = 12
+        return layout
+    }
+
+    /// Half the screen, or what the device's name, two facts and both buttons need.
+    static let detent = UISheetPresentationController.Detent.custom(identifier: .init("pairing.approval")) { context in
+        min(context.maximumDetentValue, max(context.maximumDetentValue / 2, UIFontMetrics.default.scaledValue(for: 440)))
     }
 
     override func inputs(of item: Item) -> AnyHashable {
@@ -440,7 +468,7 @@ final class PairingApprovalPresentation {
         let root = root
         slot.update(
             id: presented?.id,
-            presentation: .sheet.detents([.medium(), .large()]).inNavigation(),
+            presentation: .sheet.detents([PairingApprovalViewController.detent, .large()]).inNavigation(),
             root: root,
             clear: { controller.dismiss(snooze: true) },
             screen: {

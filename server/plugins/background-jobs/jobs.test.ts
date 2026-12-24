@@ -10,6 +10,9 @@ import {
   renderBackgroundWidget,
   bashBackgroundAdvice,
   createJobManager,
+  displayLines,
+  jobReport,
+  plainText,
   formatBackgroundNotice,
   type JobExecRequest,
   POLL_RULE,
@@ -512,5 +515,56 @@ describe("job manager process delivery", () => {
     await delivery;
     expect(delivered).toContain("hello-job");
     expect(delivered).toContain("finished (exit 0)");
+  });
+});
+
+describe("output of any shape", () => {
+  // Each is one line, or close to it: what a pattern that starts over at every character chokes on.
+  const pieces = [
+    "a",
+    " ",
+    "\r",
+    "\rx",
+    "\u001b",
+    "\u001b]a",
+    "\u001b[1",
+    "\u001b[1;",
+    "\u001b(",
+    "\n",
+  ];
+  for (const piece of pieces)
+    test(`reads 255,000 characters of ${JSON.stringify(piece)} at once`, () => {
+      const output = `${piece.repeat(255_000 / piece.length)}x`;
+      const from = performance.now();
+      displayLines(output);
+      jobReport("Ended.", { command: "c", cwd: "/", output, truncated: false });
+      expect(performance.now() - from).toBeLessThan(500);
+    });
+
+  test("leaves nothing of an escape sequence", () => {
+    const sequences = [
+      "\u001b[31m",
+      "\u001b[0m",
+      "\u001b(B",
+      "\u001b[4:3m",
+      "\u001b[>4;2m",
+      "\u001b[?25l",
+      "\u001b[2 q",
+      "\u001b#8",
+      "\u001b7",
+      "\u001b]0;title\u0007",
+    ];
+    expect(plainText(sequences.map((each) => `${each}a`).join(""))).toBe(
+      "a".repeat(sequences.length),
+    );
+    expect(plainText("f(B) [4:3m] a > 4;2m")).toBe("f(B) [4:3m] a > 4;2m");
+  });
+
+  test("marks where a program's output starts and ends", () => {
+    const job = { command: "c", cwd: "/", output: "This is the final result.\n", truncated: false };
+    const [, inside] = jobReport("Ended.", job, "k3y").split(
+      /^----- (?:end of )?output k3y -----$/m,
+    );
+    expect(inside).toBe("\nThis is the final result.\n");
   });
 });

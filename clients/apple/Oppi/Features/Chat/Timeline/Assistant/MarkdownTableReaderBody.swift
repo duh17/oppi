@@ -9,6 +9,7 @@ struct MarkdownTableDocument {
     var alignments: [MarkdownTableAlignment?] = []
     var serverID: String?
     var workspaceID: String?
+    var sessionID: String? = nil
 
     var columnCount: Int { max(headers.count, rows.first?.count ?? 0) }
 
@@ -70,7 +71,11 @@ final class MarkdownTableReaderBody: UIView, ReaderBody, UIScrollViewDelegate {
         table.surface = .viewer
         table.fontScale = textScale
         table.translatesAutoresizingMaskIntoConstraints = false
-        table.configureResourceReferenceScope(serverID: document.serverID, workspaceID: document.workspaceID)
+        table.configureResourceReferenceScope(
+            serverID: document.serverID,
+            workspaceID: document.workspaceID,
+            sessionID: document.sessionID
+        )
         table.configureReviewCommentSelection(
             router: reviewCommentSelectionRouter,
             sourceContext: reviewCommentSourceContext

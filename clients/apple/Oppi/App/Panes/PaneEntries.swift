@@ -49,7 +49,7 @@ enum PaneEntries {
             case .hostHome:
                 let path = FileBrowserHostHomePath.rawPath(relativePath: target.path)
                 return PaneStackEntry(serverId: target.serverId, route: .hostFiles(path: path == "~" ? nil : path))
-            case .workspace:
+            case .workspace, .session:
                 return nil
             }
         case .linkedFile(let target):

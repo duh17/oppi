@@ -1,0 +1,101 @@
+// Roam's requests as a phone reads and answers them, through Roam's own `RequestInbox` and `Request`, as the signed-in
+// person. Roam decides who may answer and takes one settling answer; what is checked here is only what Roam can't know:
+// that the request is still the one the phone showed.
+
+import { createHash } from "node:crypto";
+import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, type RequestView, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
+import { refused } from "../phone/follow.ts";
+import { PairDevice } from "../phone/pair-request.ts";
+import { allowed, sessionAt } from "../phone/session.ts";
+
+/** How Roam names a session's agent: after the session's name. */
+const AGENT = "'s agent";
+
+export const openInbox = (ctx: Ctx) => ctx.get(RequestInbox, {});
+export type Inbox = Awaited<ReturnType<typeof openInbox>>;
+
+/** The session `view` comes from, itself or a subagent of its; undefined for what no session asked. */
+export const askedIn = ({ conversation }: RequestView): string | undefined => conversation?.session;
+/** Whether `view` comes from a session Roam doesn't name to this person. */
+export const hidesSession = (view: RequestView) => askedIn(view) === undefined && (view.asker === "Agent" || view.asker.endsWith(AGENT));
+/** What waits for `ctx`'s person, the newest first, but for a device that wants to pair: the app's own sheet asks about that. */
+export const waitingNow = async (inbox: Inbox, ctx: Ctx): Promise<RequestView[]> =>
+  (await inbox.actionablePage({ limit: 100 }, ctx)).rows.filter(({ type }) => type !== PairDevice.name);
+/** The sessions something waiting for `ctx`'s person comes from. */
+export const sessionsAsking = async (inbox: Inbox, ctx: Ctx): Promise<ReadonlySet<string>> =>
+  new Set((await waitingNow(inbox, ctx)).flatMap((view) => askedIn(view) ?? []));
+
+export type Asked = { readonly question: string; readonly choices?: readonly string[] };
+/** What `view` asks when it is Roam's own question; undefined for any other type, whose answer only its own page knows. */
+export function questionOf({ type, input }: RequestView): Asked | undefined {
+  if (type !== Question.name || checkValue(Question.input, input) !== undefined) return undefined;
+  const { question, choices } = input as unknown as Asked;
+  return { question, ...(choices ? { choices: [...new Set(choices)] } : {}) };
+}
+
+/** Changes with anything a person decides by. */
+export const printOf = ({ type, description, why, input }: RequestView) =>
+  createHash("sha256").update(JSON.stringify([type, description, why, input])).digest("base64url").slice(0, 16);
+
+/** Who asks, in the words of Roam's Inbox: a session, a subagent in it, a person, a plugin; and where. */
+export type Source = { readonly who: string; readonly place: string; readonly session?: string };
+const STEP = " › ";
+export async function sourceOf({ asker, place, workspace, conversation }: RequestView, ctx: Ctx): Promise<Source> {
+  const name = asker.endsWith(AGENT) ? asker.slice(0, -AGENT.length) : undefined;
+  const steps = place.split(STEP);
+  if (steps[0] === "Root") steps.shift();
+  // A session's own request waits in the session: its project is the step above.
+  if (name !== undefined && steps.at(-1) === name) steps.pop();
+  const session = conversation?.session ?? (await sessionHere(workspace, ctx));
+  const subagent = conversation && (await subagentOf(conversation, ctx));
+  const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : (name ?? asker);
+  return { who, place: steps.join(STEP) || "Global", ...(session ? { session } : {}) };
+}
+/** `workspace` when it is a session: where a plugin's or a person's request in a chat leads. */
+async function sessionHere(workspace: WorkspaceId, ctx: Ctx) {
+  try {
+    return (await sessionAt(ctx, workspace)).info.value.workspace as string;
+  } catch {
+    return undefined;
+  }
+}
+async function subagentOf({ session, key }: NonNullable<RequestView["conversation"]>, ctx: Ctx) {
+  try {
+    return (await ctx.get(ConversationChoice, { session, conversation: key as never })).name.value ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Request `id` as the person may read it now; undefined for one gone, or not theirs. */
+export async function readRequest(id: string, ctx: Ctx): Promise<RequestView | undefined> {
+  try {
+    return await allowed((await ctx.get(Request, { request: id as RequestId })).read, "read it")({}, ctx);
+  } catch (error) {
+    if (refused(error)) return undefined;
+    throw error;
+  }
+}
+
+/** An answer in the person's words, the choice at a place of the question's, or a decline. */
+export type Reply = { readonly text: string } | { readonly choice: number } | "decline";
+
+/**
+ * Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it is settled, gone, not theirs, or
+ * no more what the phone showed (`print`).
+ */
+export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx): Promise<void> {
+  const view = await readRequest(id, ctx);
+  if (view === undefined) throw new Error("This request is gone.");
+  if (view.outcome !== null || view.youAnswered) throw new Error("This is already answered.");
+  const respond = withTicks(await ctx.get(Request, { request: id as RequestId }), "respond");
+  if (!view.canAnswer || respond === undefined) throw new Error("You can't answer this any more.");
+  if (print !== undefined && print !== printOf(view)) throw new Error("This request changed. Read it again before you answer.");
+  if (reply === "decline") return void (await respond.decline({}, ctx));
+  const asked = questionOf(view);
+  if (asked === undefined) throw new Error("Answer this in Pi Roam on your computer.");
+  const text = "choice" in reply ? asked.choices?.[reply.choice] : reply.text;
+  if (!text?.trim()) throw new Error("The answer is empty.");
+  await respond.answer({ answer: { text } }, ctx);
+}

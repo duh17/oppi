@@ -3,7 +3,8 @@ import {
   DictionaryError,
 } from "../storage/dictation-dictionary-store.js";
 import { isDictationStreamEnabled, resolveAsrProvider } from "../dictation-types.js";
-import { SettingValidationError, validateSetting } from "../settings/registry.js";
+import { validateSetting } from "../settings/registry.js";
+import { SettingValidationError } from "../settings/validation-error.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 

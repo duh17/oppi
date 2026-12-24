@@ -1,0 +1,441 @@
+// Roam's tree of places (Global, projects, other plugins' workspace kinds) as the app shows it, and one place's page.
+
+import {
+  ArchivedList,
+  attention,
+  type Ctx,
+  compareNames,
+  PI_WORKSPACE,
+  RolePlaces,
+  SelectionList,
+  type SelectionRow,
+  ThingsList,
+  until,
+  type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import type { JsonRecord } from "../core/oppi.js";
+import { openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
+import { lastTotals } from "./context.ts";
+import { Gone, keep, type Page, refused } from "./follow.ts";
+import { type Item, itemOf, type Roam } from "./items.ts";
+import { oppiMobile } from "../plugin.ts";
+import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
+
+/** The sessions a person sees at a place and below it, and right in it: the 50 most recently used of each. */
+export const Sessions = oppiMobile.selection("sessions", {
+  kinds: [SessionWorkspace],
+  depth: "everything",
+  sort: [{ by: "touchedAt", dir: "desc" }],
+});
+export const SessionsHere = oppiMobile.selection("sessions-here", {
+  kinds: [SessionWorkspace],
+  depth: "here",
+  sort: [{ by: "touchedAt", dir: "desc" }],
+});
+/** Those that work now, at a place and below it. */
+export const SessionsWorking = oppiMobile.selection("sessions-working", {
+  kinds: [SessionWorkspace],
+  depth: "everything",
+  where: attention("working"),
+  sort: [{ by: "touchedAt", dir: "desc" }],
+});
+
+/** `here`: whether the person is let in, not only on their way to a place inside. */
+export type Place = { readonly id: string; readonly parent?: string; readonly title: string; readonly path: readonly string[]; here: boolean };
+type Row = { readonly workspace: string; readonly kind: string; readonly path: readonly { readonly workspace: string; readonly name: string }[] };
+
+/** Every place among `rows`, all the workspaces a person has a role in, by id and in display order: Global, then by name. */
+export function placesOf(rows: readonly Row[]): ReadonlyMap<string, Place> {
+  const places = new Map<string, Place>();
+  const [global] = rows[0]?.path ?? [];
+  if (global) places.set(global.workspace, { id: global.workspace, title: "Global", path: [], here: false });
+  for (const { workspace, kind, path } of rows) {
+    // What is right in Global stands beside it, as in Roam's own list.
+    const above = path.slice(1, kind === SessionWorkspace.name ? -1 : undefined);
+    above.forEach((at, depth) => {
+      if (places.has(at.workspace)) return;
+      const parent = above[depth - 1]?.workspace;
+      const titles = above.slice(0, depth).map(({ name }) => name);
+      places.set(at.workspace, { id: at.workspace, ...(parent ? { parent } : {}), title: at.name, path: titles, here: false });
+    });
+    const place = places.get(workspace);
+    if (place) place.here = true;
+  }
+  const order = [...places.values()].sort((a, b) =>
+    a.id === global?.workspace ? -1 : b.id === global?.workspace ? 1 : compareNames(named(a), named(b)),
+  );
+  return new Map(order.map((place) => [place.id, place]));
+}
+const named = ({ id, title }: Place) => ({ workspace: id as WorkspaceId, name: title });
+
+/** Every workspace a person has a role in, sessions too: a guest of one session has no other row on its way. */
+export async function openPlaces(ctx: Ctx) {
+  try {
+    return (await ctx.get(RolePlaces, { under: PI_WORKSPACE, kind: "", containers: false, makes: "", activity: false })).list;
+  } catch (error) {
+    // Someone with no role anywhere any more.
+    throw refused(error) ? new Gone("You have no place in this Pi.") : error;
+  }
+}
+
+const selected = (ctx: Ctx, selection: { readonly name: string }, place: string) =>
+  ctx.get(SelectionList, { screen: oppiMobile.id("app"), selection: selection.name, workspace: place as WorkspaceId });
+export const openSessions = async (ctx: Ctx, selection: { readonly name: string } = Sessions, place: string = PI_WORKSPACE) =>
+  (await selected(ctx, selection, place)).list;
+
+export async function placesNow(ctx: Ctx): Promise<ReadonlyMap<string, Place>> {
+  return placesOf((await until(await openPlaces(ctx), () => true, ctx)).rows);
+}
+
+/** Sessions as the app lists them; `place`: only those right in it. */
+export async function sessionsNow(ctx: Ctx, place?: string): Promise<JsonRecord[]> {
+  const [places, needing, list] = await Promise.all([placesNow(ctx), needingNow(ctx), place ? openSessions(ctx, SessionsHere, place) : openSessions(ctx)]);
+  return (await until(list, () => true, ctx)).rows.map((row) => sessionView(row, places, needing, ctx));
+}
+
+const needingNow = async (ctx: Ctx) => sessionsAsking(await openInbox(ctx), ctx);
+
+/** Session `id` (or subagent `<session>.<conversation>`) as the app lists it. */
+export async function sessionNow(ctx: Ctx, id: string): Promise<JsonRecord> {
+  const target = parseChatId(id);
+  if (target.kind === "subagent") {
+    const [places, inbox, held, open] = await Promise.all([
+      placesNow(ctx),
+      openInbox(ctx),
+      sessionAt(ctx, target.session),
+      openSession(ctx, id),
+    ]);
+    const [active, archived, waiting] = await Promise.all([
+      until(open.agent.subagents, () => true, ctx),
+      until(open.agent.archivedSubagents, () => true, ctx),
+      waitingNow(inbox, ctx),
+    ]);
+    const row =
+      active.rows.find((each) => each.conversation === target.conversation) ??
+      archived.rows.find((each) => each.conversation === target.conversation);
+    const asking = waiting.some(
+      (view) => view.conversation?.session === target.session && view.conversation?.key === target.conversation,
+    );
+    const parent = (held.info.value.parent ?? "") as string;
+    const reason = row?.run.kind === "failed" ? failureWords(row.run.reason) : undefined;
+    const mark = asking
+      ? { mark: "needs_you" }
+      : row?.run.kind === "failed"
+        ? { mark: "failed", ...(reason ? { reason } : {}) }
+        : row?.run.kind === "busy"
+          ? { mark: "working" }
+          : { mark: null };
+    return {
+      id: target.id,
+      workspaceId: parent,
+      workspaceName: places.get(parent)?.title ?? "",
+      parentSessionId: target.session,
+      name: open.subagentName ?? row?.name ?? "Subagent",
+      status: row?.run.kind === "busy" ? "busy" : "ready",
+      ...mark,
+      pendingAskCount: asking ? 1 : 0,
+      createdAt: madeAt(target.session),
+      lastActivity: row && row.lastActivityAt > 0 ? row.lastActivityAt : madeAt(target.session),
+      messageCount: row && row.lastActivityAt > 0 ? 1 : 0,
+      ...lastTotals(ctx, target.id),
+      runtime: "oppi",
+      engine: "durable",
+    };
+  }
+  const [places, needing, held, list] = await Promise.all([placesNow(ctx), needingNow(ctx), sessionAt(ctx, target.session), openSessions(ctx)]);
+  const { workspace, name, parent } = held.info.value;
+  const activity = await until(allowed(held.activity, "read it"), () => true, ctx);
+  // Only a list has what the person has read.
+  const marks = (await until(list, () => true, ctx)).rows.find(({ row }) => row === workspace)?.marks;
+  return sessionView({ ...activity, marks, row: workspace, name, parent: parent as WorkspaceId }, places, needing, ctx);
+}
+
+/** When a session or place was made: its id is a UUIDv7, which starts with the time. */
+export function madeAt(id: string): number {
+  return Number.parseInt(id.replaceAll("-", "").slice(0, 12), 16);
+}
+
+type SessionRow = Pick<SelectionRow, "row" | "name" | "parent" | "touchedAt" | "attention" | "summary"> & {
+  /** Undefined when they aren't known: a session past the newest, read by itself. */
+  readonly marks: SelectionRow["marks"] | undefined;
+};
+/** Durable's codes for a run that ended without an answer (`RunFailureReason`), but the ones a person caused. */
+const FAILURES: Readonly<Record<string, string>> = {
+  model_error: "The model's answer failed",
+  no_model: "Its model isn't available",
+  interrupted: "Pi Roam stopped while it was answering",
+  restart_limit: "It was cut off too many times",
+  turn_limit: "It reached its limit of steps",
+  nothing_to_answer: "There was nothing to answer",
+  faulted: "Something went wrong in Pi Roam",
+  orphaned: "Pi Roam could no longer run it",
+};
+/** A failed run's code in plain words; undefined for one not known here. */
+export const failureWords = (reason: string): string | undefined => (Object.hasOwn(FAILURES, reason) ? FAILURES[reason] : undefined);
+/** Why a session's last run failed. */
+export const whyFailed = (summary: unknown): string | undefined => failureWords(((summary ?? {}) as Partial<SessionSummary>).reason ?? "");
+
+/**
+ * A session's one mark: Roam's (`plugins/sessions/status.ts`), after what waits for the person in the Inbox. Null says
+ * none. Left out, it is not known whether the newest answer was read, and the app goes by what it knows itself.
+ */
+export function markOf({ row, attention, summary, marks }: SessionRow, needing: ReadonlySet<string>): JsonRecord {
+  const { answeredAt } = (summary ?? {}) as Partial<SessionSummary>;
+  const reason = whyFailed(summary);
+  if (needing.has(row)) return { mark: "needs_you" };
+  if (attention === "failed") return { mark: "failed", ...(reason ? { reason } : {}) };
+  if (attention === "working") return { mark: "working" };
+  if (marks === undefined) return {};
+  const read = marks[ReadAt.name];
+  return typeof read === "number" && answeredAt !== undefined && read < answeredAt ? { mark: "unread" } : { mark: null };
+}
+
+/** `needing`: the sessions something in the Inbox comes from (`sessionsAsking`). */
+export function sessionView(row: SessionRow, places: ReadonlyMap<string, Place>, needing: ReadonlySet<string>, ctx: Ctx): JsonRecord {
+  const summary = row.summary as SessionSummary | null;
+  return {
+    id: row.row,
+    workspaceId: row.parent,
+    workspaceName: places.get(row.parent)?.title ?? "",
+    name: row.name,
+    status: summary?.run === "busy" ? "busy" : row.attention === "failed" ? "error" : "ready",
+    ...markOf(row, needing),
+    // By this app builds from before `mark` show "Question" in their lists.
+    pendingAskCount: needing.has(row.row) ? 1 : 0,
+    createdAt: madeAt(row.row),
+    lastActivity: row.touchedAt,
+    ...(summary?.answeredAt ? { lastAgentReplyAt: summary.answeredAt } : {}),
+    messageCount: summary?.answeredAt ? 1 : 0,
+    ...lastTotals(ctx, row.row),
+    runtime: "oppi",
+    engine: "durable",
+  };
+}
+
+/** The app's workspaces: every place is one, under its own name. */
+export async function workspacesNow(ctx: Ctx): Promise<JsonRecord> {
+  const [places, sessions] = await Promise.all([placesNow(ctx), sessionsNow(ctx)]);
+  return {
+    serverNow: Date.now(),
+    workspaces: [...places.values()].map(({ id, title }) => ({ id, name: title, createdAt: madeAt(id), updatedAt: madeAt(id) })),
+    summaries: [...places.keys()].map((id) => {
+      const here = sessions.filter(({ workspaceId }) => workspaceId === id);
+      return {
+        workspaceId: id,
+        activeCount: here.length,
+        stoppedCount: 0,
+        hasAttention: false,
+        hasErrorRoot: false,
+        ...(here[0] ? { latestActivity: here[0].lastActivity } : {}),
+      };
+    }),
+  };
+}
+
+/** How far back the tree's archive goes: this many pages of 50 of Roam's, archived sessions among them. */
+const ARCHIVE_PAGES = 20;
+
+/** Entry `oppi.places`: every place a person sees, then the archived ones, the newest first. */
+export const treePage: Page = async (ctx, tell) => {
+  // First, for its refusal: someone without any role is refused the others too.
+  const places = await openPlaces(ctx);
+  const [archive, inbox] = await Promise.all([
+    ctx.get(ArchivedList, { workspace: PI_WORKSPACE, screen: oppiMobile.id("app") }),
+    openInbox(ctx),
+  ]);
+  // Followed from here on: each answer to `more` comes after the rows it added.
+  (await archive.list.watch(ctx)).start(async () => {});
+  for (let pages = 1; archive.list.value.moreAfter && pages < ARCHIVE_PAGES; pages += 1) await archive.more(ctx);
+  await keep([places, archive.list, inbox.revision], ctx, async () => {
+    const { rows } = places.value;
+    const live = placesOf(rows);
+    const [global] = live.keys();
+    const waiting = new Map<string, number>();
+    // What a session asks waits at the session's place.
+    for (const { workspace } of await waitingNow(inbox, ctx)) {
+      const path = rows.find((row) => row.workspace === workspace)?.path ?? [];
+      const at = path.findLast((each) => live.has(each.workspace))?.workspace;
+      if (at) waiting.set(at, (waiting.get(at) ?? 0) + 1);
+    }
+    return {
+      places: [
+        ...[...live.values()].map(({ id, parent, title }) => ({
+          id,
+          ...(parent ? { parent } : {}),
+          title,
+          ...(id === global ? { symbol: "globe" } : {}),
+          ...(waiting.has(id) ? { waiting: waiting.get(id) } : {}),
+        })),
+        ...archive.list.value.rows
+          .filter(({ kind }) => kind !== SessionWorkspace.name)
+          .map(({ workspace, name, parent }) => ({
+            id: workspace,
+            ...(parent === global ? {} : { parent }),
+            title: name,
+            archived: true,
+          })),
+      ],
+    };
+  }, tell);
+};
+
+/** How many of a place's sessions `oppi.place` has: this many pages of 50 of Roam's. All are sent again at each change. */
+const SESSION_PAGES = 4;
+
+/** The newest sessions right in `place`, followed: at most `pages` of Roam's pages. */
+async function sessionsIn(ctx: Ctx, place: string, pages: number) {
+  const held = await selected(ctx, SessionsHere, place);
+  (await held.list.watch(ctx)).start(async () => {});
+  for (let had = 1; held.list.value.moreAfter && had < pages; had += 1) await held.more(ctx);
+  return held.list;
+}
+
+/** What is right in a place, for its page. */
+type Held = {
+  readonly place: Place;
+  readonly places: ReadonlyMap<string, Place>;
+  readonly items: readonly Item[];
+  readonly sessions: readonly SelectionRow[];
+  /** It has more sessions than these. */
+  readonly older: boolean;
+  /** The sessions something in the Inbox comes from. */
+  readonly needing: ReadonlySet<string>;
+  /** The places such a session is in, right or further down. */
+  readonly waiting: ReadonlySet<string>;
+  /** The sessions that work now, here and in the places inside; none told to someone only on their way. */
+  readonly working: readonly SelectionRow[];
+};
+
+/** Place `id`, kept as what is right in it changes; `draw` makes the page of it, with sessions from `pages` of Roam's. */
+const holding =
+  (id: string, kinds: Roam, pages: number, draw: (held: Held, ctx: Ctx) => JsonRecord): Page =>
+  async (ctx, tell) => {
+    const list = await openPlaces(ctx);
+    const held = placesOf((await until(list, () => true, ctx)).rows).get(id);
+    if (held === undefined) throw new Gone();
+    const [things, sessions, busy] = held.here
+      ? await Promise.all([
+          ctx.get(ThingsList, { workspace: id as WorkspaceId, kind: "" as never, from: "here" }).then((ref) => ref.list),
+          pages > 0 ? sessionsIn(ctx, id, pages) : undefined,
+          openSessions(ctx, SessionsWorking, id),
+        ])
+      : [];
+    const inbox = await openInbox(ctx);
+    await keep([list, inbox.revision, kinds.kinds, kinds.displays, kinds.settings, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
+      const needing = await sessionsAsking(inbox, ctx);
+      const places = placesOf(list.value.rows);
+      const place = places.get(id);
+      if (place?.here !== held.here) return undefined;
+      const items = [...(things?.value.rows ?? [])].sort(compareNames).flatMap((row) => itemOf(row, kinds) ?? []);
+      const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
+      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, working: busy?.value.rows ?? [] }, ctx);
+    }, tell);
+  };
+
+const inside = ({ place, places }: Held) => [...places.values()].filter(({ parent }) => parent === place.id);
+
+/** Entry `oppi.place`, for an app from before `oppi.place.page`. `olderSessions`: it has more than it lists. */
+export const placePage = (id: string, kinds: Roam): Page =>
+  holding(id, kinds, SESSION_PAGES, (held, ctx) => ({
+    title: held.place.title,
+    path: held.place.path,
+    items: held.items,
+    sessions: held.sessions.map((row) => sessionView(row, held.places, held.needing, ctx)),
+    ...(held.older ? { olderSessions: true } : {}),
+    places: inside(held).map((each) => each.id),
+  }));
+
+/** Shown before a tap shows more: things, and sessions without a mark. */
+const FIRST_THINGS = 4;
+const FIRST_SESSIONS = 5;
+/** Rows of a list on the place's page, and on each part after it: `server/src/plugin-screens.ts` allows 200 and 64 KB a page. */
+const FIRST_PART = 50;
+const PART = 100;
+/** Roam's selection page size, and the most session pages `oppi.place.page` loads (matching `ARCHIVE_PAGES`). */
+const ROAM_PAGE = 50;
+const MAX_SESSION_PAGES = 20;
+const MAX_SESSIONS = MAX_SESSION_PAGES * ROAM_PAGE;
+
+/**
+ * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/types/screens.ts`). `page` is the place's id, or
+ * `<id>/things/<from>` or `<id>/sessions/<from>`: the part of that list from there on.
+ */
+export function placeRows(page: string, kinds: Roam): Page | undefined {
+  const [id = "", list, from] = page.split("/");
+  if (list === undefined) return holding(id, kinds, Math.ceil(FIRST_PART / ROAM_PAGE), pageOf);
+  const at = Number(from);
+  if (!Object.hasOwn(LISTS, list) || !Number.isInteger(at) || at < 0) return undefined;
+  if (list === "sessions" && at >= MAX_SESSIONS) return undefined;
+  const pages = list === "sessions" ? Math.min(MAX_SESSION_PAGES, Math.ceil((at + PART) / ROAM_PAGE)) : 0;
+  return holding(id, kinds, pages, (held) => {
+    const { rows, next } = partOf(held, list as keyof typeof LISTS, at, PART);
+    return { title: held.place.title, sections: [{ id: list, rows, ...(next ? { more: { title: "Load more", page: next } } : {}) }] };
+  });
+}
+
+/** The lists that go on in parts, whole. */
+const LISTS = {
+  things: ({ place, items }: Held): JsonRecord[] =>
+    items.map(({ id, title, symbol, type }) => ({ kind: "item", id, title, subtitle: type, symbol, place: place.id, placeItem: id })),
+  /** Those with a mark stand above the rest, each group by what was used last. */
+  sessions: ({ place, sessions, needing }: Held): JsonRecord[] => {
+    const rows = sessions.map((row) => {
+      const { mark, reason } = markOf(row, needing) as { mark?: string | null; reason?: string };
+      return {
+        kind: "session",
+        id: row.row,
+        title: row.name.trim() || "New session",
+        at: row.touchedAt,
+        place: place.id,
+        ...(mark ? { mark } : {}),
+        ...(reason ? { reason } : {}),
+      };
+    });
+    return [...rows.filter(({ mark }) => mark), ...rows.filter(({ mark }) => !mark)];
+  },
+};
+
+/** `count` rows of `list` from `from` on, how many it has, and the page of the ones after these. */
+function partOf(held: Held, list: keyof typeof LISTS, from: number, count: number) {
+  const all = LISTS[list](held);
+  const end = from + count;
+  const hasMore = all.length > end || (list === "sessions" && held.older && end < MAX_SESSIONS);
+  return { all, rows: all.slice(from, end), next: hasMore ? `${held.place.id}/${list}/${end}` : undefined };
+}
+
+function pageOf(held: Held): JsonRecord {
+  const things = partOf(held, "things", 0, FIRST_PART);
+  const sessions = partOf(held, "sessions", 0, FIRST_PART);
+  const more = (after: number, title: string, page?: string) => ({ after, title, ...(page ? { page } : {}) });
+  const none = { kind: "text", id: "none", text: things.all.length ? "None yet. Start one below: it can use the things here." : "None yet. Start one below.", tone: "secondary" };
+  const projects = inside(held).map(({ id, title }) => {
+    const count = [...held.places.values()].filter(({ parent }) => parent === id).length;
+    const working = held.working.filter(({ row, parent }) => parent === id && !held.needing.has(row)).length;
+    const about = [...(working ? [`${working} working`] : []), ...(count ? [count === 1 ? "1 project inside" : `${count} projects inside`] : [])];
+    return {
+      kind: "item",
+      id,
+      title,
+      ...(about.length ? { subtitle: about.join(" · ") } : {}),
+      symbol: "folder",
+      ...(held.waiting.has(id) ? { status: { text: "Needs you", tone: "warning" } } : {}),
+      place: id,
+    };
+  });
+  return {
+    title: held.place.title,
+    sections: [
+      ...(things.all.length
+        ? [{ id: "things", header: "Things", rows: things.rows, more: more(FIRST_THINGS, things.next ? "Load more" : `All ${things.all.length}`, things.next) }]
+        : []),
+      {
+        id: "sessions",
+        header: "Sessions",
+        rows: sessions.all.length ? sessions.rows : [none],
+        more: more(sessions.all.filter(({ mark }) => mark).length + FIRST_SESSIONS, "Load more", sessions.next),
+      },
+      ...(projects.length ? [{ id: "projects", header: "Projects", rows: projects }] : []),
+    ],
+  };
+}

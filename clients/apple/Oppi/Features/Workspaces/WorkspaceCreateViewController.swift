@@ -22,7 +22,7 @@ final class WorkspaceCreateViewController: ListScreenController<
 > {
     enum Section: Hashable, Sendable {
         case intro, oppi, sandbox, entry, scan, projects
-        case name, folder, appearance, skills, options, advanced, error, submit
+        case name, folder, appearance, skills, options, advanced, submit
     }
 
     enum Item: Hashable, Sendable {
@@ -30,7 +30,7 @@ final class WorkspaceCreateViewController: ListScreenController<
         case scanning, scanError, noProjects, project(String)
         case name, folderFixed, folderField, folderCheck, suggestionsLabel, suggestion(String)
         case icon, noSkills, skill(String)
-        case gitStatus, showAdvanced, description, error, submit
+        case gitStatus, showAdvanced, description, submit
     }
 
     let model: WorkspaceCreateModel
@@ -172,11 +172,11 @@ final class WorkspaceCreateViewController: ListScreenController<
         }
 
         if model.isGuidedFirstWorkspace { add(.intro, [.intro]) }
-        if model.oppiConnection != nil { add(.oppi, [.createWithOppi]) }
+        if model.oppiConnection != nil, !model.isProject { add(.oppi, [.createWithOppi]) }
         if model.offersSandbox { add(.sandbox, [.sandbox]) }
         switch model.step {
         case .pickProject:
-            add(.entry, model.sandboxMode ? [.manual] : [.manual, .blank])
+            add(.entry, model.sandboxMode || model.isProject ? [.manual] : [.manual, .blank])
             if model.isLoadingDirectories {
                 add(.scan, [.scanning])
             } else if model.directoriesError != nil {
@@ -195,12 +195,13 @@ final class WorkspaceCreateViewController: ListScreenController<
                 folder += Self.unique(model.hostMountCompletions.map(\.id)).map(Item.suggestion)
             }
             add(.folder, folder)
-            add(.appearance, [.icon])
-            let skills = model.skills
-            add(.skills, skills.isEmpty ? [.noSkills] : Self.unique(skills.map(\.id)).map(Item.skill))
-            if model.offersGit { add(.options, [.gitStatus]) }
-            add(.advanced, [model.showAdvanced ? .description : .showAdvanced])
-            if model.error != nil { add(.error, [.error]) }
+            if !model.isProject {
+                add(.appearance, [.icon])
+                let skills = model.skills
+                add(.skills, skills.isEmpty ? [.noSkills] : Self.unique(skills.map(\.id)).map(Item.skill))
+                if model.offersGit { add(.options, [.gitStatus]) }
+                add(.advanced, [model.showAdvanced ? .description : .showAdvanced])
+            }
             add(.submit, [.submit])
         }
         return sections
@@ -237,7 +238,6 @@ final class WorkspaceCreateViewController: ListScreenController<
         case .gitStatus: AnyHashable(model.gitStatusEnabled)
         // Typing in the description redraws nothing: the field shows itself.
         case .description: AnyHashable(0)
-        case .error: AnyHashable(model.error)
         case .submit: AnyHashable([AnyHashable(model.canCreate), AnyHashable(model.isCreating)])
         case .createWithOppi, .manual, .blank, .scanning, .noProjects, .project, .suggestionsLabel,
              .suggestion, .noSkills, .showAdvanced:
@@ -249,12 +249,12 @@ final class WorkspaceCreateViewController: ListScreenController<
 
     private func header(_ section: Section) -> String? {
         switch section {
-        case .projects: "Projects on \(model.server.name)"
-        case .folder: "Workspace Folder"
+        case .projects: model.isProject ? "Folders on \(model.server.name)" : "Projects on \(model.server.name)"
+        case .folder: model.isProject ? "Project Folder" : "Workspace Folder"
         case .appearance: "Appearance"
         case .skills: "Pi Skills"
         case .advanced: model.showAdvanced ? "Optional" : nil
-        case .intro, .oppi, .sandbox, .entry, .scan, .name, .options, .error, .submit: nil
+        case .intro, .oppi, .sandbox, .entry, .scan, .name, .options, .submit: nil
         }
     }
 
@@ -282,7 +282,7 @@ final class WorkspaceCreateViewController: ListScreenController<
             return "New sessions load skills, extensions, prompts, and themes from Pi user and project settings for this folder."
         case .options:
             return "Shows branch, changed files, and line stats above the chat."
-        case .intro, .oppi, .entry, .projects, .name, .appearance, .advanced, .error, .submit:
+        case .intro, .oppi, .entry, .projects, .name, .appearance, .advanced, .submit:
             return nil
         }
     }
@@ -340,7 +340,7 @@ final class WorkspaceCreateViewController: ListScreenController<
                 self?.model.sandboxMode = $0
             }]
         case .scanning:
-            content.text = "Scanning projects on server…"
+            content.text = "Looking for folders…"
             content.textProperties.color = palette.ui.comment
             let spinner = UIActivityIndicatorView(style: .medium)
             spinner.startAnimating()
@@ -351,7 +351,7 @@ final class WorkspaceCreateViewController: ListScreenController<
             content.image = UIImage(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = palette.ui.orange
         case .noProjects:
-            content.text = "No projects found in default locations."
+            content.text = "No folders found in the usual places."
             content.textProperties.color = palette.ui.comment
         case .folderFixed:
             content = .valueCell()
@@ -396,11 +396,6 @@ final class WorkspaceCreateViewController: ListScreenController<
             cell.accessories = [.settingsToggle(model.gitStatusEnabled, identifier: "workspace.create.gitStatus", label: "Show Changes in Chat", reusing: cell) { [weak self] in
                 self?.model.gitStatusEnabled = $0
             }]
-        case .error:
-            content.text = model.error
-            content.textProperties.font = .scaled(.caption1)
-            content.textProperties.color = palette.ui.red
-            cell.accessibilityIdentifier = "workspace.create.error"
         case .createWithOppi, .manual, .blank, .project, .name, .folderField, .folderCheck, .suggestion,
              .icon, .showAdvanced, .description, .submit:
             break
@@ -505,9 +500,10 @@ final class WorkspaceCreateViewController: ListScreenController<
                 accessories = [.customView(configuration: .init(customView: spinner, placement: .leading()))]
                 label = "Creating"
             } else {
-                content.text = "Create Workspace"
+                let title = model.isProject ? "Create Project" : "Create Workspace"
+                content.text = title
                 content.textProperties.font = .scaled(.body, .semibold)
-                label = "Create Workspace"
+                label = title
             }
             identifier = "workspace.create.submit.form"
             action = { [weak self] in self?.create() }
@@ -648,7 +644,10 @@ final class WorkspaceCreateViewController: ListScreenController<
                 // being edited would keep showing the old text.
                 view.endEditing(true)
                 let model = model
-                Task { await model.createHostDirectoryFromPendingPath() }
+                Task { [weak self] in
+                    await model.createHostDirectoryFromPendingPath()
+                    self?.showError()
+                }
             },
             onCancel: { [weak self] in self?.model.hostPathPendingCreation = nil }
         )
@@ -661,10 +660,16 @@ final class WorkspaceCreateViewController: ListScreenController<
         createTask = Task { [weak self] in
             guard let self else { return }
             defer { createTask = nil }
-            guard let workspace = await model.create() else { return }
+            guard let workspace = await model.create() else { return showError() }
             onCreate?(workspace)
             Router.finish(self)
         }
+    }
+
+    /// Says why a create failed over the form, wherever it is scrolled and whatever the keyboard covers.
+    private func showError() {
+        guard let error = model.error else { return }
+        errorAlerts.show(title: String(localized: "Not Created"), message: error)
     }
 
     /// Opens the guided composer for the server this sheet creates on, not the

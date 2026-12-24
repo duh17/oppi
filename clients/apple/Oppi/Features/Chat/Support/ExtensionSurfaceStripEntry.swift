@@ -119,10 +119,15 @@ enum ExtensionSurfaceStripEntry: Equatable {
         }
     }
 
+    var tallies: [PluginScreenTally] {
+        guard case .chatView(let pill, _) = self else { return [] }
+        return pill.visibleTallies
+    }
+
     var stateTone: ExtensionSurfaceStripTone {
         switch self {
         case .native(let nativeSurface, _): Self.nativeTone(nativeSurface.surface)
-        case .chatView(let pill, _): ExtensionSurfaceStripTone(viewTone: pill.status?.tone)
+        case .chatView(let pill, _): ExtensionSurfaceStripTone(viewTone: pill.status?.tone ?? pill.visibleTallies.first?.tone)
         case .widget, .status: .accent
         case .messageQueue(let steeringCount, let followUpCount, _, _):
             steeringCount + followUpCount > 0 ? .success : .neutral

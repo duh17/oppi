@@ -49,7 +49,7 @@ oppi view run my.todo <action> [--row <id>] [field=value …]   # runs an action
 |---|---|---|
 | `sidebar({ order })` | The app's sidebar | Lower `order` comes first |
 | `settings({ order, topic, workspace? })` | **Server Settings** (and **Workspace Settings** when `workspace: true`) | `at.target` carries the server or workspace |
-| `chat({ order, opens?, size?, pinnable? })` | A pill above a durable chat's composer | See [Chat views](#chat-views) |
+| `chat({ order, opens?, size?, pinnable?, inLists? })` | A pill above a durable chat's composer | See [Chat views](#chat-views) |
 | *(omitted)* | Nowhere in menus | Opened only via `oppi://panel` link |
 
 Built-in plugins can also use `serverMenu({ order, listedWhen })` for the server switcher menu, and `appPlace("pinned")` to be the screen of one of the app's own places (Pinned): the app opens the view from that place's sidebar row, keyboard command and `oppi://pins` link, and lists it nowhere else. Owner plugins can use neither.
@@ -66,18 +66,23 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 
 | Field | On | Purpose |
 |---|---|---|
-| `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }` — populates a chat view's pill and `oppi view show` header |
+| `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress?, tallies? }` — populates a chat view's pill and `oppi view show` header |
 | `note` | page | One plain sentence under the bar, above the first section: a caption, not Markdown |
 | `since` | item | Epoch ms; counts up live on screen in a fixed-width column |
 | `progress` | item | Progress bar (`0` to `1`, static) |
 | `status` | item | `{ text, tone }` (`neutral`, `accent`, `success`, `warning`, `danger`) |
 | `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. With `entry: true` on the action, it runs only for an item that offers it on the page the act arrives on, on every page of the view. |
-| `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, right-click on Mac); `role: "destructive"` draws one red, and `confirm` asks first. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
+| `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, right-click on Mac); `role: "destructive"` draws one red, and `confirm` asks first. `fullSwipe: false` keeps a full pull from running one: the person taps it. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
 | `detail` | item | Collapsible child rows (one level deep; count toward the section's 200-row limit) |
-| `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, or `link`) |
+| `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, `link`, or `place`) |
+| `place`, `placeItem` | item | On a server with a tree of projects (`capabilities.places`): the id of the project the item opens, and with `placeItem` that thing in it |
+| `at` | item | Epoch ms when it last did something; the app words it (`42m ago`) and keeps it current. A running item has `since` instead |
 | `titleFromLink` | item | `true`: `title` only stands in for the link's own name, so a tile shows a web page's own title once the app reads it |
 | `gone` | item | `true`: what the item names is not there any more. The app draws it dimmed, reads no preview, and neither opens nor drags it; a tap runs its `action` (after its `confirm`), which then shows no button. Apps before this field open the link and show the button. |
 | `icon` | item | Saved Agent icon (`emoji`, `symbol`, Genmoji, or image) or an [image the plugin ships](#images); also set `symbol` as a fallback |
+| `more` | section | `{ title, after?, page? }`: shows the first rows, then the rest on a tap. See [Long lists](#long-lists) |
+| `session` | row kind | One of the server's sessions, as the app's own lists draw it. See [Sessions](#sessions) |
+| `counts` | row kind | Numbers side by side, each opening its rows in place. See [Counts](#counts) |
 | `collapsed` | section | Opens folded; the app keeps the person's own fold on the device |
 | `markdown` | row kind | Renders Markdown (including `![label](stream:name)` live streams, which connect only while on screen) |
 
@@ -104,6 +109,64 @@ page: (jobs) => ({
   }],
 }),
 ```
+
+### Long lists
+
+A section holds up to 200 rows and a page 64 KB. `more` shows a list in steps and takes it past both:
+
+```ts
+// Page `list` has the first 50 jobs, page `jobs/50` the next, and so on.
+const from = at.page === "list" ? 0 : Number(at.page.split("/")[1]);
+const end = from + 50;
+sections: [{
+  id: "jobs",
+  rows: jobs.slice(from, end).map(row),
+  more: end < jobs.length
+    ? { title: "Load more", after: 10, page: `jobs/${end}` }
+    : { title: "Load more", after: 10 },
+}]
+```
+
+- `after` is how many rows show before the person taps `title`. The rest are on the page already, so the tap needs no server. Once everything shows, the app ends the section with **Show less**.
+- `page` names the page that holds the next rows, in a section with the same `id`; its own `more.page` names the one after it. The app opens it on the next tap, keeps it current like any page, and draws its rows as one list. A row on two pages shows once, on the first. An action runs on the page its row is on.
+- Give each row, detail rows included, an id no other row of the list has.
+- Search finds the rows that have loaded. The section's `footer` shows at the end of the list. A `reorderable` section cannot name a `page`.
+
+### Sessions
+
+```ts
+{ kind: "session", id: session.id, title: session.name, at: session.lastActivity, mark: "failed", reason: "The model's sign-in has expired." }
+```
+
+- `id` is the session's id, and `at` (epoch ms) when it last did something. A tap opens its chat.
+- `mark` is `needs_you`, `failed`, `working` or `unread`, in the app's words and colours. `reason` says why it failed; the app hides it while the session is locked.
+- `place` is the id of the workspace or project it is in.
+- The row has no actions of its own: Pin, Lock, panes, and Archive where the server has one, are the app's. Apps before this kind show the row's text without them.
+
+### Counts
+
+One thing counted by state, such as a chat's subagents:
+
+```ts
+{
+  kind: "counts",
+  id: "states",
+  closed: waiting.map((row) => row.id),
+  counts: [
+    { id: "needs", title: "Needs you", value: waiting.length, tone: "warning", rows: waiting },
+    { id: "working", title: "Working", value: working.length, tone: "accent", rows: working.slice(0, 8), push: "working" },
+    { id: "done", title: "Done", value: done, tone: "secondary", push: "done" },
+  ],
+}
+```
+
+- Each count is a button. A tap opens its `rows` under the numbers, a second tap closes them, and only one count is open at a time. A count of `0` is not shown.
+- `rows` are at most 8 items, without `detail`. When `value` is higher and the count has a `push`, **Show all** after them opens that page. A count with a `push` and no `rows` opens the page at once.
+- `closed` names the rows to show while no count is open, by their ids.
+- Up to 5 counts. Their rows need ids no other row of the page has, and count toward the section's 200 rows.
+- Apps before this kind show the numbers as one line of text.
+
+For a chat view, put the same numbers in the page's `summary.tallies` (`{ title, value, tone? }` each): they stand on its pill. With `chat({ inLists: true })` they also stand on the chat's row in session lists. The app then keeps the chat's views loaded for each row on screen, so set it only for a view whose `load` is cheap.
 
 ## Collections
 

@@ -11,6 +11,8 @@ final class ScriptedPlaces {
     private var watches: [String: String] = [:]
     /// What the last watch of each page said it draws.
     private(set) var draws: [String: [String]] = [:]
+    /// The actions asked for, as `entry/page action row`; each succeeds.
+    private(set) var acts: [String] = []
     private var socket: ScriptedStreamSocket?
     /// The server is gone: the open socket ends, and so does each new one until it is back.
     var isDown = false { didSet { if isDown { socket?.close() } } }
@@ -33,7 +35,7 @@ final class ScriptedPlaces {
         })
         self.stream = stream
         PluginScreenStream._installForTesting(stream, for: connection)
-        connection.serverCapabilities?.places = .init(version: 1)
+        connection.serverCapabilities?.places = .init(version: ServerPlaces.placeEntryVersion)
     }
 
     /// The page's value from now on; its watch gets it at once.
@@ -62,6 +64,12 @@ final class ScriptedPlaces {
     private func answer(_ text: String) {
         guard case .object(let frame)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
               case .string(let watch)? = frame["watch"] else { return }
+        if frame["type"] == .string("act"), case .string(let call)? = frame["call"], case .string(let action)? = frame["action"] {
+            var row = ""
+            if case .string(let id)? = frame["row"] { row = id }
+            acts.append("\(watches[watch] ?? "nothing") \(action) \(row)")
+            return send(["type": .string("result"), "call": .string(call), "ok": .bool(true)])
+        }
         guard frame["type"] == .string("watch"), case .string(let entry)? = frame["entry"], case .string(let page)? = frame["page"] else {
             watches[watch] = nil
             return

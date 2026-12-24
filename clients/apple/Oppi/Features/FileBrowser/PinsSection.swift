@@ -137,9 +137,9 @@ class PinsSection {
 
     private func row(for pin: Pin, connection: ServerConnection) -> Row {
         let names = Self.names(for: pin, connection: connection)
-        let locked = pin.target.workspaceId.map {
-            ScopedLockService.shared.isLocked(.workspace(serverId: serverId, workspaceId: $0))
-        } ?? false
+        let locked = ScopedLockService.shared.isLocked(
+            PaneEntries.lockTarget(PaneStackEntry(serverId: serverId, route: pin.target))
+        )
         let filePath: String? = if case .file(_, let path, _) = pin.target { path } else { nil }
         return Row(
             id: pin.id,

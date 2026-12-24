@@ -12,6 +12,7 @@ import {
   CLOCK_SKEW_MS,
   MAX_ACTIVE_ACCESS_TOKENS_PER_DEVICE,
   MAX_CHALLENGES_PER_DEVICE,
+  normalizeDeviceName,
   REFRESH_AUDIENCE,
 } from "../src/storage/device-auth.js";
 import type { DevicePublicKey } from "../src/types.js";
@@ -58,6 +59,17 @@ function enroll(key: DeviceKey = makeDeviceKey()) {
   if (!result) throw new Error("enrollment failed");
   return result;
 }
+describe("device names", () => {
+  it("calls a device whose name shows nothing Device, and keeps joined emoji whole", () => {
+    for (const blank of ["", " \n", "\u200b\u200f", "\u3164", "\u2800\ufe0f", 7]) {
+      expect(normalizeDeviceName(blank)).toBe("Device");
+    }
+    for (const name of ["iPad", "\u200fנייד", "👩‍👩‍👧", "电话"]) {
+      expect(normalizeDeviceName(name)).toBe(name);
+    }
+  });
+});
+
 describe("device-auth refresh", () => {
   it("refreshes one device and prunes older refresh history", () => {
     const key = makeDeviceKey();

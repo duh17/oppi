@@ -10,7 +10,7 @@ import {
   ServerResourceServiceError,
   ServerResourceValidationError,
 } from "../server-resource-service.js";
-import { SettingValidationError } from "./registry.js";
+import { SettingValidationError } from "./validation-error.js";
 
 /** Reading or writing Pi's settings files failed. */
 export class PiSettingsOperationError extends Error {

@@ -215,17 +215,22 @@ final class ChatFilePanelViewController: UIViewController {
     }
 
     /// The panel's browser: compact only, on the panel's server stores and
-    /// review scope, and the session's checkout.
+    /// review scope. On a server with places (Pi Roam), opens the session's
+    /// own folder rather than the project's; on an ordinary Oppi server, opens
+    /// the workspace checkout as before.
     static func makeBrowser(
         root: AppRootEnvironment,
         inputs: ChatFilePanelInputs,
         workspaceId: String
     ) -> FileBrowserViewController {
-        FileBrowserViewController(
+        let scope: FileBrowserScope = inputs.connection.hasPlaces
+            ? .session(workspaceId: workspaceId, sessionId: inputs.sessionId)
+            : .workspace(workspaceId: workspaceId, worktreeId: inputs.worktreeId)
+        return FileBrowserViewController(
             root: root,
             services: inputs.browserServices,
             serverId: inputs.serverId,
-            scope: .workspace(workspaceId: workspaceId, worktreeId: inputs.worktreeId)
+            scope: scope
         )
     }
 
@@ -255,7 +260,8 @@ final class ChatFilePanelViewController: UIViewController {
         backItem.isEnabled = browses && chrome.canGoBack
         forwardItem.isEnabled = browses && chrome.canGoForward
 
-        if browses {
+        let showsSearch = browses && readInputs()?.connection.hasPlaces != true
+        if showsSearch {
             if !searchInstalled {
                 searchInstalled = true
                 search.install(on: self, alwaysVisible: true)
@@ -283,16 +289,21 @@ final class ChatFilePanelViewController: UIViewController {
         let themeID: ThemeID
     }
 
-    /// The session's workspace, checkout, and server: what the browser lists.
+    /// The session's workspace, checkout, session scope, and server: what the browser lists.
+    @MainActor
     private struct BrowserScope: Equatable {
+        let sessionId: String
         let workspaceId: String?
         let worktreeId: String?
         let serverId: String?
+        let usesSessionFolder: Bool
 
         init(_ inputs: ChatFilePanelInputs) {
+            sessionId = inputs.sessionId
             workspaceId = inputs.workspaceId
             worktreeId = inputs.worktreeId
             serverId = inputs.serverId
+            usesSessionFolder = inputs.connection.hasPlaces
         }
     }
 }

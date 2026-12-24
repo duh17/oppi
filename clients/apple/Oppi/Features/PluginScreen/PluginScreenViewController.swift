@@ -79,6 +79,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// The holder watches and hands over the page (`show(_:)`), as an item's screen does; the page is
     /// then only read.
     private let isGiven: Bool
+    /// What a pull asks of the holder of a given page.
+    private let refresh: (() async -> Void)?
 
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
@@ -88,7 +90,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     var stream: PluginScreenStream?
     var watchId: String?
     var replica = PluginScreenReplica()
-    var content: PluginScreenPage? { didSet { setNeedsUpdateProperties() } }
+    /// What the page draws: the server's, and the parts of its sections the person asked for.
+    var content: PluginScreenPage? {
+        didSet {
+            rowIndex = nil
+            setNeedsUpdateProperties()
+        }
+    }
+    /// Where the rows of `content` stand, made by the first lookup after it changes.
+    var rowIndex: RowIndex?
+    private(set) var own: PluginScreenPage? { didSet { content = withParts(own) } }
+    /// The parts of its sections (`more`), by page id, each on a watch of its own.
+    var parts: [String: ScreenWatch<PluginScreenPage>] = [:] { didSet { setNeedsUpdateProperties() } }
     /// Why the page stopped: the server refused a value, or ended the watch.
     private var problem: String? { didSet { setNeedsUpdateProperties() } }
     /// The page is still loading `loadingDeadline` after its watch: it shows a failure with
@@ -116,6 +129,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private lazy var submitItem = UIBarButtonItem()
     /// Items whose detail the person opened, by row id; kept while the page is open.
     var expanded: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
+    /// Open count id per `counts` row id; kept while the page is open and across updates.
+    var openCounts: [String: String] = [:] { didSet { setNeedsUpdateProperties() } }
+    /// Sections whose rows past the first (`more`) the person asked for; kept while the page is open.
+    var showsAll: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
     /// Sections the person folded or unfolded in this view, by id, as this device keeps them; the
     /// server's `collapsed` until they do.
     var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
@@ -141,9 +158,15 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
     /// Two tiles fit across: a tiles section draws tiles, else rows.
     private(set) var tilesFit = true
+    /// Tracks lock transitions so tiles collapse to rows on lock and restore on unlock.
+    private var wasScopedChatLocked = false
     /// What each tile drew from at the last pass: its place's preview or its chat.
-    private var tileDrawings: [String: PluginScreenTileDrawing] = [:]
+    var tileDrawings: [String: PluginScreenTileDrawing] = [:]
     let previews = PinPreviewStore()
+    /// Scoped lock service for chat view lock checks; tests inject an isolated instance.
+    var scopedLocks: ScopedLockService = .shared
+    /// Watches `oppi.chat` on visible `session` rows when the server lists an `inLists` chat view.
+    let sessionTallies = SessionListTalliesWatcher()
     let switcherControl = PluginScreenSwitcherControl()
     /// The switcher under the bar (in the page itself where it has no bar).
     let switcherBand = UIView()
@@ -175,7 +198,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return item
     }()
     /// The page's one clock: it runs while the page is on screen and shows an item's count.
-    private var clock: Timer?
+    var clock: Timer?
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
@@ -191,12 +214,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     static let updateSection = "\u{1}update"
     /// Edit's drop slot in a section with no items (`showsDropSlot`), followed by its section's id.
     static let dropSlot = "\u{1}drop"
+    /// The row that shows the rest of a section (`more`), followed by its section's id.
+    static let moreRow = "\u{1}more"
+    /// The "Show all" row under an open count, followed by its `counts` row's id.
+    static let showAllRow = "\u{1}showAll"
     private static let updateRow = "\u{1}update"
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
         showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
-        leadRow: PluginScreenLeadRow? = nil, given: PluginScreenPage? = nil,
+        leadRow: PluginScreenLeadRow? = nil, given: PluginScreenPage? = nil, refresh: (() async -> Void)? = nil,
         onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil,
         memory: PluginScreenDeviceMemory = PluginScreenDeviceMemory()
     ) {
@@ -208,7 +235,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self.showsHost = showsHost
         self.leadRow = leadRow
         self.isGiven = given != nil
+        self.refresh = refresh
         self.content = given
+        self.own = given
         self.serverMenu = serverMenu
         self.pinned = connection
         self.onClose = onClose
@@ -224,7 +253,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// The next value of a page its holder watches.
-    func show(_ given: PluginScreenPage) { content = given }
+    func show(_ given: PluginScreenPage) { own = given }
 
     var palette: ThemePalette { ThemeRuntimeState.currentPalette() }
     var isForm: Bool { content?.submit != nil }
@@ -237,6 +266,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// The connection the page watches and opens files over.
     var connection: ServerConnection? { pinned ?? root.windowConnection }
+
+    /// The server id this page belongs to: never falls back to the window's server when pinned.
+    var scopedServerId: String? {
+        connection?.currentServerId
+            ?? connection?.workspaceStore.activeServerId
+            ?? (pinned == nil ? root.windowServerId : nil)
+    }
 
     // MARK: - Watch
 
@@ -254,12 +290,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         endWatch()
         stream = nil
         replica = PluginScreenReplica()
-        content = nil
+        parts = [:]
+        own = nil
         problem = nil
         stopStallTimer()
         draft = [:]
         failures = [:]
         expanded = []
+        openCounts = [:]
+        showsAll = []
+        sessionTallies.stopAll()
         shownPage = page
         choosing = nil
         recalledOption = false
@@ -277,6 +317,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func load() async throws {
+        if isGiven, loadTrigger == .ask { await refresh?() }
         if pausesForRefusedPairing() { return }
         if watchId != nil, loadTrigger == .ask {
             // A pull also asks a document row's sources and files again.
@@ -304,6 +345,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        sessionTallies.setActive(false)
+        for part in parts.values { part.pause() }
         endWatch()
         stopStallTimer()
         updateClock()
@@ -368,7 +411,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 let next = try replica.apply(message)
                 // The option the person chose last on this device: its page, instead of this one.
                 if let (option, switcher) = rememberedOption(on: next) { return choose(option, in: switcher) }
-                content = next
+                own = next
                 if choosing == next?.switcher?.selected { choosing = nil }
                 if sentOrderAnswered { sentOrder = nil }
                 problem = nil
@@ -418,13 +461,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         _ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil, sendsSection: Bool = false
     ) async {
         let key = row ?? action
-        guard let stream, let watchId, !pending.contains(key) else { return }
+        let part = row.flatMap(part(holding:))
+        guard part != nil || (stream != nil && watchId != nil), !pending.contains(key) else { return }
         pending.insert(key)
         if let section { failures[section] = nil }
-        let result = await stream.act(
-            watch: watchId, action: action, row: row, section: sendsSection ? section : nil, values: values
-        )
+        let result: PluginScreenStream.Result? = if let part {
+            await part.act(action, row: row, values: values)
+        } else if let stream, let watchId {
+            await stream.act(watch: watchId, action: action, row: row, section: sendsSection ? section : nil, values: values)
+        } else { nil }
         pending.remove(key)
+        guard let result else { return }
         apply(result, section: section)
     }
 
@@ -498,14 +545,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         collectionView.selfSizingInvalidation = .enabled
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
+        sessionTallies.onTalliesChanged = { [weak self] sessionId, _ in self?.reconfigureSessionRow(sessionId) }
         installCollections()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        sessionTallies.setActive(true)
         navigationController?.setToolbarHidden(true, animated: animated)
         // Each time the tiles come on screen they read their places again, as Pinned does.
-        previews.refresh()
+        if !isScopedChatLocked { previews.refresh() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -556,6 +605,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func updateProperties() {
         // A drag in flight holds the list still: a new snapshot would pull the row from under it.
         guard !isMoving else { return }
+        sessionTallies.syncVisibleWatches()
+        followParts()
         // The connection learned the pairing is gone, or this device paired again:
         // the watch follows, without waiting for a reload.
         let pairingRejected = connection?.devicePairing == .rejected
@@ -569,6 +620,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             }
         }
         let content = content
+        let chatLocked = isScopedChatLocked
+        if chatLocked != wasScopedChatLocked {
+            wasScopedChatLocked = chatLocked
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         tileDrawings = [:]
@@ -579,7 +635,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         collectionView.isEditing = editOrder != nil
         // A row's reorder control starts a drag while the list has a drag delegate: none in Edit.
         collectionView.dragDelegate = editOrder == nil ? self : nil
-        if let submit = content?.submit {
+        if let submit = content?.submit, !chatLocked {
             submitItem.title = submit.title
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
             submitItem.isEnabled = !pending.contains(submit.action) && requirementsMet
@@ -592,11 +648,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             ListScreen.setBarItems(trailing: [submitItem], leading: [cancel], on: pinnedRouteNavigationItem)
             return
         }
-        let items = (content?.bar ?? []).reversed().map(barButton)
+        let items = chatLocked ? [] : (content?.bar ?? []).reversed().map(barButton)
         let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
             ? [closeButton()] : []
         let more = pinMenu == nil ? [] : [moreButton()]
-        let edit = content?.edit == nil || content?.state != nil ? [] : [updatedEditItem()]
+        let edit = chatLocked || content?.edit == nil || content?.state != nil ? [] : [updatedEditItem()]
         ListScreen.setBarItems(trailing: more + edit + serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
     }
 
@@ -714,9 +770,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // takes the whole page (`wholeScreenState`) instead of a loading row.
         if unpairedState != nil { return [] }
         var sections: [ListSection<String, String>] = []
+        let chatLocked = isScopedChatLocked
         // The page's note leads it, above the host row and every section; it is absent from an
-        // older server, and from a page that wrote none.
-        if let note = content?.note, !note.isEmpty {
+        // older server, and from a page that wrote none (and hidden on a locked chat).
+        if !chatLocked, let note = content?.note, !note.isEmpty {
             sections.append(ListSection(Self.noteSection, items: [Self.noteRow]))
         }
         // The host row leads the page, or ends it under a switcher's band, which filters what follows.
@@ -729,11 +786,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: state, identifier: stateRowIdentifier))]
         }
         if let state = content.state {
+            if chatLocked { return sections }
             let shown = stalled && state.kind == "loading" ? stalledState : loadState(state)
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: shown, identifier: stateRowIdentifier))]
         }
         seedDraft(content)
-        if let problem {
+        if !chatLocked, let problem {
             sections.append(ListSection(Self.stateSection, items: [], state: ListStateRow(
                 state: .failed(title: problem, message: nil, retry: nil), identifier: stateRowIdentifier
             )))
@@ -744,18 +802,23 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let order = editOrder ?? sentOrder
         for section in content.sections where shows(section) {
             let arranged = order.map { order in order.items(in: section, of: content).compactMap { locate($0)?.row } } ?? section.rows
-            let rows = searching ? arranged.filter(matches) : arranged
-            if searching, rows.isEmpty { continue }
+            let visible = chatLocked ? arranged.filter { ["counts", "item", "session"].contains(drawnKind($0)) } : arranged
+            let rows = searching ? visible.filter(matches) : visible
+            if rows.isEmpty, searching || chatLocked { continue }
             matched = true
             // A search shows what it found, folded or not.
             let folded = !searching && isFolded(section)
-            let shown = folded ? [] : rows.flatMap { [$0] + openDetail(of: $0) }
+            let waiting = folded ? 0 : waitingRows(of: section)
+            let shown = folded ? [] : rows.dropLast(waiting).flatMap { [$0] + openDetail(of: $0) }
             if shown.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
-            var items = shown.map(\.id)
+            var items = shown.flatMap { row -> [String] in
+                [row.id] + shownCountItems(of: row, searching: searching)
+            }
+            if !folded, more(in: section) != nil { items.append(Self.moreRow + section.id) }
             if showsDropSlot(section) { items.append(Self.dropSlot + section.id) }
-            if failures[section.id] != nil { items.append(Self.failureRow + section.id) }
+            if !chatLocked, failures[section.id] != nil { items.append(Self.failureRow + section.id) }
             sections.append(ListSection(
-                section.id, header: header(of: section), footer: footer(of: section), items: items,
+                section.id, header: header(of: section), footer: chatLocked ? nil : footer(of: section), items: items,
                 fold: section.layout == nil ? fold(of: section, folded: folded) : nil
             ))
         }
@@ -765,7 +828,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 identifier: stateRowIdentifier
             )))
         }
-        if failures[Self.failureSection] != nil {
+        if !chatLocked, failures[Self.failureSection] != nil {
             sections.append(ListSection(Self.failureSection, items: [Self.failureRow]))
         }
         // Once per page, however many rows stood in for kinds this app does not know.
@@ -798,7 +861,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func layoutSection(for section: String, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
         let page = content?.sections.first(where: { $0.id == section })
         if let page, let layout = page.layout {
-            let drawn = layout == .tiles && tilesFit
+            let drawn = layout == .tiles && tilesFit && !isScopedChatLocked
                 ? tileSection(section, environment: environment)
                 : tableSection(section, page: page, environment: environment, heading: true)
             if page.header != nil || holdsTopTrailingControls(section) {
@@ -844,9 +907,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// What the page shows when the server refused this device's pairing: the
     /// connection's state, with the pairing flow for this server and the app's
-    /// server picker. Nil while the pairing holds.
+    /// server picker. Nil while the pairing holds, and on a given page, whose holder says it.
     private var unpairedState: LoadState? {
-        guard let connection else { return nil }
+        guard !isGiven, let connection else { return nil }
         return UnpairedServerState.loadState(connection: connection, root: root)
     }
 
@@ -873,27 +936,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// The row with `id` on the page now, an item's detail rows included, and its section's id:
-    /// in Edit, the section it was dragged to.
-    func locate(_ id: String) -> (row: PluginScreenRow, section: String)? {
-        let moved = (editOrder ?? sentOrder)?.section(of: id)
-        for section in content?.sections ?? [] {
-            for row in section.rows {
-                if row.id == id { return (row, moved ?? section.id) }
-                if let inner = row.detailRows.first(where: { $0.id == id }) { return (inner, section.id) }
-            }
-        }
-        return nil
-    }
-
-    /// The item whose detail holds the row `id`, if it is a detail row.
-    func parent(of id: String) -> PluginScreenRow? {
-        for section in content?.sections ?? [] {
-            if let parent = section.rows.first(where: { $0.detailRows.contains { $0.id == id } }) { return parent }
-        }
-        return nil
-    }
-
     /// A row redraws when what it draws changes. A field never redraws from the draft, so typing
     /// keeps its keyboard and selection.
     override func inputs(of item: String) -> AnyHashable {
@@ -913,7 +955,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return AnyHashable(failures[section.isEmpty ? Self.failureSection : section])
         }
         if item.hasPrefix(Self.dropSlot) { return AnyHashable(dropSlotIsTile(item)) }
+        if let section = moreSection(item) { return AnyHashable(more(in: section)) }
+        if let target = showAllTarget(for: item) { return AnyHashable(target) }
         guard let (row, _) = locate(item) else { return AnyHashable(0) }
+        if drawnKind(row) == "counts" { return countsInputs(for: row) }
+        if row.kind == "session" { return sessionInputs(for: row) }
         if row.kind == "markdown" {
             // A document draws in the theme's own colours, and reads through the page's server.
             return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId)])
@@ -925,12 +971,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 AnyHashable(editOrder?.section(of: item) != nil),
             ])
         }
+        let chatLocked = isScopedChatLocked
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
         // An item keeps its section's action column while any item there has an action.
-        let reserves = row.kind == "item" && locate(item).map { reservesAction(in: $0.section) } == true
+        let reserves = !chatLocked && row.kind == "item" && locate(item).map { reservesAction(in: $0.section) } == true
+        let drawn = chatLocked ? row.redactingDetails() : withLinkSummary(row)
         return AnyHashable([
-            // Read here, so a file's summary arriving redraws the row.
-            AnyHashable(withLinkSummary(row)), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
+            // Read here, so a file's summary or lock change redraws the row.
+            AnyHashable(drawn), AnyHashable(chatLocked), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
             // Edit takes the menu away, and gives a row it moves its handle.
             AnyHashable(reserves), AnyHashable(editOrder == nil), AnyHashable(editOrder?.section(of: item) != nil),
         ])
@@ -944,48 +992,22 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         updateClock()
     }
 
-    /// Runs the page's one clock while the page is on screen and shows a running item's count, and
-    /// stops it otherwise. A count changes once a second, so a tolerant timer, not a display link.
+    /// Runs the page's one clock while the page is on screen and shows a running item's count, once a
+    /// second, or only past times, once a minute; stops it otherwise. A tolerant timer, not a display link.
     private func updateClock() {
-        let counts = isShowing && view.window != nil && shownItems.contains { locate($0)?.row.since != nil }
-        guard counts != (clock != nil) else { return }
-        guard counts else {
-            clock?.invalidate()
-            clock = nil
-            return
-        }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        let rows = isShowing && view.window != nil ? shownItems.compactMap { locate($0).map { redactedForLock($0.row) } } : []
+        let interval: TimeInterval? = rows.contains { $0.since != nil } ? 1 : rows.contains { $0.at != nil } ? 60 : nil
+        guard interval != clock?.timeInterval else { return }
+        clock?.invalidate()
+        clock = nil
+        guard let interval else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickElapsed(at: Date()) }
         }
         timer.tolerance = 0.1
         // `.common`, so the counts keep moving while the list scrolls.
         RunLoop.main.add(timer, forMode: .common)
         clock = timer
-    }
-
-    /// Whether the page's clock runs now.
-    var isCounting: Bool { clock != nil }
-
-    /// Advances every count the list shows to `now`, and what their rows say to VoiceOver: text
-    /// only, no row is configured again.
-    func tickElapsed(at now: Date) {
-        for cell in collectionView.visibleCells {
-            let labels = Self.elapsedLabels(in: cell)
-            guard !labels.isEmpty else { continue }
-            for label in labels { label.refresh(at: now) }
-            if let cell = cell as? SidebarListCell,
-               let path = collectionView.indexPath(for: cell),
-               let id = dataSource?.itemIdentifier(for: path)?.pageItem,
-               let row = locate(id)?.row {
-                cell.element.accessibilityValue = itemValue(row, at: now)
-            }
-        }
-    }
-
-    private static func elapsedLabels(in view: UIView) -> [PluginScreenElapsedLabel] {
-        view.subviews.flatMap { subview in
-            (subview as? PluginScreenElapsedLabel).map { [$0] } ?? elapsedLabels(in: subview)
-        }
     }
 
     // MARK: - Rows
@@ -1030,6 +1052,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self?.configureMarkdown(cell, id: id)
     }
 
+    private lazy var countsCell = UICollectionView.CellRegistration<PluginScreenCountsCell, String> { [weak self] cell, _, id in
+        self?.configureCounts(cell, id: id)
+    }
+
     private lazy var tileCell = UICollectionView.CellRegistration<PluginScreenTileCell, String> { [weak self] cell, _, id in
         guard let self, let (row, section) = locate(id), case .tile(let content)? = tileDrawing(of: id) else { return }
         cell.show(content, moves: editOrder?.section(of: id) != nil, palette: palette, identifier: identifier(row.id, in: section))
@@ -1062,7 +1088,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func prepareRegistrations() {
-        _ = (hostCell, leadCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tileCell, sessionCell, dropCell)
+        _ = (hostCell, leadCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, countsCell, tileCell, sessionCell, dropCell)
     }
 
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -1098,7 +1124,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// The registrations a row can be drawn by.
     enum RowCell: Hashable {
-        case host, lead, tile, session, drop, editor, field, segmented, menu, markdown, card, plain
+        case host, lead, tile, session, drop, editor, field, segmented, menu, markdown, counts, card, plain
     }
 
     /// Which registration draws `item` now, from its kind and fields and its section: a text row
@@ -1107,6 +1133,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if item == Self.hostRow { return .host }
         if item == Self.leadItem { return .lead }
         if item.hasPrefix(Self.dropSlot) { return .drop }
+        if item.hasPrefix(Self.showAllRow) { return .card }
         guard let (row, section) = locate(item) else { return .card }
         if let drawing = tileDrawing(of: item) {
             if case .session = drawing { return .session }
@@ -1119,7 +1146,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case "choice" where (row.options?.count ?? 0) <= 3: return .segmented
         case "choice": return .menu
         case "markdown": return .markdown
-        case "item", "button": return .card
+        case "counts": return .counts
+        case "item", "button", "session": return .card
         case "text" where isNote(row, in: section): return .card
         default: return .plain
         }
@@ -1139,6 +1167,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case .segmented: collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
         case .menu: collectionView.dequeueConfiguredReusableCell(using: menuCell, for: indexPath, item: item)
         case .markdown: collectionView.dequeueConfiguredReusableCell(using: markdownCell, for: indexPath, item: item)
+        case .counts: collectionView.dequeueConfiguredReusableCell(using: countsCell, for: indexPath, item: item)
         case .card: cardCell(for: item, at: indexPath)
         case .plain: super.dequeue(item, at: indexPath)
         }
@@ -1180,13 +1209,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             cell.contentConfiguration = ControlViewContent { ControlRowViews.label(note, style: .footnote, color: palette.ui.comment) }
             return
         }
-        guard let (row, section) = locate(item) else { return }
+        guard let (rawRow, section) = locate(item) else { return }
+        let row = redactedForLock(rawRow)
         let id = identifier(row.id, in: section)
         switch drawnKind(row) {
         case "value":
             // Drawn as a view, so in an item's detail it starts where the item's title does.
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
-                PluginScreenStyle.valueRow(row, style: SettingsStyle.current)
+                PluginScreenStyle.valueRow(row, style: SettingsStyle.current, large: self.drawsLargeText)
             }
             cell.accessibilityIdentifier = id
             cell.isAccessibilityElement = true
@@ -1242,6 +1272,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// action and chevron follow it). A note and a failed action's words: one read-only element.
     override func configureCard(_ cell: SidebarListCell, item: String) {
         let palette = palette
+        if let section = moreSection(item) { return configureMore(cell, section, palette: palette) }
+        if let target = showAllTarget(for: item) { return configureShowAll(cell, target, palette: palette) }
         guard let (row, section) = locate(item) else {
             // A failed action's row, which `dequeue` draws as a card too, and the page's update
             // footnote and note, which have none: their words are `configure`'s.
@@ -1260,6 +1292,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             ListScreen.background(cell, grouped: false, palette: palette)
             return
         }
+        if row.kind == "session" { return configureSession(cell, row, identifier: id, palette: palette) }
         let enabled = row.disabled != true && !pending.contains(row.id)
         if row.kind == "item" {
             // Its action in flight turns off its button, never the row: it still opens.
@@ -1282,9 +1315,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         _ cell: SidebarListCell, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
         palette: ThemePalette
     ) {
-        let row = withLinkSummary(row)
+        let chatLocked = isScopedChatLocked
+        let row = chatLocked ? row.redactingDetails() : withLinkSummary(row)
         let hasDetail = !row.detailRows.isEmpty
-        let moves = editOrder?.section(of: row.id) != nil
+        let moves = !chatLocked && editOrder?.section(of: row.id) != nil
         ListScreen.buttonRow(
             cell, identifier: id, label: row.title, value: itemValue(row, at: Date()), contextMenu: rowMenu(for: row.id)
         ) { [weak self] in
@@ -1299,7 +1333,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         var accessories: [UICellAccessory] = []
         var controls: [UIControl] = []
         let style = SettingsStyle.current
-        let reservesAction = reservesAction(in: section)
+        let reservesAction = !chatLocked && reservesAction(in: section)
         let chevronSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.chevronWidth)
         let button = row.trailingAction.map { action in
             actionButton(action, row: row, section: section, identifier: id, enabled: enabled, style: style)
@@ -1308,7 +1342,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let chevron = hasDetail ? detailButton(row, identifier: id, style: style) : nil
         if let chevron {
             controls.append(chevron)
-        } else if row.push != nil {
+        } else if row.push != nil || (row.place != nil && row.placeItem == nil) {
             accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: style.value)))
         }
         if moves { accessories.append(.reorder(displayed: .always)) }
@@ -1321,7 +1355,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         cell.contentConfiguration = ControlViewContent(
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
         ) { [self] in
-            let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: style.value) }
+            let count = PluginScreenElapsedLabel(row, color: style.value)
             // A chosen icon, drawn as the session list draws an Agent's: its Genmoji and images
             // load from this server.
             let icon = row.icon.map { choice -> UIView in
@@ -1331,7 +1365,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             }
             return Self.atLeastRowHeight(PluginScreenStyle.item(
                 row, style: style, tone: PluginScreenStyle.tone(row.status?.tone, palette: palette), count: count,
-                action: button, reservesAction: reservesAction, chevron: chevron, icon: icon
+                action: button, reservesAction: reservesAction, chevron: chevron, icon: icon, large: drawsLargeText
             ))
         }
     }
@@ -1339,6 +1373,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// What an item of a tiles section draws, read once per pass; nil for any other row, and for
     /// every item while tiles do not fit (they draw as rows).
     func tileDrawing(of item: String) -> PluginScreenTileDrawing? {
+        guard !isScopedChatLocked else { return nil }
         if let drawing = tileDrawings[item] { return drawing }
         guard tilesFit, let (row, section) = locate(item), drawnKind(row) == "item", parent(of: item) == nil,
               content?.sections.first(where: { $0.id == section })?.layout == .tiles else { return nil }
@@ -1347,9 +1382,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return drawing
     }
 
-    /// A tile and a session card open their item on a tap, outside Edit.
+    /// A tile, a session card and a session's row open their item on a tap, outside Edit.
     override func isSelectable(_ item: String) -> Bool {
-        editOrder == nil && tileDrawing(of: item) != nil
+        editOrder == nil && (tileDrawing(of: item) != nil || sessionRow(item) != nil)
     }
 
     override func select(_ item: String) {
@@ -1361,7 +1396,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// Edit, a long press drags instead. A row's button takes the press, so it carries the menu
     /// (`configureItem`); a tile's comes from the list.
     override func rowMenu(for item: String) -> UIMenu? {
-        guard editOrder == nil else { return nil }
+        guard editOrder == nil, !isScopedChatLocked else { return nil }
         guard let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
             return super.rowMenu(for: item)
         }
@@ -1373,55 +1408,48 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func collectionView(
+        _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath
+    ) {
+        willDisplayRowCell(cell, at: indexPath)
+    }
+
+    override func collectionView(
+        _ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath
+    ) {
+        sessionTallies.didEndDisplaying(cell: cell)
+    }
+
+    override func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let item = indexPaths.first.flatMap({ dataSource?.itemIdentifier(for: $0)?.pageItem }), let menu = rowMenu(for: item) else {
-            return editOrder == nil ? super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point) : nil
+        guard editOrder == nil, !isScopedChatLocked else { return nil }
+        guard let item = indexPaths.first.flatMap({ dataSource?.itemIdentifier(for: $0)?.pageItem }) else {
+            return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
+        }
+        if let row = sessionRow(item) {
+            return SessionListRowMenus.contextMenu(for: session(of: row), actions: sessionRowActions(row), in: collectionView)
+        }
+        guard let menu = rowMenu(for: item) else {
+            return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
         }
         return UIContextMenuConfiguration(actionProvider: { _ in menu })
     }
 
-    /// An item's swipe actions, which its context menu offers too (`ListScreenController`): each
-    /// asks first when its action has a confirmation, then sends `act` for the row, as the row's
-    /// button does. One whose action runs (`disabled`) is left out, and so is every one while the
-    /// row's own act is in flight. Only an action that asks nothing runs on a full swipe.
+    /// An item's swipe actions, which its context menu offers too (`ListScreenController`).
     override func rowActions(for item: String) -> [ListRowAction] {
-        guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id) else { return [] }
-        let id = identifier(row.id, in: section)
-        let style = SettingsStyle.current
-        return (row.itemActions ?? []).filter { $0.disabled != true }.map { action in
-            let destructive = action.role == "destructive"
-            // Its own colour keeps a destructive swipe from animating the row away before it asks.
-            return ListRowAction(
-                title: action.title, systemImage: action.symbol, style: destructive ? .destructive : .normal,
-                tint: destructive ? style.destructive : style.accent, performsWithFullSwipe: action.confirm == nil
-            ) { [weak self] done in
-                done(false)
-                guard let self else { return }
-                ask(
-                    action.confirm, destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
-                    anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
-                ) { [weak self] in self?.act(action.id, row: row.id, section: section) }
-            }
-        }
+        itemSwipeActions(for: item)
+    }
+
+    /// A session's are its own lists'.
+    override func trailingSwipeActions(for item: String) -> UISwipeActionsConfiguration? {
+        guard !isScopedChatLocked else { return nil }
+        guard let row = sessionRow(item) else { return super.trailingSwipeActions(for: item) }
+        return SessionListRowMenus.trailingSwipe(for: session(of: row), actions: sessionRowActions(row), palette: palette)
     }
 
     /// Whether `section`'s items keep the action's column: some item in it has an action.
     private func reservesAction(in section: String) -> Bool {
-        content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.trailingAction != nil } == true
-    }
-
-    /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button
-    /// row's and an item's action ask the same way.
-    func ask(
-        _ confirm: PluginScreenRow.Confirm?, destructive: Bool, identifier: String, anchor: UIView?,
-        perform: @escaping () -> Void
-    ) {
-        guard let confirm else { return perform() }
-        Confirmation(
-            title: confirm.title, message: confirm.message, actionTitle: confirm.button,
-            isDestructive: destructive, actionIdentifier: identifier
-        ).present(from: self, anchor: anchor, onConfirm: perform)
+        rowPlaces.withActions.contains(section)
     }
 
     /// The switcher in the toolbar on a Mac, where the page has a bar; under the bar (or at the
@@ -1466,15 +1494,4 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func holdsControlsInList() -> Bool {
         !switcherInBand
     }
-}
-
-/// A native row the page's holder puts above the server's sections, drawn as Settings' index rows are, with its own
-/// section footer. `inputs` is what it is drawn from, read on each pass, so a change redraws it.
-@MainActor
-struct PluginScreenLeadRow {
-    /// Draws the cell; the page is the screen a tap opens over.
-    var configure: (SettingsIndexRowCell, UIViewController) -> Void
-    var inputs: () -> AnyHashable
-    /// The line under the row's section; nil for none.
-    var footer: String?
 }

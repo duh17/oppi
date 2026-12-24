@@ -37,7 +37,7 @@ final class FileBrowserPinsSection: PinsSection {
                 // main checkout's. Everything else is the Pinned screen's alone.
                 case .hostHome: pin.target.isBrowserPlace
                 case .workspace(let workspaceId, nil): pin.target.isBrowserPlace && pin.target.workspaceId == workspaceId
-                case .workspace: false
+                case .workspace, .session: false
                 }
             },
             open: { pin, _ in
@@ -145,7 +145,7 @@ final class FileBrowserPinsSection: PinsSection {
             let path = rowPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard isFolder else { return .file(.workspace(id: workspaceId, worktree: nil), path: path, line: nil) }
             return .files(workspace: workspaceId, path: path.isEmpty ? nil : path)
-        case .workspace:
+        case .workspace, .session:
             return nil
         }
     }

@@ -129,9 +129,15 @@ final class PaneLauncherViewController: UIViewController {
         // and no saved host that serves it). Reading `entry(for:)` tracks those capabilities.
         for (choice, button) in zip(Choice.allCases, buttons) {
             button.isEnabled = entry(for: choice) != nil
+            let subtitle = choice.subtitle(isProject: connection?.hasPlaces == true)
+            if button.configuration?.subtitle != subtitle { button.configuration?.subtitle = subtitle }
         }
         let choices = (pins?.store.pins ?? []).filter { $0.target.isBrowserPlace }.map { PinnedChoice(pin: $0, workspaceName: workspaceName($0.target.workspaceId)) }
         if choices != shownPins { showPinned(choices) }
+    }
+
+    private var connection: ServerConnection? {
+        root.flatMap { PaneEntries.connection(serverId, $0.coordinator) }
     }
 
     /// This leaf's server's pins, never the window's active server's.
@@ -241,7 +247,7 @@ final class PaneLauncherViewController: UIViewController {
     private func button(for choice: Choice) -> UIButton {
         var configuration = UIButton.Configuration.gray()
         configuration.title = choice.title
-        configuration.subtitle = choice.subtitle
+        configuration.subtitle = choice.subtitle(isProject: connection?.hasPlaces == true)
         configuration.image = UIImage(systemName: choice.symbol)
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title2)
         configuration.imagePadding = 16
@@ -267,12 +273,12 @@ final class PaneLauncherViewController: UIViewController {
     /// a sandbox or relative mount still opens the saved host list, which is where a host that
     /// serves this server is picked.
     private func offersFolderTerminal() -> Bool {
-        guard let root, let connection = PaneEntries.connection(serverId, root.coordinator) else { return true }
+        guard let connection else { return true }
         return SSHTerminalFolderAvailability.offers(connection: connection)
     }
 
     /// The entry a choice opens; nil for Files and Terminal outside a
-    /// workspace. A web page opens with no address, its field up.
+    /// workspace, and Files on a server that serves none. A web page opens with no address, its field up.
     private func entry(for choice: Choice) -> PaneStackEntry? {
         switch choice {
         case .web:
@@ -280,6 +286,7 @@ final class PaneLauncherViewController: UIViewController {
         case .sessions:
             return PaneStackEntry(serverId: serverId, route: .sessions(workspace: workspaceId))
         case .files:
+            guard connection?.offersFiles ?? true else { return nil }
             return workspaceId.map { PaneStackEntry(serverId: serverId, route: .files(workspace: $0, path: nil)) }
         case .terminal:
             guard let workspaceId, offersFolderTerminal() else { return nil }
@@ -301,8 +308,11 @@ private extension PaneLauncherViewController.Choice {
         }
     }
 
-    var subtitle: String {
+    func subtitle(isProject: Bool) -> String {
         switch self {
+        case .sessions where isProject: String(localized: "This project's sessions")
+        case .files where isProject: String(localized: "Browse this project's files")
+        case .terminal where isProject: String(localized: "A shell in this project's folder")
         case .sessions: String(localized: "This workspace's sessions")
         case .files: String(localized: "Browse this workspace's files")
         case .terminal: String(localized: "A shell in this workspace's folder")

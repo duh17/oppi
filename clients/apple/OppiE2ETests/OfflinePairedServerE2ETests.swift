@@ -54,7 +54,7 @@ final class OfflinePairedServerE2ETests: E2ETestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 10), "Offline choice did not become current")
         XCTAssertFalse(first.exists, "Selection incorrectly reverted to the connected server")
         XCTAssertTrue(app.staticTexts["Server Data Unavailable"].waitForExistence(timeout: 25), "Inbox did not report unavailable data")
-        XCTAssertTrue(app.staticTexts["Offline E2E's workspace and session data are unavailable."].exists)
+        XCTAssertTrue(app.staticTexts["What is on Offline E2E can't be shown now."].exists)
         XCTAssertFalse(app.buttons["workspace.open.e2e-workspace"].exists, "Inbox leaked the other server's workspace")
         try saveLabScreenshot(name: "offline-paired-inbox")
 

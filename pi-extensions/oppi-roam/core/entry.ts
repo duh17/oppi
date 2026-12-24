@@ -2,19 +2,28 @@
 // built only from its own package's files. One source, so the app gets the frames and the sign-in it gets from Oppi.
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+export { isCredentialPath, type ProtectedRoots } from "../../../server/src/credential-paths.ts";
+export { compareDirEntryNames } from "../../../server/src/dir-order.ts";
+export { isPathWithinRoot } from "../../../server/src/path-utils.ts";
 export {
-  CONVERSATION_CLIENT_DOCS,
+  liveView,
   previewToolOutput,
   projectEntry,
+  queueView,
   renderToolCall,
   toolCallsOf,
 } from "../../../server/src/durable-conversation-view.ts";
+export { DevicePairing, pairingApprovalMessage } from "../../../server/src/device-pairing.ts";
 export { MobileRendererRegistry } from "../../../server/src/mobile-renderer.ts";
+export { PushSender } from "../../../server/src/push/push-sender.ts";
+export { checkPushRegistration } from "../../../server/src/push/registration.ts";
+export { parseRelayOrigin } from "../../../server/src/push/relay-origin.ts";
 export { ensureIdentityMaterial, identityConfigForDataDir } from "../../../server/src/security.ts";
 export {
   parseConversationStreamAttach,
   parseConversationStreamOlder,
 } from "../../../server/src/session-command-parse.ts";
+export { SourceRateLimiter } from "../../../server/src/source-rate-limit.ts";
 export {
   DeviceAuthStore,
   normalizeDeviceName,
@@ -24,3 +33,33 @@ export {
 declare const OPPI_SERVER_VERSION: string;
 /** The Oppi server release this bundle speaks for: the app asks for at least a certain one. */
 export const oppiVersion: string = OPPI_SERVER_VERSION;
+
+/** Oppi's content type of each file extension it knows (`protocol/formats.json`). */
+declare const OPPI_FILE_TYPES: Readonly<Record<string, string>>;
+const fileTypes = new Map(Object.entries(OPPI_FILE_TYPES));
+const TEXT_FILENAMES = new Set([
+  "makefile",
+  "dockerfile",
+  "license",
+  "readme",
+  "changelog",
+  "contributing",
+  "authors",
+  "codeowners",
+  "procfile",
+  "gemfile",
+  "rakefile",
+  "vagrantfile",
+  "justfile",
+  "brewfile",
+]);
+/** The type Oppi's server serves a file of this name as. */
+export const fileType = (name: string): string => {
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  const dot = base.lastIndexOf(".");
+  if (dot > 0 && dot < base.length - 1) {
+    const known = fileTypes.get(base.slice(dot + 1).toLowerCase());
+    if (known !== undefined) return known;
+  }
+  return TEXT_FILENAMES.has(base.toLowerCase()) ? "text/plain; charset=utf-8" : "application/octet-stream";
+};

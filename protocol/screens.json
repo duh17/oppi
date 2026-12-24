@@ -1583,6 +1583,264 @@
         }
       ]
     },
+    "project": {
+      "title": "Orchard",
+      "sections": [
+        {
+          "id": "things",
+          "header": "Things",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "i-plan",
+              "title": "Planting plan",
+              "subtitle": "Document",
+              "symbol": "doc.text",
+              "place": "p-orchard",
+              "placeItem": "i-plan"
+            },
+            {
+              "kind": "item",
+              "id": "i-sketch",
+              "title": "Irrigation sketch",
+              "subtitle": "Board · on computer",
+              "symbol": "rectangle.3.group",
+              "place": "p-orchard",
+              "placeItem": "i-sketch"
+            }
+          ]
+        },
+        {
+          "id": "notes",
+          "header": "Notes",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "n-crates",
+              "title": "Count the crates",
+              "at": 1766393820000,
+              "actions": [
+                {
+                  "id": "archive",
+                  "title": "Archive",
+                  "symbol": "archivebox",
+                  "fullSwipe": false
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "n-pump",
+              "title": "Fix the pump",
+              "at": 1766391480000,
+              "actions": [
+                {
+                  "id": "archive",
+                  "title": "Archive",
+                  "symbol": "archivebox",
+                  "fullSwipe": false
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "n-frost",
+              "title": "Frost alarm by text",
+              "at": 1766304000000,
+              "actions": [
+                {
+                  "id": "archive",
+                  "title": "Archive",
+                  "symbol": "archivebox",
+                  "fullSwipe": false
+                }
+              ]
+            }
+          ],
+          "more": {
+            "after": 2,
+            "title": "Load more",
+            "page": "p-orchard/notes/3"
+          }
+        },
+        {
+          "id": "sessions",
+          "header": "Sessions",
+          "rows": [
+            {
+              "kind": "session",
+              "id": "s-switch",
+              "title": "Order the new float switch",
+              "at": 1766393820000,
+              "place": "p-orchard",
+              "mark": "needs_you",
+              "fallback": "Order the new float switch · Needs you"
+            },
+            {
+              "kind": "session",
+              "id": "s-pump",
+              "title": "Fix the pump",
+              "at": 1766393700000,
+              "place": "p-orchard",
+              "mark": "failed",
+              "reason": "The model's sign-in has expired.",
+              "fallback": "Fix the pump · Failed · The model's sign-in has expired."
+            },
+            {
+              "kind": "session",
+              "id": "s-heat",
+              "title": "Heating costs",
+              "at": 1766393460000,
+              "place": "p-orchard",
+              "mark": "working",
+              "fallback": "Heating costs · Working"
+            },
+            {
+              "kind": "session",
+              "id": "s-trays",
+              "title": "Count the trays",
+              "at": 1766392800000,
+              "place": "p-orchard",
+              "mark": "unread",
+              "fallback": "Count the trays · Unread"
+            },
+            {
+              "kind": "session",
+              "id": "s-frost",
+              "title": "Frost alarm",
+              "at": 1766391480000,
+              "place": "p-orchard",
+              "fallback": "Frost alarm"
+            }
+          ]
+        },
+        {
+          "id": "projects",
+          "header": "Projects",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-greenhouse",
+              "title": "Greenhouse",
+              "subtitle": "1 working",
+              "symbol": "folder",
+              "place": "p-greenhouse"
+            }
+          ]
+        }
+      ]
+    },
+    "projectMore": {
+      "title": "Orchard",
+      "sections": [
+        {
+          "id": "notes",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "n-frost",
+              "title": "Frost alarm by text",
+              "at": 1766394000000
+            },
+            {
+              "kind": "item",
+              "id": "n-saw",
+              "title": "Sharpen the saw",
+              "at": 1766194000000
+            }
+          ],
+          "footer": "Older notes are on your computer."
+        }
+      ]
+    },
+    "counts": {
+      "title": "Subagents",
+      "summary": {
+        "title": "Subagents",
+        "symbol": "person.2",
+        "tallies": [
+          {
+            "title": "Needs you",
+            "value": 1,
+            "tone": "warning"
+          },
+          {
+            "title": "Working",
+            "value": 2,
+            "tone": "accent"
+          },
+          {
+            "title": "Done",
+            "value": 281,
+            "tone": "secondary"
+          }
+        ]
+      },
+      "sections": [
+        {
+          "id": "subagents",
+          "rows": [
+            {
+              "kind": "counts",
+              "id": "states",
+              "closed": [
+                "migration-plan",
+                "sync-engine"
+              ],
+              "counts": [
+                {
+                  "id": "needs",
+                  "title": "Needs you",
+                  "value": 1,
+                  "tone": "warning",
+                  "rows": [
+                    {
+                      "kind": "item",
+                      "id": "migration-plan",
+                      "title": "migration-plan",
+                      "link": "oppi://session/s-release.migration-plan",
+                      "subtitle": "Drop the old cache table now, or keep it for one more release?"
+                    }
+                  ]
+                },
+                {
+                  "id": "working",
+                  "title": "Working",
+                  "value": 2,
+                  "tone": "accent",
+                  "push": "working",
+                  "rows": [
+                    {
+                      "kind": "item",
+                      "id": "sync-engine",
+                      "title": "sync-engine",
+                      "link": "oppi://session/s-release.sync-engine",
+                      "subtitle": "bash",
+                      "since": 1766394000000
+                    }
+                  ]
+                },
+                {
+                  "id": "failed",
+                  "title": "Failed",
+                  "value": 0,
+                  "tone": "danger",
+                  "push": "failed"
+                },
+                {
+                  "id": "done",
+                  "title": "Done",
+                  "value": 281,
+                  "tone": "secondary",
+                  "push": "done"
+                }
+              ],
+              "fallback": "1 needs you, 2 working, 281 done"
+            }
+          ]
+        }
+      ]
+    },
     "dictionary": {
       "title": "Dictation Dictionary",
       "search": {
@@ -3234,7 +3492,7 @@
   ],
   "places": {
     "capability": {
-      "version": 1
+      "version": 2
     },
     "watches": {
       "tree": {
@@ -3248,7 +3506,7 @@
       "place": {
         "type": "watch",
         "watch": "w1",
-        "entry": "oppi.place",
+        "entry": "oppi.place.page",
         "scope": "server",
         "page": "p-greenhouse",
         "v": 1

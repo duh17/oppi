@@ -10,8 +10,10 @@ enum ServerPlaces {
     /// Page `tree`: a `PlaceTree`.
     static let treeEntry = "oppi.places"
     static let treePage = "tree"
-    /// Page a place's id: a `PlacePage`.
-    static let placeEntry = "oppi.place"
+    /// Page a place's id: a `PluginScreenPage` of what it holds.
+    static let placeEntry = "oppi.place.page"
+    /// The first `capabilities.places` version that answers it.
+    static let placeEntryVersion = 2
     /// Page an item's id: a `PlaceItemPage`.
     static let itemEntry = "oppi.item"
 }
@@ -123,21 +125,8 @@ struct PlaceTree: Decodable, Equatable, Sendable {
     }
 }
 
-/// One place's page.
-struct PlacePage: Decodable, Equatable, Sendable {
-    let title: String
-    /// The titles of the places it is in, outermost first.
-    let path: [String]
-    let items: [PlaceItem]
-    let sessions: [PlaceSession]
-    /// The places right inside it, by id; the tree names them.
-    let places: [String]
-    /// It has older sessions than the ones listed.
-    var olderSessions: Bool?
-}
-
-/// The one mark a session of a place carries; one at rest carries none.
-enum SessionMark: String, Decodable, Sendable {
+/// The one mark a session's row carries (`PluginScreenRow.mark`, `SessionStanding`); one at rest carries none.
+enum SessionMark: String, Codable, Sendable {
     /// Something from it waits on the person.
     case needsYou = "needs_you"
     /// Its last run failed.
@@ -147,50 +136,14 @@ enum SessionMark: String, Decodable, Sendable {
     case unread
 }
 
-/// A session as its place lists it.
-struct PlaceSession: Decodable, Equatable, Sendable {
-    let session: Session
-    /// The server's own word on the mark: `null` is none. A server that leaves `mark` out leaves it to
-    /// the app.
-    private let serverMark: SessionMark??
-    /// Why its last run failed.
-    let reason: String?
-
-    private enum CodingKeys: CodingKey { case mark, reason }
-
-    init(from decoder: Decoder) throws {
-        session = try SessionSummary(from: decoder).session
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        serverMark = fields.contains(.mark) ? .some(try? fields.decode(SessionMark.self, forKey: .mark)) : nil
-        reason = try? fields.decode(String.self, forKey: .reason)
-    }
-
-    /// `seenAt`: when this device last showed the session.
-    func mark(seenAt: Date) -> SessionMark? {
-        if let serverMark { return serverMark }
-        switch session.status {
-        case .starting, .busy: return .working
-        case .ready, .stopping, .stopped, .error, .unknown: break
-        }
-        return session.lastAgentReplyAt.map { $0 > seenAt } == true ? .unread : nil
-    }
-
-    /// Newest first, the ones with a mark above the rest, and how many of the rest fold: all but the
-    /// newest `few`.
-    static func listed(_ sessions: [Self], few: Int, mark: (Self) -> SessionMark?) -> (shown: [Self], more: [Self]) {
-        let newest = sessions.sorted { ($0.session.lastActivity, $0.session.id) > ($1.session.lastActivity, $1.session.id) }
-        let quiet = newest.filter { mark($0) == nil }
-        return (newest.filter { mark($0) != nil } + quiet.prefix(few), Array(quiet.dropFirst(few)))
-    }
-}
-
-struct PlaceItem: Decodable, Equatable, Sendable {
-    let id: String
-    let title: String
-    /// An SF Symbol.
-    let symbol: String
-    /// What it is, in the server's word for the person: shown, never compared.
-    let type: String
+/// What a server that marks its sessions says of one: `mark` and `reason` in `GET /sessions/recent`
+/// and session events. It knows what waits and what was read on any device, so it stands over what
+/// this device makes out itself (`SessionStatusKind.resolve`).
+struct SessionStanding: Equatable, Sendable {
+    /// Nil: at rest.
+    let mark: SessionMark?
+    /// Why its last run failed, with the mark `failed` only.
+    var reason: String? = nil
 }
 
 /// What an item opens as: the best of `PlaceItemPage.draws` the server can offer.

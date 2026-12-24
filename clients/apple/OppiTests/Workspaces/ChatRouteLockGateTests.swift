@@ -133,4 +133,195 @@ struct ChatRouteLockGateTests {
         fixture.navigation.setViewControllers([], animated: false)
         #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
     }
+
+    @Test("an already-open subagent chat is covered as soon as its parent session's lock comes back")
+    func openSubagentChatIsCoveredWhenParentLockComesBack() async throws {
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        let parent = makeTestSession(id: "sess-parent", workspaceId: "w1", status: .stopped)
+        var subagent = makeTestSession(id: "sess-parent.7", workspaceId: "w1", status: .stopped)
+        subagent.parentSessionId = parent.id
+        fixture.connection.sessionStore.upsert(parent)
+        fixture.connection.sessionStore.upsert(subagent)
+
+        // Parent is locked, then unlocked for the current generation so the subagent chat opens.
+        fixture.locks.lock(.session(serverId: fixture.serverId, sessionId: parent.id), unlockedForNow: true)
+        let route = push(subagent.id, workspaceId: "w1", in: fixture)
+        let openChat = try #require(route.chat, "an unlocked parent lets its subagent chat open")
+        #expect(!hasLockCover(route))
+
+        // App leaves foreground and returns: the temporary unlock ends and the parent lock returns.
+        AppLockService.shared.appDidEnterBackground()
+        AppLockService.shared.sceneDidBecomeActive()
+
+        let covered = await waitForMainActorCondition(timeout: .seconds(3)) {
+            fixture.navigation.view.layoutIfNeeded()
+            return route.chat == nil && hasLockCover(route)
+        }
+        #expect(covered, "the open subagent chat stayed visible after its parent lock returned")
+        #expect(openChat.viewIfLoaded?.superview == nil, "the subagent chat's view stayed in the hierarchy")
+
+        fixture.navigation.setViewControllers([], animated: false)
+        #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
+    }
+
+    @Test("a busy subagent stays locked after a recent-list refresh prunes it from the session store")
+    func busySubagentStaysCoveredAfterRecentListRefreshPrunesIt() async throws {
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        let oldCreatedAt = Date().addingTimeInterval(-600)
+        let parent = makeTestSession(id: "sess-parent", workspaceId: "w1", status: .ready)
+        var subagent = Session(
+            id: "sess-parent.9",
+            workspaceId: "w1",
+            name: "Worker",
+            status: .busy,
+            createdAt: oldCreatedAt,
+            lastActivity: Date(),
+            messageCount: 2,
+            tokens: .init(input: 10, output: 10),
+            cost: 0
+        )
+        subagent.parentSessionId = parent.id
+        fixture.connection.sessionStore.upsert(parent)
+        fixture.connection.sessionStore.upsert(subagent)
+
+        fixture.locks.lock(.session(serverId: fixture.serverId, sessionId: parent.id), unlockedForNow: true)
+        let route = push(subagent.id, workspaceId: "w1", in: fixture)
+        let openChat = try #require(route.chat, "an unlocked parent lets its busy subagent chat open")
+        #expect(!hasLockCover(route))
+
+        // Mirror Pi Roam's /sessions/recent refresh on connect: omits subagents, pruning the >180s busy record.
+        fixture.connection.sessionStore.applyRecentWorkspaceSummaryProjection(
+            workspaceIds: ["w1"],
+            summaries: [SessionSummary(from: parent)]
+        )
+        #expect(fixture.connection.sessionStore.session(id: subagent.id) == nil)
+
+        // Ask notification redaction must still know this subagent belongs to the locked parent.
+        let ask = AskRequest(
+            id: "ask-sub-1",
+            sessionId: subagent.id,
+            questions: [AskQuestion(id: "q1", question: "Secret?", options: [], multiSelect: false)],
+            allowCustom: true,
+            timeout: nil,
+            workspaceId: "w1"
+        )
+        #expect(fixture.connection.askTextIsLocked(ask)(), "askTextIsLocked lost the parent lock after list refresh pruned the subagent")
+
+        // Leaving and returning to the app ends the temporary unlock: the subagent chat must be covered.
+        AppLockService.shared.appDidEnterBackground()
+        AppLockService.shared.sceneDidBecomeActive()
+
+        let covered = await waitForMainActorCondition(timeout: .seconds(3)) {
+            fixture.navigation.view.layoutIfNeeded()
+            return route.chat == nil && hasLockCover(route)
+        }
+        #expect(covered, "the busy subagent chat stayed visible after list refresh pruned it and the lock returned")
+        #expect(openChat.viewIfLoaded?.superview == nil)
+
+        fixture.navigation.setViewControllers([], animated: false)
+        #expect(await fixture.routes.settle(), "a request outlived the test that answered it")
+    }
+
+    @Test("parent links load beside the refresh without mutating lists, blocking slow servers, retrying 404s, or running without a lock")
+    func listRefreshLoadsUnloadedMiddleAncestorsWhenSessionLockExists() async throws {
+        let serverId = "sha256:refresh-ancestors-\(UUID().uuidString)"
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let recentJSON = """
+        {"sessions":[
+          {"id":"grandchild-r","workspaceId":"w1","name":"Grandchild","status":"ready","createdAt":\(nowMs),"lastActivity":\(nowMs),"messageCount":1,"tokens":{"input":0,"output":0},"cost":0,"parentSessionId":"middle-r"},
+          {"id":"orphan-r","workspaceId":"w1","name":"Orphan","status":"ready","createdAt":\(nowMs),"lastActivity":\(nowMs),"messageCount":1,"tokens":{"input":0,"output":0},"cost":0,"parentSessionId":"deleted-parent"}
+        ]}
+        """
+        let routes = TestURLProtocol.routeScope { request in
+            if request.url?.path == "/sessions/recent" {
+                return try mockJSONResponse(status: 200, json: recentJSON, for: request)
+            }
+            if request.url?.path == "/workspaces" {
+                return try mockJSONResponse(
+                    status: 200,
+                    json: #"{"workspaces":[{"id":"w1","name":"W1","skills":[],"createdAt":1,"updatedAt":1}],"summaries":[]}"#,
+                    for: request
+                )
+            }
+            return try mockJSONResponse(status: 200, json: "{}", for: request)
+        }
+        defer { routes.end() }
+
+        let client = makeTestURLProtocolClient(host: "refresh-ancestors.test")
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.workspaceStore.workspaces = [makeTestWorkspace(id: "w1", name: "W1")]
+
+        let locks = ScopedLockService.shared
+        let restoreLookup = locks.sessionLookup
+        locks.sessionLookup = { [coordinator = root.coordinator] sId, sessId in
+            coordinator.connection(for: sId)?.sessionStore.session(id: sessId)
+        }
+        defer {
+            locks.sessionLookup = restoreLookup
+            locks.forgetServer(serverId)
+        }
+
+        // 1. No lock on this server => zero ancestor record requests.
+        var asked: [String] = []
+        connection._getSessionRecordForTesting = { id in
+            asked.append(id)
+            throw APIError.server(status: 404, message: "Not found")
+        }
+        await connection.refreshSessionList(force: true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(asked.isEmpty, "list refresh requested ancestors even though no session lock existed")
+
+        // 2. With a session lock: a slow server does NOT hold up refreshSessionList;
+        //    the lists stay unchanged (old middle-r is NOT inserted into sessionStore);
+        //    a 404 is asked only once across refreshes.
+        locks.lock(.session(serverId: serverId, sessionId: "root-r"))
+        var releaseMiddle: CheckedContinuation<Void, Never>?
+        connection._getSessionRecordForTesting = { id in
+            asked.append(id)
+            if id == "deleted-parent" {
+                throw APIError.server(status: 404, message: "Not found")
+            }
+            if id == "middle-r" {
+                await withCheckedContinuation { continuation in
+                    releaseMiddle = continuation
+                }
+                var middle = makeTestSession(id: id, workspaceId: "w1", status: .stopped)
+                middle.parentSessionId = "root-r"
+                return middle
+            }
+            return makeTestSession(id: id, workspaceId: "w1", status: .stopped)
+        }
+
+        await connection.refreshSessionList(force: true)
+        // Refresh already completed while middle-r is still in flight!
+        #expect(!connection.sessionStore.lastSyncFailed)
+        #expect(Set(connection.sessionStore.listProjectionSessions.map(\.id)) == ["grandchild-r", "orphan-r"])
+        #expect(connection.sessionStore.session(id: "middle-r") == nil)
+
+        let startedSlowFetch = await waitForMainActorCondition(timeout: .seconds(2)) {
+            releaseMiddle != nil
+        }
+        #expect(startedSlowFetch, "background ancestor task did not start for middle-r")
+        releaseMiddle?.resume()
+        releaseMiddle = nil
+
+        let lockedGrandchild = await waitForMainActorCondition(timeout: .seconds(2)) {
+            locks.isLocked(locks.sessionTarget(serverId: serverId, sessionId: "grandchild-r"))
+        }
+        #expect(lockedGrandchild, "grandchild-r was not locked by root-r after background ancestor link load")
+        // Session lists stayed unchanged: middle-r was NOT upserted into sessionStore or list projection.
+        #expect(connection.sessionStore.session(id: "middle-r") == nil)
+        #expect(Set(connection.sessionStore.listProjectionSessions.map(\.id)) == ["grandchild-r", "orphan-r"])
+
+        // A second refresh must NOT re-ask for the 404 deleted-parent (or already-learned middle-r).
+        let deletedCountAfterFirst = asked.filter { $0 == "deleted-parent" }.count
+        #expect(deletedCountAfterFirst == 1)
+        await connection.refreshSessionList(force: true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(asked.filter { $0 == "deleted-parent" }.count == 1, "404 ancestor was asked more than once")
+        #expect(asked.filter { $0 == "middle-r" }.count == 1, "already-learned ancestor was asked again")
+    }
 }

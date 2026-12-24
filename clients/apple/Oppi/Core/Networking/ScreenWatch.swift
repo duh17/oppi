@@ -98,6 +98,12 @@ final class ScreenWatch<Value: Decodable & Equatable> {
         stream?.reconnect()
     }
 
+    /// Runs `action` for `row` of the page, as the server sent it.
+    func act(_ action: String, row: String?, values: [PluginScreenValue]?) async -> PluginScreenStream.Result {
+        guard let stream, let watchId else { return .init(ok: false, message: String(localized: "Connection lost. Try again.")) }
+        return await stream.act(watch: watchId, action: action, row: row, values: values)
+    }
+
     private func receive(_ message: PluginScreenServerMessage) {
         switch message {
         case .value, .ops:

@@ -259,6 +259,7 @@ extension AppOpener {
 
         var matches: [ResourceReferenceMatch] = []
         for scope in scopes {
+            guard scope.connection.offersHostFiles else { continue }
             guard let apiClient = scope.connection.apiClient else { return .unavailable }
             for candidatePath in WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath) {
                 do {
@@ -295,26 +296,67 @@ extension AppOpener {
             return .notApplicable
         }
 
-        let scopes: [(serverID: String, connection: ServerConnection, workspace: Workspace)]
+        let scopes: [(serverID: String, connection: ServerConnection, workspaceName: String)]
         if let sourceServerID = reference.sourceServerID {
-            guard let connection = sourceConnection(of: reference),
-                  let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceID }) else {
+            guard let connection = sourceConnection(of: reference) else {
                 return .unavailable
             }
-            scopes = [(sourceServerID, connection, workspace)]
+            if let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceID }) {
+                scopes = [(sourceServerID, connection, workspace.name)]
+            } else if connection.hasPlaces, connection.offersFiles {
+                let placeName = connection.heldPlaceTree?.value?[workspaceID]?.title ?? ""
+                scopes = [(sourceServerID, connection, placeName)]
+            } else {
+                return .unavailable
+            }
         } else {
             scopes = coordinator.connections.compactMap { serverID, connection in
-                guard let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceID }) else {
-                    return nil
+                if let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceID }) {
+                    return (serverID, connection, workspace.name)
                 }
-                return (serverID, connection, workspace)
+                if connection.hasPlaces, connection.offersFiles {
+                    let placeName = connection.heldPlaceTree?.value?[workspaceID]?.title ?? ""
+                    return (serverID, connection, placeName)
+                }
+                return nil
             }
             guard !scopes.isEmpty else { return .unavailable }
         }
 
         var matches: [ResourceReferenceMatch] = []
         for scope in scopes {
+            guard scope.connection.offersFiles else { continue }
             guard let apiClient = scope.connection.apiClient else { return .unavailable }
+
+            // On a server with places (Pi Roam), resolve relative chat links against
+            // the session's own folder (which may differ from the project's).
+            if scope.connection.hasPlaces, let sourceSessionID = reference.sourceSessionID, !sourceSessionID.isEmpty {
+                let candidates = WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
+                let outcome = try await exactFileListingResult(
+                    candidates,
+                    workspaceID: workspaceID,
+                    worktreeID: nil,
+                    sessionID: sourceSessionID,
+                    apiClient: apiClient
+                )
+                switch outcome {
+                case .present(let path):
+                    matches.append(.workspaceFile(WorkspaceFileResourceReference(
+                        serverID: scope.serverID,
+                        workspaceID: workspaceID,
+                        worktreeID: nil,
+                        path: path,
+                        workspaceName: scope.workspaceName,
+                        serverName: resourceReferenceServerName(scope.serverID),
+                        sessionID: sourceSessionID
+                    )))
+                case .absent:
+                    break
+                case .truncated, .unavailable:
+                    return .unavailable
+                }
+                continue
+            }
 
             // Resolve the source session's checkout. A missing or foreign
             // source session means the checkout is unknown: list the main
@@ -367,7 +409,7 @@ extension AppOpener {
                     workspaceID: workspaceID,
                     worktreeID: effectiveWorktreeID,
                     path: path,
-                    workspaceName: scope.workspace.name,
+                    workspaceName: scope.workspaceName,
                     serverName: resourceReferenceServerName(scope.serverID)
                 )))
             case .absent:
@@ -387,6 +429,7 @@ extension AppOpener {
         _ filePaths: [String],
         workspaceID: String,
         worktreeID: String?,
+        sessionID: String? = nil,
         apiClient: APIClient
     ) async throws -> ExactFileListingOutcome {
         guard let firstPath = filePaths.first else { return .absent }
@@ -405,6 +448,7 @@ extension AppOpener {
                     workspaceId: workspaceID,
                     path: directoryPath,
                     worktreeId: worktreeID,
+                    sessionId: sessionID,
                     after: after
                 )
             } catch {
@@ -473,7 +517,7 @@ extension AppOpener {
 
         case .workspaceFile(let file):
             guard let connection = coordinator.connection(for: file.serverID),
-                  connection.workspaceStore.workspaces.contains(where: { $0.id == file.workspaceID }) else {
+                  connection.hasPlaces || connection.workspaceStore.workspaces.contains(where: { $0.id == file.workspaceID }) else {
                 guard isCurrent(generation) else { return .finished }
                 toast("Could not open file \(file.path)")
                 return .finished
@@ -520,7 +564,18 @@ extension AppOpener {
         _ file: WorkspaceFileResourceReference,
         reference: ResourceReference
     ) -> WorkspaceLinkedFileNavTarget {
-        .workspaceFile(
+        if let sessionID = file.sessionID {
+            return .sessionFile(
+                serverId: file.serverID,
+                workspaceId: file.workspaceID,
+                sessionId: sessionID,
+                path: file.path,
+                lineAnchor: reference.lineAnchor,
+                headingAnchor: reference.headingAnchor,
+                sourceSessionId: reference.sourceSessionID
+            )
+        }
+        return .workspaceFile(
             serverId: file.serverID,
             workspaceId: file.workspaceID,
             worktreeId: file.worktreeID,
@@ -693,13 +748,25 @@ extension AppOpener {
               let connection = sourceConnection(of: reference), let api = connection.apiClient else { return nil }
         switch ResourceReferenceFileLookupPolicy.kind(for: reference) {
         case .hostFile:
-            guard path == "~" || path.hasPrefix("~/") else { return nil }
+            guard connection.offersHostFiles, path == "~" || path.hasPrefix("~/") else { return nil }
             let folder = FileBrowserHostHomePath.directoryPath(rawPath: path)
             guard (try? await api.listHostDirectory(path: folder)) != nil else { return nil }
             return FileBrowserNavTarget(serverId: serverID, scope: .hostHome, path: folder)
         case .workspaceFile:
-            guard let workspaceID = reference.workspaceID else { return nil }
+            guard connection.offersFiles, let workspaceID = reference.workspaceID else { return nil }
             let folder = path.hasSuffix("/") ? path : path + "/"
+            if connection.hasPlaces, let sourceSessionID = reference.sourceSessionID, !sourceSessionID.isEmpty {
+                guard (try? await api.listWorkspaceDirectory(
+                    workspaceId: workspaceID,
+                    path: folder,
+                    sessionId: sourceSessionID
+                )) != nil else { return nil }
+                return FileBrowserNavTarget(
+                    serverId: serverID,
+                    scope: .session(workspaceId: workspaceID, sessionId: sourceSessionID),
+                    path: folder
+                )
+            }
             // The source session's checkout first, then main for a folder only
             // main has: a git-ignored folder such as `.internal/…` is not
             // checked out into a worktree, exactly as a file there is not.

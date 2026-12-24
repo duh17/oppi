@@ -161,11 +161,14 @@ protocol ComposerBarHosting: AnyObject {
     /// The bar's fitted height changed outside the host's own update (the
     /// Ask card measured itself): measure the bar again.
     func barHeightDidChange()
+    /// The inline Ask card folded or expanded.
+    func askCollapsedDidChange(_ collapsed: Bool)
 }
 
 extension ComposerBarHosting {
     var askAutoAdvanceController: AskInlineAutoAdvanceController? { nil }
     func barHeightDidChange() {}
+    func askCollapsedDidChange(_ collapsed: Bool) {}
 }
 
 /// Thinking-level list plus optional "Save as Default". UIKit so the composer

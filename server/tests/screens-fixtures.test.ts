@@ -27,9 +27,11 @@ describe("plugin screens protocol fixture", () => {
     expect([...kinds].sort()).toEqual([
       "button",
       "choice",
+      "counts",
       "field",
       "item",
       "markdown",
+      "session",
       "text",
       "toggle",
       "value",

@@ -198,6 +198,10 @@ final class ServerRouteController {
         transportFailureDisposition == .failClosed
     }
 
+    /// The last setup pass that ended failed, and none got through since: false until the first one
+    /// ends, and while a new one runs that no timer started.
+    var hasFailed: Bool { transportFailureDisposition != nil }
+
     /// Whether a timer may retry first setup after its last pass. Boundaries
     /// (path, route, foreground) retry on `canAutomaticallyRetryInitialTransport`.
     var canRetryInitialTransportOnTimer: Bool {

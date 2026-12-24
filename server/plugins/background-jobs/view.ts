@@ -16,7 +16,7 @@ import {
   type ViewTarget,
 } from "oppi/v1";
 import { DurableJobs, type Job } from "./contract.js";
-import { displayCommand, displayLines } from "./jobs.js";
+import { commandTitle, formatDuration, outputTail } from "./jobs.js";
 import { readTrees, signalTree, type ListeningPort, type ProcessInfo } from "./processes.js";
 
 // The jobs view of a durable chat. A pill by the composer counts the jobs that run and the
@@ -82,73 +82,10 @@ export function runnerKey(chat: string, taskId: TaskId): string {
 
 /** How much of a running job's output the view reads: a tail shows at most 480 characters. */
 const LIVE_TAIL_CHARS = 16_384;
-/** A tail: the last lines of output, within a budget the page affords per job. */
-const TAIL_LINES = 8;
-const TAIL_CHARS = 480;
-/** A title is one line on a phone, beside the count and Stop. */
-const TITLE_CHARS = 32;
 /** The finished jobs the page lists, newest first; the rest wait behind them until cleared. */
 const FINISHED_SHOWN = 20;
 /** How often an open page samples its jobs' processes and reads new output. */
 const SAMPLE_MS = 2_000;
-
-function clamp(value: string, chars: number): string {
-  const characters = Array.from(value);
-  return characters.length <= chars ? value : `${characters.slice(0, chars - 1).join("")}…`;
-}
-
-/**
- * The last lines of a job's output, plain, cut at a character budget from the front. Escape codes
- * are removed, and a progress line that redraws itself with a carriage return shows its latest
- * state.
- */
-export function outputTail(output: string | undefined): string | undefined {
-  const tail = displayLines(output ?? "")
-    .slice(-TAIL_LINES)
-    .join("\n");
-  if (!tail) return undefined;
-  const characters = Array.from(tail);
-  return characters.length <= TAIL_CHARS
-    ? tail
-    : `…${characters.slice(characters.length - TAIL_CHARS + 1).join("")}`;
-}
-
-const LEADING_CD = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/u;
-/** A word that ends the command proper: a pipe, a list operator, or a redirect. */
-const SHELL_OPERATOR = /^(?:\|\|?|&&?|;|\d*[<>])/u;
-
-/** A path is named by its file: `~/tools/scripts/build.ts` is `build.ts`. */
-function pathLeaf(word: string): string {
-  return word.split("/").length > 2 ? (word.split("/").at(-1) ?? word) : word;
-}
-
-/**
- * What a job is called: the program and its first plain arguments, one short line. A leading
- * `cd <dir> &&` is where the shell starts, not what runs, and everything from the first option,
- * pipe, or redirect on is detail the full output's view carries.
- */
-export function commandTitle(command: string): string {
-  let rest = displayCommand(command);
-  for (let match = LEADING_CD.exec(rest); match && match[0].length < rest.length;) {
-    rest = rest.slice(match[0].length);
-    match = LEADING_CD.exec(rest);
-  }
-  const words = rest.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/gu) ?? [];
-  const title: string[] = [];
-  let skipping = true;
-  for (const word of words) {
-    if (SHELL_OPERATOR.test(word)) break;
-    // Leading `NAME=value` words configure the program; they are not it.
-    if (skipping && /^[A-Za-z_]\w*=/u.test(word)) continue;
-    // The program, then arguments up to the first option.
-    if (!skipping && (word.startsWith("-") || title.length >= 3)) break;
-    skipping = false;
-    const cut = word.endsWith(";");
-    title.push(pathLeaf(cut ? word.slice(0, -1) : word));
-    if (cut) break;
-  }
-  return clamp(title.join(" ") || displayCommand(command), TITLE_CHARS);
-}
 
 function leaf(path: string): string {
   return path.replace(/\/+$/u, "").split("/").at(-1) || path;
@@ -164,15 +101,6 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
-}
-
-/** How long something ran: `14s`, `2m 14s`, `1h 5m`. */
-export function formatDuration(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  if (minutes < 60) return `${minutes}m ${total % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 /** Time left before a timeout kills a job, in words: `kills in 4m`, `kills in 1h 5m`. */

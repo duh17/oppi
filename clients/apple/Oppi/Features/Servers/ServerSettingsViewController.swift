@@ -105,14 +105,15 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         notifications.reload()
         // Another device may have changed a server setting while this page sat under one it
         // pushed. The first appearance already reads them.
-        if hasAppeared, let settings {
+        if hasAppeared, let settings, offersServerSettings {
             let hasFeatures = hasFeatureSwitches
+            let engineChoice = offersEngineChoice
             Task {
                 _ = await settings.reload(SettingsCatalog.mobileOutputGuideEnabled)
                 _ = await settings.reload(SettingsCatalog.oppiDocsPromptEnabled)
                 _ = await settings.reload(SettingsCatalog.oppiCliPromptEnabled)
                 _ = await settings.reload(SettingsCatalog.serverMetricsEnabled)
-                _ = await settings.reload(SettingsCatalog.durableSessionsEnabled)
+                if engineChoice { _ = await settings.reload(SettingsCatalog.durableSessionsEnabled) }
                 // One read brings every switch: they share the route's document.
                 if hasFeatures { _ = await settings.reload(SettingsCatalog.feature(.schedules)) }
             }
@@ -155,12 +156,14 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         // this load runs replaces the task and reads the trigger for itself.
         let asked = loadTrigger == .ask
         await model.load()
-        guard asked, let settings else { return }
+        guard asked, let settings, offersServerSettings else { return }
         _ = await settings.reload(SettingsCatalog.serverMetricsEnabled)
         _ = await settings.reload(SettingsCatalog.mobileOutputGuideEnabled)
         _ = await settings.reload(SettingsCatalog.oppiDocsPromptEnabled)
         _ = await settings.reload(SettingsCatalog.oppiCliPromptEnabled)
-        _ = await settings.reload(SettingsCatalog.durableSessionsEnabled)
+        if offersEngineChoice {
+            _ = await settings.reload(SettingsCatalog.durableSessionsEnabled)
+        }
         if hasFeatureSwitches {
             _ = await settings.reload(SettingsCatalog.feature(.schedules))
         }
@@ -223,24 +226,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             ),
         ]
 
-        let serverSections: [ListSection<Section, Item>] = [
-            ListSection(.summary, items: summary, state: summaryState),
-        ] + warningsSection + [
-            ListSection(.pages, items: [.modelProviders]
-                // Only a server that serves the Models page's jobs (`capabilities.modelJobs`) has it.
-                + (model.info?.capabilities?.offersModelJobs == true ? [.models] : [])
-                + [.workspaces]
-                + settingsEntries.map { .plugin($0.id) }
-                // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
-                + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
-                + [.pairedDevices, .about]),
-            ListSection(
-                .badge,
-                footer: String(localized: "The badge color shows the connection: green connected, blue connecting, orange recovering, red offline."),
-                scope: .device,
-                items: [.badge]
-            ),
-        ] + wireGuardSection + [
+        let serverConfigSections: [ListSection<Section, Item>] = offersServerSettings ? [
             ListSection(
                 .mobileOutputGuide,
                 footer: SettingsCatalog.mobileOutputGuideEnabled.copy.footer,
@@ -261,7 +247,27 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 footer: String(localized: "Off by default. When on, this server samples its CPU, memory, disk, and GPU every 30 seconds for the Server Metrics page, and keeps the samples for 30 days."),
                 items: settingRows(SettingsCatalog.serverMetricsEnabled, .serverMetrics) { .settingFailure($0) }
             ),
-        ] + durableSessionsSection
+        ] + durableSessionsSection : []
+
+        let serverSections: [ListSection<Section, Item>] = [
+            ListSection(.summary, items: summary, state: summaryState),
+        ] + warningsSection + [
+            ListSection(.pages, items: [.modelProviders]
+                // Only a server that serves the Models page's jobs (`capabilities.modelJobs`) has it.
+                + (model.info?.capabilities?.offersModelJobs == true ? [.models] : [])
+                // A server with places makes and changes its projects itself.
+                + (serverHasPlaces ? [] : [.workspaces])
+                + settingsEntries.map { .plugin($0.id) }
+                // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
+                + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
+                + [.pairedDevices, .about]),
+            ListSection(
+                .badge,
+                footer: String(localized: "The badge color shows the connection: green connected, blue connecting, orange recovering, red offline."),
+                scope: .device,
+                items: [.badge]
+            ),
+        ] + wireGuardSection + serverConfigSections
         // A server without push, with the Live Activity experiment off, has nothing to notify with.
         let notificationSection: [ListSection<Section, Item>] = notificationItems.isEmpty ? [] : [ListSection(
             .notifications,
@@ -278,7 +284,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         let deviceSections: [ListSection<Section, Item>] = notificationSection + [
             ListSection(
                 .lock,
-                footer: ScopedLockToggleRow.footer(for: "this server and its workspaces and sessions"),
+                footer: ScopedLockToggleRow.footer(for: serverHasPlaces ? "this server and its projects and sessions" : "this server and its workspaces and sessions"),
                 scope: .device,
                 items: [.lock]
             ),
@@ -314,9 +320,19 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         return store.profile(id: id)?.name ?? String(localized: "Missing")
     }
 
-    /// Whether the server lists its feature switches (`features` in `/server/info`); one
-    /// from before them has none to show.
-    private var hasFeatureSwitches: Bool { coordinator.serverHasFeatureSwitches(server.id) }
+    /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
+    private var offersServerSettings: Bool {
+        model.info?.capabilities?.offersServerSettings
+            ?? model.connection()?.offersServerSettings
+            ?? true
+    }
+
+    /// Whether the server lists its feature switches (`features` in `/server/info`) and serves
+    /// Server Settings routes; a server without `surfaces.serverSettings` has no `/server/features`
+    /// endpoint to toggle.
+    private var hasFeatureSwitches: Bool {
+        offersServerSettings && coordinator.serverHasFeatureSwitches(server.id)
+    }
 
     /// One switch per feature (`GET|PUT /server/features`), for every device that uses the
     /// server, each with a footer that says what off does.
@@ -335,8 +351,11 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// This device's default engine, shown under the server's switch while it is on: it
     /// changes nothing on a server that offers no durable sessions.
     private var startDurableSection: [ListSection<Section, Item>] {
-        guard offersEngineChoice,
-              settings?.read(SettingsCatalog.durableSessionsEnabled).current == true else { return [] }
+        guard offersEngineChoice else { return [] }
+        let durableOn = offersServerSettings
+            ? settings?.read(SettingsCatalog.durableSessionsEnabled).current == true
+            : model.connection()?.durableSessionsAvailable == true
+        guard durableOn else { return [] }
         return [ListSection(
             .startDurable,
             footer: SettingsCatalog.startSessionsAsDurable.copy.footer,
@@ -453,6 +472,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable([current.name, String(removingLastServer)])
         }
     }
+
+    private var serverHasPlaces: Bool { model.info?.capabilities?.hasPlaces == true }
 
     private var workspaceCount: String? {
         coordinator.connection(for: server.id).map { String($0.workspaceStore.workspaces.count) }

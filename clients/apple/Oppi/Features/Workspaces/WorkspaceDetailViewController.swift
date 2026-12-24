@@ -65,6 +65,7 @@ final class WorkspaceDetailViewController: UIViewController {
             if case .local(_, let isEnabled) = row { return isEnabled }
             return false
         }
+        list.connectionForSession = { [weak self] _ in self?.connection }
         list.didSelectRow = { [weak self] row in
             guard case .local(let local, _) = row else { return }
             Task { await self?.importAndResumeLocal(local) }
@@ -163,7 +164,7 @@ final class WorkspaceDetailViewController: UIViewController {
         },
         archive: { [weak self] session in
             guard let self else { return nil }
-            return SessionListLifecycle.archiveAction(session, connection: connection, settings: root.settings) { [weak self] in
+            return SessionListLifecycle.archiveAction(session, connection: connection) { [weak self] in
                 self?.showError($0)
             }
         },
@@ -253,6 +254,7 @@ final class WorkspaceDetailViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
+        list.tallies.setActive(true)
         pinsSection?.retryUnreadSessions()
         // The server switch runs again each time the unlocked screen shows,
         // as the hosted gate's `.task(id:)` did.
@@ -280,6 +282,7 @@ final class WorkspaceDetailViewController: UIViewController {
         // Leaving keeps what Pinned's Edit changed, as Done would.
         pinsSection?.finishEditing()
         isOnScreen = false
+        list.tallies.setActive(false)
         hasAppeared = false
         isWaitingToAllowSearchHiding = false
         connectTask?.cancel()
@@ -823,6 +826,8 @@ extension WorkspaceDetailViewController {
     struct BarState: Equatable {
         let joinsRail: Bool
         let showsBottomItems: Bool
+        /// The server serves the workspace's folder.
+        let showsFiles: Bool
         let showsNowPlaying: Bool
         let parksNowPlayingNextToCompose: Bool
         let isCreating: Bool

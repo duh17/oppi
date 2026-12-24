@@ -20,8 +20,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 import type { AuthModule, CustomPairingRequest } from "./auth-module.js";
 import { generateId } from "./id.js";
-import { safeErrorMessage } from "./log-utils.js";
-import { createLogger } from "./logger.js";
+import type { Logger } from "./logger.js";
 import { fitPushBody } from "./push/envelope.js";
 import type { PushNotification, PushSender } from "./push/push-sender.js";
 import type { EnrollResult, LocalEnrollResult } from "./storage/device-auth.js";
@@ -38,8 +37,6 @@ import type {
   PairingTokenOrigin,
   PendingPairingApproval,
 } from "./types.js";
-
-const log = createLogger({ base: { component: "device_pairing" } });
 
 /** Invites that live longer than this need an approval once another device is paired. */
 export const SHORT_INVITE_MAX_TTL_MS = 90_000;
@@ -99,6 +96,8 @@ export interface DevicePairingDeps {
   push?: Pick<PushSender, "registrations" | "send">;
   events?: PairingApprovalEvents;
   authModule?: AuthModule;
+  /** Redacts what it writes: a failed push is logged in the error's own words. */
+  log?: Pick<Logger, "info" | "warn">;
   now?: () => number;
 }
 
@@ -267,21 +266,21 @@ export class DevicePairing {
       name: displayName,
     });
     if (outcome.kind === "conflict") {
-      log.warn("auth.device_local_enroll_conflict", { name: displayName });
+      this.deps.log?.warn("auth.device_local_enroll_conflict", { name: displayName });
       return outcome;
     }
     if (outcome.kind === "revoked") {
-      log.warn("auth.device_local_enroll_revoked", { name: displayName });
+      this.deps.log?.warn("auth.device_local_enroll_revoked", { name: displayName });
       return outcome;
     }
     if (outcome.kind === "reused") {
-      log.info("auth.device_local_reused", {
+      this.deps.log?.info("auth.device_local_reused", {
         device: outcome.deviceId,
         name: displayName,
       });
       return outcome;
     }
-    log.warn("auth.device_enrolled", {
+    this.deps.log?.warn("auth.device_enrolled", {
       device: outcome.result.deviceId,
       name: displayName,
       method: "local",
@@ -307,7 +306,7 @@ export class DevicePairing {
   }
 
   private busy(method: PairingMethod): { kind: "busy" } {
-    log.warn("auth.pairing_approval_rejected", { reason: "too_many_pending", method });
+    this.deps.log?.warn("auth.pairing_approval_rejected", { reason: "too_many_pending", method });
     return { kind: "busy" };
   }
 
@@ -349,7 +348,7 @@ export class DevicePairing {
     entry.expiryTimer.unref?.();
     this.approvals.set(approval.id, entry);
 
-    log.info("auth.pairing_approval_requested", {
+    this.deps.log?.info("auth.pairing_approval_requested", {
       approval: approval.id,
       name: approval.deviceName,
       method: approval.method,
@@ -404,7 +403,7 @@ export class DevicePairing {
         const approver = entry.approvedByDeviceId;
         if (!approver || !this.activeDeviceIds().has(approver)) {
           entry.state = "expired";
-          log.warn("auth.pairing_approval_approver_revoked", { approval: approvalId });
+          this.deps.log?.warn("auth.pairing_approval_approver_revoked", { approval: approvalId });
           return { kind: "expired" };
         }
         this.approvals.delete(approvalId);
@@ -445,7 +444,7 @@ export class DevicePairing {
         signatureBytes,
       )
     ) {
-      log.warn("auth.pairing_approval_bad_signature", {
+      this.deps.log?.warn("auth.pairing_approval_bad_signature", {
         approval: approvalId,
         device: approverDeviceId,
       });
@@ -456,7 +455,10 @@ export class DevicePairing {
     entry.claimBy = now + PAIRING_APPROVAL_CLAIM_MS;
     entry.retainUntil = entry.claimBy + SETTLED_RETENTION_MS;
     clearTimeout(entry.expiryTimer);
-    log.info("auth.pairing_approval_approved", { approval: approvalId, device: approver.id });
+    this.deps.log?.info("auth.pairing_approval_approved", {
+      approval: approvalId,
+      device: approver.id,
+    });
     this.deps.events?.emitPairingApprovalSettled(approvalId, "approved");
     return "approved";
   }
@@ -469,7 +471,7 @@ export class DevicePairing {
     entry.state = "denied";
     entry.retainUntil = now + SETTLED_RETENTION_MS;
     clearTimeout(entry.expiryTimer);
-    log.warn("auth.pairing_approval_denied", { approval: approvalId, device: deviceId });
+    this.deps.log?.warn("auth.pairing_approval_denied", { approval: approvalId, device: deviceId });
     this.deps.events?.emitPairingApprovalSettled(approvalId, "denied");
     return true;
   }
@@ -485,7 +487,7 @@ export class DevicePairing {
       if (entry.state === "pending" && now >= entry.approval.expiresAt) {
         entry.state = "expired";
         clearTimeout(entry.expiryTimer);
-        log.info("auth.pairing_approval_expired", { approval: id });
+        this.deps.log?.info("auth.pairing_approval_expired", { approval: id });
         this.deps.events?.emitPairingApprovalSettled(id, "expired");
       } else if (
         entry.state === "approved" &&
@@ -493,7 +495,7 @@ export class DevicePairing {
         now >= entry.claimBy
       ) {
         entry.state = "expired";
-        log.info("auth.pairing_approval_unclaimed", { approval: id });
+        this.deps.log?.info("auth.pairing_approval_unclaimed", { approval: id });
       }
       if (now >= entry.retainUntil) this.approvals.delete(id);
     }
@@ -528,7 +530,7 @@ export class DevicePairing {
       },
     });
     // Warn, like revocation: an unexpected enrollment is what an operator watches for.
-    log.warn("auth.device_enrolled", {
+    this.deps.log?.warn("auth.device_enrolled", {
       device: result.deviceId,
       name,
       method: grant.method,
@@ -567,9 +569,9 @@ export class DevicePairing {
     for (const registration of push.registrations(notification.event)) {
       if (!active.has(registration.deviceId) || !include(registration.deviceId)) continue;
       void push.send(registration, notification).catch((error: unknown) => {
-        log.warn("auth.pairing_push_failed", {
+        this.deps.log?.warn("auth.pairing_push_failed", {
           event: notification.event,
-          error: safeErrorMessage(error),
+          error: error instanceof Error ? error.message : String(error),
         });
       });
     }

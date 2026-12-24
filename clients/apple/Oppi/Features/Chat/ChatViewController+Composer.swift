@@ -158,6 +158,27 @@ extension ChatViewController {
         activeComposerAskRequest != nil || connection.extensionDialogs.hasPending(for: sessionId)
     }
 
+    /// Minimum free vertical space above the composer (in points) required to show the chat views
+    /// strip above an open (unfolded) inline Ask card. Folded questions always show the strip.
+    static let chatViewsMinSpaceAboveOpenAsk: CGFloat = 60
+
+    /// Whether chat view pills stay visible while an inline Ask card is open: only when an inline
+    /// Ask card (and no blocking extension dialog) is active — always when the question is folded,
+    /// and above an open one whenever the viewport above the composer still has room for the strip.
+    var showsChatViewsWithActiveAsk: Bool {
+        guard activeComposerAskRequest != nil,
+              !connection.extensionDialogs.hasPending(for: sessionId) else { return false }
+        if composer.isAskCollapsed { return true }
+        guard isViewLoaded, view.bounds.height > 1 else { return true }
+        let availableTop = max(view.safeAreaLayoutGuide.layoutFrame.minY, timelineTopOverlap)
+        let availableBottom = contentBottomGuide.layoutFrame.maxY > 0
+            ? contentBottomGuide.layoutFrame.maxY
+            : view.safeAreaLayoutGuide.layoutFrame.maxY
+        let availableHeight = availableBottom - availableTop
+        let composerHeight = composer.viewIfLoaded?.bounds.height ?? 0
+        return availableHeight - composerHeight >= Self.chatViewsMinSpaceAboveOpenAsk
+    }
+
     /// The router review-comment selections reach this chat through. Rebuilt
     /// only when the quick-comment templates change, so the canvas anchor and
     /// the panels keep one router.

@@ -18,9 +18,11 @@ enum PluginScreens {
     /// button or a confirmation is never dropped silently.
     static let rowFields: [String: Set<String>] = [
         "item": [
-            "title", "titleFromLink", "gone", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "actions",
-            "menu", "detail",
+            "title", "titleFromLink", "gone", "subtitle", "symbol", "status", "push", "url", "file", "link", "place", "placeItem", "at", "since", "progress", "action", "actions",
+            "menu", "detail", "tallies",
         ],
+        "counts": ["counts", "closed"],
+        "session": ["title", "at", "mark", "reason", "place"],
         "value": ["label", "value", "mono"],
         "text": ["text", "style", "mono", "tone", "selectable"],
         "toggle": ["label", "value", "action", "disabled"],
@@ -59,6 +61,8 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     var size: String?
     /// A chat view's: its drawer's menu offers Pin. Absent is off.
     var pinnable: Bool?
+    /// A chat view's: its summary's `tallies` stand on the chat's row in session lists. Absent is off.
+    var inLists: Bool?
     /// A `place` view's: the app place whose screen it is (`pinned`), which opens it from that
     /// place's own row, command and links (`WorkspaceUtilityNavTarget.appPlace`).
     var place: String?
@@ -97,17 +101,27 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
             let `is`: String
         }
 
+        /// `title` as a row that shows more in place: the page's rows past the first `after`, then those of
+        /// `page`, whose section of this id goes on from here.
+        struct More: Decodable, Sendable, Equatable {
+            var after: Int?
+            let title: String
+            var page: String?
+        }
+
         let id: String
         var header: String?
         /// The app adds its own name for the server to the header.
         var namesHost: Bool?
         var footer: String?
-        let rows: [PluginScreenRow]
+        var rows: [PluginScreenRow]
         var when: When?
         /// A fold the header toggles: the state the section opens in. The person's own choice is
         /// kept on the device (`PluginScreenDeviceMemory`). One this app cannot read is an open
         /// section.
         var collapsed: Bool?
+        /// One this app cannot read shows every row.
+        var more: More?
         /// `rows` or `tiles`: a collection of its items under a heading. Any other reads as none:
         /// the section's rows as Settings draws them.
         var layout: Layout?
@@ -119,7 +133,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         enum Layout: String, Decodable, Sendable { case rows, tiles }
 
         private enum Keys: String, CodingKey {
-            case id, header, namesHost, footer, rows, when, collapsed, layout, menu, reorderable
+            case id, header, namesHost, footer, rows, when, collapsed, more, layout, menu, reorderable
         }
 
         init(from decoder: Decoder) throws {
@@ -131,6 +145,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
             rows = try container.decode([PluginScreenRow].self, forKey: .rows)
             when = try container.decodeIfPresent(When.self, forKey: .when)
             collapsed = (try? container.decodeIfPresent(Bool.self, forKey: .collapsed)) ?? nil
+            more = (try? container.decodeIfPresent(More.self, forKey: .more)) ?? nil
             layout = (try? container.decodeIfPresent(Layout.self, forKey: .layout)) ?? nil
             menu = PluginScreenMenuEntry.readable(container, .menu)
             reorderable = (try? container.decodeIfPresent(Bool.self, forKey: .reorderable)) ?? nil
@@ -157,7 +172,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     }
 
     /// The page in one line, for places that list it without opening it (the chat's pill, a
-    /// tile's caption): drawn nowhere yet. `since` and `progress` read as an item's.
+    /// tile's caption). `since` and `progress` read as an item's; `tallies` stand in their tones.
     struct Summary: Decodable, Sendable, Equatable {
         let title: String
         var subtitle: String?
@@ -165,6 +180,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         var status: PluginScreenRow.Status?
         var since: Double?
         var progress: Double?
+        var tallies: [PluginScreenTally]?
     }
 
     /// A search field in the bar, which filters the item rows on the device.
@@ -192,7 +208,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     /// One this app cannot read reads as absent: no Edit.
     var edit: Edit?
     var bar: [BarItem]?
-    let sections: [Section]
+    var sections: [Section]
     var submit: Submit?
     /// The page as plain text, when its author wrote one (`oppi view show` prints it).
     var fallback: String?
@@ -215,6 +231,13 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         submit = try container.decodeIfPresent(Submit.self, forKey: .submit)
         fallback = try container.decodeIfPresent(String.self, forKey: .fallback)
     }
+}
+
+/// How many of something: a word and its number, as a chat view's pill and a session's row draw them.
+struct PluginScreenTally: Decodable, Sendable, Equatable, Hashable {
+    let title: String
+    let value: Int
+    var tone: String?
 }
 
 /// One row. A flat shape for every kind (`PluginScreens.rowFields`); each kind reads its own
@@ -247,6 +270,17 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         let button: String
     }
 
+    /// One count of a `counts` row: its number and word in its tone, the rows it opens in place,
+    /// and the page that holds them all when there are more (or no inline rows).
+    struct Count: Decodable, Sendable, Equatable, Hashable {
+        let id: String
+        let title: String
+        let value: Int
+        var tone: String?
+        var rows: [PluginScreenRow]?
+        var push: String?
+    }
+
     /// An item's own trailing button or one of its swipe actions: the action it sends for the row,
     /// its title, and what the view's action lends it (`symbol`, `role`, `confirm`, `disabled` with
     /// its pending title while it runs). The server reads its values from the page it sent, so the
@@ -259,6 +293,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         var role: String?
         var confirm: Confirm?
         var disabled: Bool?
+        /// False: a full swipe never runs it.
+        var fullSwipe: Bool?
     }
 
     let kind: String
@@ -286,6 +322,15 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var file: String?
     /// An item that opens an `oppi://` link through the app's link router.
     var link: String?
+    /// An item that opens a place of the server's tree by its id, or with `placeItem` that item of it.
+    var place: String?
+    var placeItem: String?
+    /// When an item last did something, in epoch milliseconds: the app words it and keeps it current.
+    var at: Double?
+    /// A session's one mark, in the wire's word (`SessionMark`); one this app does not know is none.
+    var mark: String?
+    /// Why a session's last run failed.
+    var reason: String?
     /// An item's start, in epoch milliseconds: the page counts up from it while it shows.
     var since: Double?
     /// An item's progress, 0 to 1: a static bar.
@@ -301,6 +346,12 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var menu: [PluginScreenMenuEntry]?
     /// An item's rows behind its disclosure. Rows inside it carry no detail of their own.
     var detail: [PluginScreenRow]?
+    /// On an item of a chat's index: its view's summary tallies.
+    var tallies: [PluginScreenTally]?
+    /// A `counts` row's counts, side by side.
+    var counts: [Count]?
+    /// Ids of rows to show while no count is open, in order.
+    var closed: [String]?
     var label: String?
     /// A string for `value`, `choice` and `field`; a bool for `toggle`.
     var value: JSONValue?
@@ -329,7 +380,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, menu, detail
+        case kind, id, fallback, title, mark, reason, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, place, placeItem, at, since, progress, actions, menu, detail, tallies, counts, closed
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
@@ -361,9 +412,19 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         url = read(.url)
         file = read(.file)
         link = read(.link)
+        place = read(.place)
+        placeItem = read(.placeItem)
+        at = read(.at)
+        mark = read(.mark)
+        reason = read(.reason)
+        // It opens its chat, as a link to it does.
+        if kind == "session" { link = "oppi://session/\(id)" }
         since = read(.since)
         progress = read(.progress)
         detail = read(.detail)
+        tallies = read(.tallies)
+        counts = read(.counts)
+        closed = read(.closed)
         label = read(.label)
         value = read(.value)
         mono = read(.mono)
@@ -399,6 +460,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         guard let fields = PluginScreens.rowFields[kind], unreadable.isDisjoint(with: fields) else { return false }
         return switch kind {
         case "item", "button": title != nil
+        case "counts": counts?.isEmpty == false
+        case "session": title != nil && at != nil
         case "value": label != nil && stringValue != nil
         case "text": text != nil
         case "toggle": label != nil && value.map { if case .bool = $0 { true } else { false } } == true
@@ -411,6 +474,47 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
 
     /// The rows an item shows when its disclosure is open; none for any other row.
     var detailRows: [PluginScreenRow] { kind == "item" ? detail ?? [] : [] }
+
+    /// The rows inside a `counts` row, across every count; none for any other row.
+    var countRows: [PluginScreenRow] { kind == "counts" ? (counts ?? []).flatMap { $0.rows ?? [] } : [] }
+
+    /// Every inner row carried by this row (detail rows on an item, or count rows on a `counts` row).
+    var innerRows: [PluginScreenRow] { kind == "counts" ? countRows : detailRows }
+
+    /// Copy of a row with sensitive details, actions, menus, and body text stripped for
+    /// locked-chat display (names and counts only).
+    func redactingDetails() -> Self {
+        var copy = self
+        copy.redactDetails()
+        return copy
+    }
+
+    private mutating func redactDetails() {
+        subtitle = nil
+        since = nil
+        at = nil
+        status = nil
+        progress = nil
+        detail = nil
+        itemAction = nil
+        itemActions = nil
+        menu = nil
+        text = nil
+        value = nil
+        markdown = nil
+        fallback = nil
+        options = nil
+        placeholder = nil
+        action = nil
+        confirm = nil
+        reason = nil
+        if var counts {
+            for i in counts.indices {
+                counts[i].rows = counts[i].rows?.map { $0.redactingDetails() }
+            }
+            self.counts = counts
+        }
+    }
 
     var stringValue: String? {
         if case .string(let text) = value { return text }

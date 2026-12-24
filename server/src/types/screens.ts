@@ -26,6 +26,13 @@ import type { SessionSummary } from "./session.js";
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
 export type ScreenTone = "secondary" | "accent" | "success" | "warning" | "danger";
 
+/** How many of something: a word and its number, as a chat view's pill and a session's row draw them. */
+export interface ScreenTally {
+  title: string;
+  value: number;
+  tone?: ScreenTone;
+}
+
 /** A row's status: a word, an optional symbol from the surface icon allow-list, and a tone. */
 export interface ScreenStatus {
   text: string;
@@ -52,6 +59,8 @@ export interface ScreenRowBase {
  * `role`, `confirm` and, while the action runs, `disabled` and its `pending` title from the view
  * action `id` names (`plugin-views.ts`), as it does for a button row. `symbol`, an SF Symbol from
  * the surface icon allow-list, shows where the app draws an icon for it (a swipe action).
+ * `fullSwipe: false` keeps a full swipe from running it: the person taps it. An action with a
+ * `confirm` never runs that way.
  */
 export interface ScreenItemAction {
   id: string;
@@ -61,6 +70,7 @@ export interface ScreenItemAction {
   role?: "destructive";
   confirm?: ScreenConfirm;
   disabled?: boolean;
+  fullSwipe?: false;
 }
 
 /**
@@ -101,10 +111,14 @@ export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGrou
 /**
  * A row that opens something: another page of this entry (`push`), a web page (`url`), a file on
  * the server's host (`file`, an absolute path), which the app opens in its own file viewer with
- * whatever editing the server allows for that file, or an `oppi://` link the app's link router
- * opens (`link`). At most one of the four. `symbol` leads the row; `subtitle` may run several lines.
+ * whatever editing the server allows for that file, an `oppi://` link the app's link router
+ * opens (`link`), or a place of the host's tree (`place`, on a host with `capabilities.places`), and
+ * with `placeItem` that item of the place. At most one of the five. `symbol` leads the row; `subtitle` may run several lines.
  * `icon`, an icon the person chose (a saved Agent's: emoji, SF Symbol, Genmoji or image), leads it
  * instead where the app draws icons; an app that does not know `icon` draws `symbol`.
+ *
+ * `at` (epoch ms) is when the item last did something: the app words it (`42m ago`) at the end of
+ * the title's line and keeps the words current. A running item has `since` instead.
  *
  * Running work: `since` (epoch ms) is a start the app counts up from as elapsed text, `progress`
  * (0 to 1) a static bar, `action` a button on the row, and `detail` rows behind a disclosure the
@@ -123,6 +137,8 @@ export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGrou
  * `gone`: what the item names is not there any more (a deleted file, a removed workspace). The app
  * draws it dimmed, reads no preview of its link, and neither opens nor drags it; a tap runs its
  * `action` instead (asking its `confirm` first), which then shows no button of its own.
+ *
+ * `tallies`: on an item of a chat's index only, from its view's summary (`ScreenSummary`).
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -137,12 +153,16 @@ export interface ScreenItemRow extends ScreenRowBase {
   url?: string;
   file?: string;
   link?: string;
+  place?: string;
+  placeItem?: string;
+  at?: number;
   since?: number;
   progress?: number;
   action?: ScreenItemAction;
   actions?: ScreenItemAction[];
   menu?: ScreenMenuEntry[];
   detail?: ScreenRow[];
+  tallies?: ScreenTally[];
 }
 
 /** A label and its value. `mono` sets both in monospace, the label quieter: a key and its value. */
@@ -238,8 +258,53 @@ export interface ScreenMarkdownRow extends ScreenRowBase {
   loadsLiveData?: boolean;
 }
 
+/** What a session's row says of it: the first that fits. */
+export type ScreenSessionMark = "needs_you" | "failed" | "working" | "unread";
+
+/**
+ * A session of this server's as the app's own lists draw one: its circle, `title`, how long ago it last
+ * did something (`at`, epoch ms), its `mark` in the app's words, and why its last run failed
+ * (`reason`, with the mark `failed` only). `id` is the session's. A tap opens its chat; Pin, Lock,
+ * Archive, the panes and the drag are the app's, so the row carries no action. `place` is the place
+ * (or workspace) it is in, which Archive and the lock go by.
+ */
+export interface ScreenSessionRow extends ScreenRowBase {
+  kind: "session";
+  title: string;
+  at: number;
+  mark?: ScreenSessionMark;
+  reason?: string;
+  place?: string;
+}
+
+/**
+ * One count of a `counts` row. A tap opens it: its `rows` (at most `SCREEN_COUNT_MAX_ROWS`) come in
+ * place under the counts, and end with **Show all** when it names the page that has them all
+ * (`push`) and they are fewer than `value`. One with a `push` and no `rows` opens that page at once.
+ */
+export interface ScreenCount extends ScreenTally {
+  id: string;
+  rows?: ScreenItemRow[];
+  push?: string;
+}
+
+/**
+ * Counts of one thing by state, side by side: how many need the person, work, failed, are done. Each
+ * is a button; a second tap closes it, and only one is open at a time, which the app remembers while
+ * the page is open. One of zero is not shown. While none is open, the app shows the rows `closed`
+ * names, by their ids, in that order. The rows are the page's own: their ids are unique in it and
+ * count toward its section, and they carry no `detail`.
+ */
+export interface ScreenCountsRow extends ScreenRowBase {
+  kind: "counts";
+  counts: ScreenCount[];
+  closed?: string[];
+}
+
 export type ScreenRow =
   | ScreenItemRow
+  | ScreenCountsRow
+  | ScreenSessionRow
   | ScreenValueRow
   | ScreenTextRow
   | ScreenToggleRow
@@ -258,6 +323,15 @@ export type ScreenRowKind = ScreenRow["kind"];
  * preview; a chat as its session card), as many across as fit, and as rows where two do not.
  * Only a section with a `layout` has a header `menu`. `reorderable` lets the page's Edit
  * (`ScreenPage.edit`) move its items, within it and to any other reorderable section.
+ *
+ * `more` ends the section with `title` as a row of its own, whose tap shows more in place. With `after`
+ * it stands after the first rows and shows the rest of those on the page, which needs no server. Past
+ * the page's own rows it asks for `page`: another page of the view, holding a section with this
+ * one's id, whose rows go on from here and whose own `more` names the page after it. So a list of any
+ * length comes in parts, each within a page's budget and each kept current by a watch of its own. A row on
+ * two parts, as when one moves up between them, shows once, on the first. Once all of a section with `after`
+ * shows, its last row shows less again. A `reorderable` section names no `page`. The person's taps hold while
+ * the page is open; a search finds the rows that came; the section's `footer` waits for the end.
  */
 export interface ScreenSection {
   id: string;
@@ -275,6 +349,7 @@ export interface ScreenSection {
    * person's own on the device, by server, view, scope and section, alike on every page of the view.
    */
   collapsed?: boolean;
+  more?: { after?: number; title: string; page?: string };
   layout?: "rows" | "tiles";
   /** The header's … menu (a secondary click on the header too); needs `layout` and `header`. */
   menu?: ScreenMenuEntry[];
@@ -323,7 +398,8 @@ export interface ScreenPageState {
 
 /**
  * The page in one line, for places that list it without opening it: the chat's pill, a tile's
- * caption. `since` and `progress` read as an item's do.
+ * caption. `since` and `progress` read as an item's do. A chat view's `tallies` stand as numbers in
+ * their tones on its pill, and on the chat's row in lists when the view asks for it (`inLists`).
  */
 export interface ScreenSummary {
   title: string;
@@ -332,6 +408,7 @@ export interface ScreenSummary {
   status?: ScreenStatus;
   since?: number;
   progress?: number;
+  tallies?: ScreenTally[];
 }
 
 /**
@@ -424,14 +501,20 @@ export interface ScreenSidebarEntry {
   size?: "narrow" | "regular" | "wide";
   /** A chat view's: its drawer's menu offers Pin. Sent only when set; absent is off. */
   pinnable?: true;
+  /**
+   * A chat view's: its summary's `tallies` stand on the chat's row in the app's session lists. The app
+   * watches the chat's index for each row on screen, and lets go as the row leaves it. Absent is off.
+   */
+  inLists?: true;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Places (`capabilities.places`)
 // ---------------------------------------------------------------------------------------------
 //
-// A host whose sessions live in a tree of places answers three more entries, scope `server`, each
-// with a value of its own in place of a `ScreenPage`. All are read-only: none offers an `act`.
+// A host whose sessions live in a tree of places answers more entries, scope `server`. `oppi.place.page`,
+// page a place's id, is a `ScreenPage`: what the place holds, as rows. It is `ended` `gone` once there is no
+// such place. The others have a value of their own. All are read-only: none offers an `act`.
 // Ids are opaque: the app hands them back and never reads them. A place's id is also its
 // workspace's in `GET /workspaces`, so a session created there starts in that place.
 
@@ -454,7 +537,7 @@ export interface PlaceNode {
   archived?: true;
 }
 
-/** Entry `oppi.place`, page the place's id. `ended` `gone` once there is no such place. @public */
+/** Entry `oppi.place`, for an app from before `oppi.place.page`: page the place's id. `ended` `gone` once there is no such place. @public */
 export interface PlacePage {
   title: string;
   /** The titles of the places it is in, outermost first; empty at the top. */
@@ -467,14 +550,18 @@ export interface PlacePage {
   places: string[];
 }
 
-/** One of a place's own sessions, as `GET /sessions/recent` lists it, with its one mark. @public */
+/**
+ * One of a place's own sessions with its one mark, as `GET /sessions/recent` and the app event
+ * stream's session events have it too on a host with `capabilities.places`.
+ * @public
+ */
 export interface PlaceSession extends SessionSummary {
   /**
    * The first that fits: something from it waits on the person, its last run failed, a run is under
    * way, it answered since the person last read it. `null`: none of them. Absent: the host does not
    * say, and the app goes by the session's status and what this device has shown.
    */
-  mark?: "needs_you" | "failed" | "working" | "unread" | null;
+  mark?: ScreenSessionMark | null;
   /** Why its last run failed, for the person; shown with the mark `failed` only. */
   reason?: string;
 }

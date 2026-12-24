@@ -121,4 +121,46 @@ extension AppOpener {
             beforeMain: beforeMainPane
         )
     }
+
+    /// Reads each ancestor of `sessionId` that is not loaded, so its chain reaches the root.
+    /// Returns false if any ancestor read failed due to an unreachable server.
+    @discardableResult
+    func loadMissingAncestors(
+        of sessionId: String,
+        on connection: ServerConnection,
+        generation: UInt64
+    ) async -> Bool {
+        var asked: Set<String> = []
+        var allAnswered = true
+        while let missing = SessionThreadGrouping.missingAncestorId(of: sessionId, in: connection.sessionStore.sessions),
+              asked.insert(missing).inserted {
+            let result = await connection.loadSessionRecord(sessionId: missing)
+            if result == .failed { allAnswered = false }
+            guard isCurrent(generation) else { return allAnswered }
+        }
+        return allAnswered
+    }
+
+    /// While `serverId` carries any session lock, loads unloaded ancestors of `sessionId` before
+    /// the lock gate runs; returns an early outcome if superseded or unreachable.
+    func ensureLockAncestorsLoaded(
+        of sessionId: String,
+        on connection: ServerConnection,
+        serverId: String,
+        previousServerId: String?,
+        generation: UInt64
+    ) async -> AppOpenOutcome? {
+        guard scopedLock.hasSessionLock(on: serverId),
+              SessionThreadGrouping.missingAncestorId(of: sessionId, in: connection.sessionStore.sessions) != nil else {
+            return nil
+        }
+        let ancestorsLoaded = await loadMissingAncestors(of: sessionId, on: connection, generation: generation)
+        guard isCurrent(generation) else { return .finished }
+        guard ancestorsLoaded else {
+            restoreServer(previousServerId, after: serverId)
+            toastUnreachableIfFirstAttempt(serverId)
+            return .unreachable
+        }
+        return nil
+    }
 }

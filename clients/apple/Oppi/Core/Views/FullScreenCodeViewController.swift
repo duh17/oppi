@@ -116,7 +116,7 @@ final class FullScreenCodeViewController: UIViewController {
     private var annotateBarItem: UIBarButtonItem?
     private var stashBarItem: UIBarButtonItem?
     private var backSwipeDismissHandler: HorizontalBackSwipeGestureInstaller?
-    weak var contentPopSuppressedNavigation: UINavigationController?
+    var contentPop = ContentPopHold()
     private(set) var installedBodyView: (any ReaderBody)?
     /// The body's trailing edge, and the width it is held at during a live resize (`+LiveResize`).
     var bodyWidthEdges: (trailing: NSLayoutConstraint, held: NSLayoutConstraint?)?

@@ -462,6 +462,8 @@ struct WorkspaceFileResourceReference: Hashable, Sendable {
     let path: String
     let workspaceName: String
     let serverName: String
+    /// Non-nil when the file belongs to a session's own folder (e.g. a moved Pi Roam session).
+    var sessionID: String? = nil
 }
 
 struct HostFileResourceReference: Hashable, Sendable {

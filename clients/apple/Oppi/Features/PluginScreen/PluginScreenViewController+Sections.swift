@@ -46,7 +46,13 @@ extension PluginScreenViewController {
             guard let self, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem else { return nil }
             return trailingSwipeActions(for: item)
         }
-        return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        // On a phone the cards of a page of sessions are wider: a name keeps the length it has in the app's own lists.
+        if rowPlaces.hasSessions, environment.container.effectiveContentSize.width < 600 {
+            section.contentInsets.leading = 8
+            section.contentInsets.trailing = 8
+        }
+        return section
     }
 
     /// Whether the line under `item` starts at its item's title (the row's own separator guide)
@@ -63,10 +69,11 @@ extension PluginScreenViewController {
             && content?.sections.first { $0.id == section }?.rows.count == 1
     }
 
-    /// Whether an item row matches the query by its title, subtitle or status; other rows stay.
+    /// Whether an item or a session matches the query by its title or its other words; other rows stay.
     func matches(_ row: PluginScreenRow) -> Bool {
-        guard row.kind == "item" else { return true }
-        let fields = [row.title, row.subtitle, row.status?.text].compactMap { $0 }
+        guard ["item", "session"].contains(row.kind) else { return true }
+        let row = redactedForLock(row)
+        let fields = [row.title, row.subtitle, row.status?.text, reason(of: row)].compactMap { $0 }
         return FuzzyMatch.matchesAny(query: query.trimmingCharacters(in: .whitespaces), fields: fields)
     }
 
@@ -105,12 +112,13 @@ extension PluginScreenViewController {
         }
     }
 
-    /// The detail rows `row` shows under it: none until the person opens them.
+    /// The detail rows `row` shows under it: none until the person opens them, and none while locked.
     func openDetail(of row: PluginScreenRow) -> [PluginScreenRow] {
-        row.drawsAsItself && expanded.contains(row.id) ? row.detailRows : []
+        !isScopedChatLocked && row.drawsAsItself && expanded.contains(row.id) ? row.detailRows : []
     }
 
     func toggleDetail(_ id: String) {
+        guard !isScopedChatLocked else { return }
         if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
     }
 
@@ -123,10 +131,11 @@ extension PluginScreenViewController {
     }
 
     /// The chosen options' footers, then the section's own; none under a folded collection, nor
-    /// while Edit's drop slot says what to do instead.
+    /// while Edit's drop slot says what to do instead, nor before the section's end (`more`).
     func footer(of section: PluginScreenPage.Section) -> String? {
+        if isScopedChatLocked { return nil }
         if section.layout != nil, isFolded(section) { return nil }
-        if showsDropSlot(section) { return nil }
+        if showsDropSlot(section) || ![nil, .less].contains(more(in: section)) { return nil }
         let chosen = section.rows.compactMap { row -> String? in
             guard row.kind == "choice" else { return nil }
             let value = choice(of: row)

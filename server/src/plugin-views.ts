@@ -26,6 +26,8 @@ import type { ServerFeatureSwitches } from "./server-features.js";
 import type { ServerFeature } from "./types/config.js";
 import type {
   ScreenButtonRow,
+  ScreenCount,
+  ScreenCountsRow,
   ScreenConfirm,
   ScreenItemAction,
   ScreenItemRow,
@@ -176,6 +178,11 @@ export type ViewPlacement =
        * page only matters inside its chat has no use as a pin. A pin made earlier still opens.
        */
       readonly pinnable?: boolean;
+      /**
+       * The summary's `tallies` also stand on the chat's row in the app's session lists, for the
+       * rows on screen. Off by default: each such row keeps the chat's views loaded.
+       */
+      readonly inLists?: boolean;
     };
 
 type Placed<At extends ViewPlacement["at"]> = Omit<Extract<ViewPlacement, { at: At }>, "at">;
@@ -283,8 +290,14 @@ export type ViewItemRow = Omit<ScreenItemRow, "action" | "actions" | "menu" | "d
   menu?: ViewMenuEntry[];
   detail?: ViewRow[];
 };
+export type ViewCountsRow = Omit<ScreenCountsRow, "counts"> & {
+  counts: (Omit<ScreenCount, "rows"> & { rows?: ViewItemRow[] })[];
+};
 export type ViewRow =
-  Exclude<ScreenRow, ScreenButtonRow | ScreenItemRow> | ViewButtonRow | ViewItemRow;
+  | Exclude<ScreenRow, ScreenButtonRow | ScreenItemRow | ScreenCountsRow>
+  | ViewButtonRow
+  | ViewItemRow
+  | ViewCountsRow;
 export interface ViewSection extends Omit<ScreenSection, "rows" | "menu"> {
   rows: ViewRow[];
   menu?: ViewMenuEntry[];
@@ -489,6 +502,7 @@ export function viewEntryInfo(
       opens: placement.opens ?? "drawer",
       size: placement.size ?? "regular",
       ...(placement.pinnable ? { pinnable: true as const } : {}),
+      ...(placement.inLists ? { inLists: true as const } : {}),
     };
   if (placement.at === "place")
     return {
@@ -743,6 +757,7 @@ export function chatIndexItem(
     ...(summary?.status ? { status: summary.status } : {}),
     ...(summary?.since !== undefined ? { since: summary.since } : {}),
     ...(summary?.progress !== undefined ? { progress: summary.progress } : {}),
+    ...(summary?.tallies ? { tallies: summary.tallies } : {}),
     link: chatViewLink(sessionId, view.id),
   };
 }

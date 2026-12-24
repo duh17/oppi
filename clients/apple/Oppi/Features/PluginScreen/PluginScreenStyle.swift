@@ -14,6 +14,8 @@ import UIKit
 ///   Bars fill in the accent; a row's tone (success, danger…) colours its status and bar.
 /// - An item: its title with its count right-aligned on the same line, its subtitle under it, then
 ///   one line of status, bar and percentage, the percentage under the count.
+/// - At the accessibility text sizes a title takes the lines it needs, and what stands beside it at the
+///   other sizes (a time, a button, a bar, a value) goes under it.
 /// - Flat: fills only, no gradient or material. Nothing animates: only the chat timeline does.
 @MainActor
 enum PluginScreenStyle {
@@ -29,8 +31,44 @@ enum PluginScreenStyle {
         }
     }
 
+    /// Non-zero tallies formatted as `value title` in each tally's tone, separated by ` · ` in the
+    /// theme's secondary colour. Returns nil when every tally is zero or empty.
+    static func talliesText(
+        _ tallies: [PluginScreenTally],
+        font: UIFont,
+        palette: ThemePalette
+    ) -> NSAttributedString? {
+        let visible = tallies.filter { $0.value > 0 }
+        guard !visible.isEmpty else { return nil }
+        let digitDescriptor = font.fontDescriptor.addingAttributes([
+            .featureSettings: [[
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]],
+        ])
+        let digitFont = UIFont(descriptor: digitDescriptor, size: font.pointSize)
+        let separator = NSAttributedString(
+            string: " \u{00B7} ",
+            attributes: [.font: font, .foregroundColor: palette.ui.comment]
+        )
+        let result = NSMutableAttributedString()
+        for (index, tally) in visible.enumerated() {
+            if index > 0 { result.append(separator) }
+            let color = tone(tally.tone, palette: palette) ?? palette.ui.fg
+            result.append(NSAttributedString(
+                string: "\(tally.value)",
+                attributes: [.font: digitFont, .foregroundColor: color]
+            ))
+            result.append(NSAttributedString(
+                string: " \(tally.title)",
+                attributes: [.font: font, .foregroundColor: color]
+            ))
+        }
+        return result
+    }
+
     /// An item's symbol column and the space after it: where its title starts.
-    static let symbolWidth: CGFloat = 20
+    static var symbolWidth: CGFloat { max(20, ceil(UIFont.scaled(.subheadline).lineHeight)) }
     static let symbolGap: CGFloat = 12
 
     /// An item row's content insets; with the 44 pt floor, a title alone is still a full row.
@@ -88,21 +126,36 @@ enum PluginScreenStyle {
     /// bar and percentage. `count` is the page clock's label for `since`, which the caller makes;
     /// `action` the row's own button, and `reservesAction` keeps its column where the row has none.
     /// `icon` is the row's chosen icon (`IconChoiceUIView`, `symbolWidth` square), which leads the
-    /// row in the symbol's column instead of its symbol.
+    /// row in the symbol's column instead of its symbol. `large`: an accessibility text size.
     static func item(
         _ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?, count: PluginScreenElapsedLabel?,
-        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil
+        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil, large: Bool = false
     ) -> UIView {
         // A gone item reads dimmed, its title in the quieter colour of its other words.
         let titleColor = row.gone == true ? style.value : style.title
-        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: titleColor, lines: 2)
+        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: titleColor, lines: large ? 0 : 2)
+        if large {
+            func line(_ views: [UIView?]) -> UIView {
+                ControlRowViews.stack(views.compactMap(\.self) + [ControlRowViews.spacer()], axis: .horizontal, spacing: 8, alignment: .firstBaseline)
+            }
+            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            count?.textColor = style.value
+            let lines: [UIView?] = [
+                chevron.map { ControlRowViews.stack([title, ControlRowViews.spacer(), $0], axis: .horizontal, spacing: 8, alignment: .firstBaseline) } ?? title,
+                row.subtitle.map { ControlRowViews.label($0, style: .footnote, color: style.value) },
+                count.map { line([$0]) }, facts(row, style: style, tone: tone, large: true), action.map { line([$0]) },
+            ]
+            return led(by: icon, symbol: row.symbol, ControlRowViews.stack(lines.compactMap(\.self), spacing: lineSpacing), style: style)
+        }
         var first: [UIView] = [title, ControlRowViews.spacer()]
         if let count {
-            let font = UIFont.scaled(.subheadline, monospacedDigits: true)
-            count.font = font
             count.textColor = style.value
             count.textAlignment = .right
-            count.widthAnchor.constraint(greaterThanOrEqualToConstant: countWidth(font)).isActive = true
+            if !count.isPast {
+                let font = UIFont.scaled(.subheadline, monospacedDigits: true)
+                count.font = font
+                count.widthAnchor.constraint(greaterThanOrEqualToConstant: countWidth(font)).isActive = true
+            }
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
             first.append(count)
         }
@@ -127,7 +180,7 @@ enum PluginScreenStyle {
         if let subtitle = row.subtitle {
             lines.append(ControlRowViews.label(subtitle, style: .footnote, color: style.value))
         }
-        if let facts = facts(row, style: style, tone: tone) {
+        if let facts = facts(row, style: style, tone: tone, large: false) {
             // The percentage stands under the count, clear of the button's and chevron's columns.
             if columnsWidth > 0, row.progress != nil {
                 let room = UIView()
@@ -137,7 +190,11 @@ enum PluginScreenStyle {
                 lines.append(facts)
             }
         }
-        let text = ControlRowViews.stack(lines, spacing: lineSpacing)
+        return led(by: icon, symbol: row.symbol, ControlRowViews.stack(lines, spacing: lineSpacing), style: style)
+    }
+
+    /// An item's `text` after its icon or its symbol, on the title's line, when it has one.
+    private static func led(by icon: UIView?, symbol: String?, _ text: UIView, style: SettingsStyle) -> UIView {
         if let icon {
             // Centred on the title's line, in the symbol's column.
             let lead = UIView()
@@ -151,7 +208,7 @@ enum PluginScreenStyle {
             ])
             return ControlRowViews.stack([lead, text], axis: .horizontal, spacing: symbolGap, alignment: .top)
         }
-        guard let symbol = row.symbol else { return text }
+        guard let symbol else { return text }
         let image = UIImageView(image: UIImage(systemName: symbol))
         image.tintColor = style.value
         image.contentMode = .center
@@ -182,8 +239,8 @@ enum PluginScreenStyle {
     }
 
     /// The item's metadata line: its status as a dot of its tone and its words, then its bar and
-    /// percentage; nil when it has neither.
-    private static func facts(_ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?) -> UIView? {
+    /// percentage, under the status when `large`; nil when it has neither.
+    private static func facts(_ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?, large: Bool) -> UIView? {
         var facts: [UIView] = []
         if let status = row.status {
             let color = tone ?? style.value
@@ -194,7 +251,7 @@ enum PluginScreenStyle {
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
             label.setContentHuggingPriority(.required, for: .horizontal)
-            if row.progress != nil {
+            if row.progress != nil, !large {
                 // One column, so the bars after it start at one edge down the card; one line,
                 // so a longer status pushes its bar along instead of wrapping.
                 label.numberOfLines = 1
@@ -204,7 +261,7 @@ enum PluginScreenStyle {
             facts.append(label)
         }
         if let progress = row.progress {
-            if row.status == nil {
+            if row.status == nil, !large {
                 // The status's column, empty, so the bar starts where its neighbours' do.
                 let column = UIView()
                 column.widthAnchor.constraint(equalToConstant: statusColumn).isActive = true
@@ -226,6 +283,10 @@ enum PluginScreenStyle {
             facts.append(ControlRowViews.spacer())
         }
         guard !facts.isEmpty else { return nil }
+        if large, row.status != nil, row.progress != nil {
+            let bar = ControlRowViews.stack(Array(facts.dropFirst()), axis: .horizontal, spacing: 10, alignment: .center)
+            return ControlRowViews.stack([facts[0], bar], spacing: lineSpacing)
+        }
         return ControlRowViews.stack(facts, axis: .horizontal, spacing: 10, alignment: .center)
     }
 
@@ -249,10 +310,10 @@ enum PluginScreenStyle {
     }
 
     /// A `value` row: its label and its value trailing; a `mono` one is a key and its value, both
-    /// monospaced as the row asks, the key in the secondary colour.
-    static func valueRow(_ row: PluginScreenRow, style: SettingsStyle) -> UIView {
+    /// monospaced as the row asks, the key in the secondary colour. `large` puts the value under it.
+    static func valueRow(_ row: PluginScreenRow, style: SettingsStyle, large: Bool = false) -> UIView {
         let mono = row.mono == true
-        let key = ControlRowViews.label(row.label, style: .subheadline, color: mono ? style.value : style.title, lines: 1)
+        let key = ControlRowViews.label(row.label, style: .subheadline, color: mono ? style.value : style.title, lines: large ? 0 : 1)
         let value = ControlRowViews.label(row.stringValue, style: .subheadline, color: mono ? style.title : style.value)
         if mono {
             key.font = .scaledMonospaced(.subheadline)
@@ -260,6 +321,7 @@ enum PluginScreenStyle {
         } else {
             value.font = .scaled(.subheadline, monospacedDigits: true)
         }
+        if large { return ControlRowViews.stack([key, value], spacing: lineSpacing) }
         value.textAlignment = .right
         key.setContentHuggingPriority(.required, for: .horizontal)
         key.setContentCompressionResistancePriority(.required, for: .horizontal)

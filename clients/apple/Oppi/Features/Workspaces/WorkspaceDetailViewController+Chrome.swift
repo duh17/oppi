@@ -61,15 +61,16 @@ extension WorkspaceDetailViewController {
         let bars = BarState(
             joinsRail: joinsRail,
             showsBottomItems: showsBottomItems,
+            showsFiles: detail.connection.offersFiles,
             showsNowPlaying: detail.toolbar.showsNowPlayingPill,
             parksNowPlayingNextToCompose: detail.toolbar.parksNowPlayingNextToCompose,
             isCreating: state.isCreating,
             showsDictation: showsDictation,
             showsUnlockedBadge: detail.lockBadge == .unlocked,
-            configurationLabel: Self.configurationAccessibilityLabel(detail.workspace),
+            configurationLabel: Self.configurationAccessibilityLabel(detail.workspace, hasPlaces: detail.connection.hasPlaces),
             // Offered only where it can actually open: the workspace has a host
             // folder a shell can start in, and a device can reach a shell there.
-            showsGit: ChatBarItems.mayOfferGit(
+            showsGit: detail.connection.offersGit && ChatBarItems.mayOfferGit(
                 gitStatusEnabled: detail.workspace.gitStatusEnabled,
                 loadedStatus: detail.gitStatus
             ),
@@ -102,8 +103,9 @@ extension WorkspaceDetailViewController {
         gitRailItem?.accessibilityValue = value
     }
 
-    private static func configurationAccessibilityLabel(_ workspace: Workspace) -> String {
-        workspace.runtime == .sandbox
+    private static func configurationAccessibilityLabel(_ workspace: Workspace, hasPlaces: Bool) -> String {
+        if hasPlaces { return String(localized: "Edit project") }
+        return workspace.runtime == .sandbox
             ? String(localized: "Edit sandbox workspace")
             : String(localized: "Edit workspace")
     }
@@ -170,13 +172,15 @@ extension WorkspaceDetailViewController {
                     trailing.append(bottomBar.railNowPlaying(tint: railTint))
                 }
                 // Bottom-anchored: spacers cannot push a rail item down.
-                bottom.append(SessionListBarItems.files(
-                    isEnabled: true,
-                    accessibilityLabel: String(localized: "Open workspace files"),
-                    railTitle: String(localized: "Files"),
-                    palette: palette,
-                    action: openFiles
-                ))
+                if bars.showsFiles {
+                    bottom.append(SessionListBarItems.files(
+                        isEnabled: true,
+                        accessibilityLabel: String(localized: "Open workspace files"),
+                        railTitle: String(localized: "Files"),
+                        palette: palette,
+                        action: openFiles
+                    ))
+                }
             }
         } else {
             navigationItem.titleView = titleButton
@@ -199,13 +203,13 @@ extension WorkspaceDetailViewController {
                 bottom = bottomBar.items(
                     showsNowPlaying: bars.showsNowPlaying,
                     parksNowPlayingNextToCompose: bars.parksNowPlayingNextToCompose,
-                    files: SessionListBarItems.files(
+                    files: bars.showsFiles ? SessionListBarItems.files(
                         isEnabled: true,
                         accessibilityLabel: String(localized: "Open workspace files"),
                         railTitle: nil,
                         palette: palette,
                         action: openFiles
-                    )
+                    ) : nil
                 )
             }
         }

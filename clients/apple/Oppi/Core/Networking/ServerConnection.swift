@@ -68,6 +68,8 @@ final class ServerConnection {
     /// The name the credential in hand gives the server: an attempt's name, before
     /// its route commits and `credentials` holds one.
     var pairingServerName: String?
+    /// The paired server's name in the app's list now, which the coordinator that made this connection gives.
+    @ObservationIgnored var listedServerName: () -> String? = { nil }
     /// Route selection: candidates, LAN promotion and demotion, Tailnet
     /// rebuilds, transport generations, and route recovery.
     @ObservationIgnored private(set) lazy var route = ServerRouteController(host: self)
@@ -1269,6 +1271,7 @@ final class ServerConnection {
                 return .failed
             }
             sessionStore.upsert(session)
+            rememberSessionParent(session)
             return .loaded
         } catch {
             recordRefreshEvent(
@@ -1551,6 +1554,7 @@ final class ServerConnection {
     /// Shared in-flight tasks to coalesce overlapping refresh requests.
     var sessionListRefreshTask: Task<Void, Never>?
     var workspaceCatalogRefreshTask: Task<Void, Never>?
+    var lockAncestorState = LockAncestorRefreshState()
     var listRefreshGeneration: UInt64 = 0
     /// Workspaces a route or pin named that the catalog did not hold, each
     /// read for once (`refreshCatalog(forUnknownWorkspace:)`).

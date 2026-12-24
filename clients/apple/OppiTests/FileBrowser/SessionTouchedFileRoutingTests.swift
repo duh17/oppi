@@ -534,7 +534,127 @@ struct SessionTouchedFileRoutingTests {
         #expect(MarkdownLinkInteractionSupport.classify(
             url,
             serverID: "server-origin",
-            workspaceID: "workspace-origin"
+            workspaceID: "workspace-origin",
+            sessionID: "session-origin"
         ) == .resourceReference(reference))
+    }
+
+    @MainActor
+    @Test func chatLinkCannotChooseForeignSessionServerOrUnscopedOrigin() throws {
+        // 1. Foreign session in a chat link must be replaced with the chat's own session.
+        let foreignSessionRef = ResourceReference(
+            target: "secret.txt",
+            sourceServerID: "server-chat",
+            workspaceID: "workspace-chat",
+            sourceSessionID: "session-foreign",
+            fileCandidatePath: "secret.txt",
+            kind: .workspaceFile
+        )
+        let foreignSessionURL = try #require(ResourceReferenceURL.make(foreignSessionRef))
+        guard case .resourceReference(let pinnedFromForeignSession) = MarkdownLinkInteractionSupport.classify(
+            foreignSessionURL,
+            serverID: "server-chat",
+            workspaceID: "workspace-chat",
+            sessionID: "session-chat"
+        ) else {
+            Issue.record("Expected resourceReference for chat link")
+            return
+        }
+        #expect(pinnedFromForeignSession.sourceServerID == "server-chat")
+        #expect(pinnedFromForeignSession.workspaceID == "workspace-chat")
+        #expect(pinnedFromForeignSession.sourceSessionID == "session-chat")
+
+        // When the caller gives no session, a foreign session in the link must be stripped to nil.
+        guard case .resourceReference(let strippedSession) = MarkdownLinkInteractionSupport.classify(
+            foreignSessionURL,
+            serverID: "server-chat",
+            workspaceID: "workspace-chat",
+            sessionID: nil
+        ) else {
+            Issue.record("Expected resourceReference when caller has no session")
+            return
+        }
+        #expect(strippedSession.sourceSessionID == nil)
+
+        // 2. Foreign server in a chat link is refused (nil) for both workspace and host links.
+        for kind in [ResourceReferenceKind.workspaceFile, .hostFile] {
+            let foreignServerRef = ResourceReference(
+                target: "notes.md",
+                sourceServerID: "server-foreign",
+                workspaceID: "workspace-chat",
+                sourceSessionID: "session-chat",
+                fileCandidatePath: "notes.md",
+                kind: kind
+            )
+            let foreignServerURL = try #require(ResourceReferenceURL.make(foreignServerRef))
+            #expect(MarkdownLinkInteractionSupport.classify(
+                foreignServerURL,
+                serverID: "server-chat",
+                workspaceID: "workspace-chat",
+                sessionID: "session-chat"
+            ) == nil)
+        }
+
+        // 3. No server or session given in the link: pinned to the chat's own server, workspace, and session.
+        let unscopedWorkspaceRef = ResourceReference(
+            target: "notes.md",
+            sourceServerID: nil,
+            workspaceID: "workspace-chat",
+            sourceSessionID: nil,
+            fileCandidatePath: "notes.md",
+            kind: .workspaceFile
+        )
+        let unscopedWorkspaceURL = try #require(ResourceReferenceURL.make(unscopedWorkspaceRef))
+        guard case .resourceReference(let pinnedWorkspace) = MarkdownLinkInteractionSupport.classify(
+            unscopedWorkspaceURL,
+            serverID: "server-chat",
+            workspaceID: "workspace-chat",
+            sessionID: "session-chat"
+        ) else {
+            Issue.record("Expected pinned resourceReference when link omits server and session")
+            return
+        }
+        #expect(pinnedWorkspace.sourceServerID == "server-chat")
+        #expect(pinnedWorkspace.workspaceID == "workspace-chat")
+        #expect(pinnedWorkspace.sourceSessionID == "session-chat")
+
+        let unscopedHostRef = ResourceReference(
+            target: "/tmp/readme.md",
+            sourceServerID: nil,
+            workspaceID: nil,
+            sourceSessionID: nil,
+            fileCandidatePath: "/tmp/readme.md",
+            kind: .hostFile
+        )
+        let unscopedHostURL = try #require(ResourceReferenceURL.make(unscopedHostRef))
+        guard case .resourceReference(let pinnedHost) = MarkdownLinkInteractionSupport.classify(
+            unscopedHostURL,
+            serverID: "server-chat",
+            workspaceID: "workspace-chat",
+            sessionID: "session-chat"
+        ) else {
+            Issue.record("Expected pinned host resourceReference when link omits origin")
+            return
+        }
+        #expect(pinnedHost.sourceServerID == "server-chat")
+        #expect(pinnedHost.workspaceID == "workspace-chat")
+        #expect(pinnedHost.sourceSessionID == "session-chat")
+
+        // No workspace given in a workspaceFile link when chat has a workspace is refused.
+        let noWorkspaceRef = ResourceReference(
+            target: "notes.md",
+            sourceServerID: nil,
+            workspaceID: nil,
+            sourceSessionID: nil,
+            fileCandidatePath: "notes.md",
+            kind: .workspaceFile
+        )
+        let noWorkspaceURL = try #require(ResourceReferenceURL.make(noWorkspaceRef))
+        #expect(MarkdownLinkInteractionSupport.classify(
+            noWorkspaceURL,
+            serverID: "server-chat",
+            workspaceID: "workspace-chat",
+            sessionID: "session-chat"
+        ) == nil)
     }
 }

@@ -7,6 +7,7 @@
  * — never by letting an author name an arbitrary string.
  */
 export const EXTENSION_UI_SURFACE_ICON_NAMES = [
+  "archivebox",
   "arrow.clockwise",
   "arrow.down.circle",
   "arrow.triangle.2.circlepath",

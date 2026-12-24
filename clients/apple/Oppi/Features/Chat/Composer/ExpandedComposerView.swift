@@ -676,6 +676,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             let icon = provider.map { EntityIcon.image(.provider($0), size: 11) }
             modelButton.apply(title: modelTitle, icon: icon, tint: colors.fg, showsChevron: true, colors: colors)
             modelButton.accessibilityValue = modelTitle
+            thinkingButton.isHidden = !ThinkingLevelMenuSource.offersChoice(live.supportedThinkingLevels)
             thinkingButton.apply(
                 title: live.thinkingLevel.compactTitle,
                 icon: UIImage(systemName: "sparkle"),

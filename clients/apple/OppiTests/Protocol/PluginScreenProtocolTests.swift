@@ -167,6 +167,62 @@ struct PluginScreenProtocolTests {
         #expect(output.rows.allSatisfy { $0.kind == "item" && $0.link?.hasPrefix("oppi://") == true && $0.drawsAsItself })
     }
 
+    @Test func theCountsPageDecodesCountsAndTallies() throws {
+        let page = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["counts"]))
+        let summary = try #require(page.summary)
+        #expect(summary.title == "Subagents" && summary.symbol == "person.2")
+        #expect(summary.tallies == [
+            PluginScreenTally(title: "Needs you", value: 1, tone: "warning"),
+            PluginScreenTally(title: "Working", value: 2, tone: "accent"),
+            PluginScreenTally(title: "Done", value: 281, tone: "secondary"),
+        ])
+
+        let row = try #require(page.sections.first?.rows.first)
+        #expect(row.kind == "counts" && row.id == "states" && row.drawsAsItself)
+        #expect(row.closed == ["migration-plan", "sync-engine"])
+        #expect(row.fallback == "1 needs you, 2 working, 281 done")
+        let counts = try #require(row.counts)
+        #expect(counts.map(\.id) == ["needs", "working", "failed", "done"])
+        #expect(counts.map(\.value) == [1, 2, 0, 281])
+        #expect(counts[0].rows?.map(\.id) == ["migration-plan"])
+        #expect(counts[0].rows?.first?.subtitle == "Drop the old cache table now, or keep it for one more release?")
+        #expect(counts[1].push == "working" && counts[1].rows?.first?.since == 1_766_394_000_000)
+        #expect(counts[2].value == 0 && counts[2].rows == nil && counts[2].push == "failed")
+        #expect(counts[3].rows == nil && counts[3].push == "done")
+        #expect(row.countRows.map(\.id) == ["migration-plan", "sync-engine"])
+
+        // Chat index items carry `tallies`, and chat entries carry `inLists`.
+        let indexItem = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("item"), "id": .string("oppi.subagents"), "title": .string("Subagents"),
+            "tallies": .array([.object(["title": .string("Working"), "value": .number(2), "tone": .string("accent")])]),
+        ]))
+        #expect(indexItem.drawsAsItself)
+        #expect(indexItem.tallies == [PluginScreenTally(title: "Working", value: 2, tone: "accent")])
+
+        let entry = try Self.decode(PluginScreenSidebarEntry.self, .object([
+            "id": .string("oppi.subagents"), "title": .string("Subagents"), "icon": .string("person.2"),
+            "order": .number(0), "scopes": .array([.string("session")]), "at": .string("chat"), "inLists": .bool(true),
+        ]))
+        #expect(entry.inLists == true)
+
+        // Empty counts or malformed closed/tallies fail closed to fallback.
+        let empty = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("counts"), "id": .string("c"), "counts": .array([]), "fallback": .string("None"),
+        ]))
+        #expect(!empty.drawsAsItself && empty.fallback == "None")
+        let badClosed = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("counts"), "id": .string("c"),
+            "counts": .array([.object(["id": .string("a"), "title": .string("A"), "value": .number(1)])]),
+            "closed": .string("a"), "fallback": .string("1 a"),
+        ]))
+        #expect(!badClosed.drawsAsItself && badClosed.unreadable == ["closed"])
+        let badTallies = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("item"), "id": .string("a"), "title": .string("Subagents"),
+            "tallies": .string("2 working"), "fallback": .string("Subagents"),
+        ]))
+        #expect(!badTallies.drawsAsItself && badTallies.unreadable == ["tallies"])
+    }
+
     @Test func aPagesNoteDecodesOrReadsAsAbsent() throws {
         let pages = try Self.fixture().pages
         let with = try Self.decode(PluginScreenPage.self, try #require(pages["pageNote"]))

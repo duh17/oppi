@@ -142,7 +142,7 @@ struct ChatTimelineDestinationPresenter {
         let source: FileBrowserContentSource
         if MarkdownWikiLinkRewriter.resolvedHostPath(pill.path) != nil {
             source = .hostFile
-        } else if pill.kind == .uploadedFile {
+        } else if pill.kind == .uploadedFile || connection.hasPlaces {
             source = .sessionFile(sessionId: target.sessionId)
         } else {
             source = .workspaceFile

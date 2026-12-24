@@ -29,6 +29,10 @@ struct SessionListRowContent: Equatable {
     var isDurable = false
     /// The row session has the app's live Live Voice call (`LiveVoiceCallCenter.rowBadge`).
     var callBadge: SessionRowCallBadge?
+    /// The row says the marks of a server with places (`ServerConnection.hasPlaces`).
+    var hasPlaces = false
+    /// Non-zero tallies from `inLists` chat views, shown on the row's metrics line.
+    var tallies: [PluginScreenTally] = []
     /// One line for a pinned session's row in Pinned; every detail elsewhere.
     var layout = SessionRowView.Layout.full
 
@@ -84,7 +88,8 @@ struct SessionListRowContent: Equatable {
         foreignWorkspaceName: (Session) -> String? = { _ in nil },
         searchSnippet: AttributedString?,
         lockTarget: (Session) -> ScopedLockTarget?,
-        callBadge: SessionRowCallBadge? = nil
+        callBadge: SessionRowCallBadge? = nil,
+        tallies: [PluginScreenTally] = []
     ) -> Self {
         var statuses: [String: SessionStatusKind] = [:]
         var askCounts: [String: Int] = [:]
@@ -119,7 +124,9 @@ struct SessionListRowContent: Equatable {
             foreignWorkspaceNames: foreignNames,
             lockBadges: Self.lockBadges(of: entry, target: lockTarget),
             isDurable: connection.showsDurableMark(for: session),
-            callBadge: callBadge
+            callBadge: callBadge,
+            hasPlaces: connection.hasPlaces,
+            tallies: tallies
         )
     }
 }
@@ -311,6 +318,10 @@ final class SessionListCollection<
     var didSelectRow: (Row) -> Void = { _ in }
     /// The session a row of the list's own shows, for the session rows' swipe, menu and drag.
     var sessionOfRow: (Row) -> Session? = { _ in nil }
+    /// The connection a session belongs to, for watching `inLists` chat views on visible rows.
+    var connectionForSession: (Session) -> ServerConnection? = { _ in nil }
+    /// Watches `oppi.chat` on visible session rows when their server lists an `inLists` chat view.
+    let tallies = SessionListTalliesWatcher()
     /// A finger starts dragging the list (never a scroll the list made itself).
     var onUserScroll: () -> Void = {}
     /// The list's Pinned section (`SessionListPinsSection`): its header's Edit,
@@ -370,6 +381,28 @@ final class SessionListCollection<
         collectionView.alwaysBounceVertical = true
         leadingDragGuard.install(on: collectionView)
         installDataSource()
+        tallies.onTalliesChanged = { [weak self] sessionId, next in
+            self?.updateTallies(for: sessionId, to: next)
+        }
+    }
+
+    /// Reconfigures only the row(s) whose tallies changed, without rebuilding the list snapshot.
+    private func updateTallies(for sessionId: String, to next: [PluginScreenTally]) {
+        guard let dataSource else { return }
+        var changed: [Item] = []
+        for (item, row) in current.sessions where row.entry.session.id == sessionId && row.tallies != next {
+            var updated = row
+            updated.tallies = next
+            current.sessions[item] = updated
+            changed.append(item)
+        }
+        guard !changed.isEmpty else { return }
+        var snapshot = dataSource.snapshot()
+        let existing = Set(snapshot.itemIdentifiers)
+        let present = changed.filter(existing.contains)
+        guard !present.isEmpty else { return }
+        snapshot.reconfigureItems(present)
+        dataSource.apply(snapshot, animatingDifferences: false)
     }
 
     /// Applies the pass's snapshot, animated once the list has rows on
@@ -377,6 +410,7 @@ final class SessionListCollection<
     /// read here are tracked.
     func apply(_ next: Snapshot) {
         guard let dataSource else { return }
+        tallies.syncVisibleWatches()
         let display = root.sessionRows.display
         let themeID = root.themeStore.activeThemeID
         // A row draws its Agent's picture from the connection's icon cache, and a
@@ -427,6 +461,7 @@ final class SessionListCollection<
 
     /// Empties the list; the next snapshot applies without animation.
     func removeAll() {
+        tallies.stopAll()
         current = Snapshot()
         hasApplied = false
         dataSource?.apply(NSDiffableDataSourceSnapshot<Section, Item>(), animatingDifferences: false)
@@ -624,6 +659,26 @@ final class SessionListCollection<
 
     // MARK: UICollectionViewDelegate
 
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        guard let item = dataSource?.itemIdentifier(for: indexPath),
+              let row = current.sessions[item],
+              row.rowLayout == .full else { return }
+        let session = row.entry.session
+        tallies.willDisplay(cell: cell, sessionId: session.id, connection: connectionForSession(session))
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        tallies.didEndDisplaying(cell: cell)
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         onUserScroll()
     }
@@ -794,9 +849,9 @@ enum SessionListLifecycle {
 
     /// A row's Archive (`SessionListRowActions.archive`); nil on a server that keeps no places.
     static func archiveAction(
-        _ session: Session, connection: ServerConnection?, settings: SettingsStore, onError: @escaping (String) -> Void
+        _ session: Session, connection: ServerConnection?, onError: @escaping (String) -> Void
     ) -> (() -> Void)? {
-        guard let connection, connection.offersPlaces(settings: settings) else { return nil }
+        guard let connection, connection.hasPlaces else { return nil }
         return { Task { await archive(session, connection: connection, onError: onError) } }
     }
 
@@ -882,25 +937,22 @@ enum SessionListRowMenus {
             buttons.append(swipeButton("Dismiss", symbol: "xmark", color: palette.ui.blue, action: dismiss))
         }
         if isStopped {
-            if canResume(session, actions) {
-                buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green) {
-                    actions.resume(session)
-                })
+            if let resume = resume(session, actions) {
+                buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green) { resume(session) })
             }
             if let delete = actions.delete(session) {
                 // Delete only asks (the confirmation deletes), so it is not destructive here.
                 buttons.append(swipeButton("Delete", symbol: "trash.fill", color: palette.ui.red, action: delete))
             }
-        } else {
-            buttons.append(swipeButton("Stop", symbol: "stop.fill", color: palette.ui.orange) {
-                actions.stop(session)
-            })
+        } else if let stop = actions.stop {
+            buttons.append(swipeButton("Stop", symbol: "stop.fill", color: palette.ui.orange) { stop(session) })
         }
         if let pin = actions.pin(session) {
             buttons.append(pin.swipeAction(color: palette.ui.yellow))
         }
         let configuration = UISwipeActionsConfiguration(actions: buttons)
-        configuration.performsFirstActionWithFullSwipe = !isStopped
+        // Without Stop only Pin is left, which a pull alone should not do.
+        configuration.performsFirstActionWithFullSwipe = !isStopped && actions.stop != nil
         return configuration
     }
 
@@ -931,15 +983,11 @@ enum SessionListRowMenus {
         if archive != nil {
             // Its server rests and wakes a session by itself.
         } else if session.status == .stopped {
-            if canResume(session, actions) {
-                main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") {
-                    actions.resume(session)
-                })
+            if let resume = resume(session, actions) {
+                main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") { resume(session) })
             }
-        } else {
-            main.append(menuAction("Stop", symbol: "stop.circle", id: "session.stop.\(session.id)") {
-                actions.stop(session)
-            })
+        } else if let stop = actions.stop {
+            main.append(menuAction("Stop", symbol: "stop.circle", id: "session.stop.\(session.id)") { stop(session) })
         }
         if let target = actions.lockTarget(session) {
             main.append(lockAction(target, sessionId: session.id))
@@ -977,8 +1025,8 @@ enum SessionListRowMenus {
     }
 
     /// Incognito sessions cannot resume, nor can a session its server no longer runs.
-    private static func canResume(_ session: Session, _ actions: SessionListRowActions) -> Bool {
-        session.status == .stopped && session.ephemeral != true && actions.resumes(session)
+    private static func resume(_ session: Session, _ actions: SessionListRowActions) -> ((Session) -> Void)? {
+        session.status == .stopped && session.ephemeral != true && actions.resumes(session) ? actions.resume : nil
     }
 
     /// Lock never asks; Unlock removes the lock and asks for device authentication.

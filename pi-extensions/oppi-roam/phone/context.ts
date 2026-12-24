@@ -5,8 +5,8 @@
 import { type Ctx, method, obj, Session, SessionId, unknown } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { View } from "./chat.ts";
-import type { JsonRecord } from "./core/oppi.js";
-import { oppiMobile } from "./plugin.ts";
+import type { JsonRecord } from "../core/oppi.js";
+import { oppiMobile } from "../plugin.ts";
 
 /** On a session's worker. Configure, as Roam's own Session Info asks: the prompt holds instructions a reader doesn't see. */
 export const SessionContext = oppiMobile.remote("session-context", {
@@ -67,16 +67,25 @@ export function spent({ docs }: Pick<View, "docs">, nameOf: (provider: string) =
 }
 
 /**
- * The newest ledger of each session a person had open since Roam started, until it leaves their list. Each person has
+ * The newest ledger of each session a person had open since Roam started, bounded as an LRU. Each person has
  * their own: seeing a session's row doesn't mean being let in to its conversation.
  */
+const LEDGERS_MAX = 500;
 const ledgers = new Map<string, Ledger>();
 type As = Pick<Ctx, "principal">;
 const ledgerOf = ({ principal }: As, session: string) => `${(principal as { person?: string }).person} ${session}`;
 
 export function keepLedger(ctx: As, session: string, { docs }: Pick<View, "docs">): void {
   const ledger = docs["pi.usage"] as Ledger | undefined;
-  if (ledger) ledgers.set(ledgerOf(ctx, session), ledger);
+  if (!ledger) return;
+  const key = ledgerOf(ctx, session);
+  ledgers.delete(key);
+  ledgers.set(key, ledger);
+  while (ledgers.size > LEDGERS_MAX) {
+    const oldest = ledgers.keys().next().value;
+    if (oldest === undefined) break;
+    ledgers.delete(oldest);
+  }
 }
 
 export const dropLedger = (ctx: As, session: string): boolean => ledgers.delete(ledgerOf(ctx, session));

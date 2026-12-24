@@ -99,6 +99,8 @@ final class SessionRowView: UIView {
         var isDurable = false
         /// The session has the app's live Live Voice call.
         var callBadge: SessionRowCallBadge?
+        /// The row says the marks of a server with places (`ServerConnection.hasPlaces`), and nothing at rest.
+        var hasPlaces = false
         /// What a compact row shows beside its model and status; other layouts ignore it.
         var compactDetail = AppPreferenceStore.Appearance.sessionRowDetailDefault
         /// Whether the row tracks unseen done or error outcomes: it draws the attention dot and icon burst
@@ -106,6 +108,8 @@ final class SessionRowView: UIView {
         /// (depth >= 1) does not: it reads Done or Error whether seen or not and hides the dot; a blocked row
         /// keeps its dot everywhere.
         var showsUnseenOutcome = true
+        /// Non-zero tallies from `inLists` chat views, shown on the metrics line.
+        var tallies: [PluginScreenTally] = []
 
         /// The status word and state this row shows. A row inside an expanded thread ignores this device's
         /// seen state, so its finished outcome reads Done or Error as its status word and its card's fold
@@ -188,6 +192,7 @@ final class SessionRowView: UIView {
     private let incognitoBadge = InsetLabel(insets: UIEdgeInsets(top: 1, left: 6, bottom: 1, right: 6), capsule: true)
     private let costLabel = UILabel()
     private let filesLabel = UILabel()
+    private let talliesLabel = UILabel()
 
     private let statusCluster = UIStackView()
     private let blockedBadge = UIImageView()
@@ -275,9 +280,9 @@ final class SessionRowView: UIView {
         if layout == .compact {
             applyCompact(presentation, status: status, detail: content.hidesDetails ? nil : content.compactDetail)
         } else if content.hidesDetails {
-            applyLocked(status: status, isIncognito: session.ephemeral == true)
+            applyLocked(status: status, isIncognito: session.ephemeral == true, sessionId: session.id, tallies: content.tallies)
         } else {
-            applyDetails(presentation, status: status)
+            applyDetails(presentation, status: status, tallies: content.tallies)
         }
         // Settle the arrangement before the cell measures it: a locked row hides
         // the first detail line, and that answer must not carry over from the
@@ -333,12 +338,14 @@ final class SessionRowView: UIView {
         applyModel(presentation.visibleModelSummaries.first)
         let workspace = detail == .workspace ? presentation.workspaceContext ?? session.workspaceName : nil
         workspaceLabel.setHiddenIfChanged(workspace?.isEmpty != false)
-        if let workspace, !workspace.isEmpty { workspaceLabel.apply(workspace, color: colors.fgDim) }
+        if let workspace, !workspace.isEmpty {
+            workspaceLabel.apply(workspace, isProject: content?.hasPlaces == true, color: colors.fgDim)
+        }
         applyFiles(detail == .files ? (session.changeStats?.filesChanged ?? 0) : 0, session: session)
         applyStatus(status)
     }
 
-    private func applyLocked(status: SessionStatusKind, isIncognito: Bool) {
+    private func applyLocked(status: SessionStatusKind, isIncognito: Bool, sessionId: String, tallies: [PluginScreenTally]) {
         snippetLabel.setHiddenIfChanged(true)
         contextCluster.setHiddenIfChanged(true)
         mirrorIndicator.setHiddenIfChanged(true)
@@ -347,11 +354,12 @@ final class SessionRowView: UIView {
         filesLabel.setHiddenIfChanged(true)
         incognitoBadge.setHiddenIfChanged(!isIncognito)
         applyIncognito()
-        metricsCluster.setHiddenIfChanged(!isIncognito)
+        applyTallies(tallies, sessionId: sessionId)
+        metricsCluster.setHiddenIfChanged(!isIncognito && talliesLabel.isHidden)
         applyStatus(status)
     }
 
-    private func applyDetails(_ presentation: SessionRowPresentation, status: SessionStatusKind) {
+    private func applyDetails(_ presentation: SessionRowPresentation, status: SessionStatusKind, tallies: [PluginScreenTally]) {
         let session = presentation.session
         let colors = style.colors
 
@@ -374,7 +382,7 @@ final class SessionRowView: UIView {
         // Context: workspace, model, compactions, worktree, the ask prompt.
         if let workspace = presentation.workspaceContext, !workspace.isEmpty {
             workspaceLabel.setHiddenIfChanged(false)
-            workspaceLabel.apply(workspace, color: colors.fgDim)
+            workspaceLabel.apply(workspace, isProject: content?.hasPlaces == true, color: colors.fgDim)
         } else {
             workspaceLabel.setHiddenIfChanged(true)
         }
@@ -424,9 +432,29 @@ final class SessionRowView: UIView {
 
         applyCost(display.showsCost ? session.cost : 0)
         applyFiles(display.showsFilesTouched ? (session.changeStats?.filesChanged ?? 0) : 0, session: session)
+        applyTallies(tallies, sessionId: session.id)
         metricsCluster.setHiddenIfChanged(metricsCluster.arrangedSubviews.allSatisfy(\.isHidden))
 
         applyStatus(status)
+    }
+
+    /// Non-zero tallies from `inLists` chat views on the metrics line; zero values are omitted.
+    private func applyTallies(_ tallies: [PluginScreenTally], sessionId: String) {
+        let visible = tallies.filter { $0.value > 0 }
+        guard !visible.isEmpty, let palette = lastApplied?.themeID.palette,
+              let text = PluginScreenStyle.talliesText(visible, font: UIFont.scaled(.caption1, .medium), palette: palette) else {
+            talliesLabel.setHiddenIfChanged(true)
+            talliesLabel.attributedText = nil
+            talliesLabel.accessibilityLabel = nil
+            talliesLabel.accessibilityIdentifier = nil
+            metricsCluster.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return
+        }
+        talliesLabel.setHiddenIfChanged(false)
+        talliesLabel.attributedText = text
+        talliesLabel.accessibilityLabel = visible.map { "\($0.value) \($0.title)" }.joined(separator: ", ")
+        talliesLabel.accessibilityIdentifier = "session.tallies.\(sessionId)"
+        metricsCluster.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
     }
 
     /// The model's provider mark and name; nil hides them.
@@ -477,7 +505,7 @@ final class SessionRowView: UIView {
             blockedBadge.tintColor = tint
             blockedBadge.accessibilityIdentifier = content.map { "session.attentionBadge.\($0.presentation.session.id)" }
         }
-        statusLabel.text = status.label
+        statusLabel.text = status.word(hasPlaces: content?.hasPlaces == true)
         statusLabel.font = UIFont.scaled(.caption1, status.needsAttention ? .semibold : .medium)
         statusLabel.textColor = tint
     }
@@ -530,7 +558,9 @@ final class SessionRowView: UIView {
         let second: [UIView] = [metricsCluster, secondSpacer, statusCluster]
         let firstHidden = content?.hidesDetails == true
             || !first.contains { $0 !== firstSpacer && !$0.isHidden }
-        let rearranged = firstRow.arrangedSubviews != first || firstRow.isHidden != firstHidden
+        // A session at rest on a server with places has no status word, and may have no numbers.
+        let secondHidden = metricsCluster.isHidden && blockedBadge.isHidden && statusLabel.text?.isEmpty != false
+        let rearranged = firstRow.arrangedSubviews != first || firstRow.isHidden != firstHidden || secondRow.isHidden != secondHidden
         if firstRow.arrangedSubviews != first {
             for view in firstRow.arrangedSubviews + secondRow.arrangedSubviews { view.removeFromSuperview() }
             first.forEach(firstRow.addArrangedSubview)
@@ -542,6 +572,7 @@ final class SessionRowView: UIView {
         // That drew both detail lines squeezed under the title, in a cell
         // measured for the title alone.
         firstRow.setHiddenIfChanged(firstHidden)
+        secondRow.setHiddenIfChanged(secondHidden)
         return rearranged
     }
 
@@ -649,7 +680,7 @@ final class SessionRowView: UIView {
         [
             icon, titleLabel, lockLabel, durableLabel, callLabel, timeLabel, snippetLabel,
             workspaceLabel, providerIcon, modelLabel, compactionLabel, worktreeIcon, attentionLabel, mirrorIndicator,
-            gauge.valueLabel, incognitoBadge, costLabel, filesLabel, statusLabel,
+            gauge.valueLabel, incognitoBadge, costLabel, filesLabel, talliesLabel, statusLabel,
         ].filter(\.isShownForAutomation)
     }
 
@@ -758,11 +789,17 @@ final class SessionRowView: UIView {
         costLabel.font = UIFont.scaled(.caption1, monospacedDigits: true)
         costLabel.adjustsFontForContentSizeCategory = true
         filesLabel.isAccessibilityElement = true
+        talliesLabel.font = UIFont.scaled(.caption1, .medium)
+        talliesLabel.adjustsFontForContentSizeCategory = true
+        talliesLabel.lineBreakMode = .byTruncatingTail
+        talliesLabel.isAccessibilityElement = true
+        talliesLabel.isHidden = true
+        talliesLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metricsCluster.axis = .horizontal
         metricsCluster.alignment = .center
         metricsCluster.spacing = Self.detailSpacing
         if layout != .compact {
-            [gauge, incognitoBadge, costLabel, filesLabel].forEach(metricsCluster.addArrangedSubview)
+            [gauge, incognitoBadge, costLabel, filesLabel, talliesLabel].forEach(metricsCluster.addArrangedSubview)
         }
 
         // Status cluster: a blocked session's badge, then the status word ("Working" in blue while it works).
@@ -884,7 +921,7 @@ final class SessionRowView: UIView {
 
 // MARK: - Pieces
 
-/// The folder glyph and the workspace name, spoken as "Workspace <name>".
+/// The folder glyph and the workspace name, spoken as "Workspace <name>", or "Project <name>".
 /// UI tests also see the name on its own, as they saw the SwiftUI row's text.
 final class SessionRowWorkspaceView: UIStackView {
     private let glyph = UIImageView()
@@ -908,13 +945,13 @@ final class SessionRowWorkspaceView: UIStackView {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("Not supported") }
 
-    func apply(_ workspace: String, color: UIColor) {
+    func apply(_ workspace: String, isProject: Bool, color: UIColor) {
         glyph.image = UIImage.scaledSymbol("folder", style: .caption2, weight: .semibold)
         glyph.tintColor = color
         nameLabel.text = workspace
         nameLabel.font = UIFont.scaled(.caption2, .medium)
         nameLabel.textColor = color
-        accessibilityLabel = "Workspace \(workspace)"
+        accessibilityLabel = isProject ? "Project \(workspace)" : "Workspace \(workspace)"
     }
 
     override var automationElements: [Any]? {

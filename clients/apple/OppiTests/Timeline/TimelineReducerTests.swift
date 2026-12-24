@@ -328,6 +328,37 @@ struct TimelineReducerTests {
         #expect(compactionRows(reducer).map(\.message) == ["Context compacted (50,000 tokens): Summary"])
     }
 
+    /// What a Stop says appears under the answer that is live, and stays there when that answer
+    /// is committed, above a message that waited for its end.
+    @Test func durableStopFeedbackStaysUnderTheAnswerItStopped() {
+        func texts(_ reducer: TimelineReducer) -> [String] {
+            reducer.items.compactMap {
+                switch $0 {
+                case .userMessage(_, let text, _, _, _), .assistantMessage(_, let text, _), .systemEvent(_, let text): text
+                default: nil
+                }
+            }
+        }
+        let reducer = TimelineReducer()
+        let asked = [traceEvent("1", .user, "The long plan")]
+        reducer.applyConversationCommitted(asked)
+        var live = TimelineLiveTail()
+        live.isRunning = true
+        live.blocks = [.text(index: 0, text: "Week 1")]
+        reducer.applyLiveTail(live)
+        reducer.appendClientRow(.system("Stopping…"))
+        #expect(texts(reducer) == ["The long plan", "Week 1", "Stopping…"])
+
+        let landed = asked + [traceEvent("2-text-0", .assistant, "Week 1"), traceEvent("3", .user, "Shorter")]
+        reducer.applyConversationCommitted(landed, appendStart: 1)
+        reducer.applyLiveTail(TimelineLiveTail())
+        #expect(texts(reducer) == ["The long plan", "Week 1", "Stopping…", "Shorter"])
+
+        // A rebuild (an older page) keeps it there.
+        reducer.applyConversationCommitted([traceEvent("0", .user, "Before")] + landed)
+        #expect(texts(reducer) == ["Before", "The long plan", "Week 1", "Stopping…", "Shorter"])
+    }
+
     @Test func durableSecondCompactionKeepsTheFirstCommittedRow() {
         let reducer = TimelineReducer()
         reducer.applyConversationCommitted([

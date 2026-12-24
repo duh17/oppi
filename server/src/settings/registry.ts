@@ -8,8 +8,11 @@
  */
 import { hostMountValidationError } from "../host.js";
 import { DEFAULT_ICON_CHOICE, validateIconChoice } from "../icon-choice.js";
-import { parsePushEvents } from "../push/events.js";
-import { parsePushSuites } from "../push/suites.js";
+import {
+  validatePushEvents,
+  validatePushLiveActivity,
+  validatePushSuites,
+} from "../push/registration-settings.js";
 import { validateDictionaryPhrases } from "../storage/dictation-dictionary-store.js";
 import { validatePinOrder, type PinOrderEntry } from "../storage/pins-store.js";
 import {
@@ -17,16 +20,9 @@ import {
   SERVER_FEATURE_DEFAULTS,
   type ServerFeaturePatch,
 } from "../server-features.js";
-import type { IconChoice, PushEvent, PushSuite, WorkspaceSandboxConfig } from "../types.js";
+import type { IconChoice, WorkspaceSandboxConfig } from "../types.js";
 import { isRecord } from "../json-shape.js";
-
-/** A write the setting refuses. Routes answer 400 with the message. */
-export class SettingValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SettingValidationError";
-  }
-}
+import { SettingValidationError } from "./validation-error.js";
 
 export type SettingScope = "server" | "workspace" | "device";
 export type SettingStorage = "config" | "settings-file" | "workspace" | "pi" | "push-registration";
@@ -84,24 +80,6 @@ function validatePiDefaultTools(value: unknown): string[] | null {
 
 function validatePiDefaultModel(value: unknown): string {
   if (typeof value !== "string") return fail("model must be a string");
-  return value;
-}
-
-/** A phone's registration lists the events it wants; names this server does not send are dropped. */
-function validatePushEvents(value: unknown): PushEvent[] {
-  return parsePushEvents(value) ?? fail("events must be an array of strings");
-}
-
-/** A phone's registration lists the envelope suites it can open. Omitted means none. */
-function validatePushSuites(value: unknown): PushSuite[] {
-  if (value === undefined) return [];
-  return parsePushSuites(value) ?? fail("suites must be an array of strings");
-}
-
-/** Omitted means off. */
-function validatePushLiveActivity(value: unknown): boolean {
-  if (value === undefined) return false;
-  if (typeof value !== "boolean") return fail("liveActivity must be a boolean");
   return value;
 }
 

@@ -218,6 +218,7 @@ final class ScriptedScreenSocket {
 
     var ping: ScriptedPing
     var sendFails = false
+    private(set) var pingCount = 0
     private(set) var sent: [String] = []
     private(set) var closeCode: URLSessionWebSocketTask.CloseCode?
     private var queued: [Message] = []
@@ -252,6 +253,7 @@ final class ScriptedScreenSocket {
             try self.record(message)
         },
         sendPing: { [weak self] handler in
+            self?.pingCount += 1
             if self?.ping == .succeed { handler(nil) }
         },
         cancel: { [weak self] code, _ in self?.cancel(code) },

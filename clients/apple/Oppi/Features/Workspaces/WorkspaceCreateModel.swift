@@ -121,10 +121,14 @@ final class WorkspaceCreateModel {
         switch (presentation, step) {
         case (.guidedFirstWorkspace, .pickProject): "Set Up Workspace"
         case (.guidedFirstWorkspace, .configure): "Review Workspace"
-        case (_, .pickProject): "Pick a Project"
-        case (_, .configure): "New Workspace"
+        case (_, .pickProject): isProject ? "Pick a Folder" : "Pick a Project"
+        case (_, .configure): isProject ? "New Project" : "New Workspace"
         }
     }
+
+    /// The server keeps its sessions in places: the sheet makes a project, which is a name and the
+    /// folder its sessions work in.
+    var isProject: Bool { coordinator.connectionOrStandIn(for: server.id).hasPlaces }
 
     var trimmedHostMount: String {
         hostMount.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,7 +144,7 @@ final class WorkspaceCreateModel {
     /// The sheet offers the Sandbox switch: the server's host can boot a sandbox VM
     /// (`ServerConnection.sandboxAvailable`), or the switch is already on.
     var offersSandbox: Bool {
-        sandboxMode || coordinator.connectionOrStandIn(for: server.id).sandboxAvailable
+        !isProject && (sandboxMode || coordinator.connectionOrStandIn(for: server.id).sandboxAvailable)
     }
 
     /// The sheet offers Git status (`ServerConnection.offersGit`).
@@ -176,7 +180,8 @@ final class WorkspaceCreateModel {
 
     /// Whether the form is valid for submission.
     var canCreate: Bool {
-        Self.canCreate(
+        if isProject, trimmedHostMount.isEmpty { return false }
+        return Self.canCreate(
             name: name,
             isCreating: isCreating,
             trimmedHostMount: trimmedHostMount,
@@ -201,6 +206,9 @@ final class WorkspaceCreateModel {
 
     /// Explains the Workspace Folder section, one paragraph per line.
     var folderFooter: String {
+        if isProject {
+            return isHostMountFromProjectPicker ? "" : "Its sessions work in this folder. If the folder doesn’t exist, use Create This Folder."
+        }
         var lines: [String] = []
         if !isHostMountFromProjectPicker {
             lines.append(
@@ -359,7 +367,7 @@ final class WorkspaceCreateModel {
             directories = try await api.listDirectories()
             isLoadingDirectories = false
         } catch {
-            directoriesError = "Could not scan projects: \(error.localizedDescription)"
+            directoriesError = "Could not look for folders: \(error.localizedDescription)"
             isLoadingDirectories = false
         }
     }
@@ -525,6 +533,13 @@ final class WorkspaceCreateModel {
             let workspace = try await api.createWorkspace(request)
             targetWorkspaceStore.upsert(workspace, serverId: server.id)
             return workspace
+        } catch APIError.server(status: 404, _) {
+            // The server has no such route.
+            self.error = isProject
+                ? "\(server.name) can’t make projects from the app. Make this one on your computer."
+                : "\(server.name) can’t create workspaces from the app."
+            isCreating = false
+            return nil
         } catch {
             self.error = error.localizedDescription
             isCreating = false

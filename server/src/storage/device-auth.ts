@@ -153,10 +153,13 @@ export function sanitizeDisplayText(value: string, maxCodePoints: number): strin
   return Array.from(oneLine).slice(0, maxCodePoints).join("").trim();
 }
 
+/** Anything a reader can see: not only spaces, controls, zero-width characters and fillers. */
+const VISIBLE = /[^\p{Z}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
 export function normalizeDeviceName(value: unknown): string {
   const name =
     typeof value === "string" ? sanitizeDisplayText(value, MAX_DEVICE_NAME_CODE_POINTS) : "";
-  return name || "Device";
+  return VISIBLE.test(name) ? name : "Device";
 }
 
 function derLength(length: number): Buffer {

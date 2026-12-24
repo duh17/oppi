@@ -20,6 +20,7 @@ final class NativeTableBlockView: UIView {
     private var reviewCommentSourceContext: ReviewCommentSourceContext?
     private var resourceReferenceServerID: String?
     private var resourceReferenceWorkspaceID: String?
+    private var resourceReferenceSessionID: String?
 
     /// Inner card that wraps the scroll view. Carries the background, border,
     /// and corner radius so it shrink-wraps to content width while the outer
@@ -224,7 +225,8 @@ final class NativeTableBlockView: UIView {
             return MarkdownLinkInteractionSupport.classify(
                 url,
                 serverID: self.resourceReferenceServerID,
-                workspaceID: self.resourceReferenceWorkspaceID
+                workspaceID: self.resourceReferenceWorkspaceID,
+                sessionID: self.resourceReferenceSessionID
             )
         },
         editMenu: { [weak self] textView, range, suggestedActions in
@@ -550,9 +552,10 @@ final class NativeTableBlockView: UIView {
         updateGridInteractivity()
     }
 
-    func configureResourceReferenceScope(serverID: String?, workspaceID: String?) {
+    func configureResourceReferenceScope(serverID: String?, workspaceID: String?, sessionID: String? = nil) {
         resourceReferenceServerID = serverID
         resourceReferenceWorkspaceID = workspaceID
+        resourceReferenceSessionID = sessionID
     }
 
     #if DEBUG
@@ -1188,7 +1191,8 @@ extension NativeTableBlockView: UIScrollViewDelegate {
             rows: Self.displayedRows(fullRows, sort: sort, foldLimit: nil),
             alignments: sourceAlignments,
             serverID: resourceReferenceServerID,
-            workspaceID: resourceReferenceWorkspaceID
+            workspaceID: resourceReferenceWorkspaceID,
+            sessionID: resourceReferenceSessionID
         )
     }
 

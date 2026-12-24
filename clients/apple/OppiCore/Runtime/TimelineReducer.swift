@@ -812,6 +812,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             knownStart.map { Array(events[$0...]) } ?? events.filter { !loadedBefore.contains($0.id) },
             above: newestBefore
         )
+        let feedback = landingRows.isEmpty ? [] : takeTrailingSystemRows()
         // Only a load without a known start can rebuild; an append keeps every row in place.
         var clientRows = knownStart == nil ? clientOnlyRows() : []
         let retainedErrorCodes: [String: String] = clientRows.isEmpty || errorCodes.isEmpty
@@ -839,6 +840,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             let newEvents = events.lazy.filter { !loadedBefore.contains($0.id) }
             settleNewEvents(newEvents, above: newestBefore, landingRows: landingRows, clientRows: &clientRows)
         }
+        returnSystemRows(feedback, underRowsFrom: events[(knownStart ?? 0)...].lazy.filter { !loadedBefore.contains($0.id) })
         // A rebuild drops the client's rows; they come back after the row each followed,
         // or at the end, in their order.
         var restored = false
@@ -860,6 +862,26 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         // later compactionStart must not reuse that committed row's id.
         currentCompactionItemID = nil
         liveTailNeedsTerminalPass = true
+    }
+
+    /// Takes out the system rows at the timeline's end, shown under an answer that was live (what a Stop
+    /// says): its committed rows are about to be appended there.
+    private func takeTrailingSystemRows() -> [ChatItem] {
+        var rows: [ChatItem] = []
+        while case .systemEvent(let id, _)? = items.last, id != optimisticCompactionRowID, !loadedTraceEventIDs.contains(id) {
+            rows.insert(items.removeLast(), at: 0)
+        }
+        if !rows.isEmpty { rebuildIndex() }
+        return rows
+    }
+
+    /// Puts them back under the answer they were shown under, above a message that was committed after it.
+    private func returnSystemRows(_ rows: [ChatItem], underRowsFrom newEvents: some Sequence<TraceEvent>) {
+        guard !rows.isEmpty else { return }
+        let nextMessage = newEvents.first { $0.type == .user }.flatMap { indexForID(timelineItemID(for: $0.id)) }
+        items.insert(contentsOf: rows, at: nextMessage ?? items.count)
+        rebuildIndex()
+        bumpItemsMutationSeq()
     }
 
     private func settleNewEvents(

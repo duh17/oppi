@@ -39,9 +39,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { DurableInputCards } from "./durable-ui.js";
 import { readQueuedInput, type QueuedInput } from "./durable-request-content.js";
+import { CONVERSATION_CLIENT_DOCS, type ClientDocSpec } from "./durable-client-docs.js";
 import {
-  CONVERSATION_CLIENT_DOCS,
-  type ClientDocSpec,
   previewToolOutput,
   projectEntry,
   renderToolCall,

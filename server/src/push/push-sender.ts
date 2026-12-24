@@ -5,8 +5,7 @@
  */
 
 import { createHash, createHmac, type KeyObject } from "node:crypto";
-import { createLogger } from "../logger.js";
-import { safeErrorMessage } from "../log-utils.js";
+import type { Logger } from "../logger.js";
 import type { EventTags } from "../telemetry/catalog.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 
@@ -26,8 +25,6 @@ import {
   RelayClient,
   type RelaySendResult,
 } from "./relay-client.js";
-
-const log = createLogger({ base: { component: "push" } });
 
 /** Alerts expire at the relay's maximum TTL. */
 const PUSH_TTL_SECONDS = 3600;
@@ -212,6 +209,7 @@ export interface PushSenderOptions {
   /** The server's Ed25519 identity key. */
   signingKey: KeyObject;
   metrics?: ServerTelemetry;
+  log?: Pick<Logger, "info" | "warn">;
   fetch?: typeof fetch;
   now?: () => number;
   /** How many pruned send tokens to remember (default GONE_SEND_TOKENS_MAX). */
@@ -251,6 +249,11 @@ export async function releasePushPermissions(
     ),
   );
   return registrations.filter((_, index) => !released[index]);
+}
+
+/** What sealing or sending threw, for the log, which redacts it: these errors' own words name no key or token. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function sendTokenHash(sendToken: string): string {
@@ -393,7 +396,7 @@ export class PushSender {
   private xwingSealable(): Promise<boolean> {
     this.xwingRuntime ??= xwingSealUnavailable().then((reason) => {
       if (reason === undefined) return true;
-      log.warn("push.xwing_unavailable", { error: reason, sealing: "aes-256-gcm" });
+      this.options.log?.warn("push.xwing_unavailable", { error: reason, sealing: "aes-256-gcm" });
       return false;
     });
     return this.xwingRuntime;
@@ -426,7 +429,7 @@ export class PushSender {
     if (suite !== "xwing-aes-256-gcm" || !refusedEnvelopeShape(result)) return { result, suite };
 
     this.xwingRelayRetryAt = this.now() + XWING_RELAY_RETRY_MS;
-    log.warn("push.xwing_refused_by_relay", {
+    this.options.log?.warn("push.xwing_refused_by_relay", {
       httpStatus: result.httpStatus,
       error: result.error,
       retryAfterMinutes: XWING_RELAY_RETRY_MS / 60_000,
@@ -460,7 +463,7 @@ export class PushSender {
     const waitsOnUser =
       notification.event === "blocked" || notification.event === "pairing_approval";
     if (!this.budget.takeAlert(registration.deviceId, waitsOnUser, startedAt)) {
-      log.info("push.device_budget_exhausted", { alert: notification.event });
+      this.options.log?.info("push.device_budget_exhausted", { alert: notification.event });
       this.options.metrics?.record(
         "server.push",
         {},
@@ -482,7 +485,7 @@ export class PushSender {
           client.push(registration.sendToken, { envelope, collapseId, ttl: PUSH_TTL_SECONDS }),
       ));
     } catch (err: unknown) {
-      log.warn("push.seal_or_send_failed", { error: safeErrorMessage(err) });
+      this.options.log?.warn("push.seal_or_send_failed", { error: errorText(err) });
       result = { status: "failed" };
     }
 
@@ -510,7 +513,7 @@ export class PushSender {
     const startedAt = this.now();
     const event = `live_activity_${card.event}` as const;
     if (!this.budget.allowsLiveActivity(registration.deviceId, card.event, startedAt)) {
-      log.info("push.device_budget_exhausted", { alert: event });
+      this.options.log?.info("push.device_budget_exhausted", { alert: event });
       this.options.metrics?.record("server.push", {}, { result: "throttled", notification: event });
       return { status: "throttled" };
     }
@@ -535,7 +538,7 @@ export class PushSender {
         result = await client.liveActivity(registration.sendToken, push);
       }
     } catch (err: unknown) {
-      log.warn("push.seal_or_send_failed", { error: safeErrorMessage(err) });
+      this.options.log?.warn("push.seal_or_send_failed", { error: errorText(err) });
       result = { status: "failed" };
     }
     if (relayCountedLiveActivity(result)) {
@@ -580,9 +583,9 @@ export class PushSender {
     if (result.status === "gone" && result.prune) {
       this.storage.removePushRegistration(registration.deviceId, registration.sendToken);
       this.rememberGoneSendToken(registration.sendToken);
-      log.info("push.registration_pruned", { device: registration.deviceId });
+      this.options.log?.info("push.registration_pruned", { device: registration.deviceId });
     } else if (result.status !== "delivered" && result.status !== "no_activity") {
-      log.warn("push.not_delivered", {
+      this.options.log?.warn("push.not_delivered", {
         status: result.status,
         ...(result.status === "rejected"
           ? { httpStatus: result.httpStatus, error: result.error }
@@ -612,7 +615,7 @@ export class PushSender {
     if (!relays) return;
     void releasePushPermissions(relays, [registration], this.options.fetch).then((failed) => {
       if (failed.length > 0)
-        log.warn("push.permission_release_failed", { device: registration.deviceId });
+        this.options.log?.warn("push.permission_release_failed", { device: registration.deviceId });
     });
   }
 }

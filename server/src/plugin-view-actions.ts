@@ -77,6 +77,15 @@ export function viewPageLent(
     }
     if (row.kind === "toggle" || row.kind === "choice")
       notEntry(row.action, `Row ${JSON.stringify(row.id)}`);
+    if (row.kind === "counts")
+      return {
+        ...row,
+        counts: row.counts.map((count) =>
+          count.rows
+            ? { ...count, rows: count.rows.map((item) => decorate(item) as typeof item) }
+            : count,
+        ),
+      };
     if (row.kind !== "item") return row;
     const run = (id: string): string => itemRun(id, row.id);
     return {
@@ -99,11 +108,17 @@ export function viewPageLent(
   } as ScreenPage;
 }
 
-/** The item rows on `page`, their detail rows' included. */
+/** The item rows on `page`, those inside other rows included. */
 export function itemRows(page: ScreenPage | undefined): ScreenItemRow[] {
   return (page?.sections ?? [])
     .flatMap((section) => section.rows)
-    .flatMap((row) => (row.kind === "item" ? [row, ...(row.detail ?? [])] : []))
+    .flatMap((row) =>
+      row.kind === "item"
+        ? [row, ...(row.detail ?? [])]
+        : row.kind === "counts"
+          ? row.counts.flatMap(({ rows }) => rows ?? [])
+          : [],
+    )
     .filter((row): row is ScreenItemRow => row.kind === "item");
 }
 

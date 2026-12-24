@@ -60,6 +60,8 @@ function placementProblem(value: unknown): string | undefined {
       return "has a size other than narrow, regular or wide";
     if (value.pinnable !== undefined && typeof value.pinnable !== "boolean")
       return "has a pinnable that is not true or false";
+    if (value.inLists !== undefined && typeof value.inLists !== "boolean")
+      return "has an inLists that is not true or false";
     return undefined;
   }
   if (at === "serverMenu") {

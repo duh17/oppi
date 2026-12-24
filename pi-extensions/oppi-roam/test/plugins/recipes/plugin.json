@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.recipes",
+  "version": "0.1.0",
+  "title": "Recipes",
+  "description": "A made-up plugin for Oppi's tests: a kind that says how Oppi shows it."
+}

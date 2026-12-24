@@ -138,8 +138,10 @@ extension PluginScreenViewController {
     /// An item with a pane link drags out as that pane, which a pane takes as a drop (iPad, Mac);
     /// outside Edit only, where a drag moves the item instead.
     func dragItems(at indexPath: IndexPath) -> [UIDragItem] {
-        guard editOrder == nil, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem,
-              let row = locate(item)?.row, let entry = paneEntry(of: row) else { return [] }
+        guard editOrder == nil, !isScopedChatLocked, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem,
+              let row = locate(item)?.row else { return [] }
+        if row.kind == "session" { return sessionRowActions(row).dragItem(session(of: row)).map { [$0] } ?? [] }
+        guard let entry = paneEntry(of: row) else { return [] }
         let provider = NSItemProvider()
         provider.suggestedName = row.title
         let drag = UIDragItem(itemProvider: provider)
@@ -152,6 +154,17 @@ extension PluginScreenViewController {
     /// tile of its symbol and words. A gone item's place draws dimmed, its preview unread.
     func tileDrawing(_ row: PluginScreenRow) -> PluginScreenTileDrawing {
         let palette = ThemeRuntimeState.currentPalette()
+        if isScopedChatLocked {
+            let redacted = row.redactingDetails()
+            let tint = palette.ui.blue
+            return .tile(PinTileView.Content(
+                artwork: PinArtwork(
+                    image: redacted.symbol.flatMap { UIImage(systemName: $0) }, fit: .glyph, tint: tint,
+                    backdrop: tint.withAlphaComponent(0.14)
+                ),
+                title: redacted.title ?? "", detail: nil, children: [], isDimmed: redacted.gone == true, isLocked: true
+            ))
+        }
         let gone = row.gone == true
         let place = row.link.map {
             PlaceTile(
@@ -186,7 +199,7 @@ extension PluginScreenViewController {
     /// read through the page's previews as a tile's is, so one arriving redraws the row. Its own
     /// subtitle until then, and for anything else.
     func withLinkSummary(_ row: PluginScreenRow) -> PluginScreenRow {
-        guard row.kind == "item", row.gone != true, let link = row.link, let url = URL(string: link),
+        guard !isScopedChatLocked, row.kind == "item", row.gone != true, let link = row.link, let url = URL(string: link),
               case .success(let decoded)? = PaneLinkCodec.decode(url), case .file = decoded.route,
               let connection, let serverId = connection.currentServerId,
               let preview = previews.preview(for: decoded.route, serverId: serverId, connection: connection, checksPresence: true),
@@ -211,7 +224,8 @@ extension PluginScreenViewController {
             workspaceContext: SessionInboxSessionRouting.allSessionsContext(for: session, workspaceName: workspaceName),
             searchSnippet: nil,
             lockTarget: { session in serverId.map { ScopedLockTarget.session(session, serverId: $0) } },
-            callBadge: serverId.flatMap { root.liveVoiceCalls.rowBadge(serverId: $0, sessionId: session.id) }
+            callBadge: serverId.flatMap { root.liveVoiceCalls.rowBadge(serverId: $0, sessionId: session.id) },
+            tallies: sessionTallies.tallies(for: session.id, connection: connection)
         )
     }
 

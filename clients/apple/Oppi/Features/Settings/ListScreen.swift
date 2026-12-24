@@ -83,6 +83,8 @@ enum ListScreen {
         cell.accessibilityLabel = nil
         cell.accessibilityValue = nil
         cell.accessibilityHint = nil
+        cell.accessibilityTraits = []
+        cell.accessibilityCustomActions = nil
         cell.element.onActivate = nil
         cell.element.onHighlightChange = nil
         cell.element.accessibilityIdentifier = nil

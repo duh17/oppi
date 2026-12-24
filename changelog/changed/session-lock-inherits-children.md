@@ -1,0 +1,1 @@
+- **Client:** Locking a session now also locks its subagents and the sessions it launched; children of an Incognito session are locked while App Lock is on.
