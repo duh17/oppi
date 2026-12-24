@@ -1213,15 +1213,12 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
 
     /// Drop the optimistic prompts that newly committed user entries land.
     ///
-    /// Each new user entry is one sent prompt landing, so it takes the oldest pending row
-    /// whatever its text: the server may expand or rewrite what was typed. A prompt stays
-    /// pending only while no newer user entry has landed. Agent messages (`origin`) and
-    /// input cards (system rows) are not the user's prompts. New entries are those from
-    /// `newFrom` when known, else those not loaded before.
     /// A user entry that just landed (above `newestBefore`) replaces the oldest pending prompt
     /// with the same text, as classic history does (`comparableText` folds a committed
     /// `<skill>` block back to `/skill:name`). Entries that only became visible (an older page,
     /// a snapshot's history) and entries typed elsewhere take none, so an unsent prompt stays.
+    /// A pending `/command` may land as what the server made of it (a prompt template filled in),
+    /// so an entry that no pending text matches takes the oldest of those.
     /// Agent messages and input cards are not prompts.
     private func removeEchoedLocalUserRows(_ newEvents: [TraceEvent], above newestBefore: Int) {
         localUserRowIDs.removeAll { indexForID($0) == nil }
@@ -1242,7 +1239,8 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
         for event in newEvents where event.type == .user && event.origin == nil {
             guard let entry = Self.entryNumber(of: event), entry > newestBefore else { continue }
             let text = Self.comparableTimelineUserText(event.text ?? "")
-            guard let match = pending.firstIndex(where: { $0.text == text }) else { continue }
+            guard let match = pending.firstIndex(where: { $0.text == text })
+                ?? pending.firstIndex(where: { $0.text.hasPrefix("/") }) else { continue }
             let row = pending.remove(at: match)
             taken.insert(row.id)
             // The echo that lands this row takes its image with it.

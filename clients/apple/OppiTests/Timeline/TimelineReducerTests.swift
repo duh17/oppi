@@ -359,6 +359,30 @@ struct TimelineReducerTests {
         #expect(texts(reducer) == ["Before", "The long plan", "Week 1", "Stopping…", "Shorter"])
     }
 
+    /// A server may fill a prompt template in: `/garden seven` lands as the template's text.
+    @Test func aCommandLandsInItsFilledInText() {
+        /// The messages on screen, whatever their order: a pending one keeps its place.
+        func texts(_ reducer: TimelineReducer) -> [String] {
+            reducer.items.compactMap { if case .userMessage(_, let text, _, _, _) = $0 { text } else { nil } }.sorted()
+        }
+        let reducer = TimelineReducer()
+        let asked = [traceEvent("1", .user, "Hello"), traceEvent("2", .assistant, "Hi")]
+        reducer.applyConversationCommitted(asked)
+        _ = reducer.appendUserMessage("Water first")
+        _ = reducer.appendUserMessage("/garden seven")
+        #expect(texts(reducer) == ["/garden seven", "Hello", "Water first"])
+
+        let filled = asked + [traceEvent("3", .user, "Walk the garden and list seven jobs.")]
+        reducer.applyConversationCommitted(filled, appendStart: 2)
+        #expect(texts(reducer) == ["Hello", "Walk the garden and list seven jobs.", "Water first"], "one message, and the other still waits")
+
+        // What someone types elsewhere takes no plain prompt, and that one lands by its own words.
+        reducer.applyConversationCommitted(filled + [traceEvent("4", .user, "Elsewhere")], appendStart: 3)
+        #expect(texts(reducer).contains("Water first"))
+        reducer.applyConversationCommitted(filled + [traceEvent("4", .user, "Elsewhere"), traceEvent("5", .user, "Water first")], appendStart: 4)
+        #expect(texts(reducer) == ["Elsewhere", "Hello", "Walk the garden and list seven jobs.", "Water first"])
+    }
+
     @Test func durableSecondCompactionKeepsTheFirstCommittedRow() {
         let reducer = TimelineReducer()
         reducer.applyConversationCommitted([
