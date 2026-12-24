@@ -25,11 +25,26 @@ type Stored = {
   readonly wants: Readonly<Record<string, Partial<Record<Switch, Wanted>>>>;
   /** When each failed run was first seen, by its alert's key, the newest last. */
   readonly failures: Readonly<Record<string, number>>;
+  /** What was done about each failed session, by `failures.ts`'s key, the newest last; and since when each person's are watched. */
+  readonly attended?: Readonly<Record<string, Attended>>;
+  readonly watched?: Readonly<Record<string, number>>;
+};
+/** One failure of `session`, first seen `at`, of the run its message at `touchedAt` began. */
+export type Attended = {
+  readonly person: string;
+  readonly session: string;
+  readonly touchedAt: number;
+  readonly at: number;
+  /** Its entry in the Inbox. */
+  readonly request?: string;
+  /** Nothing is left to do: it works again, was seen, or is none of the person's. */
+  readonly over?: true;
 };
 
 /** Far more than can still come up again: a session has one newest answer, and old requests are answered or expired. */
 const TOLD_MAX = 1000;
 const FAILURES_MAX = 200;
+const ATTENDED_MAX = 500;
 const RETRY_MS = 500;
 const RETRY_MAX_MS = 30_000;
 
@@ -175,6 +190,25 @@ export class AlertStore {
     const now = Date.now();
     this.#save({ failures: Object.fromEntries([...Object.entries(this.#stored.failures), [key, now] as const].slice(-FAILURES_MAX)) }, true);
     return now;
+  }
+
+  /** Since when `person`'s sessions are watched for failures: from the first time this is asked. */
+  watchedSince(person: string): number {
+    const { watched = {} } = this.#stored;
+    const known = Object.hasOwn(watched, person) ? watched[person] : undefined;
+    if (known !== undefined) return known;
+    const now = Date.now();
+    this.#save({ watched: { ...watched, [person]: now } }, true);
+    return now;
+  }
+
+  get attended(): Readonly<Record<string, Attended>> {
+    return this.#stored.attended ?? {};
+  }
+
+  attend(key: string, now: Attended): void {
+    const { [key]: _before, ...others } = this.attended;
+    this.#save({ attended: Object.fromEntries([...Object.entries(others), [key, now] as const].slice(-ATTENDED_MAX)) }, true);
   }
 
   wants(person: string): Partial<Record<Switch, Wanted>> {

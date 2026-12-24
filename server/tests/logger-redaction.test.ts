@@ -153,6 +153,64 @@ describe("log-redact", () => {
     });
   }
 
+  it("redacts a web token wherever it stands in dotted words", () => {
+    const token = ["eyJhbGciOiJI", "eyJzdWIiOjEy", "c2lnbmF0dXJl"].join(".");
+    for (const [input, output] of [
+      [`got ${token} back`, "got [REDACTED] back"],
+      [`id-${token}`, "id-[REDACTED]"],
+      [`api.example.${token}`, "api.example.[REDACTED]"],
+      ["eyJhbGciOiJI.short", "eyJhbGciOiJI.short"],
+      // Encrypted ones, with an empty key and an empty text.
+      ["got eyJhbGciOiJkaXIi..aXZpdml2aXY.dGV4dHRleHQ.dGFndGFn. Next", "got [REDACTED]. Next"],
+      ["eyJhbGciOiJkaXIi.a2V5a2V5.aXZpdml2aXY..dGFndGFn", "[REDACTED]"],
+      ["wait... or a..b", "wait... or a..b"],
+      ["read a.b.c and server.config.json", "read a.b.c and server.config.json"],
+    ])
+      expect(redactLogString(input!)).toBe(output);
+  });
+
+  it("redacts keys and passwords in addresses and headers", () => {
+    expect(redactLogString("GET https://api.example/v1?key=abc123&x=1")).toBe(
+      "GET https://api.example/v1?key=[REDACTED]&x=1",
+    );
+    expect(redactLogString('x-api-key: abc123, "X-Api-Key": "def456"')).toBe(
+      'x-api-key: [REDACTED], "X-Api-Key": "[REDACTED]"',
+    );
+    expect(redactLogString("login with password=hunter2 failed")).toBe(
+      "login with password=[REDACTED] failed",
+    );
+    expect(redactLogString("clone https://ann:hunter2@git.example/a.git")).toBe(
+      "clone https://ann:[REDACTED]@git.example/a.git",
+    );
+    expect(redactLogString("see https://example.com:8080/a@b")).toBe(
+      "see https://example.com:8080/a@b",
+    );
+  });
+
+  it("takes time in proportion to the text, whatever it holds", () => {
+    const size = 1_000_000;
+    const long = (words: string) => words.repeat(Math.ceil(size / words.length));
+    for (const words of [
+      "eyJabcdefgh-",
+      "eyJabcdefgh.",
+      "eyJabcdefgh..",
+      ".",
+      ". ",
+      "eyJ",
+      "a.",
+      "at_-",
+      "://a:",
+      "password=",
+      "x-api-key: ",
+      "Bearer ",
+      "sk-ant-",
+    ]) {
+      const began = performance.now();
+      redactLogString(long(words), 64);
+      expect(performance.now() - began, words).toBeLessThan(2_000);
+    }
+  });
+
   it("leaves near-miss non-secrets alone", () => {
     const inputs = [
       "run the task-sk- prefix check",

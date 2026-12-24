@@ -11,6 +11,26 @@ const FAILED_TRIES = 3;
 /** Whether `ctx`'s object has ended. From then on every call and every wait rejects at once. */
 export const over = (ctx: Ctx) => ctx.abortSignal?.aborted === true;
 
+/** How long one read of a session may take: one on a machine that is away must not hold up the others. */
+export const READ_MS = 20_000;
+
+/** Runs what it is given, at most `count` at a time, in the order it came. */
+export function atMost(count: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (work) => {
+    if (running >= count) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}
+
 /** Runs `work` until `ctx` ends, again when it ends or fails before that: soon, then less and less often. */
 export async function lasting(what: string, ctx: Ctx, work: () => Promise<void>): Promise<void> {
   for (let tries = 0; !over(ctx); tries += 1) {

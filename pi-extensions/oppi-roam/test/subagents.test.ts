@@ -211,6 +211,9 @@ describe("oppi.subagents page layout and classification", () => {
     const none = buildListPage({ sessionId: "sess-1", active: [], archivedCount: 0, asking: new Map(), canArchive: true });
     assert.equal(none.summary, undefined);
     assert.deepEqual(none.sections, []);
+    // All archived, as a crew ends: still a way to them.
+    const put = buildListPage({ sessionId: "sess-1", active: [], archivedCount: 3, asking: new Map(), canArchive: true });
+    assert.equal((put.summary as JsonRecord).subtitle, "3 archived");
   });
 
   it("lists oppi.subagents under chat in /server/info and includes oppi.chat in capabilities", () => {

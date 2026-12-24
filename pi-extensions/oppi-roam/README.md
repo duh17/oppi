@@ -17,6 +17,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - [Questions with more to them](#questions-from-agents): formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
+- Why a session failed, by the first line of its error, wherever it is listed.
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
 - Git, read only, in an app that knows `capabilities.sessionGit`: a project's folder on its page, a chat's own folder in the chat. Status, diffs, the graph of all branches, commits and old pictures, as an Oppi server shows them, and in a chat the files its own edits touched. The folder must be the repository's root. It needs what Pi Roam's own Changes pane needs: Use on the computer, or Read with the repository inside the session's folder.
 - Pictures and files you attach (up to 100 MB each), and pictures already in a conversation.
@@ -120,17 +121,21 @@ That is Oppi's own, which App Store and TestFlight builds need; a build you sign
 | Alert | When |
 | --- | --- |
 | A request is waiting for me | An agent or a plugin asks something you can answer |
-| A session I wrote to answers or fails | Its run ends. Not when it asks you something: that is one alert, not two |
+| A session I wrote to answers, or one of mine fails | Its run ends. Not when it asks you something: that is one alert, not two. Yours are also those you made and those your agents gave work to |
 
 News of your devices has no switch: see [Pairing another device](#pairing-another-device).
 
-Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway. A question comes with as much of why it is asked as fits. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
+Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway, with its error's first line. One that fails again without having answered in between is told again after 10 minutes, or at once when you wrote to it. When more than three sessions fail at about the same time, as when a provider is out, one alert says how many. A question comes with as much of why it is asked as fits. While a session's subagents work, only an answer to a message of yours is told; the rest waits until they are done. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
 
 This Pi seals each alert for one phone; the relay and Apple see that one was sent, when, and to which device, never what it says (`protocol/push/spec.md`). It keeps the phone's registration and what it was told in `oppi.mobile/alerts.json` in the Pi's data folder.
 
 An alert from a project you made Private in Pi Roam says only that something needs you or has ended.
 
 Without a relay nothing leaves this computer.
+
+### When a session fails
+
+It stands in your Inbox, on the phone and in Pi Roam, until it works again, you open it, or you press Seen. Pi Roam lets only you close such an entry, so this plugin answers "Seen" in your name.
 
 ## Your phone, for agents
 
@@ -228,11 +233,12 @@ Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase 
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-two objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-three objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`, `ShareList`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
+- A failed session: `SessionHere`.
 - Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).

@@ -66,7 +66,31 @@ export function isSensitiveLogKey(key: string): boolean {
   return SENSITIVE_NORMALIZED_KEY_TERMS.some((term) => normalized.includes(term));
 }
 
-const SECRET_VALUE_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+/**
+ * `run`, words and dots, from its first JSON web token on blacked out; parts of an encrypted one may
+ * be empty. By hand, not by one expression: that would try each "eyJ" of a long run anew, which takes
+ * minutes for some errors.
+ */
+function redactWebToken(run: string): string {
+  if (!run.includes("eyJ")) return run;
+  const parts = run.split(".");
+  let at = 0;
+  for (const [index, part] of parts.entries()) {
+    const start = part.search(/\beyJ[\w-]{8}/);
+    if (start >= 0 && parts.length - index >= 3 && run.length - at - part.length > 17) {
+      return `${run.slice(0, at + start)}${REDACTED}`;
+    }
+    at += part.length + 1;
+  }
+  return run;
+}
+
+type SecretValuePattern =
+  | { pattern: RegExp; replacement: string }
+  | { pattern: RegExp; replace: (match: string) => string };
+
+/** Each takes time in proportion to the text, whatever it holds: errors and logs are others' words. */
+const SECRET_VALUE_PATTERNS: SecretValuePattern[] = [
   {
     pattern: /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
     replacement: "Bearer [REDACTED]",
@@ -80,12 +104,25 @@ const SECRET_VALUE_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
     replacement: logLabel ?? REDACTED,
   })),
   {
-    pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]{8,}\.[A-Za-z0-9._-]{8,}\b/g,
-    replacement: REDACTED,
+    pattern: /(?<![\w.-])[\w.-]*[\w-]/g,
+    replace: redactWebToken,
   },
   {
-    pattern: /([?&](?:token|api[_-]?key|access[_-]?token|auth)=)[^&\s]+/gi,
+    pattern: /([?&](?:token|key|api[_-]?key|access[_-]?token|auth)=)[^&\s]+/gi,
     replacement: `$1${REDACTED}`,
+  },
+  {
+    pattern: /\b(x-api-key["']?\s{0,8}[:=]\s{0,8}["']?)[^\s"',;]+/gi,
+    replacement: `$1${REDACTED}`,
+  },
+  {
+    pattern: /\b((?:password|passwd|pwd)=["']?)[^\s"',;&]+/gi,
+    replacement: `$1${REDACTED}`,
+  },
+  {
+    // A login in an address: https://user:password@host.
+    pattern: /(:\/\/[^\s/:@]{0,256}:)[^\s/@]{1,256}@/g,
+    replacement: `$1${REDACTED}@`,
   },
   {
     pattern: /\boppi:\/\/connect\?[^\s"'<>\\]+/gi,
@@ -132,8 +169,11 @@ export function redactLogString(
   maxStringLength = DEFAULT_MAX_STRING_LENGTH,
 ): string {
   let output = input;
-  for (const { pattern, replacement } of SECRET_VALUE_PATTERNS) {
-    output = output.replace(pattern, replacement);
+  for (const each of SECRET_VALUE_PATTERNS) {
+    output =
+      "replace" in each
+        ? output.replace(each.pattern, each.replace)
+        : output.replace(each.pattern, each.replacement);
   }
 
   if (output.length <= maxStringLength) {

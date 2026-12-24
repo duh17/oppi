@@ -11,11 +11,12 @@ import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
 import { Alerts } from "../inbox/alerts.ts";
-import { answerTo, dueNow } from "../inbox/due.ts";
+import { dueNow, failuresDue } from "../inbox/due.ts";
 import { lasting } from "../inbox/lasting.ts";
 import { markReading } from "../inbox/reading.ts";
 import { answer } from "../inbox/requests.ts";
 import { AlertStore, type Switch } from "../inbox/store.ts";
+import { lookBack } from "../inbox/whose.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions, placesNow, sessionNow, whyFailed } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
@@ -253,7 +254,7 @@ it("tells of sessions the person wrote to, once each, when they have not read th
   }
 });
 
-it("takes a failed run once, one under way when alerts were turned on too, and no session at work or stopped", async () => {
+it("takes a failed run once, one under way when alerts were turned on too, an answer beside work still going on for itself, and no session at work or stopped", async () => {
   const since = 1000;
   const row = (id: string, touchedAt: number, summary: object, read?: number) => ({ row: id, touchedAt, summary: { busy: 0, answeredAt: 0, ...summary }, marks: read ? { [ReadAt.name]: read } : {} });
   const sessions = [
@@ -266,9 +267,10 @@ it("takes a failed run once, one under way when alerts were turned on too, and n
     row("answered", 2000, { run: "idle", answeredAt: 3000 }, 2999),
     row("read", 2000, { run: "idle", answeredAt: 3000 }, 3000),
   ];
-  const due = await dueNow({ person: "p", wants: { sessions: { since, working: ["was-working", "stopped"] } }, inbox: {} as never, sessions: sessions as never, failedAt: () => 1500 }, context as Ctx);
+  const sources = { person: "p", wants: { sessions: { since, working: ["was-working", "stopped"] } }, sessions: sessions as never, host: pi.server.host as never };
+  const due = [...failuresDue({ ...sources, failedAt: () => 1500 }), ...(await dueNow({ ...sources, inbox: {} as never }, context as Ctx))];
   assert.deepEqual(due.filter(({ at }) => at === 1500).length, 2);
-  assert.deepEqual(due.map(({ key }) => key).sort(), ["session:answered:3000", "session:failed:failed:2000", "session:was-working:failed:500"]);
+  assert.deepEqual(due.map(({ key }) => key).sort(), ["session:answered:3000", "session:failed:failed:2000", "session:subagent-working:2000:early", "session:was-working:failed:500"]);
 });
 
 it("says why a run failed in words, and nothing for a code it doesn't know", () => {
@@ -380,7 +382,7 @@ it("tells a request its open chat can't show", async () => {
   }
 });
 
-it("takes a run too long to look through for one the person wrote to", async () => {
+it("finds the person's own message far back, and says when it is too long to tell", async () => {
   const entries = (count: number, author?: string) => async ({ maxEntry = count, limit }: { maxEntry?: number; limit: number }) => {
     const items = Array.from({ length: Math.min(limit, maxEntry) }, (_, at) => maxEntry - at).map((id) =>
       id === 1 && author
@@ -389,8 +391,11 @@ it("takes a run too long to look through for one the person wrote to", async () 
     );
     return { items, more: maxEntry > limit };
   };
-  const answered = (count: number, author?: string) => answerTo("ann", entries(count, author) as never, context as Ctx);
-  assert.deepEqual([await answered(900, "ann"), await answered(900, "eve"), await answered(900), await answered(5000, "ann")], ["Step 900", undefined, undefined, "Step 5000"]);
+  const answered = async (count: number, author?: string) => {
+    const { wrote, answer } = await lookBack("ann", entries(count, author) as never, context as Ctx);
+    return [wrote, answer];
+  };
+  assert.deepEqual([await answered(900, "ann"), await answered(900, "eve"), await answered(900), await answered(5000, "ann")], [[true, "Step 900"], [false, "Step 900"], [false, "Step 900"], [undefined, "Step 5000"]]);
 });
 
 it("redacts push alerts for projects marked Private in Pi Roam, not normal unshared sessions", async () => {
@@ -547,13 +552,14 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
     releaseFirst = resolve;
   });
   stop.signal.addEventListener("abort", releaseFirst, { once: true });
-  let watchStarted = false;
+  /** The loops of one person, begun before any read: alerts, alerts of failures, failed sessions. */
+  let loops = 3;
   const logs: string[] = [];
   const host = {
     root: async <T>(work: (ctx: unknown) => Promise<T>, ctx: unknown, options?: { principal?: unknown }) => {
       if (options?.principal !== undefined) {
-        if (!watchStarted) {
-          watchStarted = true;
+        if (loops > 0) {
+          loops -= 1;
           return pi.server.host.root(work as never, ctx as never, options as never);
         }
         const nth = (readsStarted += 1);
@@ -628,7 +634,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
 
 it("takes a request of a session Roam hides for a private one", async () => {
   const view = { request: "r1", type: "acme.plants.water", asker: "Agent", place: "Root › Shop", workspace: shop, description: "Secret words", why: "", input: {}, raisedAt: 2, canWithdraw: false };
-  const from = async (more: object) => (await dueNow({ person: "p", wants: { requests: { since: 1 } }, inbox: { actionablePage: async () => ({ rows: [{ ...view, ...more }] }) } as never, sessions: [], failedAt: () => 0 }, context as Ctx))[0]?.from;
+  const from = async (more: object) => (await dueNow({ person: "p", wants: { requests: { since: 1 } }, inbox: { actionablePage: async () => ({ rows: [{ ...view, ...more }] }) } as never, sessions: [], host: pi.server.host as never }, context as Ctx))[0]?.from;
   assert.deepEqual([await from({}), await from({ asker: "Fix login's agent" }), await from({ asker: "Eve" }), await from({ asker: "Fix login's agent", conversation: { session: "s1", key: "1" } })], [undefined, undefined, shop, "s1"]);
 });
 

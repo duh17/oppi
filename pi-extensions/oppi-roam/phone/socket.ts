@@ -18,7 +18,8 @@ import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from ".
 import { historyPage, PAGE_MAX, READ } from "./history.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
-import { openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
+import { opened, tellOpened } from "./opened.ts";
+import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
@@ -141,11 +142,9 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     if (call.kind !== "value") return;
     const now = new Map(call.value.rows.map((row) => [row.row as string, row]));
     const emittedAt = Date.now();
-    for (const [sessionId, row] of now) {
-      const before = known.get(sessionId);
-      if (before === row) continue;
-      const type = before === undefined ? "session_created" : "session_summary";
-      send({ type, sessionId, workspaceId: row.parent, emittedAt, summary: sessionView(row, places, needing, ctx) });
+    for (const row of await explained([...now.values()].filter((row) => known.get(row.row) !== row), ctx)) {
+      const type = known.has(row.row) ? "session_summary" : "session_created";
+      send({ type, sessionId: row.row, workspaceId: row.parent, emittedAt, summary: sessionView(row, places, needing, ctx) });
     }
     // Only a row that left the whole list is gone: past its page a session may just be older.
     if (call.value.moreAfter !== true)
@@ -162,9 +161,8 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     const before = needing;
     // Refused only while the socket closes.
     needing = await sessionsAsking(inbox, ctx).catch(() => before);
-    for (const [sessionId, row] of known)
-      if (before.has(sessionId) !== needing.has(sessionId))
-        send({ type: "session_summary", sessionId, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
+    for (const row of await explained([...known.values()].filter((row) => before.has(row.row) !== needing.has(row.row)), ctx))
+      send({ type: "session_summary", sessionId: row.row, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
     void tellAsked().catch(() => {});
   });
   tree.start(async (call) => {
@@ -174,6 +172,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     // The list has the sessions too, which tell of themselves above.
     if (JSON.stringify([...places.values()]) !== before) send({ type: "workspaces_changed", emittedAt: Date.now() });
   });
+  tellOpened(socket, send, ctx);
   // Before the open ones: a phone that was away keeps what it was told of until it is told of its end.
   asked = new Map((await settledLately(inbox, ctx)).map(({ id, session }) => [id, session]));
   if (socket.readyState !== socket.OPEN) return stop();
@@ -247,6 +246,7 @@ export async function sessionSocket(
   if (socket.readyState !== socket.OPEN) return void chat.close();
   send({ type: "stream_connected", userName: "", serverDictationAvailable: false });
   send({ type: "connected", session, currentSeq: 0, runtimeEpoch: epoch });
+  opened(session, ctx);
   ready(chat);
   if (chat instanceof ArchivedChat) return;
   void chat.touched();

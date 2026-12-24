@@ -6,12 +6,13 @@ import { createPrivateKey } from "node:crypto";
 import { type Ctx, type Host, Locate, type NativeWatchable, NOT_ASKED, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, Workspace, type WorkspaceId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { checkPushRegistration, type IdentityMaterial, type JsonRecord, type PushNotification, PushSender, type SessionPush } from "../core/oppi.js";
+import { checkPushRegistration, type IdentityMaterial, type JsonRecord, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
 import { keep } from "../phone/follow.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions } from "../phone/places.ts";
-import { devicesDue, type Due, dueNow, wordless } from "./due.ts";
-import { lasting, over } from "./lasting.ts";
+import { devicesDue, type Due, dueNow, failuresDue, manyFailed, type Said, wordless } from "./due.ts";
+import { watchFailures } from "./failures.ts";
+import { atMost, lasting, over, READ_MS } from "./lasting.ts";
 import { openInbox } from "./requests.ts";
 import type { AlertStore, Retired, Switch } from "./store.ts";
 
@@ -26,13 +27,16 @@ export type Pace = {
   readonly looking: number;
   /** Between two looks at a phone that shows something else, or two tries of a push; doubled for each more try. */
   readonly again: number;
+  /** How long a phone that heard of `FEW` failures waits for the next, which then come as one; a minute when left out. */
+  readonly crowd?: number;
 };
 export const PACE: Pace = { quiet: 5_000, looking: 40_000, again: 30_000 };
 const RARELY_MS = 15 * 60_000;
 /** How many alerts are read at once: each may start its session's process. */
 const AT_ONCE = 8;
-/** How long one alert may take to read what it says: a session on a machine that is away must not hold up the others. */
-const READ_MS = 20_000;
+/** Failures told one by one: with more at once, as when a provider is out, one alert says how many. */
+const FEW = 3;
+const CROWD_MS = 60_000;
 
 type Needs = {
   readonly store: AlertStore;
@@ -63,7 +67,12 @@ export class Alerts {
   readonly #needs: Needs;
   #relay: { readonly origin: string; readonly sender: PushSender } | undefined;
   /** The pushes on their way, by phone and alert, each until it is noted what became of it. */
-  readonly #sending = new Map<string, Promise<boolean>>();
+  readonly #sending = new Map<string, Promise<unknown>>();
+  readonly #reading = atMost(AT_ONCE);
+  /** Of their own: many sessions that fail together, as when their machine is away, hold up no question. */
+  readonly #readingFailures = atMost(AT_ONCE);
+  /** When each phone was told of a failure lately. */
+  readonly #failures = new Map<string, readonly number[]>();
 
   constructor(needs: Needs) {
     this.#needs = needs;
@@ -196,15 +205,20 @@ export class Alerts {
           if (phones.value === undefined) return {};
           const paired = new Set(phones.value.map(({ device }) => device));
           for (const device of store.devices) if (!paired.has(device)) this.#forget(device);
-          // Also while no phone of theirs gets any: a failure's time is when it was first seen (`AlertStore.failedAt`).
-          const reached = phones.value.filter(({ person }) => Object.keys(store.wants(person)).length > 0);
+          // Also while no phone of theirs gets any: a failure's time is when it was first seen (`AlertStore.failedAt`), and
+          // it stands in the Inbox all the same.
+          const reached = phones.value;
           for (const person of people.keys()) if (!reached.some((phone) => phone.person === person)) void stop(person);
           for (const { person, name, signIn } of reached) {
             if (people.has(person)) continue;
             const controller = new AbortController();
             const its = withAbortSignal(controller.signal, ctx) as Ctx;
             const principal = { kind: "person", person, name, signIn } as PiRoamPrincipal;
-            const done = lasting("a person's alerts", its, () => host.root((own) => this.#watch(person, own as Ctx), its, { principal }));
+            // Side by side: none holds another up.
+            const alerts = lasting("a person's alerts", its, () => host.root((own) => this.#watch(person, own as Ctx), its, { principal }));
+            const failures = lasting("a person's alerts of failures", its, () => host.root((own) => this.#watchFailed(person, own as Ctx), its, { principal }));
+            const entries = lasting("a person's failed sessions", its, () => host.root((own) => watchFailures({ ...this.#needs, reading: this.#readingFailures }, person, own as Ctx), its, { principal }));
+            const done = Promise.all([alerts, failures, entries]).then(() => {});
             people.set(person, { stop: controller, done });
           }
           return {};
@@ -215,13 +229,20 @@ export class Alerts {
     }
   }
 
-  /** Follows what `person` may be told of, and tells it. */
+  /** Follows what `person` may be told of but for failures, and tells it. */
   async #watch(person: PersonId, ctx: Ctx): Promise<void> {
-    const { store, phones, changed } = this.#needs;
+    const { store, host, phones, changed } = this.#needs;
     const [inbox, sessions] = await Promise.all([openInbox(ctx), openSessions(ctx)]);
-    const look = () =>
-      dueNow({ person, wants: store.wants(person), inbox, sessions: sessions.value.rows, failedAt: (key) => store.failedAt(key) }, ctx);
+    const look = () => dueNow({ person, wants: store.wants(person), inbox, sessions: sessions.value.rows, host }, ctx);
     await this.#follow([inbox.revision, sessions, phones, changed], look, person, ctx);
+  }
+
+  /** The same for `person`'s failed sessions. */
+  async #watchFailed(person: PersonId, ctx: Ctx): Promise<void> {
+    const { store, host, phones, changed } = this.#needs;
+    const sessions = await openSessions(ctx);
+    const look = async () => failuresDue({ person, wants: store.wants(person), sessions: sessions.value.rows, host, failedAt: (key) => store.failedAt(key) });
+    await this.#follow([sessions, phones, changed], look, person, ctx);
   }
 
   /** Tells the phones of `person`, or every one, what `look` finds due, now and after each change of `sources`. */
@@ -249,8 +270,7 @@ export class Alerts {
         for (const { again, ...each } of await Promise.all(turns))
           if (again === undefined) ready.push(each);
           else next = Math.min(next, again);
-        next = Math.min(next, ...(await this.#sendAll(ready.slice(0, AT_ONCE), failed, look, ctx)));
-        if (ready.length > AT_ONCE) next = 0;
+        next = Math.min(next, ...(await this.#sendAll(ready, failed, look, ctx)));
         if (next !== Number.POSITIVE_INFINITY && !over(ctx)) timer = setTimeout(() => this.#tellChange(), Math.max(100, next - performance.now()));
         return {};
       }, () => {});
@@ -285,7 +305,9 @@ export class Alerts {
       // The app is in front, where it shows no alert for a request: it goes once the app is put away.
       return now + pace.again;
     }
-    return undefined;
+    const crowd = pace.crowd ?? CROWD_MS;
+    const lately = due.failure ? (this.#failures.get(device) ?? []).filter((at) => at > now - crowd) : [];
+    return lately.length < FEW ? undefined : lately[0]! + crowd;
   }
 
   /**
@@ -294,36 +316,91 @@ export class Alerts {
    */
   async #sendAll(ready: readonly Ready[], failed: Failed, look: () => Promise<Due[]>, ctx: Ctx): Promise<number[]> {
     const { store, pace } = this.#needs;
+    const again = (id: string) => {
+      const tries = (failed.get(id)?.tries ?? 0) + 1;
+      const at = performance.now() + Math.min(RARELY_MS, pace.again * 2 ** (tries - 1));
+      failed.set(id, { tries, again: at });
+      return at;
+    };
+    const failures = Map.groupBy(ready.filter(({ due }) => due.failure), ({ device }) => device);
+    const isCrowd = ({ device, due }: Ready) => due.failure === true && failures.get(device)!.length > FEW;
     const words = new Map<string, Promise<Words>>();
     for (const { due } of ready) if (!words.has(due.key)) words.set(due.key, this.#read(due, ctx));
     let line: Promise<unknown> = Promise.resolve();
-    const sent = ready.map(async ({ id, device, due }) => {
+    const crowds = [...failures.values()].filter((each) => isCrowd(each[0]!)).map(async (crowd) => {
+      const one = this.#sendCrowd(crowd, words, look, ctx).finally(() => crowd.forEach(({ id }) => this.#sending.delete(id)));
+      for (const { id } of crowd) this.#sending.set(id, one);
+      const unsent = await one;
+      return over(ctx) ? [] : unsent.map(({ id }) => again(id));
+    });
+    const sent = ready.filter((each) => !isCrowd(each)).map(async ({ id, device, due }) => {
       const before = line;
       const one = (async () => {
         await before;
-        const done = await this.#send(device, due, (await words.get(due.key)) ?? "unread", look, ctx);
-        if (done === "told") store.told(device, due.key);
+        const said = (await words.get(due.key)) ?? "unread";
+        const done = await this.#send(device, due, said, look, ctx);
+        if (done === "told") {
+          store.told(device, due.key);
+          if (typeof said === "object" && said.as) store.told(device, said.as);
+        }
         return done !== "failed";
       })().finally(() => this.#sending.delete(id));
       line = one;
       this.#sending.set(id, one);
       if ((await one) || over(ctx)) return [];
-      const tries = (failed.get(id)?.tries ?? 0) + 1;
-      const again = performance.now() + Math.min(RARELY_MS, pace.again * 2 ** (tries - 1));
-      failed.set(id, { tries, again });
-      return [again];
+      return [again(id)];
     });
-    return (await Promise.all(sent)).flat();
+    return (await Promise.all([...sent, ...crowds])).flat();
   }
 
-  async #read(due: Due, ctx: Ctx): Promise<Words> {
+  /** Tells one phone of many failed sessions at once; answers those to try again. */
+  async #sendCrowd(crowd: readonly Ready[], words: ReadonlyMap<string, Promise<Words>>, look: () => Promise<Due[]>, ctx: Ctx): Promise<readonly Ready[]> {
+    const { store } = this.#needs;
+    const { device } = crowd[0]!;
+    const read = await Promise.all(crowd.map(async (each) => ({ ...each, said: (await words.get(each.due.key)) ?? "unread" })));
+    const unread = read.filter(({ said }) => said === "unread");
+    for (const { due, said } of read) if (said === "nothing") store.told(device, due.key);
+    try {
+      const due = new Set((await look()).map(({ key }) => key));
+      const phone = this.#registered(device);
+      const news = read.flatMap((each) => {
+        if (typeof each.said !== "object" || !due.has(each.due.key)) return [];
+        const { said } = each;
+        if (!isOld(said, phone?.told ?? [])) return [{ ...each, said }];
+        store.told(device, each.due.key);
+        return [];
+      });
+      if (news.length === 0) return unread;
+      const push = news.length === 1 ? news[0]!.said.push : manyFailed(news.at(-1)!.said.push as SessionPush, news.length);
+      if (over(ctx) || phone === undefined || !(await this.#push(phone.registration, push, true))) return [...unread, ...news];
+      for (const { due, said } of news) for (const key of [due.key, ...(said.as ? [said.as] : [])]) store.told(device, key);
+      return unread;
+    } catch (error) {
+      this.#logFailed(error, ctx);
+      return crowd;
+    }
+  }
+
+  /** Whether the relay took `push`, or the app can't show it, which is as good. */
+  async #push(registration: PushRegistration, push: PushNotification, failure: boolean): Promise<boolean> {
+    if (failure) this.#failures.set(registration.deviceId, [...(this.#failures.get(registration.deviceId) ?? []).slice(1 - FEW), performance.now()]);
+    const result = await this.#relay?.sender.send(registration, push);
+    // Null: an app that can't show it. Gone: the phone registers anew when it next connects, and hears then.
+    return result === null || result?.status === "delivered";
+  }
+
+  #read(due: Due, ctx: Ctx): Promise<Words> {
+    return (due.failure ? this.#readingFailures : this.#reading)(() => this.#readNow(due, ctx));
+  }
+
+  async #readNow(due: Due, ctx: Ctx): Promise<Words> {
     const { host } = this.#needs;
     const reading = withAbortSignal(AbortSignal.timeout(READ_MS), ctx) as Ctx;
     try {
-      const words = await host.root((own) => due.words(own as Ctx), reading, { principal: ctx.principal as PiRoamPrincipal });
-      if (words === undefined) return "nothing";
-      if (due.security) return words;
-      return (await this.#isPrivate(due, reading)) ? wordless(words as SessionPush, due) : words;
+      const said = await host.root((own) => due.words(own as Ctx), reading, { principal: ctx.principal as PiRoamPrincipal });
+      if (said === undefined) return "nothing";
+      if (due.security) return said;
+      return (await this.#isPrivate(due, reading)) ? { ...said, push: wordless(said.push as SessionPush, due) } : said;
     } catch (error) {
       this.#logFailed(error, ctx);
       return "unread";
@@ -349,11 +426,9 @@ export class Alerts {
       this.#logFailed(error, ctx);
       return "failed";
     }
-    const registration = this.#registered(device)?.registration;
-    if (over(ctx) || registration === undefined) return "failed";
-    const result = await this.#relay?.sender.send(registration, words);
-    // Null: an app that can't show it. Gone: the phone registers anew when it next connects, and hears then.
-    return result === null || result?.status === "delivered" ? "told" : "failed";
+    const phone = this.#registered(device);
+    if (over(ctx) || phone === undefined) return "failed";
+    return isOld(words, phone.told) || (await this.#push(phone.registration, words.push, due.failure === true)) ? "told" : "failed";
   }
 
   /** Whether `due` may say nothing of its session: in a place Pi Roam has as Private, Global too, or nobody can tell. */
@@ -382,7 +457,9 @@ export class Alerts {
 /** An alert to be sent to a phone now. */
 type Ready = { readonly id: string; readonly device: string; readonly due: Due };
 /** What an alert says; `nothing` when it is none for this person after all, `unread` when that can't be told now. */
-type Words = PushNotification | "nothing" | "unread";
+type Words = Said | "nothing" | "unread";
+/** Whether a phone was `told` of this already, under another key. */
+const isOld = ({ as }: Said, told: readonly string[]) => as !== undefined && told.includes(as);
 const idOf = (device: string, { key }: Due) => `${device} ${key}`;
 /** The pushes that did not go out, by phone and alert: how often, and when to try again. */
 type Failed = Map<string, { readonly tries: number; readonly again: number }>;

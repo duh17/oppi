@@ -13,8 +13,8 @@ import {
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { JsonRecord } from "../core/oppi.js";
+import { ReadAt, type RunState, type SessionSummary, SessionWorkspace, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import { errorLine, type JsonRecord, redactLogString } from "../core/oppi.js";
 import { archivedRow } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import type { ChosenIcons } from "../icons/chosen.ts";
@@ -24,7 +24,7 @@ import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
 import { lastTotals } from "./context.ts";
-import { Gone, keep, type Page, refused } from "./follow.ts";
+import { Gone, isGone, keep, type Page, refused } from "./follow.ts";
 import { type Item, itemOf, type Roam } from "./items.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, parseChatId, sessionAt, subagentName } from "./session.ts";
@@ -112,7 +112,8 @@ export async function placesNow(ctx: Ctx): Promise<ReadonlyMap<string, Place>> {
 /** Sessions as the app lists them; `place`: only those right in it. */
 export async function sessionsNow(ctx: Ctx, place?: string): Promise<JsonRecord[]> {
   const [places, needing, list] = await Promise.all([placesNow(ctx), needingNow(ctx), place ? openSessions(ctx, SessionsHere, place) : openSessions(ctx)]);
-  return (await until(list, () => true, ctx)).rows.map((row) => sessionView(row, places, needing, ctx));
+  const rows = await explained((await until(list, () => true, ctx)).rows, ctx);
+  return rows.map((row) => sessionView(row, places, needing, ctx));
 }
 
 const needingNow = async (ctx: Ctx) => sessionsAsking(await openInbox(ctx), ctx);
@@ -182,23 +183,13 @@ async function readSession(id: string, { places, waiting, needing, newest, rowsI
     const asking = waiting.some(
       (view) => view.conversation?.session === target.session && view.conversation?.key === target.conversation,
     );
-    const reason = row?.run.kind === "failed" ? failureWords(row.run.reason) : undefined;
-    const mark = asking
-      ? { mark: "needs_you" }
-      : row?.run.kind === "failed"
-        ? { mark: "failed", ...(reason ? { reason } : {}) }
-        : row?.run.kind === "busy"
-          ? { mark: "working" }
-          : { mark: null };
     return {
       id: target.id,
       workspaceId: parent,
       workspaceName: places.get(parent)?.title ?? "",
       parentSessionId: target.session,
       name,
-      status: row?.run.kind === "busy" ? "busy" : "ready",
-      ...mark,
-      pendingAskCount: asking ? 1 : 0,
+      ...subagentState(row, asking),
       createdAt: madeAt(target.session),
       lastActivity: row && row.lastActivityAt > 0 ? row.lastActivityAt : madeAt(target.session),
       messageCount: row && row.lastActivityAt > 0 ? 1 : 0,
@@ -214,7 +205,20 @@ async function readSession(id: string, { places, waiting, needing, newest, rowsI
   // Only a list has what the person has read.
   const rows = newest ?? (parent ? await rowsIn(parent) : undefined);
   const marks = rows?.find(({ row }) => row === workspace)?.marks;
-  return sessionView({ ...activity, marks, row: workspace, name, parent: parent as WorkspaceId }, places, needing, ctx);
+  const [row] = await explained([{ ...activity, marks, row: workspace, name, parent: parent as WorkspaceId }], ctx);
+  return sessionView(row!, places, needing, ctx);
+}
+
+/** What a subagent's record says of its run. `asking`: something in the Inbox comes from it. */
+export function subagentState(row: SubagentRow | undefined, asking: boolean): JsonRecord {
+  const run = row?.run;
+  const reason = run?.kind === "failed" ? failureLine(run) : undefined;
+  return {
+    status: run?.kind === "busy" ? "busy" : "ready",
+    mark: asking ? "needs_you" : run?.kind === "failed" ? "failed" : run?.kind === "busy" ? "working" : null,
+    ...(reason && !asking ? { reason } : {}),
+    pendingAskCount: asking ? 1 : 0,
+  };
 }
 
 /** When a session or place was made: its id is a UUIDv7, which starts with the time. */
@@ -225,6 +229,8 @@ export function madeAt(id: string): number {
 type SessionRow = Pick<SelectionRow, "row" | "name" | "parent" | "touchedAt" | "attention" | "summary"> & {
   /** Undefined when they aren't known: a session past the newest, read by itself. */
   readonly marks: SelectionRow["marks"] | undefined;
+  /** Why its last run failed, in its error's words (`explained`). */
+  readonly failure?: string;
 };
 /** Durable's codes for a run that ended without an answer (`RunFailureReason`), but the ones a person caused. */
 const FAILURES: Readonly<Record<string, string>> = {
@@ -239,16 +245,40 @@ const FAILURES: Readonly<Record<string, string>> = {
 };
 /** A failed run's code in plain words; undefined for one not known here. */
 export const failureWords = (reason: string): string | undefined => (Object.hasOwn(FAILURES, reason) ? FAILURES[reason] : undefined);
-/** Why a session's last run failed. */
+/** The reasons whose text says more than ours: a provider's error, a fault's. */
+const TELLING: ReadonlySet<string> = new Set(["model_error", "faulted"]);
+/** Why a run failed, in one line: its error's first, as an Oppi server shows it, without what looks like a secret. */
+export const failureLine = ({ reason, detail }: Extract<RunState, { readonly kind: "failed" }>): string | undefined =>
+  (TELLING.has(reason) ? errorLine(detail, redactLogString) : undefined) ?? failureWords(reason);
+/** Why session `id`'s last run failed; undefined when none did, or it is gone. It starts no session's process. */
+export async function errorOf(id: string, ctx: Ctx): Promise<string | undefined> {
+  try {
+    const { agent, main } = await agentOf(ctx, id);
+    const run = (await until(agent.conversations, () => true, ctx)).rows.find(({ conversation }) => conversation === main)?.run;
+    return run?.kind === "failed" ? failureLine(run) : undefined;
+  } catch (error) {
+    if (refused(error) || isGone(error)) return undefined;
+    throw error;
+  }
+}
+/** `rows` with why each failed one did: a list itself has only the reason's code. */
+export const explained = <T extends SessionRow>(rows: readonly T[], ctx: Ctx): Promise<T[]> =>
+  Promise.all(
+    rows.map(async (row) => {
+      const failure = row.attention === "failed" ? await errorOf(row.row, ctx) : undefined;
+      return failure ? { ...row, failure } : row;
+    }),
+  );
+/** Why a session's last run failed, as far as its row says. */
 export const whyFailed = (summary: unknown): string | undefined => failureWords(((summary ?? {}) as Partial<SessionSummary>).reason ?? "");
 
 /**
  * A session's one mark: Roam's (`plugins/sessions/status.ts`), after what waits for the person in the Inbox. Null says
  * none. Left out, it is not known whether the newest answer was read, and the app goes by what it knows itself.
  */
-export function markOf({ row, attention, summary, marks }: SessionRow, needing: ReadonlySet<string>): JsonRecord {
+export function markOf({ row, attention, summary, marks, failure }: SessionRow, needing: ReadonlySet<string>): JsonRecord {
   const { answeredAt } = (summary ?? {}) as Partial<SessionSummary>;
-  const reason = whyFailed(summary);
+  const reason = failure ?? whyFailed(summary);
   if (needing.has(row)) return { mark: "needs_you" };
   if (attention === "failed") return { mark: "failed", ...(reason ? { reason } : {}) };
   if (attention === "working") return { mark: "working" };
@@ -441,7 +471,7 @@ const holding =
       if (place?.here !== held.here) return undefined;
       const items = [...(things?.value.rows ?? [])].sort(compareNames).flatMap((row) => itemOf(row, kinds) ?? []);
       const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
-      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
+      return draw({ place, places, items, sessions: await explained(sessions?.value.rows ?? [], ctx), older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
     }, tell);
   };
 

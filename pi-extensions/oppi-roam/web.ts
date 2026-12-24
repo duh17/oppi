@@ -6,6 +6,7 @@ import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { Ask } from "./ask/contract.ts";
 import { AskForm } from "./ask/form.tsx";
 import { iconsPage } from "./icons/web.tsx";
+import { SessionFailed } from "./inbox/failed-request.ts";
 import { messages } from "./phone/messages.ts";
 import { PairDevice } from "./phone/pair-request.ts";
 import { PHONE_SWITCHES, PhoneKind } from "./phone/tool-kind.ts";
@@ -13,6 +14,7 @@ import { PHONE_SWITCHES, PhoneKind } from "./phone/tool-kind.ts";
 export default defineFacet((host, self) => {
   self.contribute(Translations, messages.translations);
   requestForm(self, PairDevice);
+  requestForm(self, SessionFailed);
   switchesPage(self, PhoneKind, {
     makeRow: CheckRow,
     title: messages.message("phoneTitle"),

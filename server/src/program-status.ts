@@ -19,6 +19,7 @@
 
 import type { BackendRunState } from "./agent-backend.js";
 import { isPendingUserReplyRequest } from "./session-attention.js";
+import { firstLine, oneLine } from "./shared/display-line.js";
 import type { ProgramStatus, ProgramStatusKind, Session } from "./types.js";
 
 /** Outcome of a run while no run is active. */
@@ -70,29 +71,12 @@ export interface ProgramStatusSync {
 /** Notified when a sync changes a session's state, kind, or message. */
 export type ProgramStatusChangeListener = (session: Session, change: ProgramStatusSync) => void;
 
-const MAX_MESSAGE_LENGTH = 512;
 const COMPACTING_MESSAGE = "Compacting context";
 /**
  * The line a stopped session's error carries when its error had none. A stopped error always has a
  * line: clients read one as "stopped on an error" (servers before `sessionDismiss` kept none).
  */
 export const STOPPED_ERROR_FALLBACK = "Run failed";
-
-/** One display line: control characters (including newlines) become spaces, then trim and cap. */
-function oneLine(text: string | undefined): string | undefined {
-  if (typeof text !== "string") return undefined;
-  const line = text
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .trim();
-  if (line.length === 0) return undefined;
-  return line.length > MAX_MESSAGE_LENGTH ? `${line.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : line;
-}
-
-function firstLine(text: unknown): string | undefined {
-  if (typeof text !== "string") return undefined;
-  return oneLine(text.split(/\r\n|[\r\n\u2028\u2029]/, 1)[0]);
-}
 
 function errorOutcome(text: unknown): RestingOutcome {
   const message = firstLine(text);

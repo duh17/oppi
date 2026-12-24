@@ -10,12 +10,17 @@ import { keep, type Page } from "../phone/follow.ts";
 import type { Act, Acted, PhoneEntry } from "../phone/part-pages.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import type { Alerts } from "./alerts.ts";
+import { SessionFailed } from "./failed-request.ts";
+import { markSeen } from "./failures.ts";
 import { answer, type Asked, askedIn, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
 export const INBOX = "oppi.inbox";
 /** How many show; Roam's own page has the rest. */
 const WAITING = 25;
+const FAILED = 10;
+/** How many are read for these: as many as Roam gives at once. */
+const READ = 100;
 const HISTORY = 30;
 const CAUGHT_UP = "All caught up";
 const ELSEWHERE = "Answer it in Pi Roam on your computer.";
@@ -65,6 +70,20 @@ function waiting(view: RequestView, source: Source): JsonRecord {
   return { id: view.request, header: headerOf(source), rows: [words, ...(rest && whole ? [textRow(idOf(view, "context"), rest)] : []), ...answers] };
 }
 
+/** A failed session: its name and error, and Seen. A tap on it opens the chat, which takes it out of the Inbox too. */
+const failed = (view: RequestView, source: Source): JsonRecord => {
+  const { session, error } = view.input as { session: string; error: string };
+  return {
+    id: view.request,
+    header: headerOf(source),
+    footer: view.why,
+    rows: [
+      { kind: "item", id: idOf(view), title: `Failed: ${session}`, subtitle: error, symbol: "exclamationmark.triangle", at: view.raisedAt, ...chatOf(source) },
+      { kind: "button", id: idOf(view, "seen"), title: "Seen", action: "seen" },
+    ],
+  };
+};
+
 /** How a request ended, in Roam's Inbox's words. */
 function outcomeOf({ outcome, youAnswered, youDeclined }: RequestView): JsonRecord {
   switch (outcome?.kind) {
@@ -82,6 +101,8 @@ function outcomeOf({ outcome, youAnswered, youDeclined }: RequestView): JsonReco
 }
 
 function past(view: RequestView, source: Source): JsonRecord {
+  if (view.type === SessionFailed.name)
+    return { kind: "item", id: `past:${view.request}`, title: `Failed: ${(view.input as { session: string }).session}`, subtitle: `${(view.input as { error: string }).error}\n${headerOf(source)}`, ...(view.outcome ? { at: view.outcome.at } : {}), ...chatOf(source) };
   const why = whyOf(view);
   const { text } = (questionOf(view) && (view.yourAnswer as { text?: unknown } | null | undefined)) || {};
   const ask = askOf(view);
@@ -115,21 +136,29 @@ const listPage =
     try {
       await keep([inbox.revision], ctx, async () => {
         const [open, count, closed] = await Promise.all([
-          inbox.actionablePage({ limit: WAITING }, ctx),
+          inbox.actionablePage({ limit: READ }, ctx),
           inbox.count({}, ctx),
           inbox.page({ closed: true, limit: HISTORY }, ctx),
         ]);
+        // What waits for an answer first: a provider that is out can fail every session at once.
+        const asked = open.rows.filter((view) => shows(view) && view.type !== SessionFailed.name);
+        const failures = open.rows.filter(({ type }) => type === SessionFailed.name);
         const [sections, history] = await Promise.all([
-          Promise.all(open.rows.filter(shows).map(async (view) => waiting(view, await from(view)))),
+          Promise.all([
+            ...asked.slice(0, WAITING).map(async (view) => waiting(view, await from(view))),
+            ...failures.slice(0, FAILED).map(async (view) => failed(view, await from(view))),
+          ]),
           Promise.all(closed.rows.filter(shows).map(async (view) => past(view, await from(view)))),
         ]);
-        const more = count - open.rows.length;
+        const more = count - open.rows.length + Math.max(0, asked.length - WAITING);
+        const failedMore = failures.length - FAILED;
         return {
           title: "Inbox",
           ...(alerts() ? { bar: [{ id: "alerts", title: "Alerts", symbol: "bell", push: "alerts" }] } : {}),
           ...(sections.length ? { note: "Waiting for me" } : history.length ? {} : { state: { kind: "empty", title: CAUGHT_UP, message: "Requests from your agents show up here." } }),
           sections: [
             ...(sections.length || !history.length ? sections : [{ id: "none", rows: [{ kind: "text", id: "none", text: CAUGHT_UP, tone: "secondary" }] }]),
+            ...(failedMore > 0 ? [{ id: "failed-more", rows: [{ kind: "text", id: "failed-more", text: `${failedMore} more sessions failed. Their projects' pages show them.`, style: "footnote", tone: "secondary" }] }] : []),
             ...(more > 0 ? [{ id: "more", rows: [{ kind: "text", id: "more", text: `${more} more in Pi Roam on your computer.`, style: "footnote", tone: "secondary" }] }] : []),
             ...(history.length ? [{ id: "history", header: "History", collapsed: true, rows: history }] : []),
           ],
@@ -186,7 +215,7 @@ const answerPage =
 
 const SWITCHES = [
   ["requests", "A request is waiting for me"],
-  ["sessions", "A session I wrote to answers or fails"],
+  ["sessions", "A session I wrote to answers, or one of mine fails"],
 ] as const satisfies readonly (readonly [Switch, string])[];
 
 /** Which alerts the person wants, and whether this phone gets any. */
@@ -235,6 +264,7 @@ export const inboxEntry = (alerts: () => Alerts | undefined, opened: (ctx: Ctx) 
       await alerts()?.want(id, values[id] === true, ctx);
       return undefined;
     }
+    if (action === "seen") return void (await markSeen(parse(row).request, ctx));
     const { request, print, what } = parse(action === "submit" ? page.slice("answer:".length) : row);
     const view = action === "submit" || action === "answer" ? await readRequest(request, ctx) : undefined;
     const ask = view && askOf(view);

@@ -102,6 +102,8 @@ export async function standInRelay(port = 0) {
     setTimeout(() => response.writeHead(how.status, { "content-type": "application/json" }).end(how.status === 200 ? '{"ok":true}' : '{"error":"gone"}'), how.slow);
   });
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  // One that a failed test leaves open must not keep the test file running.
+  server.unref();
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     pushed,

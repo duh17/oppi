@@ -204,6 +204,8 @@ export function buildListPage(input: {
   if (active.length === 0) {
     return {
       title: "Subagents",
+      // Without it the chat shows no way to them: a crew ends with all its subagents archived.
+      ...(archivedCount > 0 ? { summary: { title: "Subagents", symbol: "person.2", subtitle: `${archivedCount} archived` } } : {}),
       sections: archivedCount > 0 ? [archivedSection(archivedCount)] : [],
     };
   }

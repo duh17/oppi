@@ -176,7 +176,7 @@ it("offers no approval to a phone without a key for it, and enrols one by the de
   const { waiting: _none, ...news } = await until("the news", async () => (await pi.server.host.registry(PairingNews, context)).value);
   const due = devicesDue({ ...news, waiting: [] }).find(({ key }) => key.startsWith("approving:"));
   assert.deepEqual([due?.key.split(":")[1], due?.security], [phone.device, {}]);
-  assert.match(String(((await due?.words(undefined as never)) as JsonRecord).body), /^Ann's iPhone can approve requests for more rights since /);
+  assert.match(String((await due?.words(undefined as never))?.push.body), /^Ann's iPhone can approve requests for more rights since /);
 });
 
 it("changes the key only for who can sign with the one before", async () => {

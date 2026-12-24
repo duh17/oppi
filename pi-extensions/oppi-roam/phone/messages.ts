@@ -53,5 +53,7 @@ export const messages = oppiMobile.messages({
     iconBigPicture: "This picture is too large.",
     iconBusy: "Other pictures are being drawn. Try again in a moment.",
     iconNoRedraw: "This Pi can't redraw pictures. Use an emoji or a drawing.",
+    /** The Inbox entry of a session that failed. */
+    failedTitle: "Session failed",
   },
 });

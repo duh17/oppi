@@ -652,9 +652,9 @@ it("alerts of it as of a question, by its headline", async () => {
   const session = await working(asks(seeds, day), "Asked.");
   await card(session);
   await asAnn(async (ctx) => {
-    const due = await dueNow({ person: "p", wants: { requests: { since: 0 } }, inbox: await openInbox(ctx), sessions: [], failedAt: () => 0 }, ctx);
+    const due = await dueNow({ person: "p", wants: { requests: { since: 0 } }, inbox: await openInbox(ctx), sessions: [], host: pi.server.host as never }, ctx);
     const mine = due.find(({ chat }) => chat === session);
-    const words = (await mine?.words(ctx)) as JsonRecord | undefined;
+    const words = (await mine?.words(ctx))?.push as JsonRecord | undefined;
     assert.deepEqual([mine?.from, words?.kind, words?.title, words?.body, words?.sessionId], [session, "question", "Question", "Which seeds should I sow? (and 1 more)", session]);
   });
 });
