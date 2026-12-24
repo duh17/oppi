@@ -30,19 +30,27 @@
 
 ## The pre-push gate
 
-- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server, full iOS units and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release` is nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
+- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release` is nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
 
 | Changed | Runs |
 | --- | --- |
-| Server leaf / config, protocol, critical, plugin, script | leaf: checks + Vitest `--changed` (full if `server/src` selects none); config/protocol/critical/plugin/shared: full Vitest (protocol also full iOS units); plugin/script also names tests and host-boot. Server lane starts for a server path, gate/protocol, named selector, or a server test naming a changed basename |
-| Gate code (hook, planner, affected tests, batch gate, gate report, heavy/worker gate, unit runner) | full server, iOS units, harness |
-| iOS app/unit test; UI/E2E/perf/QA/widget/extension/debug | build + affected units (critical full; E2E named only); UI/E2E/perf/QA select no units |
+| Server leaf / config, protocol, critical, plugin, script | leaf: checks + Vitest `--changed` (full if `server/src` selects none); config/protocol/critical/plugin/shared: full Vitest (protocol also app tests); plugin/script also names tests and host-boot. Server lane starts for a server path, gate/protocol, named selector, or a server test naming a changed basename |
+| Gate code (hook, planner, affected tests, batch gate, gate report, heavy/worker gate, unit runner) | full server, harness, the app tests that name it |
+| iOS app/unit test; UI/E2E/perf/QA/widget/extension/debug | build + affected units (E2E named only); UI/E2E/perf/QA select no units |
 | `clients/apple/scripts`; other scripts, hooks, dotfiles, dev data | harness + `tsc` where applicable, guards; Apple build for pins/sim-pool/runner; hook fixtures only for hook/`heavy.sh` |
-| Changelog, docs (`docs/`, `dev/`, `*.md`), unknown | changelog check / dev-docs-guard; server tests naming basename run in server lane (`docs/oppi` also oppi-docs); unknown runs full server + iOS units |
+| Changelog, docs (`docs/`, `dev/`, `*.md`), unknown | changelog check / dev-docs-guard; server tests naming basename run in server lane (`docs/oppi` also oppi-docs); unknown runs full server + the app tests that name it |
 
-- `scripts/affected-tests.ts`: a changed test runs; a test runs when it names a changed app file's old/new Swift declaration, the changed basename (server tests only non-server files; generic names ignored), or its `OppiTests/<folder>`; extensions contribute app-declared types else member names. iOS runs full for critical paths, an app source selecting none, non-Swift app input, `OppiTests/Support|Fixtures`, gate code, unit runner, >60% of suite seconds, or a test with top-level `@Test`, `XCTestCase` or extension-only suite. A helper selects naming tests (full if none); assets run Icons plus naming tests; UI/E2E/perf/QA select none; missing weights count `TEST_SECONDS` per `@Test`; empty selection skips units.
+- `scripts/affected-tests.ts`: a changed test runs; a test runs when it names a changed app file's old/new Swift declaration, the changed basename (server tests only non-server files; generic names ignored), or its `OppiTests/<folder>`; extensions contribute app-declared types else member names. App tests: named suites, changed tests, critical paths and protocol, then those most changed files name, within 240 recorded seconds; the log lists what is left to the full run and why. A helper selects naming tests; assets run Icons plus naming tests; UI/E2E/perf/QA select none; missing weights count `TEST_SECONDS` per `@Test`; empty selection skips units.
 - `server-bun` runs full for config, protocol, critical sources, shared plugin files and test harness; else changed, unioning checked Vitest `--changed` with plugin, script, basename, `docs/oppi` and named tests; a `server/src` change selecting none runs full. Static checks first; 4 Vitest workers beside iOS units.
-- Harness runs `bun test --changed=<base>` over `scripts/` and `clients/apple/scripts/`, tests naming changed basenames there or `.githooks/`, `tsc`, changed guards, and hook fixtures only for the hook or `heavy.sh`. `unit-shards.ts --types A,B` uses `min(6, ceil(seconds/30))` shards; only full runs record timings; named selectors fail when they ran no test in blocking shards (quarantined failure reported non-blocking).
+- Harness runs `bun test --changed=<base>` over `scripts/` and `clients/apple/scripts/`, tests naming changed basenames there or `.githooks/`, `tsc`, changed guards, and hook fixtures only for the hook or `heavy.sh`. `unit-shards.ts --types A,B` uses `min(6, ceil(seconds/30))` shards; only full app runs record timings; named selectors fail when they ran no test in blocking shards (quarantined failure reported non-blocking).
+
+## App tests: before and after a landing
+
+`scripts/app-run.ts` (header: places, second Mac, ledger) keeps landings from waiting for simulators, which hang while the screen is locked.
+
+- **Before:** the app compiles, and selected suites run here or on a second Mac, 15 minutes in all. Red stops the landing. No simulator in time is `NOT RUN` with its reason: the gate passes, the pass cache forgets it, the queue records it. Named UI tests likewise; E2E only here, 20 minutes.
+- **After:** the land queue runs `app-run.ts full` for the newest tip and tells the leads when it is red.
+- **Release, direct GitHub push:** `bun scripts/app-run.ts green <commit>` needs a green full run of exactly that tree.
 
 ## Heavy-job slots
 
@@ -76,7 +84,8 @@ Reading the summary lines (each sim-pool run also writes a log and `*.summary.js
 - `«unknown»` in a Swift Testing summary: an issue recorded with no test to blame (often a request that outlived its test); it fails the run with nothing to rerun.
 - `red lane <lane>: cause guess <cause> (<evidence>); recorded in <path>` in a land-queue batch, or `not recorded (no LAND_QUEUE_BATCH)` outside one.
 - `quarantined (non-blocking): passed|failed <ids>`: the separate run of quarantined tests; it never fails the lane.
-- `ios-unit: not run: no affected unit tests`: the selection was empty, so the unit lane was skipped.
+- `[ios-unit] no app tests selected`: the selection was empty.
+- `not run: <lane>: <why>`: no simulator in time ([App tests](#app-tests-before-and-after-a-landing)); neither passed nor red.
 - `pre-push: FAIL (its <lane> lane failed; the hook exited 0)`: a hook lane failed under `--with-pre-push`.
 
 ### UI and E2E launch state

@@ -86,6 +86,8 @@ const GATE_CODE_PATHS = new Set([
   ".githooks/pre-push",
   "scripts/pre-push-plan.ts",
   "scripts/affected-tests.ts",
+  "scripts/app-run.ts",
+  "scripts/app-run-job.sh",
   "scripts/batch-gate.ts",
   "scripts/gate-report.ts",
   "scripts/heavy.sh",

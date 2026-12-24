@@ -38,10 +38,10 @@ import { fileURLToPath } from "node:url";
 import { buildVolumeMissing, ensureBuildLink } from "./build-root";
 import { findXctestrun, runDirectory } from "./sim-pool-build";
 import {
-  budgetVerdict, failedXCTestCases, hiddenFlakesLine, loadBudgets, logOfSummary, median, passedXCTestCases, recordRerun, xctestCaseSeconds, xctestRerun, zeroTestLine,
+  budgetVerdict, failedXCTestCases, hiddenFlakesLine, loadBudgets, logOfSummary, median, passedXCTestCases, recordRerun, redInRun, xctestCaseSeconds, xctestRerun, zeroTestLine,
 } from "../../../scripts/gate-report";
 import { DEVICE_PROFILES } from "./sim-pool-ops";
-import { infrastructureFailure, loadQuarantine, runShard, testsField, verdict, xcresultTestIds, type RecordedResults, type ShardResult } from "./unit-shards";
+import { infrastructureFailure, loadQuarantine, noSimulator, NO_SIMULATOR, runShard, testsField, verdict, xcresultTestIds, type RecordedResults, type ShardResult } from "./unit-shards";
 
 const SCHEME = "Oppi";
 const BUNDLE = "OppiUITests";
@@ -458,17 +458,17 @@ async function main(argv: string[]): Promise<number> {
   console.log(`[ui-shards] ${plans.length} shards from ${relative(appleDir, xctestrun)}; outputs in ${outDir}`);
   const started = Date.now();
   const env = { ...process.env, OPPI_SIM_DEVICE_PROFILE: profile };
-  const results = await Promise.all(plans.map((plan, index) => runShard(index, xctestrun, shardFlags(plan), outDir, `shard-${index + 1}`, env, true)));
   const testFailures: string[] = [];
   const infraFailures: string[] = [];
-  const unreadable = results.filter((result) => result.unreadable !== undefined).map((result) => result.label);
-  /** Tests still red after the rerun (or with no rerun), and the ones that passed only on it. */
-  const failing: string[] = [];
+  /** Tests that passed only on the rerun. */
   const flaky: string[] = [];
   const caseSeconds: number[] = [];
-  for (const result of results) {
+  // Each shard is judged, its failed tests rerun and named, the moment it ends: one that hangs cannot hide them.
+  const settle = async (result: ShardResult) => {
     const output = readFileSync(result.output, "utf8");
-    const infra = infrastructureFailure(result, output);
+    // A test that failed, or a crashed host, outweighs whatever else ended the shard.
+    const blamed = result.code === 0 ? [] : redInRun(output);
+    const infra = blamed.length > 0 ? undefined : infrastructureFailure(result, output);
     const ran = ranTestIds(result.summary);
     const missing = result.code === 0 && !infra ? missingTests(plans[result.index], ran) : [];
     const mismatch = missing.length > 0 ? `planned tests that did not run: ${missing.join(", ")}` : undefined;
@@ -480,28 +480,33 @@ async function main(argv: string[]): Promise<number> {
     if (result.tests === 0 && result.unreadable === undefined) console.log(`[ui-shards] ${result.label}: ${zeroTestLine(selectorsOf(shardFlags(plans[result.index])), result.code === 0)}`);
     if (unplanned.length > 0) console.log(`[ui-shards] ${result.label}: ran ${unplanned.length} test(s) the source scan did not list (the class's catch-all): ${unplanned.join(", ")}`);
     if (!ok) {
+      /** Tests still red after the rerun, or with no rerun. */
+      const red: string[] = [];
       // sim-pool's own summary (failures, log path) ends the shard output.
       process.stdout.write(`${output.trimEnd().split("\n").slice(-40).join("\n")}\n`);
       if (infra) console.log(`[ui-shards] ${result.label}: ${infra}; no failed test is known, so there is nothing to rerun`);
       if (mismatch) {
         console.log(`[ui-shards] ${result.label}: ${mismatch}`);
-        failing.push(...missing.map((id) => `${BUNDLE}/${id}`));
+        red.push(...missing.map((id) => `${BUNDLE}/${id}`));
       }
       if (!infra && !mismatch) {
         const rerun = await rerunShard(result, xctestrun, outDir, env, lane, profile);
         ok = rerun.ok;
-        failing.push(...rerun.failing);
+        red.push(...(ok || rerun.failing.length > 0 ? rerun.failing : blamed));
         flaky.push(...rerun.flaky);
       }
+      for (const id of red) console.log(`[ui-shards] FAILED ${id}`);
       if (!ok) (infra ? infraFailures : testFailures).push(result.label);
     }
-  }
+    return result;
+  };
+  const results = await Promise.all(plans.map((plan, index) => runShard(index, xctestrun, shardFlags(plan), outDir, `shard-${index + 1}`, env, true).then(settle)));
+  const unreadable = results.filter((result) => result.unreadable !== undefined).map((result) => result.label);
   if (quarantined.watched.length > 0) {
     // Quarantined tests still run, on the same products and profile, but never block.
     const watch = await runShard(plans.length, xctestrun, quarantined.watched.map((id) => `-only-testing:${id}`), outDir, "quarantined", env, true);
     console.log(`[ui-shards] quarantined (non-blocking): ${watch.code === 0 ? "passed" : "failed"} ${quarantined.watched.join(", ")} output=${watch.output}`);
   }
-  for (const id of failing) console.log(`[ui-shards] FAILED ${id}`);
   const total = results.reduce((sum, result) => sum + result.tests, 0);
   const wall = Math.round((Date.now() - started) / 1000);
   console.log(`[ui-shards] ${verdict(testFailures, infraFailures, unreadable)}: ${total} tests in ${plans.length} shards${unreadable.length > 0 ? ` (${unreadable.length} with an unreadable result)` : ""}, longest ${Math.max(0, ...results.map((r) => r.seconds))}s, ${wall}s wall after the build`);
@@ -510,6 +515,10 @@ async function main(argv: string[]): Promise<number> {
   for (const warning of warnings) console.log(`[ui-shards] ${warning}`);
   console.log(`[ui-shards] ${budget.line}`);
   if (budget.warning) console.log(`[ui-shards] ${budget.warning}`);
+  if (testFailures.length === 0 && infraFailures.length > 0 && results.every((result) => !infraFailures.includes(result.label) || noSimulator(result, readFileSync(result.output, "utf8")))) {
+    console.log(`[ui-shards] no working simulator for ${infraFailures.join(", ")}`);
+    return NO_SIMULATOR;
+  }
   // No plans: every named test is quarantined, so nothing blocking had to run.
   if (total === 0 && plans.length > 0 && unreadable.length === 0) {
     console.log(`[ui-shards] ${zeroTestLine(quarantined.filters, results.every((result) => result.code === 0))}`);

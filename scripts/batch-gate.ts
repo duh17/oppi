@@ -27,7 +27,7 @@
 // to its process group) and starts no other; the hook itself runs to its end. The hook writes its
 // lane outcomes to OPPI_PRE_PUSH_EVENTS (see lane_event in .githooks/pre-push).
 //
-// Exit codes: 0 every lane passed (or no suites were named); 1 a lane failed, or an entry of
+// Exit codes: 0 every lane passed or got no simulator (or no suites were named); 1 a lane failed, or an entry of
 // dev/testing/quarantine.json expired or lacks a field; 2 a bad argument, test selector, or not an
 // Oppi checkout; 3 the pre-push hook failed (--with-pre-push); 143 stopped by SIGTERM/SIGINT; the
 // failing exit code of the server-deps sync, which runs before any lane.
@@ -66,6 +66,10 @@
 // A failed E2E step whose run finished reruns its failed tests once (at most XCTEST_RERUN_LIMIT),
 // like the UI shards: a pass on the rerun is a flake, recorded in the rerun ledger, and the step
 // passes. Quarantined E2E tests are skipped and run in non-blocking steps.
+// App tests never block a gate for want of a simulator: the hook's units and the UI lanes go through
+// scripts/app-run.ts (here, else a second Mac, within one limit), E2E runs only here, within 20 minutes. A lane that got no
+// simulator is `NOT RUN`, neither passed nor red, and prints `[batch-gate] not run: <lane>: <why>`, which a
+// land queue copies into its record.
 // Every lane runs even when an earlier one failed, so one gate reports every red suite.
 // Lane output is prefixed with the lane name; SIGTERM/SIGINT stop every lane's process group, and so
 // does the death of the process that started the gate (a land-queue run killed by a host restart).
@@ -76,11 +80,13 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { loadQuarantine, runFailures, type QuarantineEntry, type RecordedResults } from "../clients/apple/scripts/unit-shards";
 import { forgetGroupOnExit, killGroupOnExit } from "../clients/apple/scripts/sim-pool-supervise";
+import { laneLimit, NOT_RUN, noSimulatorsHere } from "./app-run";
+import { NO_SIMULATOR_LINE } from "../clients/apple/scripts/sim-pool-simctl";
 import { buildVolumeMissing } from "../clients/apple/scripts/build-root";
 import { resolveDeveloperDir } from "../clients/apple/scripts/xcode-toolchain";
 import {
   budgetVerdict, failedTestsInOutput, failedXCTestCases, flakesAtHead, hiddenFlakesLine, lastArtifact, loadBudgets, logOfSummary, passedXCTestCases,
-  recordRedLane, recordRerun, redLaneLine, xctestRerun, zeroTestLine,
+  recordRedLane, recordRerun, redInRun, redLaneLine, xctestRerun, zeroTestLine,
 } from "./gate-report";
 import { planForPaths } from "./pre-push-plan";
 
@@ -325,7 +331,7 @@ export function planGate(
   }
   const resolutions = resolved.filter(({ filter }) => !failed.has(filter)).map(({ line }) => line);
   const apple = join(worktree, "clients", "apple");
-  const uiShards = join(apple, "scripts", "ui-shards.ts");
+  const appRun = join(import.meta.dir, "app-run.ts");
   const e2eScript = join(apple, "scripts", "e2e.sh");
   // sim-pool prefers an inherited OPPI_ROOT over the cwd; a caller's own checkout must not
   // win over the worktree under test, or the gate would build and test different code.
@@ -339,7 +345,7 @@ export function planGate(
     lanes.push({
       name: `ui-${profile}`,
       profile,
-      steps: [{ cwd: apple, command: "bun", args: [uiShards, "--profile", profile, "--", ...filters], env: pinned }],
+      steps: [{ cwd: apple, command: "bun", args: [appRun, "lane", "--", "bun", "scripts/ui-shards.ts", "--profile", profile, "--", ...filters], env: pinned }],
     });
   }
   // E2E runs start a paired server each; keep them one after another in a single lane.
@@ -457,9 +463,15 @@ function stopAll(signal: NodeJS.Signals): void {
   for (const child of running) signalGroup(child, signal);
 }
 
-type StepRun = { code: number; output: string };
+/** `late`: stopped at its deadline. */
+type StepRun = { code: number; output: string; late?: boolean };
 
-function runStep(name: string, step: Step, onSpawn?: (child: ChildProcess) => void): Promise<StepRun> {
+/** After SIGTERM a step at its deadline has this long to stop its server and free its simulator. */
+const STOP_GRACE_MS = 45_000;
+/** The E2E lane's whole time in seconds: the longest passing one took 950 s, a single suite. */
+const e2eLimit = () => laneLimit(20 * 60);
+
+function runStep(name: string, step: Step, onSpawn?: (child: ChildProcess) => void, deadline?: number): Promise<StepRun> {
   if (halted()) return Promise.resolve({ code: 143, output: "" });
   console.log(`[batch-gate] ${name}: ${step.command} ${step.args.join(" ")}`);
   // Its own process group, so a stop reaches sim-pool, xcodebuild, and vitest workers.
@@ -476,6 +488,13 @@ function runStep(name: string, step: Step, onSpawn?: (child: ChildProcess) => vo
   if (child.pid) killGroupOnExit(child.pid);
   onSpawn?.(child);
   if (step.input !== undefined) child.stdin!.end(step.input);
+  let late = false;
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const timer = deadline === undefined ? undefined : setTimeout(() => {
+    late = true;
+    signalGroup(child, "SIGTERM");
+    kill = setTimeout(() => signalGroup(child, "SIGKILL"), STOP_GRACE_MS);
+  }, Math.max(0, deadline - Date.now()));
   let output = "";
   for (const stream of [child.stdout!, child.stderr!]) {
     let pending = "";
@@ -500,20 +519,36 @@ function runStep(name: string, step: Step, onSpawn?: (child: ChildProcess) => vo
     child.on("close", (status, signal) => {
       running.delete(child);
       if (child.pid) forgetGroupOnExit(child.pid);
-      resolve({ code: status ?? (signal ? 128 : 1), output });
+      clearTimeout(timer);
+      clearTimeout(kill);
+      resolve({ code: status ?? (signal ? 128 : 1), output, ...(late ? { late } : {}) });
     });
   });
 }
 
 /** A step's exit code, the tests still red after its rerun, and its output (with the gate's own lines about it). */
-type GateStepRun = StepRun & { failed: string[] };
+type GateStepRun = StepRun & { failed: string[]; notRun?: string };
+
+/** Why a failed step of an app-test lane on this Mac says nothing about the change, or undefined. Asked only when redInRun found nothing. */
+function stepNotRun(run: StepRun): string | undefined {
+  if (run.late) return `reached the limit of ${e2eLimit()}s`;
+  const line = run.output.split("\n").findLast((text) => text.includes(NO_SIMULATOR_LINE));
+  if (line) return `no working simulator: ${line.slice(line.indexOf(NO_SIMULATOR_LINE) + NO_SIMULATOR_LINE.length)}`;
+  // The screen may have locked since the lane began.
+  const lost = noSimulatorsHere();
+  return lost && `${lost} by the end of a run without a red test`;
+}
 
 /**
  * Run one step: fail a sim-pool run that executed zero tests, naming its selectors; read its failed
  * tests; and rerun a failed E2E step's failed tests once (rerunE2E).
  */
-async function runGateStep(lane: Lane, step: Step): Promise<GateStepRun> {
-  const run = await runStep(lane.name, step);
+async function runGateStep(lane: Lane, step: Step, deadline?: number): Promise<GateStepRun> {
+  const run = await runStep(lane.name, step, undefined, deadline);
+  const red = run.code === 0 ? [] : redInRun(run.output);
+  // Only an E2E step (`rerun`) runs its tests itself; the UI lanes have app-run.ts's verdict.
+  const notRun = run.code === 0 || red.length > 0 || !step.rerun ? undefined : stepNotRun(run);
+  if (notRun) return { ...run, failed: [], notRun };
   let { code, output } = run;
   const say = (line: string) => {
     console.log(`[batch-gate] ${lane.name}: ${line}`);
@@ -527,7 +562,7 @@ async function runGateStep(lane: Lane, step: Step): Promise<GateStepRun> {
   if (executed && "unreadable" in executed) {
     say(`result unreadable for ${(step.selectors ?? []).join(", ")}: ${executed.unreadable}`);
     if (code === 0) code = 1;
-  } else if (executed?.tests === 0) {
+  } else if (executed?.tests === 0 && red.length === 0) {
     say(zeroTestLine(step.selectors ?? [], code === 0));
     if (code === 0) code = 1;
   }
@@ -536,8 +571,9 @@ async function runGateStep(lane: Lane, step: Step): Promise<GateStepRun> {
     const swift = runFailures(artifact);
     if ("ids" in swift) failed = swift.ids.map((id) => `OppiTests/${id}`);
   }
+  if (failed.length === 0) failed = red;
   if (code === 0 || !step.rerun) return { code, output, failed: code === 0 ? [] : failed };
-  return rerunE2E(lane, step, { code, output, failed }, log, say);
+  return rerunE2E(lane, step, { code, output, failed }, log, say, deadline);
 }
 
 /**
@@ -547,7 +583,7 @@ async function runGateStep(lane: Lane, step: Step): Promise<GateStepRun> {
  * ledger. A run that did not finish, failed outside any test, or failed more than XCTEST_RERUN_LIMIT
  * tests stays red without a rerun.
  */
-async function rerunE2E(lane: Lane, step: Step, first: GateStepRun, log: string, say: (line: string) => void): Promise<GateStepRun> {
+async function rerunE2E(lane: Lane, step: Step, first: GateStepRun, log: string, say: (line: string) => void, deadline?: number): Promise<GateStepRun> {
   const candidates = xctestRerun(log);
   if ("reason" in candidates) {
     say(`no rerun (${candidates.reason})`);
@@ -562,7 +598,7 @@ async function rerunE2E(lane: Lane, step: Step, first: GateStepRun, log: string,
   let code = 0;
   let output = first.output;
   for (const rerun of reruns) {
-    const run = await runStep(lane.name, rerun);
+    const run = await runStep(lane.name, rerun, undefined, deadline);
     output += run.output;
     for (const id of passedXCTestCases(logOfSummary(lastArtifact(run.output)))) passed.add(id);
     if (code === 0) code = run.code;
@@ -595,25 +631,43 @@ function withoutOnlyTesting(args: string[]): string[] {
 }
 
 /** `cancelled`: still running when the pre-push hook failed, and stopped for it; its exit says nothing about its tests. */
-type LaneResult = { lane: Lane; code: number; seconds: number; failed: string[]; output: string; cancelled?: boolean };
+type LaneResult = { lane: Lane; code: number; seconds: number; failed: string[]; output: string; cancelled?: boolean; notRun?: string };
+
+/** Why app-run.ts ran no app tests, from its output. */
+const notRunReason = (output: string) => [...output.matchAll(/\[app-run\] NOT RUN: (.+)$/gm)].at(-1)?.[1];
 
 async function runLane(lane: Lane): Promise<LaneResult> {
   const started = Date.now();
+  // The paired server is on this Mac, so these tests have nowhere else to go.
+  const noSimulators = lane.name === "e2e" ? noSimulatorsHere() : undefined;
+  if (noSimulators) return { lane, code: 0, seconds: 0, failed: [], output: "", notRun: `${noSimulators}; E2E tests run only here` };
+  const deadline = lane.name === "e2e" ? started + e2eLimit() * 1000 : undefined;
   let code = 0;
+  let notRun: string | undefined;
   const failed: string[] = [];
   let output = "";
-  for (const step of lane.steps.filter((step) => step.blocking !== false)) {
-    const run = await runGateStep(lane, step);
+  const blocking = lane.steps.filter((step) => step.blocking !== false);
+  for (const [index, step] of blocking.entries()) {
+    const run = await runGateStep(lane, step, deadline);
+    if (run.notRun) {
+      // The steps after it would find no simulator, or no time, either. A step that was red before stays red.
+      notRun = `${run.notRun} at ${(step.selectors ?? []).join(", ")}; ${index} of ${blocking.length} steps had ended`;
+      output += run.output;
+      break;
+    }
     if (code === 0) code = run.code;
     failed.push(...run.failed);
     output += run.output;
   }
   for (const step of lane.steps.filter((step) => step.blocking === false)) {
-    if (halted()) break;
-    const run = await runStep(lane.name, step);
+    if (halted() || notRun) break;
+    const run = await runStep(lane.name, step, undefined, deadline);
     console.log(`[batch-gate] ${lane.name}: quarantined (non-blocking): ${run.code === 0 ? "passed" : `failed (exit ${run.code})`} ${(step.selectors ?? []).join(", ")}`);
   }
-  return { lane, code, seconds: Math.round((Date.now() - started) / 1000), failed: [...new Set(failed)], output };
+  const seconds = Math.round((Date.now() - started) / 1000);
+  if (notRun && code === 0) return { lane, code, seconds, failed: [], output, notRun };
+  if (code === NOT_RUN && startsEarly(lane)) return { lane, code: 0, seconds, failed: [], output, notRun: notRunReason(output) ?? "no simulator" };
+  return { lane, code, seconds, failed: [...new Set(failed)], output };
 }
 
 /** UI lanes need only the Oppi build, so they may start before the pre-push hook ends. */
@@ -881,6 +935,10 @@ async function main(argv: string[]): Promise<number> {
   } finally {
     rmSync(events, { recursive: true, force: true });
   }
+  const notRun = results.flatMap((result) => (result.notRun ? [`${result.lane.name}: ${result.notRun}`] : []));
+  const hookNotRun = notRunReason(prePush.output);
+  if (hookNotRun) notRun.unshift(`ios-unit: ${hookNotRun}`);
+  for (const line of notRun) console.log(`[batch-gate] not run: ${line}`);
   if (prePushPassed(prePush) && plan.lanes.length === 0 && results.length === 0) {
     console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");
     console.log(`[batch-gate] ${hiddenFlakesLine(flakesAtHead(worktree))}`);
@@ -897,6 +955,10 @@ async function main(argv: string[]): Promise<number> {
   for (const result of results) {
     if (result.cancelled) {
       console.log(`[batch-gate] ${result.lane.name}: CANCELLED ${result.seconds}s; stopped because the pre-push gate failed`);
+      continue;
+    }
+    if (result.notRun) {
+      console.log(`[batch-gate] ${result.lane.name}: NOT RUN ${result.seconds}s; ${result.notRun}`);
       continue;
     }
     const budget = laneBudget(result, budgets);

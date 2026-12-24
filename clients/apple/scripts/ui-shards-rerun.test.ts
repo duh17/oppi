@@ -112,6 +112,27 @@ describe("ui shards rerun", () => {
     expect(fx.flakes().map((row) => row.outcome)).toEqual(["failed"]);
   });
 
+  test("a shard's red tests are named the moment it ends, while another shard still hangs", async () => {
+    const fx = checkout();
+    writeFileSync(join(fx.root, "clients", "apple", "OppiUITests", "BUITests.swift"), "final class BUITests: XCTestCase { func testC() {} }\n");
+    fx.script([{ cases: { testA: "failed", testB: "passed" }, exit: 65 }, { cases: { testA: "failed" }, exit: 65 }]);
+    const pool = join(fx.root, "clients", "apple", "scripts", "sim-pool.sh");
+    writeFileSync(pool, readFileSync(pool, "utf8").replace("n=$((", 'case " $* " in *BUITests*) echo "[sim-pool] Log: /x"; exec sleep 300 ;; esac\nn=$(('));
+    const child = Bun.spawn(["bun", join(fx.root, "clients", "apple", "scripts", "ui-shards.ts"), "--profile", "ipad", "--shards", "2", "--", "OppiUITests/AUITests", "OppiUITests/BUITests"], {
+      cwd: fx.root, stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: `${join(fx.root, "bin")}:${process.env.PATH ?? ""}` },
+    });
+    let out = "";
+    const reader = child.stdout.getReader();
+    while (!out.includes("[ui-shards] FAILED OppiUITests/AUITests/testA")) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error(`the run ended without naming the red test:\n${out}`);
+      out += new TextDecoder().decode(value);
+    }
+    Bun.spawnSync(["pkill", "-P", String(child.pid)]);
+    child.kill();
+    await child.exited;
+  });
+
   test("a passing shard whose xcresult is unreadable fails as result unreadable, never as zero tests", () => {
     const fx = checkout();
     fx.script([{ cases: { testA: "passed", testB: "passed" } }]);

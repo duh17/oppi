@@ -73,11 +73,20 @@ function assetInfo(rel: string): { name?: string } | null {
   return { name: dot > 0 ? next.slice(0, dot) : next };
 }
 
+/** Recorded test seconds the gate spends on app tests; the full run after the landing (app-run.ts) has the rest. */
+export const IOS_BUDGET_SECONDS = 240;
+
+/** `notes`: what runs and why, and what is left to the full run. */
 export type IosSelection =
-  | { kind: "full"; reasons: string[] }
-  | { kind: "none" }
+  | { kind: "none"; notes: string[] }
   | { kind: "affected"; suites: string[]; seconds: number; totalSeconds: number; notes: string[] };
 
+/**
+ * The suites the changed paths name, within `budget`: named suites always run, then changed test files, then the
+ * suites a changed critical path or the protocol boundary points to, then the others. Within each of these, the
+ * suites most changed paths point to come first, the cheapest first among equals. A path that no suite covers for sure
+ * (a critical path, a helper, gate code) still runs the suites it names, and says the rest is left.
+ */
 export function selectIos(input: {
   changedPaths: string[];
   candidatesByPath: ReadonlyMap<string, string[]>;
@@ -85,86 +94,63 @@ export function selectIos(input: {
   weights: Record<string, number>;
   unknownPaths?: readonly string[];
   namedSuites?: readonly string[];
+  budget?: number;
 }): IosSelection {
-  const { changedPaths, candidatesByPath, weights } = input;
+  const { changedPaths, candidatesByPath, weights, budget = IOS_BUDGET_SECONDS } = input;
   const unknown = new Set(input.unknownPaths ?? []);
-  const namedSuites = input.namedSuites ?? [];
+  const named = new Set(input.namedSuites ?? []);
   const scanned = scanTestTypes(input.testFiles);
   const known = new Set(scanned.map((type) => type.name));
   const counts = new Map(scanned.map((type) => [type.name, type.tests]));
-  const files = input.testFiles.map((file) => {
-    const types = file.types ?? declaredTypes(file.text, known);
-    return { ...file, types, words: wordSet(file.text) };
-  });
+  const files = input.testFiles.map((file) => ({ ...file, types: file.types ?? declaredTypes(file.text, known), words: wordSet(file.text) }));
   const byPath = new Map(files.map((file) => [file.path, file]));
+  const secondsOf = (name: string) => weights[name] ?? (counts.get(name) ?? 1) * TEST_SECONDS;
+  const sum = (names: Iterable<string>) => Number([...names].reduce((total, name) => total + secondsOf(name), 0).toFixed(1));
+  const totalSeconds = sum(known);
+  /** Changed path -> the suites it selects. */
   const selected = new Map<string, Set<string>>();
-  const fullReasons: string[] = [];
-  const totalSeconds = Number(scanned.reduce((sum, type) => sum + (weights[type.name] ?? type.tests * TEST_SECONDS), 0).toFixed(1));
+  const changedTests = new Set<string>();
+  const left: string[] = [];
 
-  const addTypes = (typeNames: Iterable<string>, reason: string) => {
-    const set = selected.get(reason) ?? new Set<string>();
-    for (const name of typeNames) set.add(name);
-    selected.set(reason, set);
+  const add = (path: string, types: readonly string[]) => {
+    const set = selected.get(path) ?? new Set<string>();
+    for (const name of types) set.add(name);
+    selected.set(path, set);
   };
-  const addFile = (file: { types: string[] }, reason: string) => addTypes(file.types, reason);
-  const selectByName = (candidates: readonly string[], reason: string) => {
-    let hits = 0;
-    for (const file of files) {
-      if (candidates.some((candidate) => namesCandidate(candidate, file.text, file.words))) {
-        addFile(file, reason);
-        hits += file.types.length;
-      }
-    }
-    return hits;
-  };
-  const selectFileCandidates = (path: string) => {
-    const candidates = candidatesByPath.get(path) ?? [];
-    return candidates.length > 0 ? selectByName(candidates, short(path)) : 0;
+  const addNaming = (path: string, candidates: readonly string[]) => {
+    for (const file of files) if (candidates.some((candidate) => namesCandidate(candidate, file.text, file.words))) add(path, file.types);
   };
 
   for (const path of changedPaths) {
-    const boundary = isProtocolBoundaryPath(path);
-    if (boundary || unknown.has(path)) {
-      fullReasons.push(`${short(path)} ${boundary ? "is the protocol boundary" : "is unknown to the planner"}`);
-      continue;
-    }
-    if (isGateCodePath(path)) {
-      fullReasons.push(`${short(path)} is gate code`);
-      continue;
-    }
-    if (!path.startsWith("clients/apple/")) continue;
-    const rel = path.slice("clients/apple/".length);
-    const full = (reason: string) => fullReasons.push(`${short(path)} ${reason}`);
-    if (rel.startsWith("scripts/")) continue;
+    const rel = path.startsWith("clients/apple/") ? path.slice("clients/apple/".length) : undefined;
+    /** Selects what the path names; `reason`: why that is not all it may break. */
+    const partly = (reason: string) => {
+      left.push(`${short(path)} ${reason}`);
+      addNaming(path, candidatesByPath.get(path) ?? [basename(path)]);
+    };
+    if (isProtocolBoundaryPath(path)) { partly("is the protocol boundary"); continue; }
+    if (unknown.has(path)) { partly("is unknown to the planner"); continue; }
+    if (isGateCodePath(path)) { partly("is gate code"); continue; }
+    if (rel === undefined || rel.startsWith("scripts/")) continue;
 
     if (rel.startsWith("OppiTests/")) {
-      if (rel.startsWith("OppiTests/Support/") || rel.startsWith("OppiTests/Fixtures/")) {
-        full("is in OppiTests/Support or Fixtures");
-        continue;
-      }
-      if (!path.endsWith(".swift")) {
-        full("is a non-Swift test input");
-        continue;
-      }
+      if (rel.startsWith("OppiTests/Support/") || rel.startsWith("OppiTests/Fixtures/")) { partly("is in OppiTests/Support or Fixtures"); continue; }
+      if (!path.endsWith(".swift")) { partly("is a non-Swift test input"); continue; }
       const file = byPath.get(path);
       if (!file) continue;
+      add(path, file.types);
+      for (const name of file.types) changedTests.add(name);
       const unaccounted = unaccountedTestReason(file.text);
-      if (unaccounted) {
-        full(`has ${unaccounted}`);
-        continue;
-      }
-      if (file.types.length > 0) {
-        addFile(file, short(path));
-        continue;
-      }
-      if (selectFileCandidates(path) === 0) full("selects no test");
+      if (unaccounted) left.push(`${short(path)} has ${unaccounted}`);
+      else if (file.types.length === 0) addNaming(path, candidatesByPath.get(path) ?? []);
+      if (!unaccounted && !selected.get(path)?.size) left.push(`${short(path)} selects no test`);
       continue;
     }
 
     const buildOnly = APPLE_BUILD_ONLY.find((prefix) => rel.startsWith(prefix));
     if (rel.startsWith("OppiDebugHarness/") || buildOnly) {
       if ((buildOnly && APPLE_NO_UNIT_TESTS.includes(buildOnly)) || !path.endsWith(".swift")) continue;
-      selectFileCandidates(path);
+      addNaming(path, candidatesByPath.get(path) ?? []);
       continue;
     }
     if (rel.endsWith(".md")) continue;
@@ -172,50 +158,45 @@ export function selectIos(input: {
     const appPath = APPLE_APP_DIRS.some((prefix) => rel.startsWith(prefix))
       || rel === "project.yml" || rel === "Package.resolved" || /\.(xcconfig|entitlements|plist)$/.test(rel);
     if (!appPath) continue;
-    if (isIosCriticalPath(path)) {
-      full("is a critical path");
-      continue;
-    }
     const asset = assetInfo(rel);
     if (asset) {
-      for (const file of files) {
-        if (file.path.startsWith("clients/apple/OppiTests/Icons/")) addFile(file, short(path));
-      }
-      if (asset.name) selectByName([asset.name], short(path));
+      for (const file of files) if (file.path.startsWith("clients/apple/OppiTests/Icons/")) add(path, file.types);
+      if (asset.name) addNaming(path, [asset.name]);
       continue;
     }
-    if (rel.endsWith(".swift")) {
-      let hits = selectFileCandidates(path);
-      const folder = appFolder(rel);
-      if (folder) {
-        for (const file of files) {
-          if (!file.path.startsWith(`clients/apple/OppiTests/${folder}/`)) continue;
-          addFile(file, short(path));
-          hits += file.types.length;
-        }
-      }
-      if (hits === 0) full("selects no test");
-      continue;
-    }
-    full("is a non-Swift app input");
+    if (!rel.endsWith(".swift")) { partly("is a non-Swift app input"); continue; }
+    addNaming(path, candidatesByPath.get(path) ?? []);
+    const folder = appFolder(rel);
+    if (folder) for (const file of files) if (file.path.startsWith(`clients/apple/OppiTests/${folder}/`)) add(path, file.types);
+    if (isIosCriticalPath(path)) left.push(`${short(path)} is a critical path`);
+    else if (!selected.get(path)?.size) left.push(`${short(path)} selects no test`);
   }
 
-  if (namedSuites.length > 0) addTypes(namedSuites, "named tests");
-  const reasons = unique(fullReasons);
-  if (reasons.length > 0) return { kind: "full", reasons };
-
-  const suites = unique([...selected.values()].flatMap((set) => [...set]));
-  if (suites.length === 0) return { kind: "none" };
-  const seconds = Number(suites.reduce((sum, name) => sum + (weights[name] ?? (counts.get(name) ?? 1) * TEST_SECONDS), 0).toFixed(1));
-  if (totalSeconds > 0 && seconds > totalSeconds * 0.6) {
-    return { kind: "full", reasons: [`selection weighs ~${Math.round(seconds)} s of ${Math.round(totalSeconds)} s (> 60% of the suite)`] };
+  const pointedTo = new Map<string, number>();
+  for (const name of named) pointedTo.set(name, 0);
+  for (const set of selected.values()) for (const name of set) pointedTo.set(name, (pointedTo.get(name) ?? 0) + 1);
+  const critical = new Set([...selected].flatMap(([path, set]) => (isIosCriticalPath(path) || isProtocolBoundaryPath(path) ? [...set] : [])));
+  const rank = (name: string) => (named.has(name) ? 0 : changedTests.has(name) ? 1 : critical.has(name) ? 2 : 3);
+  const ordered = [...pointedTo.keys()].sort((a, b) =>
+    rank(a) - rank(b) || pointedTo.get(b)! - pointedTo.get(a)! || secondsOf(a) - secondsOf(b) || a.localeCompare(b));
+  const suites: string[] = [];
+  const over: string[] = [];
+  let seconds = 0;
+  for (const name of ordered) {
+    if (!named.has(name) && seconds + secondsOf(name) > budget) { over.push(name); continue; }
+    suites.push(name);
+    seconds += secondsOf(name);
   }
-  const notes = [`affected: ${suites.length} suites, ~${Math.round(seconds)} s of ${Math.round(totalSeconds)} s`];
-  for (const [reason, set] of selected) {
-    if (set.size > 0) notes.push(`affected: ${reason} -> ${set.size} suite${set.size === 1 ? "" : "s"}`);
-  }
-  return { kind: "affected", suites, seconds, totalSeconds, notes };
+  const notes: string[] = [];
+  if (suites.length > 0) notes.push(`affected: ${plural(suites.length)}, ~${Math.round(seconds)} s of ${Math.round(totalSeconds)} s (budget ${budget} s)`);
+  for (const [path, set] of selected) if (set.size > 0) notes.push(`affected: ${short(path)} -> ${plural(set.size)}`);
+  if (over.length > 0) notes.push(`left to the full run, over the budget: ${plural(over.length)}, ~${Math.round(sum(over))} s: ${over.sort().join(", ")}`);
+  if (left.length > 0) notes.push(`left to the full run, every other suite: ${unique(left).join("; ")}`);
+  if (suites.length === 0) return { kind: "none", notes };
+  return { kind: "affected", suites, seconds: sum(suites), totalSeconds, notes };
 }
+
+const plural = (count: number) => `${count} suite${count === 1 ? "" : "s"}`;
 
 const HOST_BOOT_SUITE = /bootDurablePlugins|installDurableSessionsHooks|installServerDurableHooks|new DurableHarness\(/;
 
@@ -471,11 +452,8 @@ if (import.meta.main) {
       namedSuites,
     });
     console.log(`ios_kind=${selection.kind}`);
-    if (selection.kind === "full") emit("ios_note", selection.reasons.map((reason) => `full: ${reason}`));
-    else if (selection.kind === "affected") {
-      emit("ios_note", selection.notes);
-      emit("ios_suite", selection.suites);
-    }
+    emit("ios_note", selection.notes);
+    if (selection.kind === "affected") emit("ios_suite", selection.suites);
   }
 
   if (plan.server === "full") {

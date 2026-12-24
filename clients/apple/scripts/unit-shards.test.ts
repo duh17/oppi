@@ -3,7 +3,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, selectedShardCount, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, weightsFile, withoutQuarantined, type TestType } from "./unit-shards";
+import { failedTestIds, infrastructureFailure, noSimulator, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, selectedShardCount, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, weightsFile, withoutQuarantined, type TestType } from "./unit-shards";
+import { NO_SIMULATOR_LINE } from "./sim-pool-simctl";
 import { SUBPROCESS_TEST_TIMEOUT_MS } from "./sim-pool-test-support";
 
 // Some tests spawn a Bun or shell child; see sim-pool-test-support.ts for the sizing.
@@ -60,6 +61,7 @@ describe("unit shards", () => {
     expect(selectedShardCount(119, 54)).toBe(4);
     expect(selectedShardCount(700, 500)).toBe(6);
     expect(selectedShardCount(119, 1)).toBe(1);
+    expect(selectedShardCount(700, 500, 2)).toBe(2);
     const types: TestType[] = ["A", "B", "C", "D", "E"].map((name) => ({ name, display: name, tests: 1 }));
     const parts = partition(types, { A: 100, B: 60, C: 50, D: 40 }, 3);
     expect(shardFlags(parts, 2, false)).toEqual(["-only-testing:OppiTests/C", "-only-testing:OppiTests/D"]);
@@ -151,6 +153,15 @@ describe("unit shards", () => {
       }],
     });
     expect(recordWeights([json], types)).toEqual({ MathTests: 16.5 });
+  });
+
+  test("only a shard without a working simulator counts as such: a hang or crash in the tests is the change's", () => {
+    const booted = "[sim-pool] Acquired slot 1\n[sim-pool] Log: /x/pool-1.log\n";
+    expect(noSimulator({ code: 1, tests: 0 }, "[sim-pool] Acquired slot 1\nerror: simctl boot failed\n")).toBe(true);
+    expect(noSimulator({ code: 1, tests: 0 }, `${booted}${NO_SIMULATOR_LINE}simulator X failed to reach boot-ready state\n`)).toBe(true);
+    expect(noSimulator({ code: 1, tests: 0 }, booted)).toBe(false);
+    expect(noSimulator({ code: 0, tests: 0 }, "")).toBe(false);
+    expect(noSimulator({ code: 1, tests: 3 }, `${booted}${NO_SIMULATOR_LINE}x\n`)).toBe(false);
   });
 
   test("a shard that ran no tests is an infrastructure failure naming sim-pool's own error, not a test failure", () => {

@@ -24,7 +24,7 @@ const sources: Record<string, string[]> = {
 const types = (target: string) => declarations(sources[target] ?? []);
 
 const onlyTesting = (step: { command: string; args: string[] }) =>
-  step.command === "bun" ? step.args.slice(step.args.indexOf("--") + 1).map((filter) => `-only-testing:${filter}`) : step.args.filter((arg) => arg.startsWith("-only-testing:"));
+  step.command === "bun" ? step.args.slice(step.args.lastIndexOf("--") + 1).map((filter) => `-only-testing:${filter}`) : step.args.filter((arg) => arg.startsWith("-only-testing:"));
 
 describe("batch gate plan", () => {
   test("named unit and server selectors are plan-checked, not given gate lanes; UI and E2E do", () => {
@@ -42,10 +42,10 @@ describe("batch gate plan", () => {
     expect(plan.server).toEqual(["tests/cli-a.test.ts", "tests/mcp-service.test.ts"]);
     expect(plan.lanes.map((lane) => lane.name)).toEqual(["ui-iphone", "ui-ipad", "e2e"]);
     const uiLane = (profile: string) => plan.lanes.find((lane) => lane.name === `ui-${profile}`)!.steps;
-    expect(uiLane("ipad").map((step) => [step.command, step.args.slice(1)])).toEqual([
+    expect(uiLane("ipad").map((step) => [step.command, step.args.slice(5)])).toEqual([
       ["bun", ["--profile", "ipad", "--", "OppiUITests/ChatRoutesUITests"]],
     ]);
-    expect(uiLane("iphone")[0].args[0]).toBe("/wt/clients/apple/scripts/ui-shards.ts");
+    expect(uiLane("iphone")[0].args.slice(1, 5)).toEqual(["lane", "--", "bun", "scripts/ui-shards.ts"]);
     expect(uiLane("iphone")[0].env?.OPPI_ROOT).toBe("/wt");
     const e2e = plan.lanes.find((lane) => lane.name === "e2e")!.steps;
     expect(e2e.map((step) => step.args)).toEqual([

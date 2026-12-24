@@ -103,8 +103,15 @@ export function selectIosRuntime(
   return candidates[candidates.length - 1].identifier;
 }
 
+/**
+ * Starts the line sim-pool prints when a run ends for want of a working simulator: none was free, one did not boot
+ * (at first, or again after a hang), or xcodebuild stalled on it before it opened the project.
+ */
+export const NO_SIMULATOR_LINE = "[sim-pool] no working simulator: ";
+
+/** OPPI_SIM_POOL_NAME gives a run simulators of its own beside the machine's pool (scripts/app-run-job.sh). */
 export function poolDeviceName(slot: number): string {
-  return `Oppi-Pool-${slot}`;
+  return `${process.env.OPPI_SIM_POOL_NAME ?? "Oppi-Pool"}-${slot}`;
 }
 
 export function findMatchingPoolDevice(

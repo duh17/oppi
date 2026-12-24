@@ -73,6 +73,8 @@ beforeEach(() => {
   file(
     "clients/apple/scripts/unit-shards.ts",
     'import { appendFileSync } from "node:fs";\n' +
+      'const lock = Bun.spawnSync(["lockf", "-s", "-k", "-t", "0", process.env.FAKE_DIR + "/app.lock", "true"]).exitCode;\n' +
+      'appendFileSync(process.env.FAKE_DIR + "/app-lock", (lock === 0 ? "free" : "held") + "\\n");\n' +
       'appendFileSync(process.env.FAKE_DIR + "/unit-shards-calls", process.argv.slice(2).join(" ") + "\\n");\n' +
       'if (process.env.FAKE_UNIT_FAIL) {\n' +
       '  console.log("[unit-shards] FAILED OppiTests/FooTests/testBar()");\n' +
@@ -295,6 +297,14 @@ describe("extended-suite run.sh", () => {
     const run = runOnce({ OPPI_EXTENDED_SUITE_MARGIN_GB: "99999999" });
     expect(run).toMatchObject({ status: "error", lanes: { "server-coverage": { status: "skipped" }, e2e: { status: "skipped" } } });
     expect(run.reason).toContain("plus a 99999999 GB margin");
+  });
+
+  test("an Apple lane holds the machine's app-run lock when one is named, and gives it back", () => {
+    runOnce({ OPPI_EXTENDED_SUITE_LANES: "ios-unit" });
+    expect(runOnce({ OPPI_EXTENDED_SUITE_LANES: "ios-unit server-coverage", OPPI_EXTENDED_SUITE_APP_LOCK: "app.lock" }).status).toBe("pass");
+    expect(lines("app-lock")).toEqual(["free", "held"]);
+    expect(spawnSync("lockf", ["-s", "-k", "-t", "0", join(dir, "app.lock"), "true"]).status).toBe(0);
+    expect(runOnce({ OPPI_EXTENDED_SUITE_LANES: "ios-unit", OPPI_EXTENDED_SUITE_APP_LOCK: "no-folder/app.lock" })).toMatchObject({ status: "error", lanes: { "ios-unit": { status: "skipped" } } });
   });
 
   test("two starts at once: one run starts, the other exits 3, and the run is collected", async () => {

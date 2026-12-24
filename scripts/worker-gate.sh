@@ -98,11 +98,11 @@ while IFS= read -r old; do rm -f "$old"; done < <(ls -t "$log_dir"/*.log 2>/dev/
 started="$SECONDS"
 set +e
 "${gate[@]}" 2>&1 | tee "$log" \
-  | grep --line-buffered -E '^\[pre-push\] (pre-push: [0-9]+ changed paths|\[[a-z-]+\] (passed|cache hit|FAILED|stopped|not run)|Pre-push gate)|^\[heavy\]|^\[batch-gate\] (pre-push|[a-z0-9-]+): (PASS|FAIL|CANCELLED|NOT RUN)'
+  | grep --line-buffered -E '^\[pre-push\] (pre-push: [0-9]+ changed paths|\[[a-z-]+\] (passed|cache hit|FAILED|stopped|NOT RUN)|Pre-push gate)|^\[heavy\]|^\[batch-gate\] not run: |^\[batch-gate\] (pre-push|[a-z0-9-]+): (PASS|FAIL|CANCELLED|NOT RUN)'
 status="${PIPESTATUS[0]}"
 set -e
 
-lanes="$(sed -nE 's/^\[pre-push\] \[([a-z-]+)\] (passed|cache hit|FAILED|stopped).*/\1 (\2)/p; s/^\[batch-gate\] ([a-z0-9-]+): (PASS|FAIL|CANCELLED|NOT RUN).*/\1 (\2)/p' "$log" | sort -u | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
+lanes="$(sed -nE 's/^\[pre-push\] \[([a-z-]+)\] (passed|cache hit|FAILED|stopped|NOT RUN).*/\1 (\2)/p; s/^\[batch-gate\] ([a-z0-9-]+): (PASS|FAIL|CANCELLED|NOT RUN).*/\1 (\2)/p' "$log" | sort -u | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
 verdict=PASS
 [[ "$status" -eq 0 ]] || verdict="FAIL (exit $status)"
 echo "worker-gate: $verdict in $((SECONDS - started))s; lanes: ${lanes:-none}"

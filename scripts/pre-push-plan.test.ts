@@ -77,6 +77,7 @@ describe("pre-push gate planning", () => {
     ["gate allowlist", [".gitignore"], ["none", "none", true]],
     ["test-health audit", ["scripts/test-health-audit.ts", "scripts/test-health-audit.test.ts"], ["none", "none", true]],
     ["batch gate", ["scripts/batch-gate.ts"], ["full", "unit", true]],
+    ["app runs", ["scripts/app-run-job.sh"], ["full", "unit", true]],
     ["gate report", ["scripts/gate-report.ts"], ["full", "unit", true]],
     ["worker gate", ["scripts/worker-gate.sh"], ["full", "unit", true]],
     ["changelog fragment", ["changelog/fixed/x.md"], ["none", "none", false]],
@@ -102,7 +103,7 @@ describe("pre-push gate planning", () => {
     expect(plan.apple).toBe("all");
   });
 
-  test("unknown paths are recorded for the full iOS selection", () => {
+  test("unknown paths are recorded for the iOS selection", () => {
     expect(planForPaths(["tools/release.ts", "server/src/server.ts"]).unknownPaths).toEqual(["tools/release.ts"]);
   });
 

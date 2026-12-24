@@ -31,29 +31,34 @@ describe("affected iOS tests", () => {
   });
 
   test.each([
-    ["critical path", ["clients/apple/OppiCore/Client/APIClient.swift"], /critical path/],
-    ["app source selecting no test", ["clients/apple/Oppi/App/Lonely.swift"], /selects no test/],
-    ["non-Swift app input", ["clients/apple/Oppi/Resources/Info.plist"], /non-Swift app input/],
-    ["test support", ["clients/apple/OppiTests/Support/TestFactories.swift"], /Support or Fixtures/],
-    ["unit runner", ["clients/apple/scripts/unit-shards.ts"], /gate code/],
-    ["protocol boundary", ["protocol/server-messages.json"], /protocol boundary/],
-    ["unknown path", ["tools/release.ts"], /unknown to the planner/],
-  ] as const)("runs full for %s", (_name, paths, reason) => {
-    const result = ios({ changedPaths: [...paths], unknownPaths: paths[0] === "tools/release.ts" ? paths : [] });
-    expect(result.kind).toBe("full");
-    if (result.kind === "full") expect(result.reasons.join(" ")).toMatch(reason);
+    ["critical path", "clients/apple/OppiCore/Client/APIClient.swift", /critical path/],
+    ["app source selecting no test", "clients/apple/Oppi/App/Lonely.swift", /selects no test/],
+    ["non-Swift app input", "clients/apple/Oppi/Resources/Info.plist", /non-Swift app input/],
+    ["test support", "clients/apple/OppiTests/Support/TestFactories.swift", /Support or Fixtures/],
+    ["unit runner", "clients/apple/scripts/unit-shards.ts", /gate code/],
+    ["protocol boundary", "protocol/server-messages.json", /protocol boundary/],
+    ["unknown path", "tools/release.ts", /unknown to the planner/],
+  ] as const)("%s runs the suites that name it and leaves the rest to the full run, saying so", (_name, path, reason) => {
+    const unknownPaths = path === "tools/release.ts" ? [path] : [];
+    const lonely = ios({ changedPaths: [path], unknownPaths });
+    expect(lonely.kind).toBe("none");
+    expect(lonely.notes.join("\n")).toMatch(reason);
+    const naming = { path: "clients/apple/OppiTests/Net/NamingTests.swift", text: `// ${path.split("/").at(-1)}\nstruct NamingTests {\n    @Test func a() {}\n}\n` };
+    const named = ios({ changedPaths: [path], unknownPaths, testFiles: [...testFiles, naming], candidatesByPath: path.endsWith(".swift") ? map([[path, [path.split("/").at(-1)!]]]) : new Map() });
+    expect(named.kind === "affected" && named.suites).toEqual(["NamingTests"]);
   });
 
   test.each([
-    ["top-level @Test", "struct ChatTests {\n    @Test func a() {}\n}\n@Test func topLevel() {}\n"],
-    ["XCTestCase", "final class OldTests: XCTestCase {\n    func testA() {}\n}\n"],
-    ["extension-only suite", "extension OtherType {\n    @Test func added() {}\n}\n"],
-  ] as const)("a changed test file with %s runs full", (_name, text) => {
+    ["top-level @Test", "struct ChatTests {\n    @Test func a() {}\n}\n@Test func topLevel() {}\n", ["ChatTests"]],
+    ["XCTestCase", "final class OldTests: XCTestCase {\n    func testA() {}\n}\n", undefined],
+    ["extension-only suite", "extension OtherType {\n    @Test func added() {}\n}\n", undefined],
+  ] as const)("a changed test file with %s says what the scanner cannot select", (_name, text, suites) => {
     const result = ios({ changedPaths: ["clients/apple/OppiTests/Chat/ChatTests.swift"], testFiles: [{ path: "clients/apple/OppiTests/Chat/ChatTests.swift", text }] });
-    expect(result.kind).toBe("full");
+    expect(result.kind === "affected" ? result.suites : undefined).toEqual(suites as string[] | undefined);
+    expect(result.notes.join("\n")).toMatch(/the scanner does not count/);
   });
 
-  test("a changed OppiTests helper selects tests naming it, and is full when none does", () => {
+  test("a changed OppiTests helper selects tests naming it, and says when none does", () => {
     const helpers: IosTestFile[] = [
       { path: "clients/apple/OppiTests/Settings/SettingsFakes.swift", text: "struct SettingsFakes {}\n" },
       { path: "clients/apple/OppiTests/Settings/UsesFakesTests.swift", text: "let fakes = SettingsFakes()\nstruct UsesFakesTests {\n    @Test func a() {}\n}\n" },
@@ -69,16 +74,41 @@ describe("affected iOS tests", () => {
       candidatesByPath: map([["clients/apple/OppiTests/Settings/LonelyHelper.swift", ["LonelyHelper"]]]),
       testFiles: [...testFiles, { path: "clients/apple/OppiTests/Settings/LonelyHelper.swift", text: "struct LonelyHelper {}\n" }],
     });
-    expect(lonely.kind === "full" && lonely.reasons.join(" ")).toMatch(/selects no test/);
+    expect(lonely.kind === "none" && lonely.notes.join("\n")).toMatch(/selects no test/);
   });
 
-  test("a selection heavier than 60% of the suite runs it all, and missing weights count TEST_SECONDS per @Test", () => {
-    const heavy = ios({
-      changedPaths: ["clients/apple/Oppi/Features/Settings/NewPage.swift"],
-      candidatesByPath: map([["clients/apple/Oppi/Features/Settings/NewPage.swift", ["NewPage"]]]),
-      weights: { SettingsViewTests: 65, IconTests: 5, ChatTests: 20, SettingsModelTests: 10 },
+  test("over the budget: named suites run whatever they cost, then changed tests, then the suites most changed paths point to; the rest is listed", () => {
+    const file = (name: string, text = "") => ({ path: `clients/apple/OppiTests/X/${name}.swift`, text: `${text}\nstruct ${name} {\n    @Test func a() {}\n}\n` });
+    const paths = ["clients/apple/Oppi/App/One.swift", "clients/apple/Oppi/App/Two.swift", "clients/apple/OppiTests/X/ChangedTests.swift"];
+    const result = ios({
+      changedPaths: paths,
+      candidatesByPath: map([[paths[0]!, ["One"]], [paths[1]!, ["Two"]]]),
+      testFiles: [file("NamedTests"), file("ChangedTests"), file("BothTests", "// One Two"), file("OneTests", "// One"), file("BigTests", "// One")],
+      weights: { NamedTests: 500, ChangedTests: 30, BothTests: 40, OneTests: 20, BigTests: 90 },
+      namedSuites: ["NamedTests"],
+      budget: 600,
     });
-    expect(heavy.kind === "full" && heavy.reasons.join(" ")).toContain("60%");
+    expect(result.kind === "affected" && [result.suites, result.seconds]).toEqual([["NamedTests", "ChangedTests", "BothTests", "OneTests"], 590]);
+    expect(result.notes.join("\n")).toContain("left to the full run, over the budget: 1 suite, ~90 s: BigTests");
+  });
+
+  test("over the budget, suites of a critical path and of the protocol come before cheaper ones that more files point to", () => {
+    const file = (name: string, text = "") => ({ path: `clients/apple/OppiTests/X/${name}.swift`, text: `${text}\nstruct ${name} {\n    @Test func a() {}\n}\n` });
+    const paths = ["clients/apple/Oppi/App/One.swift", "clients/apple/Oppi/App/Two.swift", "clients/apple/OppiCore/Stores/Vault.swift", "protocol/frames.json", "clients/apple/OppiTests/X/ChangedTests.swift"];
+    const select = (budget: number) => ios({
+      changedPaths: paths,
+      candidatesByPath: map([[paths[0]!, ["One"]], [paths[1]!, ["Two"]], [paths[2]!, ["Vault"]]]),
+      testFiles: [file("PopularTests", "// One Two"), file("CheapTests", "// One"), file("VaultTests", "// Vault"), file("FramesTests", "// frames.json"), file("ChangedTests")],
+      weights: { PopularTests: 10, CheapTests: 1, VaultTests: 60, FramesTests: 50, ChangedTests: 30 },
+      budget,
+    });
+    const suites = (budget: number) => { const result = select(budget); return result.kind === "affected" && result.suites; };
+    expect(suites(140)).toEqual(["ChangedTests", "FramesTests", "VaultTests"]);
+    expect(suites(95)).toEqual(["ChangedTests", "FramesTests", "PopularTests", "CheapTests"]);
+    expect(select(140).notes.join("\n")).toContain("left to the full run, over the budget: 2 suites, ~11 s: CheapTests, PopularTests");
+  });
+
+  test("missing weights count TEST_SECONDS per @Test", () => {
     const missing = ios({
       changedPaths: ["clients/apple/OppiTests/Chat/MissingWeightTests.swift"],
       testFiles: [...testFiles, { path: "clients/apple/OppiTests/Chat/MissingWeightTests.swift", text: "struct MissingWeightTests {\n    @Test func a() {}\n    @Test func b() {}\n}\n" }],

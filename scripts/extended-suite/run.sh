@@ -51,10 +51,14 @@
 # free. There is no other floor. Each compile lane removes its own DerivedData when it ends, so a
 # night's compiles do not eat into the later lanes' room.
 #
+# OPPI_EXTENDED_SUITE_APP_LOCK names the lock of this machine's app runs (scripts/app-run.ts, `lock` in its
+# configuration; below the home folder unless absolute): each Apple lane holds it, so they take turns.
+#
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
 # <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
 # "harness server-bun server-coverage ios-release ios-unit e2e"),
-# OPPI_EXTENDED_SUITE_E2E_MODEL.
+# OPPI_EXTENDED_SUITE_E2E_MODEL, OPPI_EXTENDED_SUITE_APP_LOCK,
+# OPPI_EXTENDED_SUITE_APP_LOCK_WAIT (seconds, default 3600; then the lane is skipped).
 set -uo pipefail
 # The pinned Bun lives in ~/.bun/bin; /opt/homebrew/bin's bun can be older, so keep it after.
 export PATH="$HOME/.bun/bin:$PATH"
@@ -194,6 +198,20 @@ lane_failed_json() { # lane log
 }
 
 run_lane() { # name need_gb command...
+  local lock="${OPPI_EXTENDED_SUITE_APP_LOCK:-}"
+  [[ "$1" == ios-* || "$1" == e2e ]] || lock=""
+  if [[ -n "$lock" ]]; then
+    [[ "$lock" == /* ]] || lock="$HOME/$lock"
+    { exec 7>>"$lock"; } 2>/dev/null || { skip_lane "$1" "cannot open the app lock $lock"; return; }
+    # Longer than the longest app run (scripts/app-run.ts, FULL_LIMIT).
+    lockf -s -t "${OPPI_EXTENDED_SUITE_APP_LOCK_WAIT:-3600}" 7 || { exec 7>&-; skip_lane "$1" "app runs held $lock for ${OPPI_EXTENDED_SUITE_APP_LOCK_WAIT:-3600}s"; return; }
+  fi
+  # The lane's processes do not inherit the lock, so none that outlives the lane keeps it.
+  run_lane_now "$@" 7>&-
+  exec 7>&-
+}
+
+run_lane_now() { # name need_gb command...
   local name="$1" need="$2" reason started t0 status rc note="" extra="" failed="" flaked="" rerun_failed=""
   shift 2
   reason="$(disk_block "$need")" || reason="disk: check failed"

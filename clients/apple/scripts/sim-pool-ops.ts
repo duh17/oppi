@@ -60,12 +60,14 @@ import {
   leakedE2EEnvNames,
   parseDevicesJson,
   parseRuntimesJson,
+  NO_SIMULATOR_LINE,
   poolDeviceName,
   preferredAcquireSlots,
   selectIosRuntime,
   simctlDeviceEnv,
   type SimulatorDevice,
 } from "./sim-pool-simctl";
+import { hostCrashLine, redInLog } from "../../../scripts/gate-report";
 import {
   CommandSession,
   waitExitStatus,
@@ -717,17 +719,6 @@ export function extractCompilerLinkerErrors(logText: string): string[] {
     /^([^:]+:[0-9]+:[0-9]+: (fatal )?error:|[ \t]*(error:|clang: error:|swiftc: error:|ld: ))/.test(line),
   );
   return [...new Set(lines)];
-}
-
-/**
- * First Swift runtime crash line in an xcodebuild log. The runtime prints `<file>:<line>: Fatal error:
- * <message>` (location optional) and the simulator log relays it behind an os_log prefix,
- * `<date> <time> <process>[<pid>:<tid>] `. The whole line must have that shape, so app log lines
- * (`Dictation error (fatal=true): STT crashed`) and test names or log text that merely quote a
- * crash never match.
- */
-export function hostCrashLine(logText: string): string | undefined {
-  return logText.split("\n").find((line) => /^(?:\d{4}-\d{2}-\d{2} \S+ \S+\[\d+:\d+\] )?(?:\S+:\d+: )?Fatal error: \S/.test(line));
 }
 
 function openedXcodeProject(logText: string): boolean {
@@ -2548,6 +2539,9 @@ export async function commandRun(
   let hangDetected = false;
   let hostCrash: string | undefined;
   let stalledBeforeProjectOpen = false;
+  /** The run waits for a simulator, or for its reboot: an error now is the machine's (NO_SIMULATOR_LINE). */
+  let lacksSimulator = false;
+  let failedBefore = false;
   let sampleOutput: string | undefined;
   let volumeLost: string | undefined;
   let attemptsUsed = 0;
@@ -2630,6 +2624,7 @@ export async function commandRun(
     // holder of a later lock waits for an earlier one, and the build phase has released its
     // xcode-build slot and exclusive checkout lock by now, so tokens cannot deadlock with either.
     const tokenStart = nowEpoch();
+    lacksSimulator = true;
     testToken = await takeHeavyGate(session, config, "ui-suite", "starting a queued test run", config.testSlotWaitSeconds);
     testTokenWait = nowEpoch() - tokenStart;
     slotWaitStartHolder.value = nowEpoch();
@@ -2672,6 +2667,7 @@ export async function commandRun(
     slotReset = nowEpoch() - resetStart;
     log(`[sim-pool] Reset app state on ${bootUdid} (${APP_BUNDLE_ID} uninstalled, keychain cleared, ${slotReset}s)`);
     prepEnd = nowEpoch();
+    lacksSimulator = false;
     // Stamped once the slot is held, not at run start: runs that start in the same second and take the
     // same slot one after the other (shards queued behind busy slots) must not share, and so overwrite,
     // one log and summary. A slot is held for more than a second, so its holders' stamps differ.
@@ -2696,10 +2692,14 @@ export async function commandRun(
       let artifactFile = baseArtifact;
       const attemptStart = nowEpoch();
       if (attempt > 0) {
+        // A test that already failed is the change's to answer for, whatever becomes of the simulator.
+        failedBefore ||= redInLog(readFileSync(logFile, "utf8")).length > 0;
+        lacksSimulator = !failedBefore;
         logFile = baseLog.replace(/\.log$/, `-retry${attempt}.log`);
         artifactFile = baseArtifact.replace(/\.json$/, `-retry${attempt}.json`);
         log(`[sim-pool] Retry ${attemptsUsed}/${config.hangRetries + 1} — log: ${logFile}`);
         await prepareSimulator(session, config, simUdId, "recovery");
+        lacksSimulator = false;
       }
       const attemptArgs = buildAttemptCommand(attempt, testArgv);
       if (attempt > 0) {
@@ -2786,6 +2786,7 @@ export async function commandRun(
       break;
     }
     xcodeEnd = nowEpoch();
+    if (stalledBeforeProjectOpen && exitCode !== 0 && !failedBefore) log(`${NO_SIMULATOR_LINE}xcodebuild stalled before it opened the project`);
     if (videoSession) {
       const completed = await session.complete(videoSession.supervised, {
         stopFirst: true,
@@ -2840,6 +2841,7 @@ export async function commandRun(
     if (session.canceled) {
       exitCode = session.cancelExitCode();
     } else {
+      if (lacksSimulator) log(`${NO_SIMULATOR_LINE}${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   } finally {

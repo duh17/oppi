@@ -1403,6 +1403,7 @@ sleep 30
     // Prove the failure came from the hang-recovery path, not from an earlier step.
     expect(result.stderr).toContain("hang detected");
     expect(result.stderr).toContain("WARNING: Recovery is ERASING simulator");
+    expect(result.stderr).toMatch(/^\[sim-pool\] no working simulator: simctl shutdown failed/m);
     const simctl = existsSync(join(fake, "simctl.log")) ? readFileSync(join(fake, "simctl.log"), "utf8") : "";
     expect(simctl).toContain("shutdown");
     expect(simctl).not.toContain("erase");

@@ -474,7 +474,7 @@ export type Cause = "selector" | "compile" | "test-failure" | "infra" | "quarant
  */
 const NO_TESTS_RAN: [Cause, RegExp][] = [
   ["infra", /build volume (?:lost|missing):|[Nn]o space left on device|CAS error encountered|unexpected output schema for cached result/],
-  ["selector", /no test matches the selector|unknown --test|unknown profile|declares no (?:type|test)|ambiguous --test|No test files? found/],
+  ["selector", /no test matches the selector|unknown --test|unknown profile|declares no (?:type|test)|ambiguous --test|No test files? found|unknown test suites?: /],
   ["quarantine", /quarantine (?:expired|entry)/],
 ];
 
@@ -507,6 +507,51 @@ export function guessCause(output: string, failedTests: string[]): { cause: Caus
     if (line !== undefined) return { cause, evidence: line.trim().slice(0, 240) };
   }
   return failedTests.length > 0 ? { cause: "test-failure", evidence: failedTests[0] } : { cause: "unknown", evidence: null };
+}
+
+// ── Is a run without a verdict red? ──
+
+/**
+ * First Swift runtime crash line in an xcodebuild log. The runtime prints `<file>:<line>: Fatal error:
+ * <message>` (location optional) and the simulator log relays it behind an os_log prefix,
+ * `<date> <time> <process>[<pid>:<tid>] `. The whole line must have that shape, so app log lines
+ * (`Dictation error (fatal=true): STT crashed`) and test names or log text that merely quote a
+ * crash never match.
+ */
+export function hostCrashLine(logText: string): string | undefined {
+  return logText.split("\n").find((line) => /^(?:\d{4}-\d{2}-\d{2} \S+ \S+\[\d+:\d+\] )?(?:\S+:\d+: )?Fatal error: \S/.test(line));
+}
+
+/** What a sim-pool test log shows to be the change's fault: failed tests, else the crash of the test host. */
+export function redInLog(log: string): string[] {
+  const swift = [...log.matchAll(/✘ Test (?!run with )("[^"]*"|\S+) (?:recorded an issue|failed after)/g)].map((match) => match[1]!);
+  const tests = [...new Set([...failedXCTestCases(log), ...swift])];
+  const crash = tests.length === 0 ? hostCrashLine(log) : undefined;
+  return crash ? [crash] : tests;
+}
+
+/** The test logs a sim-pool run's output names, one for each attempt. */
+export const runLogs = (output: string): string[] => [...output.matchAll(/^\[sim-pool\] (?:Log|Retry \d+\/\d+ — log): (.+)$/gm)].map((match) => match[1]!);
+
+/** A shard runner prints this for each failure as soon as a shard's log shows it. */
+export const failingLine = (runner: string, label: string, what: string) => `[${runner}] ${label}: failing: ${what}`;
+
+/**
+ * What makes a run red although it has no verdict: it was stopped at its limit, lost its simulator, or ended while the
+ * screen locked. Asked before anything is called NOT RUN, and it wins. `output` is a sim-pool run's (its logs are read)
+ * or a shard runner's: named FAILED, failing in a shard that has not passed or passed its rerun, or a selector or
+ * quarantine entry that cannot stand. Empty when nothing speaks against the change.
+ */
+export function redInRun(output: string): string[] {
+  const named = failedTestsInOutput(output);
+  if (named.length > 0) return named;
+  const failing = [...output.matchAll(/^\[((?:unit|ui)-shards)\] shard-(\d+): failing: (.+)$/gm)]
+    .filter(([, runner, shard]) => !new RegExp(`^\\[${runner}\\] shard(?:-${shard} rerun of .*| ${shard}/\\d+): PASS`, "m").test(output))
+    .map((match) => match[3]!);
+  const logged = runLogs(output).flatMap((path) => (existsSync(path) ? redInLog(readFileSync(path, "utf8")) : []));
+  if (failing.length + logged.length > 0) return [...new Set([...failing, ...logged])];
+  const { cause, evidence } = guessCause(output, []);
+  return cause === "selector" || cause === "quarantine" ? [evidence!] : [];
 }
 
 export type RedLane = {

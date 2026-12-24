@@ -44,6 +44,9 @@ scripts/*
 !scripts/vega-lite/**
 !scripts/extended-suite/
 !scripts/extended-suite/**
+!scripts/app-run.ts
+!scripts/app-run.test.ts
+!scripts/app-run-job.sh
 !scripts/heavy.sh
 !scripts/heavy.test.ts
 !scripts/install-git-hooks.sh

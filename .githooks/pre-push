@@ -20,7 +20,7 @@ unset YUWPKIT_PATH
 SIM_POOL="$REPO_ROOT/clients/apple/scripts/sim-pool.sh"
 HEAVY="$REPO_ROOT/scripts/heavy.sh"
 PLANNER="$REPO_ROOT/scripts/pre-push-plan.ts"
-GATE_VERSION="10"
+GATE_VERSION="11"
 ZERO_OID="0000000000000000000000000000000000000000"
 CACHE_DIR="$(git rev-parse --git-dir)/oppi/pre-push-cache/v${GATE_VERSION}"
 GIT_LOCAL_ENV_VARS="$(git rev-parse --local-env-vars)"
@@ -128,6 +128,32 @@ LANE_RED
     exit 1
   }
   rm -f "$lane_fixture/result" "$lane_fixture/events"
+
+  # App tests that found no simulator (75) neither fail the push nor leave a pass marker; the same status in any other
+  # lane is red; a pass keeps where it ran.
+  cat > "$lane_fixture/lane-not-run.sh" <<'LANE_NOT_RUN'
+set -euo pipefail
+source "$LANE_FIXTURE/lane-src.sh"
+cache_path() { echo "$LANE_FIXTURE/$1.pass"; }
+ensure_lane_clean() { return 0; }
+no_simulator() { return 75; }
+passes() { echo "ran on this Mac" > "$OPPI_APP_RUN_PLACE_FILE"; }
+run_cached ios-unit no_simulator
+[[ ! -e "$LANE_FIXTURE/ios-unit.pass" ]]
+run_cached ios-unit passes
+run_cached ios-unit no_simulator
+set +e
+run_cached demo no_simulator
+echo "other lane: $?"
+LANE_NOT_RUN
+  LANE_FIXTURE="$lane_fixture" OPPI_PRE_PUSH_EVENTS="$lane_fixture/events" bash "$lane_fixture/lane-not-run.sh" >"$lane_fixture/result" 2>&1 || true
+  [[ "$(tr '\n' ' ' < "$lane_fixture/events")" == "ios-unit not-run ios-unit passed ios-unit cache-hit demo failed " ]] \
+    && grep -q '^\[ios-unit\] cache hit (ran on this Mac)$' "$lane_fixture/result" && grep -q '^other lane: 75$' "$lane_fixture/result" || {
+    echo "pre-push self-test: app tests without a simulator must be not-run: not red, not a pass, not remembered" >&2
+    cat "$lane_fixture/events" "$lane_fixture/result" >&2 || true
+    exit 1
+  }
+  rm -f "$lane_fixture/result" "$lane_fixture/events" "$lane_fixture/ios-unit.pass"
 
   # A red Apple build stops the lane before the unit tests start.
   cat > "$lane_fixture/apple-red.sh" <<'APPLE_RED'
@@ -511,15 +537,15 @@ while IFS= read -r line; do
   esac
 done <<< "$AFFECTED_OUTPUT"
 if [[ "$MULTIPLE_BASES" -eq 1 ]]; then
-  IOS_KIND="full"
+  IOS_KIND="none"
   IOS_SUITES=()
-  IOS_NOTES=("full: multiple bases in one push")
+  IOS_NOTES=("left to the full run: multiple bases in one push")
   SERVER_EXTRA=()
   SERVER_NOTES=("full: multiple bases in one push")
   HARNESS_FULL=1
   HARNESS_FIXTURES=1
 fi
-case "$IOS_KIND" in none|affected|full) ;; *) echo "pre-push: invalid iOS selection." >&2; exit 1 ;; esac
+case "$IOS_KIND" in none|affected) ;; *) echo "pre-push: invalid iOS selection." >&2; exit 1 ;; esac
 [[ "$HARNESS_FIXTURES" =~ ^[01]$ && "$HARNESS_TSC" =~ ^[01]$ ]] || {
   echo "pre-push: incomplete selection output." >&2
   exit 1
@@ -529,6 +555,14 @@ if [[ "$IOS_KIND" != "none" && "$APPLE_MODE" == "none" ]]; then
 fi
 if [[ ${#SERVER_EXTRA[@]} -gt 0 && "$SERVER_MODE" == "none" ]]; then
   SERVER_MODE="changed"
+fi
+
+# Only a gate run (batch-gate.ts sets the events file) selects app tests. A direct push to GitHub asks, below, for the
+# green full app run of its commit instead.
+if [[ -z "${OPPI_PRE_PUSH_EVENTS:-}" && "$APPLE_MODE" != "none" ]]; then
+  IOS_KIND="none"
+  IOS_SUITES=()
+  IOS_NOTES=("a direct push needs the green full app run of its commit")
 fi
 
 SERVER_SRC_CHANGED=0
@@ -628,7 +662,7 @@ cache_path() {
   echo "$CACHE_DIR/${lane}-${key}.pass"
 }
 
-# One line per lane outcome (`<lane> passed|failed|cache-hit`) appended to $OPPI_PRE_PUSH_EVENTS
+# One line per lane outcome (`<lane> passed|failed|cache-hit|not-run`) appended to $OPPI_PRE_PUSH_EVENTS
 # when it is set. scripts/batch-gate.ts --with-pre-push runs this hook alongside its own lanes and
 # reads the file: `apple` passing starts its UI lanes, and any failure stops them at once.
 lane_event() {
@@ -647,11 +681,13 @@ run_cached() {
   ensure_lane_clean "$lane" || { status=$?; lane_event "$lane" failed; return "$status"; }
   marker="$(cache_path "$lane")"
   if [[ -f "$marker" ]]; then
-    echo "[$lane] cache hit"
+    echo "[$lane] cache hit$([[ ! -s "$marker" ]] || echo " ($(cat "$marker"))")"
     lane_event "$lane" cache-hit
     return 0
   fi
   echo "[$lane] starting"
+  # app-run.ts writes where the app tests ran into the marker-to-be.
+  export OPPI_APP_RUN_PLACE_FILE="$marker.tmp.$$"
   # Run in a nested shell with set -e: bash disables it inside functions called from
   # ||/&&/if lists, so `"$@" || status=$?`, plain set +e, and if-tests hide early failures.
   set +e
@@ -665,9 +701,15 @@ run_cached() {
   else
     set +e
   fi
-  [[ "$status" -eq 0 ]] || { lane_event "$lane" failed; return "$status"; }
+  # No simulator in time (app-run.ts said why): the push goes on, but nothing passed and nothing is remembered.
+  if [[ "$lane" == "ios-unit" && "$status" -eq 75 ]]; then
+    echo "[$lane] NOT RUN; the full app run after the landing has these tests"
+    lane_event "$lane" not-run
+    return 0
+  fi
+  [[ "$status" -eq 0 ]] || { rm -f "$marker.tmp.$$"; lane_event "$lane" failed; return "$status"; }
   ensure_lane_clean "$lane" || { status=$?; lane_event "$lane" failed; return "$status"; }
-  : > "$marker.tmp.$$"
+  : >> "$marker.tmp.$$"
   mv "$marker.tmp.$$" "$marker"
   echo "[$lane] passed"
   lane_event "$lane" passed
@@ -868,8 +910,9 @@ run_apple_gate() {
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/document-edit-guard.ts) || return $?
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/duplication-scan.ts --guardrails-only) || return $?
   # Git exports GIT_DIR to a linked worktree's hook: with it sim-pool finds no checkout around its
-  # cwd and builds ~/workspace/oppi instead.
-  (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env "$SIM_POOL" run -- \
+  # cwd and builds ~/workspace/oppi instead. A build needs no simulator, and simctl hangs while the screen is locked:
+  # OPPI_SIM_POOL_IDLE_MINUTES=0 keeps sim-pool's housekeeping, its only use of it here, out of this run.
+  (cd "$REPO_ROOT/clients/apple" && OPPI_SIM_POOL_IDLE_MINUTES=0 run_without_git_local_env "$SIM_POOL" run -- \
     xcodebuild -project Oppi.xcodeproj -scheme "$(apple_scheme)" build-for-testing) || return $?
 }
 
@@ -881,18 +924,15 @@ apple_scheme() {
   if [[ "$APPLE_MODE" == "all" || "${OPPI_PRE_PUSH_UI_LANES:-0}" == "1" ]]; then echo Oppi; else echo OppiUnitTests; fi
 }
 
-# The affected OppiTests suites (or every test), from the build the Apple lane just made. The shards
-# build the same scheme, so sim-pool skips the build ("nothing changed").
+# The affected OppiTests suites, here from the build the Apple lane just made (the shards build the same scheme, so
+# sim-pool skips the build), or on a second Mac (scripts/app-run.ts).
 run_ios_unit_gate() {
-  local -a args=(--scheme "$(apple_scheme)")
-  if [[ "$IOS_KIND" == "affected" ]]; then
-    args+=(--types "$(IFS=,; echo "${IOS_SUITES[*]}")")
-  fi
+  local -a args=(--scheme "$(apple_scheme)" --types "$(IFS=,; echo "${IOS_SUITES[*]}")")
   if [[ ${#NAMED_IOS_SELECTORS[@]} -gt 0 ]]; then
     OPPI_UNIT_NAMED_TESTS="${NAMED_IOS_SELECTORS[*]}"
     export OPPI_UNIT_NAMED_TESTS
   fi
-  (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env bun scripts/unit-shards.ts "${args[@]}")
+  (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env bun "$REPO_ROOT/scripts/app-run.ts" lane -- bun scripts/unit-shards.ts "${args[@]}")
 }
 
 echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
@@ -920,6 +960,10 @@ if [[ "$SERVER_MODE" == "none" ]]; then
     echo "pre-push: absolute home paths in tracked files; see the list above." >&2
     exit 1
   fi
+fi
+
+if [[ -z "${OPPI_PRE_PUSH_EVENTS:-}" && "$APPLE_MODE" != "none" ]]; then
+  run_without_git_local_env bun "$REPO_ROOT/scripts/app-run.ts" green "$HEAD_SHA" || exit 1
 fi
 
 # Contributor docs stay to the standard in dev/README.md ("What belongs in dev/"): word budgets
@@ -1064,11 +1108,10 @@ wait_lanes() {
   return 0
 }
 
-# The Apple build gates every other Apple lane: after it passes, the affected unit shards (or the
-# whole suite) run. The first part to fail stops the rest (wait_lanes). Keep run_cached out of
-# || / && / if-tests here: they disable set -e inside its nested shell (see run_cached). Each part
-# runs in the background, so run_cached keeps set -e for its own marker write; statuses are read by
-# wait_lanes. An EXIT trap cannot do that wait: it runs after the function frame is gone, so a
+# The Apple build gates every other Apple lane: after it passes, the affected unit shards run. The
+# first part to fail stops the rest (wait_lanes). Keep run_cached out of || / && / if-tests here:
+# they disable set -e inside its nested shell (see run_cached). Each part runs in the background, so
+# run_cached keeps set -e for its own marker write; statuses are read by wait_lanes. An EXIT trap cannot do that wait: it runs after the function frame is gone, so a
 # `local` PID is already unbound under set -u.
 apple_lane() {
   local -a LANE_PIDS=() LANE_NAMES=()
@@ -1077,7 +1120,7 @@ apple_lane() {
   wait_lanes || status=$?
   if [[ "$status" -eq 0 ]]; then
     if [[ "$IOS_KIND" == "none" ]]; then
-      echo "[ios-unit] not run: no affected unit tests"
+      echo "[ios-unit] no app tests selected"
     else
       run_cached ios-unit run_ios_unit_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("ios-unit")
       wait_lanes || status=$?

@@ -76,7 +76,7 @@ exit 0
       fullArgs.push("--with-pre-push", `refs/heads/feature ${head} refs/heads/main ${base}`);
     }
     const result = Bun.spawnSync(["bun", gate, "--worktree", checkout, ...fullArgs], {
-      env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_QUEUE_BATCH: "b-test-1", LAND_QUEUE_BRANCHES: "feature", ...env },
+      env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_QUEUE_BATCH: "b-test-1", LAND_QUEUE_BRANCHES: "feature", OPPI_APP_RUN: "here", ...env },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -116,6 +116,74 @@ describe("batch gate: named selectors go to the hook", () => {
     const fx = fakeCheckout();
     expect(fx.run([]).code).toBe(0);
     expect(fx.calls("e2e")).toEqual([]);
+  });
+});
+
+describe("batch gate: no simulator to be had", () => {
+  test("the hook's units, a UI lane and an E2E lane end as not run with their reasons, and the gate still passes", () => {
+    const fx = fakeCheckout();
+    const apple = join(fx.checkout, "clients", "apple");
+    mkdirSync(join(apple, "OppiUITests"));
+    writeFileSync(join(apple, "OppiUITests", "ChatUITests.swift"), "final class ChatUITests: XCTestCase { func testOpen() {} }\n");
+    writeFileSync(join(fx.checkout, ".githooks", "pre-push"), `#!/bin/bash
+echo "ios-unit not-run" >> "$OPPI_PRE_PUSH_EVENTS"
+echo "[app-run] NOT RUN: the limit of 900s was reached"
+`);
+    const result = fx.run(["--test", "OppiUITests/ChatUITests", "--test", "OppiE2ETests/ChatE2ETests/testSend"], { OPPI_APP_RUN: "there", OPPI_APP_RUN_CONFIG: join(fx.root, "none.json") });
+    expect(result.code).toBe(0);
+    expect(result.out.match(/^\[batch-gate\] not run: .*$/gm)).toEqual([
+      "[batch-gate] not run: ios-unit: the limit of 900s was reached",
+      "[batch-gate] not run: ui-iphone: OPPI_APP_RUN=there, and no second Mac is configured",
+      "[batch-gate] not run: e2e: OPPI_APP_RUN=there; E2E tests run only here",
+    ]);
+    expect(result.out).toMatch(/^\[batch-gate\] e2e: NOT RUN /m);
+    expect(result.out).not.toMatch(/(ui-iphone|e2e): PASS/);
+    expect(fx.calls("e2e")).toEqual([]);
+    expect(fx.ledger("land-queue/red-lanes.jsonl")).toEqual([]);
+  });
+});
+
+describe("batch gate: the E2E lane without a simulator, or without an end", () => {
+  /** e2e.sh as a script of the test's own. */
+  const gate = (script: string, env: Record<string, string> = {}) => {
+    const fx = fakeCheckout();
+    writeFileSync(join(fx.checkout, "clients", "apple", "scripts", "e2e.sh"), `#!/bin/bash\necho call >> "${fx.state}/e2e.calls"\n${script}\n`);
+    fx.git("commit", "-qam", "e2e");
+    const result = fx.run(["--test", "OppiE2ETests/ChatE2ETests/testSend", "--test", "OppiE2ETests/ChatE2ETests/testOther"], env);
+    return { ...result, calls: fx.calls("e2e").length, red: fx.ledger("land-queue/red-lanes.jsonl") };
+  };
+
+  test("a sim-pool run that never got a ready simulator is not run, and no further step waits for one", () => {
+    const result = gate(`echo "[sim-pool] no working simulator: all 8 simulator slots (slots 0-7) busy (waited 1800s)" >&2; exit 1`);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("[batch-gate] not run: e2e: no working simulator: all 8 simulator slots (slots 0-7) busy (waited 1800s) at OppiE2ETests/ChatE2ETests/testSend; 0 of 2 steps had ended");
+    expect([result.calls, result.red]).toEqual([1, []]);
+  });
+
+  test("the lane ends at its limit", () => {
+    const started = Date.now();
+    const result = gate("exec sleep 300", { OPPI_APP_RUN_LIMIT: "2" });
+    expect(result.code).toBe(0);
+    expect(Date.now() - started).toBeLessThan(40_000);
+    expect(result.out).toContain("[batch-gate] not run: e2e: reached the limit of 2s at OppiE2ETests/ChatE2ETests/testSend; 0 of 2 steps had ended");
+  });
+
+  test("a failed test is red though the step then reaches its limit or loses its simulator", () => {
+    const failing = `log="$0.log"; echo "Test Case '-[OppiE2ETests.ChatE2ETests testSend]' failed (40.0 seconds)." > "$log"; echo "[sim-pool] Log: $log"`;
+    for (const then of ["exec sleep 300", "echo '[sim-pool] no working simulator: boot failed'; exit 1"]) {
+      const result = gate(`${failing}; ${then}`, { OPPI_APP_RUN_LIMIT: "3" });
+      expect(result.code).toBe(1);
+      expect(result.out).not.toContain("[batch-gate] not run:");
+      expect(result.red).toMatchObject([{ lane: "e2e", tests: ["OppiE2ETests/ChatE2ETests/testSend"] }]);
+    }
+  });
+
+  test("a failure on a working simulator is red, and so is a red step before one without a simulator", () => {
+    expect(gate(`echo "error: the app crashed at launch"; exit 1`).code).toBe(1);
+    const log = "[[ -e $0.second ]] && { echo '[sim-pool] no working simulator: boot failed'; exit 1; }; touch $0.second; echo 'error: the app crashed at launch'; exit 1";
+    const mixed = gate(log);
+    expect(mixed.code).toBe(1);
+    expect(mixed.red).toMatchObject([{ lane: "e2e" }]);
   });
 });
 
