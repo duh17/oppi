@@ -222,6 +222,7 @@ final class OppiApp {
             serverStore: serverStore,
             seenStorage: SessionSeenLedgerStorage(defaults: .standard)
         )
+        coordinator.planLaunchAttempts()
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
         let composerDraftStore = ComposerDraftStore()
@@ -498,9 +499,9 @@ final class OppiApp {
         )
         // Navigation gates know sessions only by id; their workspace and
         // Incognito state come from the loaded stores.
-        ScopedLockService.shared.sessionLookup = { [coordinator] serverId, sessionId in
-            coordinator.connection(for: serverId)?.sessionStore.session(id: sessionId)
-        }
+        let connectionTo: @MainActor (String) -> ServerConnection? = { [coordinator] in coordinator.connection(for: $0) }
+        ScopedLockService.shared.sessionLookup = { connectionTo($0)?.sessionStore.session(id: $1) }
+        ScopedLockService.shared.serverHasPlaces = { connectionTo($0)?.hasPlaces == true }
         await setupNotifications()
         AppIconBadgeService.shared.start(coordinator: coordinator)
 #if DEBUG
@@ -556,6 +557,7 @@ final class OppiApp {
 #else
         await reconnectOnLaunch()
 #endif
+        coordinator.endLaunchAttempts()
     }
 
     @MainActor

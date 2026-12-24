@@ -171,6 +171,12 @@ final class ChatSessionManager {
         return effectsStatePort.session(id: sessionId)?.status.isRunning == true
     }
 
+    /// Whether the replica holds what the host has now, queue and transcript included: from this
+    /// socket's first frame until the socket ends.
+    var showsHostState: Bool { conversationStream?.isRunning != nil }
+    /// Counts each socket's first frame and each run that starts or ends after it.
+    private(set) var hostStateChanges = 0
+
     /// The chat's composer suggestions from its durable replica; empty for a classic session.
     var composerSuggestions: ComposerSuggestions {
         conversationStream?.composerSuggestions ?? .empty
@@ -1831,7 +1837,7 @@ final class ChatSessionManager {
     /// Rows held while presentation is paused; they show after the resync on resume.
     @ObservationIgnored private var pausedConversationRows: [TimelineClientRow] = []
 
-    private func showConversationClientRow(_ row: TimelineClientRow) {
+    func showConversationClientRow(_ row: TimelineClientRow) {
         if coalescer.isPresentationPaused {
             pausedConversationRows.append(row)
             coalescer.markPresentationNeedsTraceReload()
@@ -1918,6 +1924,7 @@ final class ChatSessionManager {
     private func applyConversationFrame(_ frame: ConversationStreamServerMessage) {
         guard let conversationStream else { return }
         let isSnapshot = if case .snapshot = frame { true } else { false }
+        let wasRunning = conversationStream.isRunning
         let outcome = conversationStream.receive(
             frame,
             into: reducer,
@@ -1948,6 +1955,7 @@ final class ChatSessionManager {
             )
         }
         effectsStatePort.applyConversationQueue(conversationStream.queue, sessionId: sessionId)
+        if conversationStream.isRunning != wasRunning { hostStateChanges += 1 }
         if conversationStream.hasLiveAnswer { telemetry.completeTTFT() }
         if case .update(let update) = frame { applySettingResults(update.entries ?? []) }
         guard outcome == .applied else {

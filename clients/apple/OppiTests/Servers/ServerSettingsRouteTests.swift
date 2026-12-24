@@ -502,7 +502,7 @@ struct ServerSettingsRouteTests {
         #expect(sectionIDs.contains(.lock))
         #expect(sectionIDs.contains(.remove))
         #expect(pageItems.contains(.modelProviders))
-        #expect(pageItems.contains(.pairedDevices))
+        #expect(!pageItems.contains(.pairedDevices))
         #expect(pageItems.contains(.about))
         #expect(!pageItems.contains(.workspaces))
 

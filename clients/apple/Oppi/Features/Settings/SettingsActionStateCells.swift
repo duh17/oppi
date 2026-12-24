@@ -163,8 +163,9 @@ final class SettingsStateRowCell: UICollectionViewListCell {
     enum State {
         /// Work is running: a spinner and what it is doing.
         case loading(String)
-        /// Nothing to show: no items, no matches, nothing online.
-        case message(String)
+        /// Nothing to show: no items, no matches, nothing online, with an optional
+        /// secondary detail line rendered under the title.
+        case message(String, detail: String? = nil)
         /// The work failed: the title of what failed, the reason on a line under
         /// it, and a `retry` that runs the work again and adds the Retry label. A
         /// row with nothing but its reason passes the same words as both.
@@ -182,7 +183,10 @@ final class SettingsStateRowCell: UICollectionViewListCell {
             switch loadState {
             case .connecting, .loading:
                 self = .loading(loadState.rowText)
-            case .empty, .noResults:
+            case .empty(let title, _, let message):
+                let detail = message.flatMap { $0.isEmpty ? nil : $0 }
+                self = .message(title, detail: detail)
+            case .noResults:
                 self = .message(loadState.rowText)
             case .failed(let title, let message, _):
                 self = .failure(title: title, reason: message, retry: loadState.rowRetry)
@@ -265,8 +269,9 @@ final class SettingsStateRowCell: UICollectionViewListCell {
             spinner.color = style.value
             spinner.isHidden = false
             spinner.startAnimating()
-        case .message(let message):
+        case .message(let message, let detail):
             text = message
+            reason = detail
             textLabel.textColor = style.value
         case .failure(let title, let why, let action):
             text = title

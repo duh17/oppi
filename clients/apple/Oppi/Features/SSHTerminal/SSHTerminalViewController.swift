@@ -275,13 +275,16 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadBarSettings() }
         }
+        // No queue: with the main one, a preferences write on another thread waits for this thread.
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.colorChoiceChanged()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.colorChoiceChanged() }
+            } else {
+                Task { @MainActor [weak self] in self?.colorChoiceChanged() }
             }
         }
         reduceMotionObserver = NotificationCenter.default.addObserver(

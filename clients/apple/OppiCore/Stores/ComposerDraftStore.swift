@@ -817,8 +817,11 @@ final class ComposerDraftStore {
     /// Synchronously snapshots the active draft before iOS can suspend the process.
     /// The fallback is a separate protected, backup-excluded file so it cannot race
     /// the debounced main document write. Pending clear tombstones are preserved.
-    func saveLifecycleFallback(_ record: ComposerDraftRecord?) {
-        guard let record, !record.payload.isEmpty else { return }
+    /// True when the record, attachments included, is on disk.
+    @discardableResult
+    func saveLifecycleFallback(_ record: ComposerDraftRecord?) -> Bool {
+        guard let record, !record.payload.isEmpty else { return false }
+        var savedAttachments = true
         do {
             try composerDraftSidecarIOQueue.sync {
                 try writeAttachmentSidecars(
@@ -829,6 +832,7 @@ final class ComposerDraftStore {
                 )
             }
         } catch {
+            savedAttachments = false
             lastError = "Failed to save the latest message draft attachments before suspension."
             composerDraftLogger.error("Draft lifecycle attachment write failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -845,11 +849,11 @@ final class ComposerDraftStore {
             // merged; say so, because this is the before-suspension save.
             lastError = "Failed to save the latest message draft before suspension."
             composerDraftLogger.error("Draft lifecycle snapshot not written: the backup file is unreadable")
-            return
+            return false
         }
-        persistFallbackDocumentReportingErrors(
+        return persistFallbackDocumentReportingErrors(
             failureMessage: "Failed to save the latest message draft before suspension."
-        )
+        ) && savedAttachments
     }
 
     func recoverDraft(_ record: ComposerDraftRecord?) {
@@ -991,12 +995,15 @@ final class ComposerDraftStore {
         }
     }
 
-    private func persistFallbackDocumentReportingErrors(failureMessage: String) {
+    @discardableResult
+    private func persistFallbackDocumentReportingErrors(failureMessage: String) -> Bool {
         do {
             try persistFallbackDocument()
+            return true
         } catch {
             lastError = failureMessage
             composerDraftLogger.error("Draft fallback write failed: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 

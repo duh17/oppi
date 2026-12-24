@@ -50,7 +50,11 @@ struct AskOppiIntent: AppIntent {
 
         do {
             let message = try await ServerTransportAPIClient.withClient(for: server, pairedServers: servers) { api in
-                await performRequest(api: api, serverId: server.id)
+                await performRequest(api: api, serverId: server.id) { sessionId, workspaceId in
+                    await AppDelegate.opener?.keepUnsentPrompt(
+                        message, serverId: server.id, sessionId: sessionId, workspaceId: workspaceId
+                    ) ?? false
+                }
             }
             return .result(dialog: IntentDialog(stringLiteral: message))
         } catch {
@@ -59,8 +63,13 @@ struct AskOppiIntent: AppIntent {
         }
     }
 
+    /// `keepUnsent` saves a message the server did not send as the new session's draft.
     @MainActor
-    private func performRequest(api: APIClient, serverId: String) async -> String {
+    func performRequest(
+        api: APIClient,
+        serverId: String,
+        keepUnsent: @MainActor (_ sessionId: String, _ workspaceId: String) async -> Bool
+    ) async -> String {
         let targetWorkspaceId: String
         let workspaceSelectionSource: String
         if let workspace {
@@ -137,7 +146,10 @@ struct AskOppiIntent: AppIntent {
             }
 
             logger.warning("Session created but prompt delivery failed: \(response.session.id)")
-            return "Session created but agent failed to start. Open Oppi to retry."
+            guard hasMessage else { return "Session created but agent failed to start. Open Oppi to retry." }
+            return await keepUnsent(response.session.id, targetWorkspaceId)
+                ? "Nothing was sent. Your message is the draft of a new chat. Open it in Oppi to send it."
+                : "Nothing was sent, and your message could not be kept. Open Oppi and write it in the new chat."
         } catch {
             recordCreate(status: .error, errorKind: TelemetryErrorKind.classify(error))
             logger.error("Quick dispatch failed: \(error)")

@@ -2,15 +2,16 @@
 
 import { type Ctx, reportError, uuidv7, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
-import { ConversationChoice, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
-import { ChatStream, contextTokens, type Frame, Projector, type View } from "./chat.ts";
+import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
+import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
 import { type JsonRecord, parseConversationStreamAttach, parseConversationStreamOlder } from "../core/oppi.js";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
 import { holds, letGo } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
-import { type AttachmentRef, consumeUploads, mentionsOf } from "./files.ts";
+import { type ExtractedFileMention, splitFileMentions } from "./entries.ts";
+import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { allowed, type AsServer, defaultModelIn, type Model, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
@@ -19,14 +20,20 @@ import { jsonOf } from "./text.ts";
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
 export const SESSION_COMMANDS = [
   "attach", "detach", "older", "prompt", "steer", "follow_up", "stop", "abort", "stop_session", "get_state",
-  "get_queue", "get_commands", "get_session_stats", "get_prompt_section", "set_session_name", "set_model",
-  "set_thinking_level", "compact", "extension_ui_response",
+  "get_queue", "remove_queued_message", "get_returned", "take_returned", "get_commands", "get_session_stats",
+  "get_prompt_section", "set_session_name", "set_model", "set_thinking_level", "compact", "extension_ui_response",
 ] as const;
 
-/** Commands that only read what may be slow to come. They run beside the others, so a prompt or Stop never waits for one. */
-const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section"]);
+/**
+ * Commands that run beside the serialized command line so a prompt, queue action, or Stop never waits behind them.
+ * `compact` is a long-running worker summarization whose concurrency is guarded on the worker itself; keeping
+ * prompt/queue/stop serialized in `line` preserves their relative order while never stalling behind `compact`.
+ */
+const BESIDE: ReadonlySet<unknown> = new Set(["get_session_stats", "get_prompt_section", "compact"]);
 /** How long a session's worker may take to say what fills its context. The app itself waits 8 seconds. */
 const PARTS_MS = 3000;
+/** How long `remove_queued_message` may wait before starting (app timeout is 8 s). */
+const QUEUE_WAIT_MAX_MS = 5_000;
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -166,6 +173,7 @@ export async function sessionSocket(
   epoch: string,
   asServer: AsServer,
   modelsWaitMs?: number,
+  queueWaitMs = QUEUE_WAIT_MAX_MS,
 ): Promise<void> {
   const sessionId = request.params.session ?? "";
   const send = (frame: JsonRecord | Frame) => sendFrame(socket, { ...frame, sessionId });
@@ -179,12 +187,13 @@ export async function sessionSocket(
     // A closed socket still delivers what its phone sends until the phone answers the close: none of it counts.
     const closed = () => socket.readyState !== socket.OPEN;
     if (closed() || renewalOf(raw) !== undefined) return;
+    const arrivedAt = Date.now();
     const failed = (error: unknown) => send({ type: "error", error: text(error) });
     try {
       const frame = JSON.parse(String(raw)) as JsonRecord;
       const run = async () => {
         const chat = await opening;
-        if (!closed()) await chat.command(frame);
+        if (!closed()) await chat.command(frame, arrivedAt);
       };
       if (BESIDE.has(frame.type)) void run().catch(failed);
       else line = line.then(run).catch(failed);
@@ -198,7 +207,7 @@ export async function sessionSocket(
   };
   // The app connects again to an archived one that was restored, and has the chat itself then.
   const chat = await openSession(ctx, sessionId).then(
-    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, modelsWaitMs) : undefined),
+    (open) => (socket.readyState === socket.OPEN ? Chat.open(open, send, lost, ctx, asServer, modelsWaitMs, queueWaitMs) : undefined),
     (error: unknown) => orArchived(error, () => ArchivedChat.open(ctx, sessionId, () => sessionNow(ctx, sessionId), send, lost)),
   );
   if (chat === undefined) return;
@@ -228,6 +237,7 @@ class Chat {
   readonly #ctx: Ctx;
   readonly #asServer: AsServer;
   readonly #modelsWaitMs: number | undefined;
+  readonly #queueWaitMs: number;
   readonly #stopModels = new AbortController();
   #models: Model[];
   readonly #projector: Projector;
@@ -239,6 +249,7 @@ class Chat {
   #model: string | undefined;
   /** The model id last reported to the phone in `connected` or `state`, for consent consistency. */
   #reportedModel: string | undefined;
+  #queueVersion = 0;
   stop: () => Promise<void> = async () => {};
   cards: Cards | undefined;
 
@@ -252,6 +263,7 @@ class Chat {
     ctx: Ctx,
     asServer: AsServer,
     modelsWaitMs: number | undefined,
+    queueWaitMs: number,
   ) {
     this.#settled = settled;
     this.#open = open;
@@ -259,13 +271,21 @@ class Chat {
     this.#ctx = ctx;
     this.#asServer = asServer;
     this.#modelsWaitMs = modelsWaitMs;
+    this.#queueWaitMs = queueWaitMs;
     this.#models = models;
     this.#view = view;
     this.#running = view.docs["pi.live"]?.run !== undefined;
     this.#context = contextTokens(view);
     this.#model = modelOf(view);
     keepLedger(ctx, open.id, view);
-    this.#projector = new Projector(open.id, (thing) => this.#providerName(thing), settled.about);
+    const principal = ctx.principal as { kind?: string; person?: string } | undefined;
+    const person = principal?.kind === "person" ? principal.person : undefined;
+    this.#projector = new Projector(
+      open.id,
+      (thing) => this.#providerName(thing),
+      settled.about,
+      (item) => withTicks(open.feed, "send") !== undefined && isOwnQueuedItem(item, person),
+    );
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
       void this.close();
@@ -280,6 +300,7 @@ class Chat {
     ctx: Ctx,
     asServer: AsServer,
     modelsWaitMs?: number,
+    queueWaitMs = QUEUE_WAIT_MAX_MS,
   ): Promise<Chat> {
     const watch = await allowed(withTicks(open.feed, "read"), "read it").view.watch(ctx);
     let complete = true;
@@ -291,7 +312,7 @@ class Chat {
     const view = (watch.value as View | null) ?? { entries: [], docs: {} };
     const settled = new Settled();
     await settled.learn(view.entries, ctx);
-    const chat = new Chat(open, view, settled, models, send, onLost, ctx, asServer, modelsWaitMs);
+    const chat = new Chat(open, view, settled, models, send, onLost, ctx, asServer, modelsWaitMs, queueWaitMs);
     if (!complete) {
       void asServer((root) => modelsWhenComplete(root, open.session, "own", chat.#stopModels.signal))
         .then((fresh) => {
@@ -420,7 +441,7 @@ class Chat {
     }
   }
 
-  async command(frame: JsonRecord): Promise<void> {
+  async command(frame: JsonRecord, arrivedAt = Date.now()): Promise<void> {
     const command = String(frame.type);
     const requestId = typeof frame.requestId === "string" ? frame.requestId : undefined;
     const isStream = command === "attach" || command === "detach" || command === "older";
@@ -429,14 +450,14 @@ class Chat {
         this.#send({ type: "command_result", command, ...(requestId ? { requestId } : {}), ...result });
     };
     try {
-      const data = await this.#run(command, frame);
+      const data = await this.#run(command, frame, arrivedAt);
       answer({ success: true, ...(data === undefined ? {} : { data }) });
     } catch (error) {
       answer({ success: false, error: text(error) });
     }
   }
 
-  async #run(command: string, frame: JsonRecord): Promise<JsonRecord | undefined> {
+  async #run(command: string, frame: JsonRecord, arrivedAt: number): Promise<JsonRecord | undefined> {
     const ctx = this.#ctx;
     switch (command) {
       case "attach": {
@@ -473,9 +494,17 @@ class Chat {
       case "get_state":
         this.#send({ type: "state", session: await this.session() });
         return undefined;
-      case "get_queue":
-        this.#send({ type: "queue_state", queue: { version: 1, ...this.#projector.queue(this.#view) } });
-        return undefined;
+      case "get_queue": {
+        const queue = { version: ++this.#queueVersion, ...this.#projector.queue(this.#view) };
+        this.#send({ type: "queue_state", queue });
+        return queue;
+      }
+      case "remove_queued_message":
+        return this.#removeQueued(frame, arrivedAt);
+      case "get_returned":
+        return this.#getReturned();
+      case "take_returned":
+        return this.#takeReturned(frame);
       case "get_commands":
         return { commands: [] };
       case "get_session_stats": {
@@ -511,6 +540,61 @@ class Chat {
       default:
         throw new Error("Pi Roam sessions don't support this yet.");
     }
+  }
+
+  #restagedAttachments(itemId: number, files: readonly ExtractedFileMention[]): JsonRecord[] {
+    return files.map((file) => restageUpload(this.#open.id, file.label, file.subject, file.mimeType, `item:${itemId}:${file.index}`));
+  }
+
+  #assertFreshQueueCommand(arrivedAt: number): void {
+    if (Date.now() - arrivedAt > this.#queueWaitMs) {
+      throw new Error("That queue request timed out before it could run.");
+    }
+  }
+
+  async #removeQueued(frame: JsonRecord, arrivedAt: number): Promise<JsonRecord> {
+    this.#assertFreshQueueCommand(arrivedAt);
+    const send = allowed(withTicks(this.#open.feed, "send"), "change the queue");
+    const rawId = typeof frame.itemId === "string" || typeof frame.itemId === "number" ? Number(frame.itemId) : Number.NaN;
+    if (!Number.isInteger(rawId) || rawId < 1) throw new Error("That message is not in the queue.");
+    const outcome = await send.withdraw({ item: rawId }, this.#ctx);
+    if (outcome === "gone") throw new Error("That message was already sent.");
+    const queue = { version: ++this.#queueVersion, ...this.#projector.queue(this.#view, new Set([rawId])) };
+    this.#send({ type: "queue_state", queue });
+    return queue;
+  }
+
+  async #getReturned(): Promise<JsonRecord> {
+    const send = allowed(withTicks(this.#open.feed, "send"), "change the queue");
+    const watch = await send.returned.watch(this.#ctx);
+    let rows: readonly Returned[];
+    try {
+      rows = watch.value;
+    } finally {
+      await watch.stop();
+    }
+    const items = rows.map((row) => {
+      const parsed = splitFileMentions(row.said, row.mentions);
+      if (!parsed.lossless) {
+        return { id: String(row.item), message: row.said, carried: false };
+      }
+      const attachments = this.#restagedAttachments(row.item, parsed.files);
+      return {
+        id: String(row.item),
+        message: parsed.text,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        carried: true,
+      };
+    });
+    return { items };
+  }
+
+  async #takeReturned(frame: JsonRecord): Promise<JsonRecord> {
+    const send = allowed(withTicks(this.#open.feed, "send"), "change the queue");
+    const rawId = typeof frame.itemId === "string" || typeof frame.itemId === "number" ? Number(frame.itemId) : Number.NaN;
+    if (!Number.isInteger(rawId) || rawId < 1) throw new Error("That message is not in the queue.");
+    const taken = await send.take({ item: rawId }, this.#ctx);
+    return { taken };
   }
 
   async #older(frame: JsonRecord): Promise<undefined> {

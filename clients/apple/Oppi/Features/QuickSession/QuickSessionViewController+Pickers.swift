@@ -111,7 +111,7 @@ extension QuickSessionViewController {
 
         let stacks = stacksActionControls
         agentPicker.update(
-            id: stacks && model.showAgentPicker ? "agent-picker" : nil,
+            id: stacks && model.offersAgents && model.showAgentPicker ? "agent-picker" : nil,
             presentation: pickerPopover,
             source: agentPill,
             root: root,
@@ -174,8 +174,9 @@ extension QuickSessionViewController {
     private func workspacePickerContent() -> QuickSessionPickerContent {
         let sections = model.workspacePickerSections
         guard sections.contains(where: { !$0.workspaces.isEmpty }) else {
+            let hasPlaces = model.selectedServerConnection()?.hasPlaces == true
             return .empty(
-                title: "No workspaces available",
+                title: hasPlaces ? String(localized: "No projects available") : "No workspaces available",
                 systemImage: "folder.badge.questionmark",
                 message: model.workspacePickerEmptyMessage
             )

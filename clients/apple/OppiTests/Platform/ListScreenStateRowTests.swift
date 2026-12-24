@@ -117,6 +117,28 @@ struct ListScreenStateRowTests {
         #expect(!row.accessibilityTraits.contains(.button))
     }
 
+    @Test("An empty state with title and message renders them on separate lines instead of joining with a space")
+    func emptyStateTitleAndMessageRenderOnSeparateLines() {
+        let cell = SettingsStateRowCell(frame: CGRect(x: 0, y: 0, width: 358, height: 120))
+        cell.configure(
+            .init(.empty(
+                title: "No archived subagents",
+                systemImage: "archivebox",
+                message: "Archived subagents show up here."
+            )),
+            identifier: "subagents.archived.empty"
+        )
+        cell.layoutIfNeeded()
+        let visibleLabels = Self.labels(in: cell)
+            .filter { !$0.isHidden && ($0.text?.isEmpty == false) }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        #expect(visibleLabels.map(\.text) == ["No archived subagents", "Archived subagents show up here."])
+        #expect(visibleLabels[1].frame.minY >= visibleLabels[0].frame.maxY,
+                "message must appear on its own line below the title")
+        let button = Self.button(withIdentifier: "subagents.archived.empty", in: cell).first
+        #expect(button?.accessibilityLabel == "No archived subagents. Archived subagents show up here.")
+    }
+
     @Test("A section the page lays out itself is its own shape; the kit's list is every other")
     func pageSectionLayout() async throws {
         let page = GridPage()

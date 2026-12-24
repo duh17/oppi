@@ -37,6 +37,13 @@ struct ClientMessageTests {
         let take = try decode(ClientMessage.takeQueue(requestId: "take"))
         #expect(take["type"] as? String == "take_queue")
         #expect(take["requestId"] as? String == "take")
+        let getReturned = try decode(ClientMessage.getReturned(requestId: "gret"))
+        #expect(getReturned["type"] as? String == "get_returned")
+        #expect(getReturned["requestId"] as? String == "gret")
+        let takeReturned = try decode(ClientMessage.takeReturned(itemId: "42", requestId: "ret"))
+        #expect(takeReturned["type"] as? String == "take_returned")
+        #expect(takeReturned["itemId"] as? String == "42")
+        #expect(takeReturned["requestId"] as? String == "ret")
     }
 
     @Test func encodesExtensionUIResponse() throws {

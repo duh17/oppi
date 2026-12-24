@@ -466,9 +466,22 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             return AnyHashable(addableProviders.count)
         case .error:
             return AnyHashable([AnyHashable(errorMessage)])
-        case .onboarding, .signInOff:
+        case .onboarding:
             return AnyHashable(0)
+        case .signInOff:
+            return AnyHashable(signInOffMessage)
         }
+    }
+
+    /// Where this server's providers are set up: a server with places does it itself, by its own name.
+    private var signInOffMessage: String {
+        guard let connection = loadConnection(), connection.hasPlaces else {
+            return String(localized: "Provider sign-in is off on this server. Its providers are set up outside Oppi.")
+        }
+        if let software = connection.connectedServerName {
+            return String(localized: "Provider sign-in is off on this server. Its providers are set up in \(software).")
+        }
+        return String(localized: "Provider sign-in is off on this server. Its providers are set up on this server.")
     }
 
     /// When the oldest usage on screen was read, so a stale bar is
@@ -533,7 +546,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case .signInOff:
             ListScreen.staticRow(cell, identifier: "server.modelProviders.signInOff")
             var content = UIListContentConfiguration.cell()
-            content.text = String(localized: "Provider sign-in is off on this server. Its providers are set up outside Oppi.")
+            content.text = signInOffMessage
             content.textProperties.color = palette.ui.comment
             cell.contentConfiguration = content
         case .error:

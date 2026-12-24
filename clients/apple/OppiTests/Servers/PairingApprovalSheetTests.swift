@@ -354,6 +354,23 @@ struct PairingApprovalSheetTests {
         _ = presentation
     }
 
+    @Test("Activating a different scene does not reset the pairing sheet's tap guard")
+    func activatingAnotherSceneDoesNotResetTapGuard() async throws {
+        let controller = present([approval("pa_1")])
+        let (anchor, window, presentation) = try await presentSheet(controller)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet(on: anchor)?.takesTaps == true })
+        let shown = try #require(sheet(on: anchor))
+        let deny = try #require(Self.button("pairing.approval.deny", in: shown.view))
+        shown.sceneActivated(Notification(name: UIScene.didActivateNotification, object: NSObject()))
+        #expect(shown.takesTaps, "another scene's activation must not restart the 500ms tap guard")
+        deny.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            controller.presented == nil || controller.hasQueuedDeny(serverId: "sha256:s", approvalId: "pa_1")
+        })
+        _ = presentation
+    }
+
     @Test("A sheet for a request that is already expired cannot approve")
     func expiredSheetDisablesApprove() async throws {
         let now = Date()
@@ -391,5 +408,231 @@ struct PairingApprovalSheetTests {
 
         #expect(sheet.presented.approval.id == "pa_1")
         #expect(!sheet.presented.isBusy)
+    }
+
+    @Test("At largest accessibility text (AX5), code and expiry fit without scrolling on 16 Pro and SE, with full-width Approve over Deny")
+    func accessibilityExtraLargeShowsCodeAndExpiryWithoutScrolling() async throws {
+        let sizes: [(name: String, size: CGSize)] = [
+            ("iPhone 16 Pro", CGSize(width: 402, height: 874)),
+            ("iPhone SE", CGSize(width: 375, height: 667)),
+        ]
+        for device in sizes {
+            let req = PendingPairingApproval(
+                id: "pa_ax5",
+                deviceName: "Guest iPad",
+                method: "invite",
+                source: "127.0.0.1 · Code 406038",
+                requestedAt: 1,
+                expiresAt: Int64(Date().addingTimeInterval(110).timeIntervalSince1970 * 1_000),
+                keyThumbprint: "thumb"
+            )
+            let controller = present([req])
+            let root = makeTestAppRoot()
+            let anchor = UIViewController()
+            anchor.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: device.size)
+            window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            window.rootViewController = anchor
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+
+            let presentation = PairingApprovalPresentation(controller: controller, root: root, anchor: anchor)
+            presentation.update()
+            presentation.anchorDidAppear()
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                sheet(on: anchor)?.viewIfLoaded?.window != nil
+            }, "\(device.name): sheet presented")
+            let shown = try #require(sheet(on: anchor))
+            shown.navigationController?.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.setNeedsUpdateProperties()
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                shown.view.layoutIfNeeded()
+                return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.expiry" }
+            }, "\(device.name): expiry cell laid out")
+
+            let approve = try #require(Self.button("pairing.approval.approve", in: shown.view))
+            let deny = try #require(Self.button("pairing.approval.deny", in: shown.view))
+            let approveRect = approve.convert(approve.bounds, to: nil)
+            let denyRect = deny.convert(deny.bounds, to: nil)
+            let sheetWidth = shown.view.bounds.width
+            #expect(approveRect.maxY < denyRect.minY, "\(device.name): Approve sits above Deny")
+            #expect(approveRect.width >= sheetWidth - 40, "\(device.name): Approve is full width")
+            #expect(denyRect.width >= sheetWidth - 40, "\(device.name): Deny is full width")
+
+            let barTop = approveRect.minY
+            for id in ["pairing.approval.source", "pairing.approval.expiry"] {
+                let cell = try #require(shown.collectionView.visibleCells.first { $0.accessibilityIdentifier == id })
+                let rect = cell.convert(cell.bounds, to: nil)
+                #expect(rect.maxY <= barTop, "\(device.name): \(id) (maxY=\(rect.maxY)) must fit above action bar (minY=\(barTop)) without scrolling")
+            }
+            _ = presentation
+        }
+    }
+
+    @Test("At normal text, no fact row is cut in half at the action bar edge")
+    func normalTextDoesNotClipAnyFactRowInHalf() async throws {
+        let req = PendingPairingApproval(
+            id: "pa_norm",
+            deviceName: "RoamWalk-SE",
+            method: "invite",
+            source: "127.0.0.1 · Code 049441",
+            requestedAt: 1,
+            expiresAt: Int64(Date().addingTimeInterval(116).timeIntervalSince1970 * 1_000),
+            keyThumbprint: "thumb"
+        )
+        let controller = present([req])
+        let (anchor, window, presentation) = try await presentSheet(controller)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            sheet(on: anchor)?.viewIfLoaded?.window != nil
+        })
+        let shown = try #require(sheet(on: anchor))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            shown.view.layoutIfNeeded()
+            return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.method" }
+        })
+        let approve = try #require(Self.button("pairing.approval.approve", in: shown.view))
+        let barTop = approve.convert(approve.bounds, to: nil).minY - 10
+        for id in ["pairing.approval.source", "pairing.approval.expiry", "pairing.approval.method", "pairing.approval.requested"] {
+            guard let cell = shown.collectionView.visibleCells.first(where: { $0.accessibilityIdentifier == id }) else { continue }
+            let rect = cell.convert(cell.bounds, to: nil)
+            let isStraddling = rect.minY < barTop && rect.maxY > barTop + 1
+            #expect(!isStraddling, "\(id) (minY=\(rect.minY), maxY=\(rect.maxY)) must not be cut in half at barTop=\(barTop)")
+        }
+        _ = presentation
+    }
+
+    @Test("A 64-character device name at AX5 on iPhone SE and live Dynamic Type changes keep code, expiry, and Approve above Deny visible without scrolling")
+    func sixtyFourCharNameAtAX5OnSEAndLiveTextSizeChangeStayVisible() async throws {
+        let deviceName = "Northstar Fieldwork Engineering Tablet Pro Thirteen Inch GenFour"
+        #expect(deviceName.count == 64)
+        let req = PendingPairingApproval(
+            id: "pa_se_64",
+            deviceName: deviceName,
+            method: "invite",
+            source: "127.0.0.1 · Code 406038",
+            requestedAt: 1,
+            expiresAt: Int64(Date().addingTimeInterval(110).timeIntervalSince1970 * 1_000),
+            keyThumbprint: "thumb"
+        )
+        let seSize = CGSize(width: 375, height: 667)
+
+        func verifyVisible(_ shown: PairingApprovalViewController, in window: UIWindow, label: String) throws {
+            shown.view.layoutIfNeeded()
+            shown.collectionView.layoutIfNeeded()
+            let approve = try #require(Self.button("pairing.approval.approve", in: shown.view))
+            let deny = try #require(Self.button("pairing.approval.deny", in: shown.view))
+            let approveRect = approve.convert(approve.bounds, to: window)
+            let denyRect = deny.convert(deny.bounds, to: window)
+            #expect(approveRect.maxY < denyRect.minY, "\(label): Approve must sit above Deny")
+            #expect(denyRect.maxY <= window.bounds.maxY + 1, "\(label): Deny must stay on screen")
+            let barTop = approveRect.minY - 10
+            let visibleTop = shown.collectionView.convert(
+                CGRect(x: 0, y: shown.collectionView.adjustedContentInset.top, width: 1, height: 1),
+                to: window
+            ).minY
+            for id in ["pairing.approval.source", "pairing.approval.expiry"] {
+                let cell = try #require(
+                    shown.collectionView.visibleCells.first { $0.accessibilityIdentifier == id },
+                    "\(label): \(id) must be visible without scrolling"
+                )
+                let rect = cell.convert(cell.bounds, to: window)
+                #expect(rect.minY >= visibleTop - 1, "\(label): \(id) top (\(rect.minY)) clipped above \(visibleTop)")
+                #expect(rect.maxY <= barTop + 1, "\(label): \(id) bottom (\(rect.maxY)) pushed under barTop (\(barTop))")
+            }
+        }
+
+        // Part 1: Opens directly at AX5 on iPhone SE with a 64-character device name.
+        do {
+            let controller = present([req])
+            let root = makeTestAppRoot()
+            let anchor = UIViewController()
+            anchor.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: seSize)
+            window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            window.rootViewController = anchor
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+
+            let presentation = PairingApprovalPresentation(controller: controller, root: root, anchor: anchor)
+            presentation.update()
+            presentation.anchorDidAppear()
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                sheet(on: anchor)?.viewIfLoaded?.window != nil
+            })
+            let shown = try #require(sheet(on: anchor))
+            shown.navigationController?.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.setNeedsUpdateProperties()
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                shown.view.layoutIfNeeded()
+                return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.expiry" }
+            })
+            try verifyVisible(shown, in: window, label: "SE AX5 open")
+            _ = presentation
+        }
+
+        // Part 2: Opens at normal (.large) on iPhone SE, then Dynamic Type changes live to AX5 while open.
+        do {
+            let controller = present([req])
+            let root = makeTestAppRoot()
+            let anchor = UIViewController()
+            anchor.traitOverrides.preferredContentSizeCategory = .large
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: seSize)
+            window.traitOverrides.preferredContentSizeCategory = .large
+            window.rootViewController = anchor
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+
+            let presentation = PairingApprovalPresentation(controller: controller, root: root, anchor: anchor)
+            presentation.update()
+            presentation.anchorDidAppear()
+
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                sheet(on: anchor)?.viewIfLoaded?.window != nil
+            })
+            let shown = try #require(sheet(on: anchor))
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                shown.view.layoutIfNeeded()
+                return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.expiry" }
+            })
+            try verifyVisible(shown, in: window, label: "SE normal before live change")
+
+            // Change Dynamic Type live to AX5 while the sheet stays open.
+            window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            anchor.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.navigationController?.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            shown.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            window.layoutIfNeeded()
+            shown.updatePropertiesIfNeeded()
+            shown.view.layoutIfNeeded()
+
+            try verifyVisible(shown, in: window, label: "SE after live change to AX5")
+
+            // Change Dynamic Type back to normal (.large) while the sheet stays open.
+            window.traitOverrides.preferredContentSizeCategory = .large
+            anchor.traitOverrides.preferredContentSizeCategory = .large
+            shown.navigationController?.traitOverrides.preferredContentSizeCategory = .large
+            shown.traitOverrides.preferredContentSizeCategory = .large
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            window.layoutIfNeeded()
+            shown.updatePropertiesIfNeeded()
+            shown.view.layoutIfNeeded()
+
+            try verifyVisible(shown, in: window, label: "SE after live change back to normal")
+            _ = presentation
+        }
     }
 }

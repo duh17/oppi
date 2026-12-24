@@ -136,8 +136,9 @@ final class ServerSettingsModel {
 
         guard !Task.isCancelled else { return }
         async let providers: () = loadProviderSummary(client)
-        async let devices: () = loadPairedDevices(client)
-        _ = await (providers, devices)
+        // A server with places lists its devices itself, and its settings show no page for them.
+        if info?.capabilities?.hasPlaces != true { await loadPairedDevices(client) }
+        await providers
     }
 
     private func loadProviderSummary(_ client: Client) async {

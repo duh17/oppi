@@ -28,7 +28,7 @@ enum ExtensionSurfaceStripEntry: Equatable {
     case status(id: String, key: String, text: String)
     case native(ExtensionNativeSurfaceState, statusText: String?)
     case widget(ExtensionWidgetState, statusText: String?, titleOverride: String?)
-    case messageQueue(steeringCount: Int, followUpCount: Int, photoCount: Int, fileCount: Int)
+    case messageQueue(steeringCount: Int, followUpCount: Int, photoCount: Int, fileCount: Int, words: BusySendWords)
     /// A chat view, from the chat's index (`ChatViews`): the pill is its summary, the drawer its
     /// page. `opensInPane`: its tap opens the pane beside the chat instead of the drawer.
     case chatView(ChatViewPill, opensInPane: Bool)
@@ -84,16 +84,17 @@ enum ExtensionSurfaceStripEntry: Equatable {
                 .first { !$0.isEmpty && $0 != header.title }
         case .chatView(let pill, _):
             return pill.detail(at: Date())
-        case .messageQueue(let steeringCount, let followUpCount, _, _):
+        case .messageQueue(let steeringCount, let followUpCount, _, _, let words):
             return MessageQueueAttachmentPresentation.countSubtitle(
                 steeringCount: steeringCount,
-                followUpCount: followUpCount
+                followUpCount: followUpCount,
+                words: words
             )
         }
     }
 
     var mediaSubtitle: String? {
-        guard case .messageQueue(_, _, let photoCount, let fileCount) = self else { return nil }
+        guard case .messageQueue(_, _, let photoCount, let fileCount, _) = self else { return nil }
         return MessageQueueAttachmentPresentation.mediaHint(photoCount: photoCount, fileCount: fileCount)
     }
 
@@ -124,12 +125,18 @@ enum ExtensionSurfaceStripEntry: Equatable {
         return pill.visibleTallies
     }
 
+    /// Elapsed time and progress shown after `tallies` on a chat view pill.
+    var talliesTrailingDetail: String? {
+        guard case .chatView(let pill, _) = self else { return nil }
+        return pill.trailingDetail(at: Date())
+    }
+
     var stateTone: ExtensionSurfaceStripTone {
         switch self {
         case .native(let nativeSurface, _): Self.nativeTone(nativeSurface.surface)
         case .chatView(let pill, _): ExtensionSurfaceStripTone(viewTone: pill.status?.tone ?? pill.visibleTallies.first?.tone)
         case .widget, .status: .accent
-        case .messageQueue(let steeringCount, let followUpCount, _, _):
+        case .messageQueue(let steeringCount, let followUpCount, _, _, _):
             steeringCount + followUpCount > 0 ? .success : .neutral
         case .title: .neutral
         }

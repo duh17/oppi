@@ -1062,7 +1062,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         content.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
         content.imageProperties.tintColor = tint
         content.imageProperties.reservedLayoutSize = CGSize(width: 14, height: 14)
-        content.text = ContextInspectorPresentation.promptTitle(section)
+        content.text = ContextInspectorPresentation.promptTitle(section, hasPlaces: connection.hasPlaces)
         content.textProperties.color = palette.ui.fg
         content.textProperties.numberOfLines = 1
         content.secondaryAttributedText = promptTag(section, tint: tint)
@@ -1070,7 +1070,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         content.textToSecondaryTextVerticalPadding = 3
         cell.contentConfiguration = content
         var accessories = [promptSizeLabel(ContextInspectorPresentation.promptSizeText(chars, signed: section.sourceKind == .extensions))]
-        if let control = ContextInspectorPresentation.promptControl(for: section, agentId: model.agentId, hasWorkspace: lastWorkspace != nil) {
+        if let control = visiblePromptControl(for: section) {
             accessories.append(.customView(configuration: .init(
                 customView: promptControlButton(control, key: section.key),
                 placement: .trailing(),
@@ -1079,6 +1079,27 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
         accessories.append(.disclosureIndicator())
         cell.accessories = accessories
+    }
+
+    /// Only offer a control button when this server serves the screen it opens.
+    private func visiblePromptControl(for section: ContextPromptSectionSnapshot) -> ContextInspectorPresentation.PromptControl? {
+        guard let control = ContextInspectorPresentation.promptControl(
+            for: section,
+            agentId: model.agentId,
+            hasWorkspace: lastWorkspace != nil
+        ) else { return nil }
+        switch control {
+        case .agent:
+            return connection.offersAgents ? control : nil
+        case .pi:
+            return (connection.offersAgents && connection.offersServerSettings) ? control : nil
+        case .extensions:
+            return connection.offersExtensions ? control : nil
+        case .mcpServers:
+            return connection.offersServerSettings || connection.pluginEntry(for: .mcp, scope: "workspace") != nil ? control : nil
+        case .skills, .workspaceInstructions, .promptTexts:
+            return connection.offersServerSettings ? control : nil
+        }
     }
 
     /// The whole prompt as the model gets it: every section's text below, in prompt order. Its
@@ -1117,13 +1138,13 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     private func promptTag(_ section: ContextPromptSectionSnapshot, tint: UIColor) -> NSAttributedString {
         let footnote = UIFont.preferredFont(forTextStyle: .footnote)
         let tag = NSMutableAttributedString(
-            string: ContextInspectorPresentation.promptKindLabel(section.sourceKind),
+            string: ContextInspectorPresentation.promptKindLabel(section.sourceKind, hasPlaces: connection.hasPlaces),
             attributes: [
                 .font: UIFont.systemFont(ofSize: footnote.pointSize, weight: .semibold),
                 .foregroundColor: tint,
             ]
         )
-        if let detail = ContextInspectorPresentation.promptDetail(section) {
+        if let detail = ContextInspectorPresentation.promptDetail(section, hasPlaces: connection.hasPlaces) {
             tag.append(NSAttributedString(
                 string: "  \(detail)",
                 attributes: [

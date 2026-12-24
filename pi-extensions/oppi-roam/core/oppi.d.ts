@@ -122,7 +122,7 @@ export type EntryView = { id: number; kind: string; [key: string]: unknown };
 export type DocPresenter = {
   call(name: string, args: unknown): unknown;
   committedCall(callId: string): { name: string; args: unknown } | undefined;
-  queuedInput(id: number): { id: string; message: string; createdAt: number } | undefined;
+  queuedInput(id: number): { id: string; message: string; attachments?: JsonRecord[]; carried?: boolean; createdAt: number } | undefined;
   rowStream(callId: string): undefined;
   taskStartedAt(taskId: number): number | undefined;
   nestedCallDisplay(name: string, details: unknown): unknown;

@@ -39,6 +39,8 @@ struct ComposerBarContent {
     var pendingRepoPointers: [PendingFileReference]
     var isBusy: Bool
     var busyStreamingBehavior: StreamingBehavior
+    /// What this chat's server calls the busy send modes.
+    var busyWords: BusySendWords = .followUp
     var isSending: Bool
     var pendingReviewCommentCount: Int
     var placeholderOverride: String?
@@ -398,15 +400,18 @@ final class ComposerBusyModePickerController: UIViewController, RouterModalConta
     var onDismissed: (() -> Void)?
 
     private var selected: StreamingBehavior
+    private let words: BusySendWords
     private var onSelect: (StreamingBehavior) -> Void
     private let colors: ComposerThemeColors
 
     init(
         selected: StreamingBehavior,
+        words: BusySendWords,
         colors: ComposerThemeColors,
         onSelect: @escaping (StreamingBehavior) -> Void
     ) {
         self.selected = selected
+        self.words = words
         self.colors = colors
         self.onSelect = onSelect
         super.init(nibName: nil, bundle: nil)
@@ -420,8 +425,8 @@ final class ComposerBusyModePickerController: UIViewController, RouterModalConta
         super.viewDidLoad()
         view.backgroundColor = colors.bg
         let stack = UIStackView(arrangedSubviews: [
-            option(.steer, title: "Steering"),
-            option(.followUp, title: "Follow-up"),
+            option(.steer, title: words.mode(.steer)),
+            option(.followUp, title: words.mode(.followUp)),
         ])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import UIKit
 
 /// A server, workspace, or session that can carry a device-local lock flag.
@@ -27,6 +28,9 @@ struct ScopedLockTarget: Hashable, Sendable {
     let sessionId: String?
     /// Incognito sessions are always gated while App Lock is on.
     let isIncognito: Bool
+    /// The session, or one above it, was first seen after its locked parent was deleted and has no
+    /// flag of its own yet. Only `ScopedLockService` sets it, each time it resolves the target.
+    var inheritsDeletedLock = false
 
     static func server(_ serverId: String) -> Self {
         Self(serverId: serverId, workspaceId: nil, parentSessionIds: [], sessionId: nil, isIncognito: false)
@@ -117,8 +121,8 @@ struct ScopedLockPolicy: Equatable, Sendable {
 
     func isGated(_ scope: ScopedLockScope, in target: ScopedLockTarget) -> Bool {
         if flags.contains(scope) { return true }
-        if case .session = scope, scope == target.scope, target.isIncognito, appLockEnabled {
-            return true
+        if case .session = scope, scope == target.scope {
+            return target.inheritsDeletedLock || (target.isIncognito && appLockEnabled)
         }
         return false
     }
@@ -197,6 +201,10 @@ final class ScopedLockService {
 
     static let flagsKey = "\(AppIdentifiers.subsystem).scopedLock.flags"
     static let parentLinksKey = "\(AppIdentifiers.subsystem).scopedLock.parentLinks"
+    private static let parentLinksWriteQueue = DispatchQueue(
+        label: "\(AppIdentifiers.subsystem).scopedLock.parentLinks",
+        qos: .utility
+    )
 
     private(set) var flags: Set<ScopedLockScope>
     /// Workspace of each locked session, recorded when it was locked, so
@@ -205,7 +213,18 @@ final class ScopedLockService {
     /// Learned child -> parent session links per server, persisted so list
     /// refreshes that prune busy subagents or cold starts before the server
     /// answers never drop a parent session's lock.
+    ///
+    /// A deleted session whose lock went to its children has a `deletedPrefix` record in place of
+    /// its parent. A new link naming it gives that child its own flag, once: the stored link then
+    /// says the child had it, so the user's Unlock holds. The record goes with its server, or as
+    /// the oldest past `deletedRecordLimit` on one server; its children's links go after it.
     @ObservationIgnored private var parentLinks: [String: [String: String]] = [:]
+    private static let deletedPrefix = "deleted:"
+    private static let deletedRecordLimit = 1000
+    /// The newest links to store, counted: a write that finds itself overtaken stores them again.
+    @ObservationIgnored private let parentLinksToStore = OSAllocatedUnfairLock(
+        initialState: (generation: UInt64(0), links: [String: [String: String]]())
+    )
     /// Observed version bumped only by explicit batch link updates (never inside render reads)
     /// so screens already on screen re-evaluate locks when background ancestor discovery completes.
     private var parentLinksVersion = 0
@@ -217,6 +236,8 @@ final class ScopedLockService {
     /// Workspace and incognito state for a session the caller only knows by id
     /// (deep links, notification taps). Set at launch from the session stores.
     @ObservationIgnored var sessionLookup: @MainActor (_ serverId: String, _ sessionId: String) -> Session? = { _, _ in nil }
+    /// Whether `serverId` keeps sessions in places (so lock prompts say "project" instead of "workspace").
+    @ObservationIgnored var serverHasPlaces: @MainActor (_ serverId: String) -> Bool = { _ in false }
     /// Called after a lock turns on so Oppi's own notifications and the Live
     /// Activity stop showing text from the newly locked scope.
     @ObservationIgnored private let didLock: @MainActor (ScopedLockScope) -> Void
@@ -280,15 +301,13 @@ final class ScopedLockService {
                 sessionWorkspaceIds[flag.scope] = workspaceId
             }
         }
-        let storedLinks = Self.loadParentLinks(from: defaults)
-        for (serverId, links) in storedLinks {
-            var merged = parentLinks[serverId] ?? [:]
-            for (child, parent) in links where merged[child] == nil {
-                merged[child] = parent
-            }
-            parentLinks[serverId] = merged
-        }
         flags.formUnion(added)
+        // Links learned meanwhile are new to the stored ones, so a deleted parent's record applies to them.
+        let learned = parentLinks
+        parentLinks = Self.loadParentLinks(from: defaults)
+        for (serverId, links) in learned {
+            rememberParentLinks(serverId: serverId, links: links.map { (child: $0.key, parent: $0.value) })
+        }
         guard !added.isEmpty || flags != storedScopes else { return }
         // Writes the union (a flag set in memory while storage was unreadable
         // reaches storage) and publishes the snapshot the extension reads.
@@ -327,17 +346,19 @@ final class ScopedLockService {
         }
     }
 
+    /// Whether `serverId` carries any lock (server, workspace, or session) or
+    /// App Lock is on.
+    func hasAnyLock(on serverId: String) -> Bool {
+        refreshStoredFlagsAfterProtectedData()
+        return appLock.isEnabled || flags.contains { $0.serverId == serverId }
+    }
+
     /// Persists a child -> parent session link for `serverId` so list refreshes
     /// that prune a working subagent or cold starts before the server answers
     /// keep the parent session's lock intact.
     func rememberParent(serverId: String, childSessionId: String, parentSessionId: String?) {
-        guard !serverId.isEmpty, !childSessionId.isEmpty,
-              let parentSessionId, !parentSessionId.isEmpty, parentSessionId != childSessionId else { return }
-        guard parentLinks[serverId]?[childSessionId] != parentSessionId else { return }
-        var links = parentLinks[serverId] ?? [:]
-        links[childSessionId] = parentSessionId
-        parentLinks[serverId] = links
-        saveParentLinks()
+        guard let parentSessionId else { return }
+        rememberParentLinks(serverId: serverId, links: [(child: childSessionId, parent: parentSessionId)])
     }
 
     /// Persists every parent link present on `sessions` for `serverId` in one write.
@@ -350,25 +371,91 @@ final class ScopedLockService {
     }
 
     /// Persists a batch of `(child, parent)` links for `serverId` in one write and notifies observers if changed.
+    /// A child whose new link names a deleted locked parent gets its own flag.
     func rememberParentLinks(serverId: String, links incoming: [(child: String, parent: String)]) {
-        guard !serverId.isEmpty, !incoming.isEmpty else { return }
-        var links = parentLinks[serverId] ?? [:]
-        var changed = false
-        for (child, parent) in incoming where !child.isEmpty && !parent.isEmpty && child != parent {
-            if links[child] != parent {
-                links[child] = parent
-                changed = true
-            }
+        refreshStoredFlagsAfterProtectedData()
+        guard !serverId.isEmpty else { return }
+        let new = incoming.filter { child, parent in
+            !child.isEmpty && !parent.isEmpty && child != parent
+                && parentLinks[serverId]?[child] != parent
+                && !isRecordedDeleted(serverId: serverId, sessionId: child)
         }
-        guard changed else { return }
-        parentLinks[serverId] = links
+        guard !new.isEmpty else { return }
+        let orphans = Set(new.filter { isRecordedDeleted(serverId: serverId, sessionId: $0.parent) }.map(\.child))
+        if !orphans.isEmpty {
+            var next = policy
+            addOwnLocks(to: orphans, serverId: serverId, in: &next)
+            apply(next)
+        }
+        for (child, parent) in new { parentLinks[serverId, default: [:]][child] = parent }
         saveParentLinks()
         parentLinksVersion &+= 1
     }
 
     /// The remembered parent session id for `childSessionId` on `serverId`, if any.
     func knownParent(serverId: String, childSessionId: String) -> String? {
-        parentLinks[serverId]?[childSessionId]
+        guard let parentId = parentLinks[serverId]?[childSessionId], !parentId.hasPrefix(Self.deletedPrefix) else { return nil }
+        return parentId
+    }
+
+    /// Whether `sessionId` was deleted and its lock went to its children.
+    func isRecordedDeleted(serverId: String, sessionId: String) -> Bool {
+        parentLinks[serverId]?[sessionId]?.hasPrefix(Self.deletedPrefix) == true
+    }
+
+    /// Whether a deleted session's lock may still reach a session this device has not seen on `serverId`.
+    func hasDeletedRecord(on serverId: String) -> Bool {
+        parentLinks[serverId]?.values.contains { $0.hasPrefix(Self.deletedPrefix) } == true
+    }
+
+    /// Records sessions whose lock went to their children. Written before this returns: a kill right
+    /// after the delete must not lose what locks a child this device has not seen yet.
+    private func recordDeleted(_ sessionIds: Set<String>, serverId: String) {
+        guard !sessionIds.isEmpty else { return }
+        var links = parentLinks[serverId] ?? [:]
+        let record = Self.deletedPrefix + String(Int(Date().timeIntervalSince1970))
+        for sessionId in sessionIds { links[sessionId] = record }
+        let records = links.filter { $0.value.hasPrefix(Self.deletedPrefix) }
+        if records.count > Self.deletedRecordLimit {
+            let oldest = records.sorted { $0.value < $1.value }.prefix(records.count - Self.deletedRecordLimit)
+            for (sessionId, _) in oldest { links.removeValue(forKey: sessionId) }
+        }
+        parentLinks[serverId] = links
+        saveParentLinks(now: true)
+    }
+
+    /// After a server-wide session list, drops the links of sessions gone from the server: every
+    /// `child -> parent` link that no session in `presentSessionIds`, no locked session, and no
+    /// deleted session's record needs, as an ancestor or as a descendant.
+    func pruneParentLinks(serverId: String, presentSessionIds: Set<String>) {
+        refreshStoredFlagsAfterProtectedData()
+        guard let links = parentLinks[serverId] else { return }
+        var anchors = presentSessionIds
+        for case .session(serverId, let sessionId) in flags { anchors.insert(sessionId) }
+        for (sessionId, parentId) in links where parentId.hasPrefix(Self.deletedPrefix) { anchors.insert(sessionId) }
+        var needed = anchors
+        for id in anchors {
+            var next = links[id]
+            while let parentId = next, needed.insert(parentId).inserted { next = links[parentId] }
+        }
+        removeParentLinks(serverId: serverId) { child, _ in
+            if needed.contains(child) { return false }
+            var visited: Set<String> = [child]
+            var next = links[child]
+            while let parentId = next, visited.insert(parentId).inserted {
+                if anchors.contains(parentId) { return false }
+                next = links[parentId]
+            }
+            return true
+        }
+    }
+
+    private func removeParentLinks(serverId: String, where isGone: (_ child: String, _ parent: String) -> Bool) {
+        guard let links = parentLinks[serverId] else { return }
+        let kept = links.filter { !isGone($0.key, $0.value) }
+        guard kept.count != links.count else { return }
+        parentLinks[serverId] = kept.isEmpty ? nil : kept
+        saveParentLinks()
     }
 
     /// A session target from ids, filling workspace, parent sessions, and
@@ -400,29 +487,47 @@ final class ScopedLockService {
         var workspaceId = prefersLiveWorkspace ? (liveWorkspace ?? target.workspaceId) : (target.workspaceId ?? liveWorkspace)
         var isIncognito = target.isIncognito || known?.ephemeral == true
 
+        var didLearn = false
+        var inheritsDeletedLock = false
+        func stageLink(child: String, parent: String) {
+            guard !target.serverId.isEmpty, !child.isEmpty, !parent.isEmpty, child != parent else { return }
+            guard parentLinks[target.serverId]?[child] != parent,
+                  !isRecordedDeleted(serverId: target.serverId, sessionId: child) else { return }
+            if isRecordedDeleted(serverId: target.serverId, sessionId: parent) {
+                // Locked at once; the flag itself waits a turn, because a render may be reading this.
+                inheritsDeletedLock = true
+                Task { @MainActor [weak self] in
+                    self?.rememberParent(serverId: target.serverId, childSessionId: child, parentSessionId: parent)
+                }
+                return
+            }
+            var links = parentLinks[target.serverId] ?? [:]
+            links[child] = parent
+            parentLinks[target.serverId] = links
+            didLearn = true
+        }
+
         var visited: Set<String> = [sessionId]
         var ancestorsInnerToOuter: [String] = []
         var nextParentId: String? = known?.parentSessionId.flatMap { $0.isEmpty ? nil : $0 }
         if let directParent = nextParentId {
-            rememberParent(serverId: target.serverId, childSessionId: sessionId, parentSessionId: directParent)
+            stageLink(child: sessionId, parent: directParent)
         } else if let directParent = target.parentSessionIds.last, !directParent.isEmpty, directParent != sessionId {
-            rememberParent(serverId: target.serverId, childSessionId: sessionId, parentSessionId: directParent)
+            stageLink(child: sessionId, parent: directParent)
             for parentId in target.parentSessionIds.reversed() where !parentId.isEmpty && visited.insert(parentId).inserted {
                 ancestorsInnerToOuter.append(parentId)
                 if let parentSession = sessionLookup(target.serverId, parentId) {
                     if workspaceId == nil, let ws = parentSession.workspaceId, !ws.isEmpty { workspaceId = ws }
                     if parentSession.ephemeral == true { isIncognito = true }
                     let grand = parentSession.parentSessionId.flatMap { $0.isEmpty ? nil : $0 }
-                    if let grand {
-                        rememberParent(serverId: target.serverId, childSessionId: parentId, parentSessionId: grand)
-                    }
-                    nextParentId = grand ?? parentLinks[target.serverId]?[parentId]
+                    if let grand { stageLink(child: parentId, parent: grand) }
+                    nextParentId = grand ?? knownParent(serverId: target.serverId, childSessionId: parentId)
                 } else {
-                    nextParentId = parentLinks[target.serverId]?[parentId]
+                    nextParentId = knownParent(serverId: target.serverId, childSessionId: parentId)
                 }
             }
         } else {
-            nextParentId = parentLinks[target.serverId]?[sessionId]
+            nextParentId = knownParent(serverId: target.serverId, childSessionId: sessionId)
         }
         while let parentId = nextParentId, !parentId.isEmpty, visited.insert(parentId).inserted {
             ancestorsInnerToOuter.append(parentId)
@@ -430,22 +535,23 @@ final class ScopedLockService {
                 if workspaceId == nil, let ws = parentSession.workspaceId, !ws.isEmpty { workspaceId = ws }
                 if parentSession.ephemeral == true { isIncognito = true }
                 let grand = parentSession.parentSessionId.flatMap { $0.isEmpty ? nil : $0 }
-                if let grand {
-                    rememberParent(serverId: target.serverId, childSessionId: parentId, parentSessionId: grand)
-                }
-                nextParentId = grand ?? parentLinks[target.serverId]?[parentId]
+                if let grand { stageLink(child: parentId, parent: grand) }
+                nextParentId = grand ?? knownParent(serverId: target.serverId, childSessionId: parentId)
             } else {
-                nextParentId = parentLinks[target.serverId]?[parentId]
+                nextParentId = knownParent(serverId: target.serverId, childSessionId: parentId)
             }
         }
+        if didLearn { saveParentLinks() }
 
-        return .session(
+        var resolved = ScopedLockTarget.session(
             serverId: target.serverId,
             workspaceId: workspaceId,
             sessionId: sessionId,
             parentSessionIds: ancestorsInnerToOuter.reversed(),
             isIncognito: isIncognito
         )
+        resolved.inheritsDeletedLock = inheritsDeletedLock
+        return resolved
     }
 
     /// Content whose scope is unknown might be locked: some lock exists, or
@@ -500,7 +606,7 @@ final class ScopedLockService {
         }
         guard !isAuthenticating else { return false }
         let generation = current.generation
-        let reason = Self.reason(for: target, policy: current)
+        let reason = Self.reason(for: target, policy: current, serverHasPlaces: serverHasPlaces)
         let task = Task { @MainActor in
             isAuthenticating = true
             defer { isAuthenticating = false }
@@ -562,7 +668,7 @@ final class ScopedLockService {
         guard flags.contains(scope), !isAuthenticating else { return !flags.contains(scope) }
         isAuthenticating = true
         defer { isAuthenticating = false }
-        guard await appLock.authenticateScopedUnlock(reason: Self.removeReason(for: scope)) else { return false }
+        guard await appLock.authenticateScopedUnlock(reason: Self.removeReason(for: scope, serverHasPlaces: serverHasPlaces)) else { return false }
         flags.remove(scope)
         unlocks.removeValue(forKey: scope)
         sessionWorkspaceIds.removeValue(forKey: scope)
@@ -584,27 +690,98 @@ final class ScopedLockService {
 
     /// Also forgets the workspace's sessions: every session locked while
     /// recorded in it, plus the listed ids the device still has for it.
+    /// A child in another workspace that was locked through one of them gets
+    /// its own lock flag in the same save.
     func forgetWorkspace(serverId: String, workspaceId: String, sessionIds: [String] = []) {
         refreshStoredFlagsAfterProtectedData()
         let recorded = sessionWorkspaceIds
             .filter { $0.key.serverId == serverId && $0.value == workspaceId }
             .map(\.key)
-        var next = policy
-        next.forget([ScopedLockScope.workspace(serverId: serverId, workspaceId: workspaceId)]
-            + sessionIds.map { ScopedLockScope.session(serverId: serverId, sessionId: $0) }
-            + recorded)
-        apply(next)
-    }
-
-    func forgetSession(serverId: String, sessionId: String) {
-        refreshStoredFlagsAfterProtectedData()
-        if parentLinks[serverId]?.removeValue(forKey: sessionId) != nil {
-            if parentLinks[serverId]?.isEmpty == true { parentLinks.removeValue(forKey: serverId) }
-            saveParentLinks()
+        let removedSessionIds = Set(sessionIds + recorded.compactMap { scope -> String? in
+            if case .session(_, let id) = scope { return id }
+            return nil
+        })
+        var handedOn: Set<String> = []
+        if flags.contains(where: { if case .session(serverId, _) = $0 { true } else { false } }) {
+            handedOn = removedSessionIds.filter { hasSessionFlag(sessionTarget(serverId: serverId, sessionId: $0)) }
+        }
+        var orphans: Set<String> = []
+        var isUnderIncognito = false
+        for (child, parent) in parentLinks[serverId] ?? [:]
+            where removedSessionIds.contains(parent) && !removedSessionIds.contains(child) {
+            if handedOn.contains(parent) {
+                orphans.insert(child)
+            } else if !isUnderIncognito {
+                isUnderIncognito = sessionTarget(serverId: serverId, sessionId: parent).isIncognito
+            }
         }
         var next = policy
-        next.forget([ScopedLockScope.session(serverId: serverId, sessionId: sessionId)])
+        addOwnLocks(to: orphans, serverId: serverId, in: &next)
+        next.forget([ScopedLockScope.workspace(serverId: serverId, workspaceId: workspaceId)]
+            + removedSessionIds.map { ScopedLockScope.session(serverId: serverId, sessionId: $0) })
         apply(next)
+        recordDeleted(handedOn, serverId: serverId)
+        // As in `forgetSession`.
+        if isUnderIncognito { return }
+        let unlocked = removedSessionIds.subtracting(handedOn)
+        removeParentLinks(serverId: serverId) { unlocked.contains($0) || unlocked.contains($1) }
+    }
+
+    /// Forgets a truly deleted session's own lock flag and parent links.
+    /// If the deleted session or any session ancestor above it carries a lock,
+    /// each direct child (loaded or known from stored links) receives its own
+    /// lock flag in the same save so it stays locked and offers Unlock on its own row.
+    /// Incognito is not a flag: children of an ended Incognito session get none.
+    func forgetSession(
+        serverId: String,
+        sessionId: String,
+        parentSessionId: String? = nil,
+        directChildren: [Session] = []
+    ) {
+        refreshStoredFlagsAfterProtectedData()
+        rememberParent(serverId: serverId, childSessionId: sessionId, parentSessionId: parentSessionId)
+        let target = sessionTarget(serverId: serverId, sessionId: sessionId)
+        let handsOnLock = hasSessionFlag(target)
+        if handsOnLock { rememberParents(serverId: serverId, sessions: directChildren) }
+        var next = policy
+        if handsOnLock {
+            let childIds = (parentLinks[serverId] ?? [:]).filter { $0.value == sessionId }.keys
+            addOwnLocks(to: Set(childIds), serverId: serverId, in: &next)
+        }
+        next.forget([ScopedLockScope.session(serverId: serverId, sessionId: sessionId)])
+        // Flags are stored before the links change: a kill in between leaves a stale link, never an unlocked child.
+        apply(next)
+        if handsOnLock {
+            recordDeleted([sessionId], serverId: serverId)
+            return
+        }
+        // Children under a running Incognito session stay gated through these links until it ends;
+        // a later session list prunes them. A repeated delete keeps the record of the first.
+        if target.isIncognito || isRecordedDeleted(serverId: serverId, sessionId: sessionId) { return }
+        removeParentLinks(serverId: serverId) { $0 == sessionId || $1 == sessionId }
+    }
+
+    /// Flags each session on its own. One that is open through its parent now stays open for this
+    /// generation, so a chat on screen is not covered because its parent was deleted.
+    private func addOwnLocks(to sessionIds: Set<String>, serverId: String, in next: inout ScopedLockPolicy) {
+        for sessionId in sessionIds {
+            let scope = ScopedLockScope.session(serverId: serverId, sessionId: sessionId)
+            if access(sessionTarget(serverId: serverId, sessionId: sessionId)) == .unlocked {
+                next.unlocks[scope] = next.generation
+            }
+            next.flags.insert(scope)
+            if let workspaceId = sessionLookup(serverId, sessionId)?.workspaceId, !workspaceId.isEmpty {
+                sessionWorkspaceIds[scope] = workspaceId
+            }
+        }
+    }
+
+    /// Whether `target`'s session or a session above it carries a lock flag of its own, or is about to.
+    private func hasSessionFlag(_ target: ScopedLockTarget) -> Bool {
+        target.inheritsDeletedLock || target.chain.contains { scope in
+            if case .session = scope { return flags.contains(scope) }
+            return false
+        }
     }
 
     // MARK: - Private
@@ -636,28 +813,71 @@ final class ScopedLockService {
         return stored
     }
 
-    private func saveParentLinks() {
-        defaults.set(try? JSONEncoder().encode(parentLinks), forKey: Self.parentLinksKey)
+    /// Encodes off the main thread; only the newest snapshot is written. Links learned before the
+    /// stored ones could be read wait for `refreshStoredFlagsAfterProtectedData`.
+    ///
+    /// `now` writes on this thread. It must not wait for the queue instead: a preferences write there
+    /// waits for the main thread when anything observes `UserDefaults` on the main queue.
+    private func saveParentLinks(now: Bool = false) {
+        guard !flagsMayBeUnread else { return }
+        let snapshot = parentLinks
+        let key = Self.parentLinksKey
+        nonisolated(unsafe) let targetDefaults = defaults
+        let newest = parentLinksToStore
+        let generation = newest.withLock { state -> UInt64 in
+            state = (state.generation &+ 1, snapshot)
+            return state.generation
+        }
+        if now {
+            targetDefaults.set(try? JSONEncoder().encode(snapshot), forKey: key)
+            return
+        }
+        Self.parentLinksWriteQueue.async {
+            guard generation == newest.withLock({ $0.generation }) else { return }
+            var written: UInt64
+            repeat {
+                let state = newest.withLock { $0 }
+                targetDefaults.set(try? JSONEncoder().encode(state.links), forKey: key)
+                written = state.generation
+            } while written != newest.withLock({ $0.generation })
+        }
     }
 
     private static func loadParentLinks(from defaults: UserDefaults) -> [String: [String: String]] {
-        guard let data = defaults.data(forKey: parentLinksKey),
-              let stored = try? JSONDecoder().decode([String: [String: String]].self, from: data) else { return [:] }
-        return stored
+        nonisolated(unsafe) let sourceDefaults = defaults
+        let key = Self.parentLinksKey
+        return parentLinksWriteQueue.sync {
+            guard let data = sourceDefaults.data(forKey: key),
+                  let stored = try? JSONDecoder().decode([String: [String: String]].self, from: data) else { return [:] }
+            return stored
+        }
     }
 
-    private static func reason(for target: ScopedLockTarget, policy: ScopedLockPolicy) -> String {
+    private static func reason(
+        for target: ScopedLockTarget,
+        policy: ScopedLockPolicy,
+        serverHasPlaces: @MainActor (_ serverId: String) -> Bool
+    ) -> String {
         switch policy.gatedScopes(target).first {
         case .server: String(localized: "Unlock this server")
-        case .workspace: String(localized: "Unlock this workspace")
+        case .workspace(let serverId, _):
+            if serverHasPlaces(serverId) { String(localized: "Unlock this project") } else { String(localized: "Unlock this workspace") }
         case .session, nil: String(localized: "Unlock this session")
         }
     }
 
-    private static func removeReason(for scope: ScopedLockScope) -> String {
+    private static func removeReason(
+        for scope: ScopedLockScope,
+        serverHasPlaces: @MainActor (_ serverId: String) -> Bool
+    ) -> String {
         switch scope {
         case .server: String(localized: "Remove the lock from this server")
-        case .workspace: String(localized: "Remove the lock from this workspace")
+        case .workspace(let serverId, _):
+            if serverHasPlaces(serverId) {
+                String(localized: "Remove the lock from this project")
+            } else {
+                String(localized: "Remove the lock from this workspace")
+            }
         case .session: String(localized: "Remove the lock from this session")
         }
     }

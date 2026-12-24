@@ -276,8 +276,11 @@ struct ChatRouteLockGateTests {
 
         // 2. With a session lock: a slow server does NOT hold up refreshSessionList;
         //    the lists stay unchanged (old middle-r is NOT inserted into sessionStore);
-        //    a 404 is asked only once across refreshes.
+        //    a 404 is asked only once across refreshes, and a locked parent deleted while the
+        //    phone was away (its own parent known) hands its lock to its child.
         locks.lock(.session(serverId: serverId, sessionId: "root-r"))
+        locks.lock(.session(serverId: serverId, sessionId: "deleted-parent"))
+        locks.rememberParent(serverId: serverId, childSessionId: "deleted-parent", parentSessionId: "elder-r")
         var releaseMiddle: CheckedContinuation<Void, Never>?
         connection._getSessionRecordForTesting = { id in
             asked.append(id)
@@ -312,6 +315,11 @@ struct ChatRouteLockGateTests {
             locks.isLocked(locks.sessionTarget(serverId: serverId, sessionId: "grandchild-r"))
         }
         #expect(lockedGrandchild, "grandchild-r was not locked by root-r after background ancestor link load")
+        let handedOver = await waitForMainActorCondition(timeout: .seconds(2)) {
+            locks.isFlagged(.session(serverId: serverId, sessionId: "orphan-r"))
+        }
+        #expect(handedOver, "the child of a deleted locked parent got no lock of its own to remove")
+        #expect(!locks.isFlagged(.session(serverId: serverId, sessionId: "deleted-parent")))
         // Session lists stayed unchanged: middle-r was NOT upserted into sessionStore or list projection.
         #expect(connection.sessionStore.session(id: "middle-r") == nil)
         #expect(Set(connection.sessionStore.listProjectionSessions.map(\.id)) == ["grandchild-r", "orphan-r"])

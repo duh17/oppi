@@ -410,7 +410,7 @@ final class SessionListCollection<
     /// read here are tracked.
     func apply(_ next: Snapshot) {
         guard let dataSource else { return }
-        tallies.syncVisibleWatches()
+        tallies.syncVisibleWatches(listed: Set(current.sessions.values.map(\.entry.session.id)))
         let display = root.sessionRows.display
         let themeID = root.themeStore.activeThemeID
         // A row draws its Agent's picture from the connection's icon cache, and a
@@ -807,99 +807,6 @@ extension SessionSearchStore {
     }
 }
 
-// MARK: - Lifecycle requests
-
-/// Stop, Resume, and Delete from a session list, sent to the session's
-/// server on `scope`. A failed request reports the list's alert message.
-@MainActor
-enum SessionListLifecycle {
-    /// Stops or resumes the session and stores the server's answer. False
-    /// when nothing was sent (no client) or the request failed.
-    @discardableResult
-    static func setRunning(
-        _ running: Bool,
-        _ session: Session,
-        scope: SessionRouteScope,
-        connection: ServerConnection,
-        onError: (String) -> Void
-    ) async -> Bool {
-        guard let api = connection.apiClient else { return false }
-        do {
-            let updated = running
-                ? try await api.resumeSession(scope: scope, sessionId: session.id)
-                : try await api.stopSession(scope: scope, sessionId: session.id)
-            connection.sessionStore.upsert(updated)
-            return true
-        } catch {
-            onError("\(running ? "Resume" : "Stop") failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    /// Dismisses the error the session stopped on and stores the server's answer, so the row leaves
-    /// Your Turn for its stopped fold.
-    static func dismiss(_ session: Session, connection: ServerConnection, onError: (String) -> Void) async {
-        guard let api = connection.apiClient else { return }
-        do {
-            connection.sessionStore.upsert(try await api.dismissSession(sessionId: session.id))
-        } catch {
-            onError("Dismiss failed: \(error.localizedDescription)")
-        }
-    }
-
-    /// A row's Archive (`SessionListRowActions.archive`); nil on a server that keeps no places.
-    static func archiveAction(
-        _ session: Session, connection: ServerConnection?, onError: @escaping (String) -> Void
-    ) -> (() -> Void)? {
-        guard let connection, connection.hasPlaces else { return nil }
-        return { Task { await archive(session, connection: connection, onError: onError) } }
-    }
-
-    /// Archives the session: a server that keeps sessions in places archives what it is asked to
-    /// delete, and restores it there, so this device keeps its draft, lock and cached timeline.
-    private static func archive(_ session: Session, connection: ServerConnection, onError: (String) -> Void) async {
-        guard let api = connection.apiClient, let scope = session.routeScope else { return }
-        do {
-            try await api.deleteSession(scope: scope, sessionId: session.id)
-            connection.sessionStore.remove(id: session.id)
-        } catch {
-            onError(String(localized: "Archive failed: \(error.localizedDescription)"))
-        }
-    }
-
-    /// Deletes the session on the server. The list, this device's cached
-    /// timeline, its lock, and its draft go only once the server no longer
-    /// has it (deleted, or already gone: 404); a refused delete keeps all of
-    /// them and reports the failure. True when the server no longer has it.
-    @discardableResult
-    static func delete(
-        _ session: Session,
-        scope: SessionRouteScope,
-        serverId: String,
-        connection: ServerConnection,
-        drafts: ComposerDraftStore,
-        onError: (String) -> Void
-    ) async -> Bool {
-        guard let api = connection.apiClient else { return false }
-        do {
-            try await api.deleteSession(scope: scope, sessionId: session.id)
-        } catch let apiError as APIError {
-            guard case .server(let status, _) = apiError, status == 404 else {
-                onError("Delete failed: \(apiError.localizedDescription)")
-                return false
-            }
-        } catch {
-            onError("Delete failed: \(error.localizedDescription)")
-            return false
-        }
-        connection.removeSession(session.id)
-        await TimelineCache.shared.removeTrace(session.id, serverId: serverId)
-        ScopedLockService.shared.forgetSession(serverId: serverId, sessionId: session.id)
-        drafts.clearDraft(serverID: serverId, workspaceID: scope.composerDraftScopeID, sessionID: session.id)
-        return true
-    }
-}
-
 // MARK: - Swipes and menu
 
 /// Long-press menu (Open, Dismiss, Stop/Resume, Lock/Unlock, Pin/Unpin, Copy
@@ -919,9 +826,10 @@ enum SessionListRowMenus {
     static func trailingSwipe(
         for session: Session,
         actions: SessionListRowActions,
-        palette: ThemePalette
+        palette: ThemePalette,
+        locks: ScopedLockService = .shared
     ) -> UISwipeActionsConfiguration {
-        if let archive = actions.archive(session) {
+        if let archive = archiveAction(session, actions, locks: locks) {
             let configuration = UISwipeActionsConfiguration(actions: [
                 swipeButton("Archive", symbol: IconRole.entityArchive.appleName, color: palette.ui.orange, action: archive),
             ] + (actions.pin(session).map { [$0.swipeAction(color: palette.ui.yellow)] } ?? []))
@@ -933,19 +841,19 @@ enum SessionListRowMenus {
         var buttons: [UIContextualAction] = []
         // UIContextualAction has no public accessibilityIdentifier: UI tests
         // find these by their visible titles after the swipe.
-        if let dismiss = dismissAction(session, actions) {
+        if let dismiss = dismissAction(session, actions, locks: locks) {
             buttons.append(swipeButton("Dismiss", symbol: "xmark", color: palette.ui.blue, action: dismiss))
         }
         if isStopped {
-            if let resume = resume(session, actions) {
-                buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green) { resume(session) })
+            if let resume = resumeAction(session, actions, locks: locks) {
+                buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green, action: resume))
             }
-            if let delete = actions.delete(session) {
+            if let delete = deleteAction(session, actions, locks: locks) {
                 // Delete only asks (the confirmation deletes), so it is not destructive here.
                 buttons.append(swipeButton("Delete", symbol: "trash.fill", color: palette.ui.red, action: delete))
             }
-        } else if let stop = actions.stop {
-            buttons.append(swipeButton("Stop", symbol: "stop.fill", color: palette.ui.orange) { stop(session) })
+        } else if let stop = stopAction(session, actions, locks: locks) {
+            buttons.append(swipeButton("Stop", symbol: "stop.fill", color: palette.ui.orange, action: stop))
         }
         if let pin = actions.pin(session) {
             buttons.append(pin.swipeAction(color: palette.ui.yellow))
@@ -961,36 +869,45 @@ enum SessionListRowMenus {
     static func contextMenu(
         for session: Session,
         actions: SessionListRowActions,
-        in list: UIView
+        in list: UIView,
+        locks: ScopedLockService = .shared
     ) -> UIContextMenuConfiguration {
         UIContextMenuConfiguration(identifier: session.id as NSString, previewProvider: nil) { [weak list] _ in
             guard let list else { return nil }
-            return menu(for: session, actions: actions, in: list)
+            return menu(for: session, actions: actions, in: list, locks: locks)
         }
     }
 
     /// System menu rows: plain outline symbols, no tint, like Mail and Files.
-    static func menu(for session: Session, actions: SessionListRowActions, in list: UIView) -> UIMenu {
+    static func menu(
+        for session: Session,
+        actions: SessionListRowActions,
+        in list: UIView,
+        locks: ScopedLockService = .shared
+    ) -> UIMenu {
         var main: [UIMenuElement] = [
             UIAction(title: String(localized: "Open"), image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { _ in
                 actions.open(session)
             },
         ]
-        let archive = actions.archive(session)
-        if archive == nil, let dismiss = dismissAction(session, actions) {
+        let archive = archiveAction(session, actions, locks: locks)
+        if archive == nil, let dismiss = dismissAction(session, actions, locks: locks) {
             main.append(menuAction("Dismiss", symbol: "xmark.circle", id: "session.dismiss.\(session.id)", action: dismiss))
         }
         if archive != nil {
             // Its server rests and wakes a session by itself.
         } else if session.status == .stopped {
-            if let resume = resume(session, actions) {
-                main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") { resume(session) })
+            if let resume = resumeAction(session, actions, locks: locks) {
+                main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)", action: resume))
             }
-        } else if let stop = actions.stop {
-            main.append(menuAction("Stop", symbol: "stop.circle", id: "session.stop.\(session.id)") { stop(session) })
+        } else if let stop = stopAction(session, actions, locks: locks) {
+            main.append(menuAction("Stop", symbol: "stop.circle", id: "session.stop.\(session.id)", action: stop))
+        }
+        if let rename = renameAction(session, actions, locks: locks) {
+            main.append(menuAction("Rename", symbol: IconRole.actionRename.appleName, id: "session.rename.\(session.id)", action: rename))
         }
         if let target = actions.lockTarget(session) {
-            main.append(lockAction(target, sessionId: session.id))
+            main.append(lockAction(target, sessionId: session.id, locks: locks))
         }
         if let pin = actions.pin(session) {
             main.append(pin.action)
@@ -1010,7 +927,7 @@ enum SessionListRowMenus {
         var last: [UIMenuElement] = [copy]
         if let archive {
             last.append(menuAction("Archive", symbol: IconRole.entityArchive.appleName, id: "session.archive.\(session.id)", action: archive))
-        } else if session.status == .stopped, let delete = actions.delete(session) {
+        } else if session.status == .stopped, let delete = deleteAction(session, actions, locks: locks) {
             let deleteAction = menuAction("Delete", symbol: "trash", id: "session.menuDelete.\(session.id)", action: delete)
             deleteAction.attributes = .destructive
             last.append(deleteAction)
@@ -1019,19 +936,71 @@ enum SessionListRowMenus {
         return UIMenu(children: groups)
     }
 
+    /// VoiceOver custom actions mirroring the row's trailing swipes, with the same lock gate.
+    static func accessibilityActions(
+        for session: Session, actions: SessionListRowActions, locks: ScopedLockService = .shared
+    ) -> [UIAccessibilityCustomAction] {
+        func vo(_ title: String, _ run: @escaping @MainActor () -> Void) -> UIAccessibilityCustomAction {
+            UIAccessibilityCustomAction(name: title) { _ in run(); return true }
+        }
+        var result: [UIAccessibilityCustomAction] = []
+        if let archive = archiveAction(session, actions, locks: locks) {
+            result.append(vo(ServerPlaceWords.archiveSession, archive))
+        } else {
+            if let dismiss = dismissAction(session, actions, locks: locks) { result.append(vo(String(localized: "Dismiss"), dismiss)) }
+            if session.status == .stopped {
+                if let resume = resumeAction(session, actions, locks: locks) { result.append(vo(String(localized: "Resume"), resume)) }
+                if let delete = deleteAction(session, actions, locks: locks) { result.append(vo(String(localized: "Delete"), delete)) }
+            } else if let stop = stopAction(session, actions, locks: locks) {
+                result.append(vo(String(localized: "Stop"), stop))
+            }
+        }
+        if let pin = actions.pin(session)?.accessibilityAction { result.append(pin) }
+        return result
+    }
+
+    /// Runs `action` only once `session` (including any parent, workspace, or server lock) is unlocked;
+    /// cancelled or refused authentication does nothing.
+    private static func gated(
+        _ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService, perform action: @escaping () -> Void
+    ) -> @MainActor () -> Void {
+        { @MainActor in
+            guard let target = actions.lockTarget(session) else { action(); return }
+            if locks.gate(target, onUnlock: { action() }) { action() }
+        }
+    }
+
+    private static func renameAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        actions.rename(session).map { gated(session, actions, locks: locks, perform: $0) }
+    }
+
+    private static func archiveAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        actions.archive(session).map { gated(session, actions, locks: locks, perform: $0) }
+    }
+
+    private static func deleteAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        actions.delete(session).map { gated(session, actions, locks: locks, perform: $0) }
+    }
+
+    private static func stopAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        actions.stop.map { stop in gated(session, actions, locks: locks) { stop(session) } }
+    }
+
     /// Dismiss only for a session that stopped on an error, on a server that can dismiss.
-    private static func dismissAction(_ session: Session, _ actions: SessionListRowActions) -> (() -> Void)? {
-        session.stoppedErrorReason == nil ? nil : actions.dismiss(session)
+    private static func dismissAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        guard session.stoppedErrorReason != nil, let dismiss = actions.dismiss(session) else { return nil }
+        return gated(session, actions, locks: locks, perform: dismiss)
     }
 
     /// Incognito sessions cannot resume, nor can a session its server no longer runs.
-    private static func resume(_ session: Session, _ actions: SessionListRowActions) -> ((Session) -> Void)? {
-        session.status == .stopped && session.ephemeral != true && actions.resumes(session) ? actions.resume : nil
+    private static func resumeAction(_ session: Session, _ actions: SessionListRowActions, locks: ScopedLockService) -> (@MainActor () -> Void)? {
+        guard session.status == .stopped, session.ephemeral != true, actions.resumes(session),
+              let resume = actions.resume else { return nil }
+        return gated(session, actions, locks: locks) { resume(session) }
     }
 
     /// Lock never asks; Unlock removes the lock and asks for device authentication.
-    private static func lockAction(_ target: ScopedLockTarget, sessionId: String) -> UIAction {
-        let locks = ScopedLockService.shared
+    private static func lockAction(_ target: ScopedLockTarget, sessionId: String, locks: ScopedLockService) -> UIAction {
         let scope = target.scope
         if locks.isFlagged(scope) {
             return menuAction("Unlock", symbol: "lock.open", id: "session.unlock.\(sessionId)") {
@@ -1047,7 +1016,7 @@ enum SessionListRowMenus {
         _ title: String.LocalizationValue,
         symbol: String,
         id: String,
-        action: @escaping () -> Void
+        action: @escaping @MainActor () -> Void
     ) -> UIAction {
         let item = UIAction(title: String(localized: title), image: UIImage(systemName: symbol)) { _ in action() }
         item.accessibilityIdentifier = id
@@ -1058,7 +1027,7 @@ enum SessionListRowMenus {
         _ title: String.LocalizationValue,
         symbol: String,
         color: UIColor,
-        action: @escaping () -> Void
+        action: @escaping @MainActor () -> Void
     ) -> UIContextualAction {
         let button = UIContextualAction(style: .normal, title: String(localized: title)) { _, _, completion in
             action()

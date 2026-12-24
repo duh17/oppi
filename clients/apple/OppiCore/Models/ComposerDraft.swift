@@ -115,10 +115,27 @@ struct ComposerDraftAttachment: Codable, Equatable, Sendable {
     }
 }
 
+/// The host's queued messages this phone is moving into its draft, by item id. Stored with the
+/// draft's words in one write, so a lost answer or a relaunch neither drops one nor adds it twice.
+struct ReturnedMessageIDs: Codable, Equatable, Sendable {
+    /// Waited when this phone pressed Stop and not listed by the host since. A Stop on another
+    /// device adds none: its messages are that device's to take.
+    var stopped: [String] = []
+    /// In the draft, and the host has not confirmed yet that it let go.
+    var inDraft: [String] = []
+
+    var isEmpty: Bool { stopped.isEmpty && inDraft.isEmpty }
+}
+
 struct ComposerDraftPayload: Codable, Equatable, Sendable {
     var text: String
     var repoPointers: [ComposerDraftRepoPointer]
     var attachments: [ComposerDraftAttachment]
+    /// Only on a stored draft; nil when there are none.
+    var returned: ReturnedMessageIDs?
+
+    /// The draft without `returned`: what a send sends.
+    var words: Self { Self(text: text, repoPointers: repoPointers, attachments: attachments) }
 
     static let empty = Self(text: "", repoPointers: [], attachments: [])
 
@@ -133,13 +150,13 @@ struct ComposerDraftPayload: Codable, Equatable, Sendable {
     }
 
     var isEmpty: Bool {
-        text.isEmpty && repoPointers.isEmpty && attachments.isEmpty
+        text.isEmpty && repoPointers.isEmpty && attachments.isEmpty && returned == nil
     }
 }
 
 extension ComposerDraftPayload {
     private enum CodingKeys: String, CodingKey {
-        case text, repoPointers, attachments
+        case text, repoPointers, attachments, returned
     }
 
     init(from decoder: Decoder) throws {
@@ -147,6 +164,7 @@ extension ComposerDraftPayload {
         text = try container.decode(String.self, forKey: .text)
         repoPointers = try container.decode([ComposerDraftRepoPointer].self, forKey: .repoPointers)
         attachments = try container.decodeIfPresent([ComposerDraftAttachment].self, forKey: .attachments) ?? []
+        returned = try container.decodeIfPresent(ReturnedMessageIDs.self, forKey: .returned)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -154,6 +172,7 @@ extension ComposerDraftPayload {
         try container.encode(text, forKey: .text)
         try container.encode(repoPointers, forKey: .repoPointers)
         try container.encode(attachments, forKey: .attachments)
+        try container.encodeIfPresent(returned, forKey: .returned)
     }
 }
 

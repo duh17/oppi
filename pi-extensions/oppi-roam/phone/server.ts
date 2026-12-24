@@ -71,7 +71,7 @@ import { answers, composeCapabilities, composePairings, composePhones, type Open
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn } from "./session.ts";
+import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn, rename } from "./session.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsEntry } from "./subagents.ts";
 import { mended } from "./text.ts";
@@ -949,15 +949,25 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
           );
           return { dialogs: archived ? [] : await cardsNow(id, ctx), serverNow: Date.now() };
         }),
-        // A command to a chat whose stream isn't open: the app sends only an Ask card's answer so.
-        [at("POST", `${session}/command`)]: route(async (request, ctx) => {
-          const frame = await bodyOf(request);
-          if (frame.type !== "extension_ui_response") return undefined;
-          const id = request.params.session ?? "";
-          await openSession(ctx, id);
-          await answerCard(id, frame, ctx);
-          return { messages: [{ type: "command_result", command: frame.type, success: true, ...(frame.requestId ? { requestId: frame.requestId } : {}) }] };
-        }),
+        // A command to a chat whose stream isn't open (Ask card answer, or renaming from a session list).
+        ...Object.fromEntries(
+          ["/sessions/:session/command", `${session}/command`].map((path) => [
+            at("POST", path),
+            route(async (request, ctx) => {
+              const frame = await bodyOf(request);
+              const id = request.params.session ?? "";
+              if (frame.type === "extension_ui_response") {
+                await openSession(ctx, id);
+                await answerCard(id, frame, ctx);
+              } else if (frame.type === "set_session_name") {
+                await rename(ctx, id, String(frame.name ?? ""));
+              } else {
+                return undefined;
+              }
+              return { messages: [{ type: "command_result", command: frame.type, success: true, ...(frame.requestId ? { requestId: frame.requestId } : {}) }] };
+            }),
+          ]),
+        ),
         [at("POST", `${session}/stop`)]: route(async (request, ctx) => {
           const { id, feed } = await openSession(ctx, request.params.session ?? "");
           await allowed(withTicks(feed, "stop"), "stop it").abort(ctx);

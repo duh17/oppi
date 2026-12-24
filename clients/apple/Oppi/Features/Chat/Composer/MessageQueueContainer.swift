@@ -4,8 +4,12 @@ struct MessageQueueSurfaceConfiguration {
     let queue: MessageQueueState
     /// Nil when the host cannot withdraw a queued message: no remove buttons.
     let onRemove: ((String) async throws -> Void)?
-    /// Nil when the host cannot hand the queue back: no Edit in composer.
+    /// Nil when the host cannot hand the whole queue back: no Edit in composer.
     let onEditInComposer: (() async throws -> Void)?
+    /// What this chat's server calls the busy send modes.
+    var words: BusySendWords = .followUp
+    /// Nil unless the host supports withdrawing one waiting message into the composer without `take_queue`.
+    var onEditItem: ((MessageQueueItem) async throws -> Void)? = nil
     var error: String? = nil
     /// Clears `error` at its source: the error auto-dismisses and has a Dismiss button.
     var onDismissError: () -> Void = {}
@@ -165,9 +169,12 @@ final class MessageQueueView: UIView {
     func apply(_ configuration: MessageQueueSurfaceConfiguration, themeID: ThemeID) {
         let shown = Shown(
             queue: configuration.queue,
+            words: configuration.words,
             error: configuration.error,
             themeID: themeID,
-            removes: configuration.onRemove != nil
+            removes: configuration.onRemove != nil,
+            editsAll: configuration.onEditInComposer != nil,
+            editsItem: configuration.onEditItem != nil
         )
         self.configuration = configuration
         guard shown != self.shown else { return }
@@ -178,9 +185,12 @@ final class MessageQueueView: UIView {
 
     private struct Shown: Equatable {
         let queue: MessageQueueState
+        let words: BusySendWords
         let error: String?
         let themeID: ThemeID
         let removes: Bool
+        let editsAll: Bool
+        let editsItem: Bool
     }
 
     private var shown: Shown?
@@ -190,7 +200,8 @@ final class MessageQueueView: UIView {
         if presentation == .standalone {
             let count = MessageQueueAttachmentPresentation.countSubtitle(
                 steeringCount: configuration.queue.steering.count,
-                followUpCount: configuration.queue.followUp.count
+                followUpCount: configuration.queue.followUp.count,
+                words: configuration.words
             )
             toggleTitle.textColor = palette.ui.fg
             toggleCount.text = count
@@ -225,8 +236,8 @@ final class MessageQueueView: UIView {
         editRow.isHidden = !expanded || configuration.onEditInComposer == nil
         for view in sections.arrangedSubviews { view.removeFromSuperview() }
         if expanded {
-            addSection("Steering", items: configuration.queue.steering)
-            addSection("Follow-up", items: configuration.queue.followUp)
+            addSection(configuration.words.mode(.steer), items: configuration.queue.steering)
+            addSection(configuration.words.mode(.followUp), items: configuration.queue.followUp)
         }
         editButton.isEnabled = !isUpdating && configuration.hasVisibleEntry
         editButton.tintColor = palette.ui.blue
@@ -289,27 +300,41 @@ final class MessageQueueView: UIView {
             body.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -8),
         ])
 
-        guard configuration?.onRemove != nil else { return well }
-        let remove = UIButton(type: .custom)
-        remove.setImage(UIImage(systemName: "trash"), for: .normal)
-        remove.tintColor = palette.ui.comment
-        remove.isEnabled = !isUpdating
-        remove.accessibilityLabel = "Remove queued message"
-        remove.accessibilityIdentifier = "chat.messageQueue.remove.\(item.id)"
-        let id = item.id
-        remove.addAction(UIAction { [weak self] _ in
-            guard let onRemove = self?.configuration?.onRemove else { return }
-            self?.run { try await onRemove(id) }
-        }, for: .touchUpInside)
+        var row: [UIView] = [well]
+        if configuration?.onEditItem != nil, item.isCarriable {
+            row.append(itemButton("edit", item, icon: .icon(.actionEdit), label: "Edit queued message") { [weak self] in
+                try await self?.configuration?.onEditItem?(item)
+            })
+        }
+        if configuration?.onRemove != nil {
+            row.append(itemButton("remove", item, icon: UIImage(systemName: "trash"), label: "Remove queued message") { [weak self] in
+                try await self?.configuration?.onRemove?(item.id)
+            })
+        }
+        guard row.count > 1 else { return well }
+        let stack = UIStackView(arrangedSubviews: row)
+        stack.axis = .horizontal
+        stack.alignment = .top
+        stack.spacing = 8
+        return stack
+    }
+
+    private func itemButton(
+        _ name: String, _ item: MessageQueueItem, icon: UIImage?, label: String,
+        operation: @escaping () async throws -> Void
+    ) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.setImage(icon, for: .normal)
+        button.tintColor = palette.ui.comment
+        button.isEnabled = !isUpdating
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = "chat.messageQueue.\(name).\(item.id)"
+        button.addAction(UIAction { [weak self] _ in self?.run(operation) }, for: .touchUpInside)
         NSLayoutConstraint.activate([
-            remove.widthAnchor.constraint(equalToConstant: 45),
-            remove.heightAnchor.constraint(equalToConstant: 45),
+            button.widthAnchor.constraint(equalToConstant: 45),
+            button.heightAnchor.constraint(equalToConstant: 45),
         ])
-        let row = UIStackView(arrangedSubviews: [well, remove])
-        row.axis = .horizontal
-        row.alignment = .top
-        row.spacing = 8
-        return row
+        return button
     }
 
     private func attachmentStrip(_ chips: [MessageQueueVisibleAttachment]) -> UIView {

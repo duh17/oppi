@@ -1480,6 +1480,13 @@ struct AppOpenerTests {
         #expect(harness.intentTrigger.peek() == nil)
     }
 
+    @Test func aMessageAnIntentCouldNotSendWaitsAsTheSessionsDraft() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        #expect(await harness.opener.keepUnsentPrompt("Water the plants", serverId: "server-a", sessionId: "held", workspaceId: "w1"))
+        let key = try #require(ComposerDraftKey(serverID: "server-a", workspaceID: "w1", sessionID: "held"))
+        #expect(harness.composerDraftStore.record(for: key)?.payload.text == "Water the plants")
+    }
+
     @Test func leftoverSiriReceiptOpensAtLaunch() async throws {
         let harness = await OpenerHarness(servers: [makeServer("server-a")], launch: false)
         harness.addSession("created", workspaceId: "w1", to: "server-a")
@@ -2436,6 +2443,25 @@ struct AppOpenerTests {
 
         #expect(harness.stackSessionIds.isEmpty, "unknown session opened while server was unreachable and a session lock existed")
         #expect(harness.opener._parkedRequestForTesting != nil, "unreachable link was not parked for retry")
+        #expect(harness.connection(server.id).extensionToast?.contains("check this session") == true)
+    }
+
+    @Test("an outside link to an unknown session also returns unreachable when only a workspace lock exists")
+    func unknownSessionLinkIsUnreachableWhenWorkspaceLockExists() async throws {
+        let server = makeServer("srv-ws-offline-lock")
+        let harness = await OpenerHarness(servers: [server], authOutcomes: [.cancelled])
+        harness.connection(server.id)._getSessionRecordForTesting = { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        harness.scopedLock.lock(.workspace(serverId: server.id, workspaceId: "w-locked"))
+
+        let link = try #require(URL(string: "oppi://session/unknown-in-ws?server=\(server.id)"))
+        harness.opener.follow(AppOpenRequest(url: link, origin: .external))
+        await harness.settle()
+
+        #expect(harness.stackSessionIds.isEmpty)
+        #expect(harness.opener._parkedRequestForTesting != nil)
+        #expect(harness.connection(server.id).extensionToast?.contains("check this session") == true)
     }
 
     @Test("a link to a grandchild loads its unloaded middle ancestor before checking the parent lock")

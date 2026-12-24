@@ -315,10 +315,132 @@ struct PaneRestorationTests: PaneFixtureBuilding {
 
         #expect(root.navigation.workspaceStackRouteElements == [.entry(gone), .entry(unpaired)])
         #expect(PaneEntries.state(of: unpaired, coordinator: root.coordinator) == .missing(.server))
-        // The test server has no live transport, so its badge says offline:
-        // a session it might still have waits on the server, never "missing".
+        // Before any connect attempt fails, a session not yet in the stores stays connecting (never "Is Offline").
+        #expect(PaneEntries.state(of: gone, coordinator: root.coordinator) == .connecting)
+        // Once a connect attempt actually fails, it reports unreachable(.retry) — never "missing" while unverified.
+        root.coordinator.connection(for: serverId)?.failTransportTerminallyForTesting()
         #expect(PaneEntries.state(of: gone, coordinator: root.coordinator) == .unreachable(.retry))
         #expect(PaneEntries.state(of: gone, coordinator: root.coordinator, lookedUp: .absent) == .missing(.session))
+    }
+
+    @Test func restoredSessionLeafShowsConnectingUntilAConnectAttemptFails() async throws {
+        let root = try await makeRoot(sessions: [])
+        let entry = PaneStackEntry(serverId: serverId, route: .session("s-relaunch"))
+        root.navigation.open(.page(.entry(entry)))
+        // Hold session lookup open so the leaf renders its connection state while startup runs.
+        let gate = AsyncStream<Void>.makeStream()
+        root.coordinator._getSessionRecordForTesting = { _, _ in
+            for await _ in gate.stream {}
+            throw URLError(.cannotConnectToHost)
+        }
+        defer { gate.continuation.finish() }
+
+        let screen = PaneLeafStateViewController(entry: entry, root: root)
+        let window = try makeWindow()
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // 1. Before any failure (even when apiClient is up and stream sync hasn't finished),
+        // the leaf shows connecting — never "Is Offline".
+        screen.updatePropertiesIfNeeded()
+        #expect(screen.shownState == .connecting)
+        #expect(screen.view.accessibilityIdentifier == "pane.state.connecting")
+
+        // 2. Once a real connect attempt fails, the leaf switches to unreachable(.retry) ("Is Offline").
+        root.coordinator.connection(for: serverId)?.failTransportTerminallyForTesting()
+        screen.setNeedsUpdateProperties()
+        screen.updatePropertiesIfNeeded()
+        #expect(screen.shownState == .unreachable(.retry))
+        #expect(screen.view.accessibilityIdentifier == "pane.state.unreachable")
+    }
+
+    @Test func unansweredLookupWhileTransportHasNoClientDoesNotFlashOfflineDuringReconnect() async throws {
+        let root = try await makeRoot(sessions: [])
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        // Simulate a connection with no API client yet while still connecting (e.g. cold-launch / waking / reconnecting).
+        connection.setAPIClientForTesting(nil)
+        connection.attemptIsPlanned = { true }
+        let entry = PaneStackEntry(serverId: serverId, route: .session("s-cold-lookup"))
+        root.navigation.open(.page(.entry(entry)))
+        root.coordinator._getSessionRecordForTesting = { _, _ in
+            throw URLError(.timedOut)
+        }
+
+        let screen = PaneLeafStateViewController(entry: entry, root: root)
+        let window = try makeWindow()
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        screen.updatePropertiesIfNeeded()
+        // Wait for the lookup task to finish returning .unreachable.
+        try await Task.sleep(for: .milliseconds(150))
+        screen.updatePropertiesIfNeeded()
+        // Because the transport has no API client yet and hasn't given up, stay in .connecting rather than flashing "Is Offline".
+        #expect(screen.shownState == .connecting)
+        #expect(screen.view.accessibilityIdentifier == "pane.state.connecting")
+    }
+
+    @Test func timedOutTransportAttemptStaysConnectingWhileWakingThenShowsOfflineWithRetry() async throws {
+        let root = try await makeRoot(sessions: [])
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        let credentials = try #require(connection.credentials)
+        connection.setAPIClientForTesting(nil)
+        connection.route.wake.sceneIsActive = true
+        var wakeExpiry: CheckedContinuation<Void, any Error>?
+        connection.route.wake.sleep = { _ in
+            try await withCheckedThrowingContinuation { wakeExpiry = $0 }
+        }
+        defer { wakeExpiry?.resume(throwing: CancellationError()) }
+
+        let entry = PaneStackEntry(serverId: serverId, route: .session("s-sleep-timeout"))
+        root.navigation.open(.page(.entry(entry)))
+        root.coordinator._getSessionRecordForTesting = { _, _ in
+            throw URLError(.timedOut)
+        }
+
+        let screen = PaneLeafStateViewController(entry: entry, root: root)
+        let window = try makeWindow()
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // First setup attempt times out and is retried on timer (not a terminal failure).
+        let configured = await connection.route.configureForUse(
+            credentials: credentials,
+            serverInfoBootstrap: { _, _ in throw URLError(.timedOut) }
+        )
+        #expect(!configured)
+        #expect(connection.apiClient == nil)
+        #expect(connection.route.hasFailed)
+        #expect(connection.route.canRetryInitialTransportOnTimer)
+        #expect(connection.isWakingServer)
+
+        screen.updatePropertiesIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            screen.updatePropertiesIfNeeded()
+            return screen.shownState == .connecting
+        })
+        try await Task.sleep(for: .milliseconds(150))
+        screen.updatePropertiesIfNeeded()
+        // While the server is in its wake window, stay in "Connecting…".
+        #expect(screen.shownState == .connecting)
+        #expect(screen.view.accessibilityIdentifier == "pane.state.connecting")
+
+        // Once the wake window ends and retries keep running with no client, show "Is Offline" and Retry.
+        let expiry = try #require(wakeExpiry)
+        wakeExpiry = nil
+        expiry.resume()
+        let becameOffline = await waitForMainActorCondition(timeout: .seconds(2)) {
+            screen.updatePropertiesIfNeeded()
+            return !connection.isWakingServer && screen.shownState == .unreachable(.retry)
+        }
+        #expect(becameOffline, "expected .unreachable(.retry) after wake window ended, got \(String(describing: screen.shownState))")
+        #expect(screen.view.accessibilityIdentifier == "pane.state.unreachable")
+        let config = try #require(screen.stateConfigurationForTesting)
+        #expect(config.text?.contains("Is Offline") == true)
+        #expect(config.button.title == String(localized: "Retry"))
     }
 
     @Test func leftoverPanesForTheOldLocalHostRestoreAsTheirLeafStates() async throws {

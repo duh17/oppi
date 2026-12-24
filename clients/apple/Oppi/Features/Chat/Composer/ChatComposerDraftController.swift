@@ -59,6 +59,9 @@ final class ChatComposerDraftController {
     }
 
     private(set) var mode: Mode = .message
+    /// Stored beside the message draft. They outlive its words: a sent or cleared draft still
+    /// owes the host its answer.
+    @ObservationIgnored var returnedIDs = ReturnedMessageIDs()
     let mediaImportGate = ComposerMediaImportGate()
 
     @ObservationIgnored private weak var store: ComposerDraftStore?
@@ -132,6 +135,7 @@ final class ChatComposerDraftController {
         self.store = store
         self.key = key
         self.isEphemeral = isEphemeral
+        returnedIDs = isEphemeral ? .init() : store.record(for: key)?.payload.returned ?? .init()
 
         let restoredPayload: ComposerDraftPayload
         if let initialSeed {
@@ -142,7 +146,7 @@ final class ChatComposerDraftController {
         } else if isEphemeral {
             restoredPayload = .empty
         } else if let record = store.record(for: key) {
-            restoredPayload = record.payload
+            restoredPayload = record.payload.words
         } else {
             restoredPayload = .empty
         }
@@ -152,7 +156,7 @@ final class ChatComposerDraftController {
         if isEphemeral {
             store.clearDraft(for: key)
             restoredAttachments = pendingUnscopedAttachments
-        } else if let record = store.record(for: key), record.payload == restoredPayload {
+        } else if let record = store.record(for: key), record.payload.words == restoredPayload {
             restoredAttachments = restoredPayload.attachments.compactMap { attachment in
                 PendingAttachment(
                     composerDraftAttachment: attachment,
@@ -164,12 +168,12 @@ final class ChatComposerDraftController {
             restoredAttachments = pendingUnscopedAttachments
             if !restoredPayload.isEmpty {
                 let normalized = store.setDraft(
-                    restoredPayload,
+                    storedPayload(restoredPayload),
                     attachmentData: Self.attachmentData(from: restoredAttachments),
                     attachmentFiles: Self.attachmentFiles(from: restoredAttachments),
                     for: key
                 )
-                messagePayload = normalized?.payload ?? restoredPayload
+                messagePayload = normalized?.payload.words ?? restoredPayload
             }
         }
         pendingAttachments = restoredAttachments
@@ -280,6 +284,9 @@ final class ChatComposerDraftController {
             applyVisiblePayload(.empty)
         }
     }
+
+    /// The message draft's text, also while the field shows an answer or a review comment.
+    var messageText: String { mode == .message ? text : messagePayload.text }
 
     @discardableResult
     func setPendingAttachments(_ attachments: [PendingAttachment]) -> Bool {
@@ -513,15 +520,14 @@ final class ChatComposerDraftController {
         key: ComposerDraftKey
     ) {
         guard let current = store.record(for: key) else { return }
-        if current.payload == snapshot.payload || current.revision == snapshot.revision {
-            store.clearDraft(for: key)
-            return
-        }
-        guard current.payload.attachments.contains(where: { submittedAttachmentIDs.contains($0.id) }) else {
-            return
-        }
         var remaining = current.payload
-        remaining.attachments.removeAll { submittedAttachmentIDs.contains($0.id) }
+        if remaining.words == snapshot.payload || current.revision == snapshot.revision {
+            remaining = .empty
+            remaining.returned = current.payload.returned
+        } else {
+            guard remaining.attachments.contains(where: { submittedAttachmentIDs.contains($0.id) }) else { return }
+            remaining.attachments.removeAll { submittedAttachmentIDs.contains($0.id) }
+        }
         if remaining.isEmpty {
             store.clearDraft(for: key)
         } else {
@@ -545,7 +551,7 @@ final class ChatComposerDraftController {
             }
             if !isEphemeral,
                let key,
-               store?.record(for: key)?.payload != messagePayload {
+               store?.record(for: key)?.payload.words != messagePayload {
                 persistMessagePayload()
             }
             if mode == .message {
@@ -559,7 +565,7 @@ final class ChatComposerDraftController {
             pendingAttachments = snapshot.pendingAttachments
             if !isEphemeral,
                let key,
-               store?.record(for: key)?.payload != snapshot.payload {
+               store?.record(for: key)?.payload.words != snapshot.payload {
                 persistMessagePayload()
             }
         } else if messagePayload != snapshot.payload {
@@ -606,20 +612,37 @@ final class ChatComposerDraftController {
         return newText == discarded
     }
 
+    /// Writes the draft and `returnedIDs` to disk now. False when they are not there: a call holds
+    /// the composer, the draft is memory-only, or the write failed.
+    @discardableResult
+    func saveToDisk() -> Bool {
+        guard !isEphemeral, setAside == nil, let key, let store else { return false }
+        persistMessagePayload()
+        guard let record = store.record(for: key) else { return storedPayload(messagePayload).isEmpty }
+        return record.payload == storedPayload(messagePayload) && store.saveLifecycleFallback(record)
+    }
+
+    private func storedPayload(_ words: ComposerDraftPayload) -> ComposerDraftPayload {
+        var payload = words
+        payload.returned = returnedIDs.isEmpty ? nil : returnedIDs
+        return payload
+    }
+
     private func persistMessagePayload() {
         guard !isEphemeral, setAside == nil, let key, let store else { return }
-        if messagePayload.isEmpty {
+        let payload = storedPayload(messagePayload)
+        if payload.isEmpty {
             store.clearDraft(for: key)
         } else {
             let draftAttachments = pendingAttachments + dispatchedHiddenAttachments
             let record = store.setDraft(
-                messagePayload,
+                payload,
                 attachmentData: Self.attachmentData(from: draftAttachments),
                 attachmentFiles: Self.attachmentFiles(from: draftAttachments),
                 for: key
             )
             if let record {
-                messagePayload = record.payload
+                messagePayload = record.payload.words
             }
         }
     }

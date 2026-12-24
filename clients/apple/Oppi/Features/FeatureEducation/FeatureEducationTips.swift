@@ -65,6 +65,17 @@ enum FeatureEducationTips {
         icon: .educationSendMode
     )
 
+    /// The busy-mode tip in the words of the chat's server; the same tip, shown once.
+    static func busySendMode(_ words: BusySendWords) -> FeatureEducationTipDescriptor {
+        guard words == .queue else { return busySendMode }
+        return FeatureEducationTipDescriptor(
+            id: busySendMode.id,
+            title: busySendMode.title,
+            message: "Use Steer for this turn. Use Queue for the next instruction.",
+            icon: busySendMode.icon
+        )
+    }
+
     static let reviewCommentSelection = FeatureEducationTipDescriptor(
         id: "review-selection",
         title: "Comment from code",
@@ -83,6 +94,41 @@ enum FeatureEducationTips {
         message: "Files, Git, and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar.",
         icon: .educationMoreTools
     )
+
+    /// Tailors the top-bar menu tip to the tools this server actually offers in the `•••` menu.
+    /// Returns `nil` when the server offers no extra tools (only `Edit` is in the menu).
+    static func topBarMoreToolsDescriptor(
+        offersFiles: Bool,
+        offersGit: Bool,
+        offersOutline: Bool,
+        offersTerminal: Bool
+    ) -> FeatureEducationTipDescriptor? {
+        if offersFiles, offersGit { return topBarMoreTools }
+        let message: String
+        if offersFiles {
+            message = (offersOutline || offersTerminal)
+                ? "Files and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+                : "Files is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+        } else if offersGit {
+            message = (offersOutline || offersTerminal)
+                ? "Git and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+                : "Git is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+        } else if offersOutline, offersTerminal {
+            message = "Outline and Terminal are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+        } else if offersOutline {
+            message = "Outline is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+        } else if offersTerminal {
+            message = "Terminal is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+        } else {
+            return nil
+        }
+        return FeatureEducationTipDescriptor(
+            id: topBarMoreTools.id,
+            title: topBarMoreTools.title,
+            message: message,
+            icon: topBarMoreTools.icon
+        )
+    }
 
 #if DEBUG
     static let p0TipTypes: [any Tip.Type] = [
@@ -147,9 +193,9 @@ enum FeatureEducationTips {
         if descriptor == openToolDetails { return FeatureEducationTipHandle(OpenToolDetailsTip()) }
         if descriptor == toolOutputShortcuts { return FeatureEducationTipHandle(ToolOutputShortcutsTip()) }
         if descriptor == answerPrompt { return FeatureEducationTipHandle(AnswerPromptTip()) }
-        if descriptor == busySendMode { return FeatureEducationTipHandle(BusySendModeTip()) }
+        if descriptor.id == busySendMode.id { return FeatureEducationTipHandle(BusySendModeTip()) }
         if descriptor == reviewCommentSelection { return FeatureEducationTipHandle(ReviewCommentSelectionTip()) }
-        if descriptor == topBarMoreTools { return FeatureEducationTipHandle(TopBarMoreToolsTip()) }
+        if descriptor.id == topBarMoreTools.id { return FeatureEducationTipHandle(TopBarMoreToolsTip()) }
         return nil
     }
 

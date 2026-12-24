@@ -1,0 +1,4 @@
+- **Client:** Stopping a Pi Roam session puts your waiting messages back into the composer, in front of what you typed. A message with links stays in Pi Roam, and a line in the chat says so.
+- **Client:** Each waiting message in a Pi Roam session has an Edit button that moves it into the composer.
+- **Client:** Queued messages that return to the composer on Stop no longer replace a draft behind an open question or a review comment, and dictation goes on behind them.
+- **Client:** Dictation that ends by itself, such as for a call, Siri or a lost microphone, no longer erases queued messages that returned to the composer meanwhile.

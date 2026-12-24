@@ -48,6 +48,7 @@ final class QuickSessionViewController: UIViewController {
     let incognitoPill = QuickSessionPillButton(minimumWidth: ComposerInputMetrics.controlDiameter)
     let stackedPanel = UIView()
     private let stackedGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    let agentRow = UIStackView()
     let agentPill = QuickSessionPillButton()
     let modelPill = ComposerToolbarPillButton()
     let thinkingPill = ComposerToolbarPillButton()
@@ -361,7 +362,7 @@ final class QuickSessionViewController: UIViewController {
         toolbar.axis = .horizontal
         toolbar.alignment = .center
         toolbar.spacing = 6
-        let agentRow = UIStackView(arrangedSubviews: [agentPill])
+        agentRow.addArrangedSubview(agentPill)
         agentRow.alignment = .leading
         agentRow.axis = .vertical
         let column = UIStackView(arrangedSubviews: [agentRow, toolbar])

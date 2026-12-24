@@ -28,6 +28,7 @@ final class PaneLeafStateViewController: UIViewController {
     /// The catalog read again for a workspace it did not hold, while it runs.
     private var catalogReread: Task<Void, Never>?
     private var lastStatus: PaneConnectionStatus?
+    private var hadAPIClient = false
     private var resolved = false
     private(set) var shownState: PaneLeafState?
     /// A split leaf opens the content in itself (`PaneSplitScreens`); nil
@@ -81,22 +82,29 @@ final class PaneLeafStateViewController: UIViewController {
             // pinned; this entry stands without it.
             state = .chatNotShown
         }
-        // A server that just connected is asked again.
+        // A server that just connected (or installed its API client) is asked again.
         let status = PaneEntries.connectionStatus(serverId: entry.serverId, coordinator: coordinator)
-        if status == .connected, lastStatus != .connected {
+        let serverConnection = coordinator.connection(for: entry.serverId)
+        let hasAPIClient = serverConnection?.apiClient != nil
+        if (status == .connected && lastStatus != .connected) || (hasAPIClient && !hadAPIClient) {
             lookupDone = false
             lookupUnanswered = false
         }
         lastStatus = status
+        hadAPIClient = hasAPIClient
         startLookupIfNeeded(state)
-        if state == .connecting, lookupUnanswered {
-            state = .unreachable(coordinator.connection(for: entry.serverId)?.unreachableRemedy ?? .retry)
+        // Override `.connecting` once an active API client or a failed transport attempt left the
+        // session lookup unanswered, except while the server is in its wake window.
+        let hasFailed = serverConnection?.route.hasFailed == true
+        let isWaking = serverConnection?.isWakingServer == true
+        if state == .connecting, !isWaking, hasAPIClient || hasFailed, lookupUnanswered {
+            state = .unreachable(serverConnection?.unreachableRemedy ?? .retry)
         }
         shownState = state
         view.accessibilityIdentifier = "pane.state.\(Self.identifier(for: state))"
         showLockCover(state == .locked)
         stateView.isHidden = state == .locked
-        if state != .locked { stateView.configuration = configuration(for: state) }
+        if state != .locked { stateView.configuration = configuration(for: state, hasPlaces: serverConnection?.hasPlaces == true) }
     }
 
     /// Unlocking through the cover changes the lock, which re-runs the
@@ -222,7 +230,7 @@ final class PaneLeafStateViewController: UIViewController {
 
     // MARK: Presentation
 
-    private func configuration(for state: PaneLeafState) -> UIContentUnavailableConfiguration {
+    private func configuration(for state: PaneLeafState, hasPlaces: Bool) -> UIContentUnavailableConfiguration {
         let palette = root.themeStore.activeThemeID.palette
         let serverName = coordinator.serverStore.server(for: entry.serverId)?.name
         var config: UIContentUnavailableConfiguration
@@ -234,7 +242,7 @@ final class PaneLeafStateViewController: UIViewController {
             // The lock cover shows instead (`showLockCover`).
             config = .loadState(.connecting, palette: palette)
         case .missing(let content):
-            config = .loadState(.paneMissing(content), palette: palette)
+            config = .loadState(.paneMissing(content, hasPlaces: hasPlaces), palette: palette)
             config.setProminentButton(String(localized: "Choose…")) { [weak self] in self?.choose() }
             addCloseButton(to: &config)
         case .unreachable(let remedy):

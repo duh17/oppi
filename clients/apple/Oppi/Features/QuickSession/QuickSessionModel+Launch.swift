@@ -61,8 +61,10 @@ extension QuickSessionModel {
             return
         }
         // Files from a Shortcut or the draft, aimed at a server that takes no uploads.
+        let usesProjectWord = selectedServerConnection()?.hasPlaces == true
         if !pendingAttachments.isEmpty, !acceptsAttachments {
-            error = "This server can't receive attachments. Remove them, or choose a workspace on another server."
+            let noun = usesProjectWord ? "project" : "workspace"
+            error = "This server can't receive attachments. Remove them, or choose a \(noun) on another server."
             return
         }
 
@@ -91,12 +93,16 @@ extension QuickSessionModel {
         case .success(let resolved):
             plan = resolved
         case .failure(let validationError):
-            error = validationError.localizedDescription
+            error = validationError == .missingWorkspace && usesProjectWord
+                ? String(localized: "Choose a project first.")
+                : validationError.localizedDescription
             return
         }
 
         guard let workspace = selectedWorkspace, workspace.id == plan.workspaceId else {
-            error = QuickSessionLaunchValidationError.missingWorkspace.localizedDescription
+            error = usesProjectWord
+                ? String(localized: "Choose a project first.")
+                : QuickSessionLaunchValidationError.missingWorkspace.localizedDescription
             return
         }
 

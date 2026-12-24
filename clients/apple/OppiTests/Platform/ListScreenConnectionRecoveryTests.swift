@@ -54,6 +54,36 @@ struct ListScreenConnectionRecoveryTests {
         #expect(page.rows == ["Loaded"])
     }
 
+    @Test("A connection whose first attempt is still to come says connecting until a failure occurs")
+    func aPlannedConnectionSaysConnectingUntilFailure() async throws {
+        let connection = ServerConnection()
+        connection.attemptIsPlanned = { true }
+        let page = ConnectionPage(connection: connection)
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.loadFailure?.title == "Connecting to the server…"
+        }, "before any attempt fails, the list says connecting rather than Server is offline")
+
+        connection.failTransportTerminallyForTesting()
+        page.setNeedsUpdateProperties()
+        page.updatePropertiesIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.loadFailure?.title == "Server is offline"
+        }, "after a failure, the row switches to Server is offline")
+    }
+
+    @Test("A connection nobody is going to try says the server is offline")
+    func aConnectionWithNoAttemptComingSaysOffline() async throws {
+        let page = ConnectionPage(connection: ServerConnection())
+        let window = try show(page)
+        defer { hide(window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.loadFailure?.title == "Server is offline"
+        })
+    }
+
     @Test("A connection that failed terminally says the server is offline and is not reloaded")
     func aTerminalFailureSaysTheServerIsOffline() async throws {
         let connection = ServerConnection()

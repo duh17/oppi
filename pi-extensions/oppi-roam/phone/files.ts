@@ -23,7 +23,8 @@ type Upload = {
   readonly name: string;
   readonly mimeType: string;
   readonly expectedSize?: number;
-  readonly until: number;
+  readonly restageKey?: string;
+  until: number;
   subject?: FileSubject;
 };
 
@@ -35,16 +36,20 @@ const UPLOAD_MAX = 100 * 1024 * 1024;
 const UPLOADS_MAX = 500;
 const uploads = new Map<string, Upload>();
 
-export async function createUpload(session: string, body: JsonRecord, ctx: Ctx): Promise<JsonRecord> {
-  const target = parseChatId(session);
-  await (target.kind === "subagent" ? openSession(ctx, session) : sessionAt(ctx, session));
-  const now = Date.now();
+function pruneUploads(now: number): void {
   for (const [id, upload] of uploads) if (upload.until < now) uploads.delete(id);
   while (uploads.size >= UPLOADS_MAX) {
     const oldest = uploads.keys().next().value;
     if (oldest === undefined) break;
     uploads.delete(oldest);
   }
+}
+
+export async function createUpload(session: string, body: JsonRecord, ctx: Ctx): Promise<JsonRecord> {
+  const target = parseChatId(session);
+  await (target.kind === "subagent" ? openSession(ctx, session) : sessionAt(ctx, session));
+  const now = Date.now();
+  pruneUploads(now);
   const expectedSize = body.sizeBytes === null || body.sizeBytes === "" ? undefined : body.sizeBytes;
   if (expectedSize !== undefined) {
     if (typeof expectedSize !== "number" || !Number.isInteger(expectedSize) || expectedSize < 0) throw new Error("Invalid file size.");
@@ -62,6 +67,65 @@ export async function createUpload(session: string, body: JsonRecord, ctx: Ctx):
     until: expiresAt,
   });
   return { uploadId: id, contentUrl: `/attachments/${id}/content`, expiresAt };
+}
+
+/**
+ * Re-stages an already-landed Roam file mention as an upload ref bound to `session`, keeping the machine it is on so
+ * a restored draft re-sends it to that same machine. When `key` is given, listing the same item and file again reuses
+ * its live `rs_...` id instead of piling up entries.
+ */
+export function restageUpload(
+  session: string,
+  name: string,
+  subject: FileSubject,
+  mimeType?: string,
+  key?: string,
+): JsonRecord {
+  const target = parseChatId(session);
+  const now = Date.now();
+  const resolvedMime = mimeType ?? imageTypeOf(name) ?? "application/octet-stream";
+  if (key !== undefined) {
+    for (const [existingId, upload] of uploads) {
+      if (
+        upload.until >= now &&
+        upload.session === session &&
+        upload.restageKey === key &&
+        upload.subject?.machine === subject.machine &&
+        upload.subject?.path === subject.path
+      ) {
+        upload.until = now + UPLOAD_MS;
+        return {
+          type: "attachment",
+          id: existingId,
+          source: "upload",
+          name: upload.name,
+          mimeType: upload.mimeType,
+          sizeBytes: 0,
+          kind: upload.mimeType.startsWith("image/") ? "image" : "unknown",
+        };
+      }
+    }
+  }
+  pruneUploads(now);
+  const id = `rs_${randomBytes(16).toString("hex")}`;
+  uploads.set(id, {
+    session,
+    workspace: target.session as WorkspaceId,
+    name,
+    mimeType: resolvedMime,
+    ...(key !== undefined ? { restageKey: key } : {}),
+    until: now + UPLOAD_MS,
+    subject,
+  });
+  return {
+    type: "attachment",
+    id,
+    source: "upload",
+    name,
+    mimeType: resolvedMime,
+    sizeBytes: 0,
+    kind: resolvedMime.startsWith("image/") ? "image" : "unknown",
+  };
 }
 
 /**
@@ -154,10 +218,17 @@ export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx
 
 /** The mentions a message carries for the uploads it refers to, bound to `session`. Call `consumeUploads` once accepted. */
 export function mentionsOf(session: string, attachments: readonly AttachmentRef[]): MentionPart[] {
+  const now = Date.now();
   return attachments.map(({ id }) => {
     const upload = uploads.get(id);
-    if (upload?.subject === undefined || upload.session !== session)
-      throw new Error("An attachment didn't finish uploading. Attach it again.");
+    if (upload?.subject === undefined || upload.session !== session || upload.until < now) {
+      if (upload !== undefined && upload.until < now) uploads.delete(id);
+      throw new Error(
+        id.startsWith("rs_")
+          ? "An attachment is no longer available. Attach it again."
+          : "An attachment didn't finish uploading. Attach it again.",
+      );
+    }
     return { kind: "mention", type: FILE_MENTION as never, subject: upload.subject, label: upload.name };
   });
 }

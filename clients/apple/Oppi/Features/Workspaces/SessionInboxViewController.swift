@@ -127,6 +127,12 @@ final class SessionInboxViewController: UIViewController {
             let pending = PendingDelete(serverId: item.serverId, routeScope: routeScope, session: session)
             return { [weak self] in self?.confirmDelete(pending) }
         },
+        rename: { [weak self] session in
+            guard let self else { return nil }
+            return SessionListLifecycle.renameAction(
+                session, connection: item(for: session)?.connection, from: self
+            ) { [weak self] in self?.showError($0) }
+        },
         archive: { [weak self] session in
             guard let self else { return nil }
             return SessionListLifecycle.archiveAction(
@@ -238,13 +244,13 @@ final class SessionInboxViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
-        list.tallies.setActive(true)
         pinsSection?.retryUnreadSessions()
         // Like SwiftUI `.task(id:)`, the refresh starts again each time the
         // screen shows. The vertical bar edge is known only in the window.
         startServerTask(for: root.windowServerId)
         setNeedsUpdateProperties()
         updatePropertiesIfNeeded()
+        list.tallies.setActive(true)
         navigationController?.setToolbarHidden(toolbarItems?.isEmpty ?? true, animated: animated)
     }
 
@@ -347,7 +353,8 @@ final class SessionInboxViewController: UIViewController {
                 connection.map { connection in
                     SessionInboxTransportAvailability.isUnavailable(
                         hasAPIClient: connection.apiClient != nil,
-                        isPreparing: coordinator.preparingServerIds.contains(id)
+                        isPreparing: coordinator.preparingServerIds.contains(id),
+                        isUnreached: connection.isUnreached
                     )
                 }
             } ?? false,
@@ -1047,8 +1054,9 @@ final class SessionInboxViewController: UIViewController {
         }
     }
 
-    private func delete(_ pending: PendingDelete) async {
+    func delete(_ pending: PendingDelete) async {
         guard let connection = coordinator.connection(for: pending.serverId) else { return }
+        guard await connection.scopedLocks.authorize(.session(pending.session, serverId: pending.serverId)) else { return }
         await SessionListLifecycle.delete(
             pending.session,
             scope: pending.routeScope,
@@ -1248,18 +1256,20 @@ final class SessionInboxViewController: UIViewController {
 
 // MARK: - Model
 
+extension SessionInboxViewController {
+    struct PendingDelete {
+        let serverId: String
+        let routeScope: SessionRouteScope
+        let session: Session
+    }
+}
+
 private extension SessionInboxViewController {
     struct InboxItem {
         let serverId: String
         let connection: ServerConnection
         let session: Session
         let workspace: Workspace?
-    }
-
-    struct PendingDelete {
-        let serverId: String
-        let routeScope: SessionRouteScope
-        let session: Session
     }
 
     struct ViewData {
@@ -1379,8 +1389,8 @@ private extension SessionInboxViewController {
 }
 
 enum SessionInboxTransportAvailability {
-    static func isUnavailable(hasAPIClient: Bool, isPreparing: Bool) -> Bool {
-        !hasAPIClient && !isPreparing
+    static func isUnavailable(hasAPIClient: Bool, isPreparing: Bool, isUnreached: Bool = true) -> Bool {
+        !hasAPIClient && !isPreparing && isUnreached
     }
 }
 

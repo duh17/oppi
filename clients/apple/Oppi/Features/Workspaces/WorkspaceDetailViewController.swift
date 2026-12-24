@@ -162,6 +162,12 @@ final class WorkspaceDetailViewController: UIViewController {
         delete: { [weak self] session in
             { [weak self] in self?.confirmDelete(session) }
         },
+        rename: { [weak self] session in
+            guard let self else { return nil }
+            return SessionListLifecycle.renameAction(session, connection: connection, from: self) { [weak self] in
+                self?.showError($0)
+            }
+        },
         archive: { [weak self] session in
             guard let self else { return nil }
             return SessionListLifecycle.archiveAction(session, connection: connection) { [weak self] in
@@ -254,7 +260,6 @@ final class WorkspaceDetailViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
-        list.tallies.setActive(true)
         pinsSection?.retryUnreadSessions()
         // The server switch runs again each time the unlocked screen shows,
         // as the hosted gate's `.task(id:)` did.
@@ -468,6 +473,7 @@ final class WorkspaceDetailViewController: UIViewController {
     /// SwiftUI `onAppear`, then `.task(id: workspace.id)` and the polling task.
     private func beginContent(_ connection: ServerConnection) {
         contentIsLive = true
+        list.tallies.setActive(true)
         if pinsSection == nil {
             let section = SessionListPinsSection(
                 serverId: serverId, scope: .workspace(workspaceId), presenter: self, hooks: .init(
@@ -500,6 +506,7 @@ final class WorkspaceDetailViewController: UIViewController {
     private func endContent() {
         guard contentIsLive else { return }
         contentIsLive = false
+        list.tallies.setActive(false)
         workspaceTask?.cancel()
         workspaceTask = nil
         pollingTask?.cancel()
@@ -834,6 +841,7 @@ extension WorkspaceDetailViewController {
         let showsDictation: Bool
         let showsUnlockedBadge: Bool
         let configurationLabel: String
+        let filesLabel: String
         /// The workspace may be a Git repository (`ChatBarItems.mayOfferGit`).
         let showsGit: Bool
         /// Terminal is on, so the bar offers "Open Terminal here".

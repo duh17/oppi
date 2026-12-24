@@ -39,23 +39,32 @@ extension PluginScreenViewController {
         }
     }
 
+    /// All loaded inner rows of a `counts` row matching the current search query, deduplicated by id.
+    func matchingCountRows(of row: PluginScreenRow) -> [PluginScreenRow] {
+        var seen: Set<String> = []
+        return row.countRows.filter { item in
+            seen.insert(item.id).inserted && matches(item)
+        }
+    }
+
     /// The item ids shown immediately under a `counts` row: the open count's rows (plus "Show all"
     /// when `value` is more than its inline rows and it has a `push`), or `closed` rows while none
-    /// is open. While searching, inner rows are filtered by the query and "Show all" is hidden.
+    /// is open. While searching, all loaded inner rows across every count are filtered and "Show all"
+    /// is hidden. In Edit mode, "Show all" is hidden.
     func shownCountItems(of row: PluginScreenRow, searching: Bool) -> [String] {
         guard drawnKind(row) == "counts" else { return [] }
+        if searching {
+            return matchingCountRows(of: row).map(\.id)
+        }
         if let open = openCount(of: row) {
             let rows = open.rows ?? []
-            let shown = searching ? rows.filter(matches) : rows
-            var items = shown.map(\.id)
-            if !searching, open.value > rows.count, open.push != nil {
+            var items = rows.map(\.id)
+            if editOrder == nil, open.value > rows.count, open.push != nil {
                 items.append(Self.showAllRow + row.id)
             }
             return items
         }
-        let rows = closedRows(of: row)
-        let shown = searching ? rows.filter(matches) : rows
-        return shown.map(\.id)
+        return closedRows(of: row).map(\.id)
     }
 
     /// The "Show all" target for synthetic item `item`, or nil for any other item.
@@ -88,12 +97,16 @@ extension PluginScreenViewController {
             AnyHashable(headers),
             AnyHashable(openCount(of: row)?.id),
             AnyHashable(drawsLargeText),
+            AnyHashable(traitCollection.preferredContentSizeCategory),
+            AnyHashable(collectionView.bounds.width > 0 && collectionView.bounds.width < 430),
+            AnyHashable(editOrder != nil),
             AnyHashable(isScopedChatLocked),
             AnyHashable(ThemeRuntimeState.currentThemeID()),
         ])
     }
 
     func tapCount(_ count: PluginScreenRow.Count, in row: PluginScreenRow) {
+        guard editOrder == nil else { return }
         if count.rows?.isEmpty != false {
             if let page = count.push { open(page: page) }
             return
@@ -110,11 +123,13 @@ extension PluginScreenViewController {
         let counts = visibleCounts(of: row)
         let openId = openCount(of: row)?.id
         let rowIdentifier = identifier(row.id, in: section)
+        let narrow = collectionView.bounds.width > 0 && collectionView.bounds.width < 430
         cell.configure(
             counts: counts,
             openId: openId,
             rowIdentifier: rowIdentifier,
-            large: drawsLargeText,
+            large: drawsLargeText || (narrow && counts.count >= 4),
+            enabled: editOrder == nil,
             palette: palette
         ) { [weak self] count in
             self?.tapCount(count, in: row)
@@ -124,12 +139,14 @@ extension PluginScreenViewController {
     func configureShowAll(_ cell: SidebarListCell, _ target: ShowAllTarget, palette: ThemePalette) {
         let title = String(localized: "Show all")
         let id = identifier("\(target.rowId).\(target.countId).showAll", in: target.sectionId)
-        ListScreen.buttonRow(cell, identifier: id, label: title, enabled: true) { [weak self] in
+        let enabled = editOrder == nil
+        ListScreen.buttonRow(cell, identifier: id, label: title, enabled: enabled) { [weak self] in
+            guard self?.editOrder == nil else { return }
             self?.open(page: target.page)
         }
         cell.accessories = [.disclosureIndicator(options: .init(tintColor: SettingsStyle.current.value))]
         cell.contentConfiguration = ControlViewContent(insets: PluginScreenStyle.itemInsets) {
-            Self.atLeastRowHeight(ControlRowViews.label(title, style: .subheadline, color: palette.blue))
+            Self.atLeastRowHeight(ControlRowViews.label(title, style: .subheadline, color: enabled ? palette.blue : palette.comment))
         }
     }
 
@@ -156,6 +173,20 @@ extension PluginScreenViewController {
     /// failure reason.
     func redactedForLock(_ row: PluginScreenRow) -> PluginScreenRow {
         isScopedChatLocked ? row.redactingDetails() : row
+    }
+
+    /// Plain "Locked" row shown when a locked chat page has no visible names or counts (empty,
+    /// loading, failed, or detail-only): tapping asks to unlock.
+    func configureLockedRow(_ cell: SidebarListCell, palette: ThemePalette) {
+        let title = String(localized: "Locked")
+        ListScreen.buttonRow(cell, identifier: "screen.\(entry).\(page).locked", label: title, enabled: true) { [weak self] in
+            guard let self, let target = self.scopedChatLockTarget else { return }
+            _ = self.scopedLocks.gate(target) { [weak self] in self?.setNeedsUpdateProperties() }
+        }
+        var content = UIListContentConfiguration.cell()
+        content.text = title
+        content.textProperties.color = palette.blue
+        cell.contentConfiguration = content
     }
 }
 
@@ -195,6 +226,7 @@ final class PluginScreenCountsCell: UICollectionViewListCell {
         openId: String?,
         rowIdentifier: String,
         large: Bool,
+        enabled: Bool = true,
         palette: ThemePalette,
         onTap: @escaping (PluginScreenRow.Count) -> Void
     ) {
@@ -223,6 +255,7 @@ final class PluginScreenCountsCell: UICollectionViewListCell {
                 isOpen: openId == count.id,
                 identifier: "\(rowIdentifier).\(count.id)",
                 large: large,
+                enabled: enabled,
                 palette: palette
             ) { onTap(count) }
             elements.append(button)
@@ -297,7 +330,7 @@ final class PluginScreenCountButton: UIButton {
     required init?(coder: NSCoder) { nil }
 
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.72 : 1 }
+        didSet { alpha = isEnabled && isHighlighted ? 0.72 : 1 }
     }
 
     func configure(
@@ -305,6 +338,7 @@ final class PluginScreenCountButton: UIButton {
         isOpen: Bool,
         identifier: String,
         large: Bool,
+        enabled: Bool = true,
         palette: ThemePalette,
         onTap: @escaping () -> Void
     ) {
@@ -314,6 +348,7 @@ final class PluginScreenCountButton: UIButton {
         let tone = PluginScreenStyle.tone(count.tone, palette: palette) ?? palette.ui.fg
         let hasInlineRows = count.rows?.isEmpty == false
         let pushesOnly = !hasInlineRows && count.push != nil
+        let isActionable = hasInlineRows || pushesOnly
 
         numberLabel.text = "\(count.value)"
         numberLabel.font = .scaled(.headline, .semibold, monospacedDigits: true)
@@ -339,11 +374,19 @@ final class PluginScreenCountButton: UIButton {
         indicatorBar.backgroundColor = tone
         indicatorBar.isHidden = !isOpen
 
+        isEnabled = enabled && isActionable
         isSelected = isOpen
-        accessibilityTraits = isOpen ? [.button, .selected] : [.button]
+        if isActionable {
+            var traits: UIAccessibilityTraits = [.button]
+            if isOpen { traits.insert(.selected) }
+            if !enabled { traits.insert(.notEnabled) }
+            accessibilityTraits = traits
+        } else {
+            accessibilityTraits = [.staticText]
+        }
         accessibilityIdentifier = identifier
         accessibilityLabel = "\(count.value) \(count.title)"
-        accessibilityValue = isOpen ? String(localized: "Expanded") : nil
+        accessibilityValue = isOpen ? String(localized: "Expanded") : (hasInlineRows ? String(localized: "Collapsed") : nil)
     }
 
     private func applyLayout(large: Bool) {

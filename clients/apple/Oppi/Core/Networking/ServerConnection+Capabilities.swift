@@ -112,6 +112,11 @@ extension ServerConnection {
     func runsSessionCommand(_ type: String) -> Bool {
         serverCapabilities?.runsSessionCommand(type) ?? true
     }
+    /// Whether this host keeps Stop-returned queued messages until listed with `get_returned`
+    /// and ticked off with `take_returned`.
+    var offersReturnedQueue: Bool {
+        serverCapabilities?.offersReturnedQueue ?? false
+    }
     /// Whether this host serves the Models page's jobs (`capabilities.modelJobs`). Off until
     /// `/server/info` says so: Server Settings and the host switcher offer no Models page before.
     var offersModelJobs: Bool { serverCapabilities?.offersModelJobs ?? false }
@@ -148,6 +153,13 @@ extension ServerConnection {
     var hasPlaces: Bool {
         guard let serverCapabilities else { return sessionStore.listProjectionSessions.contains { $0.standing != nil } }
         return serverCapabilities.hasPlaces
+    }
+    /// Whether this server permanently deletes sessions instead of archiving them:
+    /// false on a server with places (`hasPlaces`), and false while capabilities are still unknown
+    /// so an archive or an indeterminate server event never drops a session's lock flag.
+    var deletesSessionsPermanently: Bool {
+        guard let serverCapabilities else { return false }
+        return !serverCapabilities.hasPlaces
     }
     /// The app shows the server's tree of places in place of its workspaces: the server has one
     /// (`capabilities.places`). A new route reads the capabilities again: a tree already here stays

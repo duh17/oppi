@@ -70,6 +70,9 @@ final class ServerConnection {
     var pairingServerName: String?
     /// The paired server's name in the app's list now, which the coordinator that made this connection gives.
     @ObservationIgnored var listedServerName: () -> String? = { nil }
+    /// Whether the coordinator that made this connection is setting it up or will on its own
+    /// (`ConnectionCoordinator.attemptIsPlanned`). A connection nobody made for a server has no attempt coming.
+    @ObservationIgnored var attemptIsPlanned: @MainActor () -> Bool = { false }
     /// Route selection: candidates, LAN promotion and demotion, Tailnet
     /// rebuilds, transport generations, and route recovery.
     @ObservationIgnored private(set) lazy var route = ServerRouteController(host: self)
@@ -1261,6 +1264,7 @@ final class ServerConnection {
     /// `refreshSessionRecordIfPossible` that says how the read ended, for a caller that must tell a
     /// session the server does not have from a server it could not ask.
     func loadSessionRecord(sessionId: String) async -> SessionRecordLoad {
+        let askedAt = Date()
         do {
             let session: Session
             if let fetchHook = _getSessionRecordForTesting {
@@ -1270,7 +1274,7 @@ final class ServerConnection {
             } else {
                 return .failed
             }
-            sessionStore.upsert(session)
+            sessionStore.upsertFetched(session, askedAt: askedAt)
             rememberSessionParent(session)
             return .loaded
         } catch {
@@ -1292,6 +1296,7 @@ final class ServerConnection {
         guard let serverId = currentServerId,
               let apiClient,
               let routeScope = sessionStore.routeScope(for: sessionId) else { return }
+        let askedAt = Date()
         do {
             let session: Session
             let trace: [TraceEvent]
@@ -1316,7 +1321,7 @@ final class ServerConnection {
                 trace = fallback.trace
                 page = nil
             }
-            sessionStore.upsert(session)
+            sessionStore.upsertFetched(session, askedAt: askedAt)
             await TimelineCache.shared.saveTrace(
                 sessionId,
                 serverId: serverId,
@@ -1425,6 +1430,14 @@ final class ServerConnection {
 
     func takeMessageQueue(sessionIdOverride: String? = nil) async throws -> MessageQueueState {
         try await sender.takeMessageQueue(sessionIdOverride: sessionIdOverride)
+    }
+
+    func getReturnedMessages(sessionIdOverride: String? = nil) async throws -> [MessageQueueItem] {
+        try await sender.getReturnedMessages(sessionIdOverride: sessionIdOverride)
+    }
+
+    func takeReturnedMessage(itemId: String, sessionIdOverride: String? = nil) async throws -> Bool {
+        try await sender.takeReturnedMessage(itemId: itemId, sessionIdOverride: sessionIdOverride)
     }
 
     func sendCommandAwaitingResult(

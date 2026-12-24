@@ -1,7 +1,7 @@
 import UIKit
 
 /// The sheet that asks the owner of an already-paired device to approve a new device:
-/// who is asking (a device symbol, its name, the server it wants to pair with), what is
+/// who is asking (its name, the server it wants to pair with), what is
 /// known about the request (how, from where, when, and how long it stays open), and
 /// Approve or Deny pinned under the scrolling list so they stay reachable at any detent or
 /// text size. A failure shows above them. While a request is in flight the sheet cannot be
@@ -69,15 +69,42 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
         actionBar.onApprove = { [weak self] in self?.approve() }
         actionBar.onDeny = { [weak self] in self?.deny() }
         // A request that came while the app was away is first seen now.
-        NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated), name: UIScene.didActivateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated(_:)), name: UIScene.didActivateNotification, object: nil)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.contentSizeCategoryDidChange()
+        }
     }
 
-    @objc private func sceneActivated() {
+    private func contentSizeCategoryDidChange() {
+        syncSheetDetents()
+        setNeedsUpdateProperties()
+        view.setNeedsLayout()
+    }
+
+    private func syncSheetDetents() {
+        guard let sheet = (navigationController ?? self).sheetPresentationController else { return }
+        let isAccessibility = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let nextDetents = Self.detents(for: traitCollection)
+        sheet.animateChanges {
+            sheet.detents = nextDetents
+            if isAccessibility {
+                sheet.selectedDetentIdentifier = .large
+            } else if sheet.selectedDetentIdentifier == .large,
+                      let first = nextDetents.first?.identifier {
+                sheet.selectedDetentIdentifier = first
+            }
+            sheet.invalidateDetents()
+        }
+    }
+
+    @objc func sceneActivated(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
         if shownAt != nil { shownAt = .now }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        syncSheetDetents()
         shownAt = .now
         expiryTimer?.invalidate()
         // In the common modes, so the countdown keeps ticking while the list scrolls.
@@ -116,6 +143,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
             isBusy: presented.isBusy,
             canApprove: !presented.isBusy && !isExpired,
             errorMessage: presented.errorMessage,
+            isAccessibility: traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
             palette: palette
         )
     }
@@ -135,7 +163,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
 
     // MARK: - Actions
 
-    private var takesTaps: Bool { shownAt.map { .now - $0 >= .milliseconds(500) } ?? false }
+    var takesTaps: Bool { shownAt.map { .now - $0 >= .milliseconds(500) } ?? false }
 
     private func approve() {
         guard takesTaps else { return }
@@ -171,27 +199,44 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
         config.backgroundColor = .clear
         let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
         layout.contentInsets.top = 0
-        layout.contentInsets.bottom = 12
+        layout.contentInsets.bottom = section == .header ? 8 : 12
         return layout
     }
 
-    /// Half the screen, or what the device's name, two facts and both buttons need.
-    static let detent = UISheetPresentationController.Detent.custom(identifier: .init("pairing.approval")) { context in
-        min(context.maximumDetentValue, max(context.maximumDetentValue / 2, UIFontMetrics.default.scaledValue(for: 440)))
+    /// Full height at accessibility text sizes so the verification code and expiry stay visible
+    /// without scrolling; at normal text, tall enough to show all four facts cleanly without slicing
+    /// a row at the bottom edge.
+    static func detent(for traits: UITraitCollection? = nil) -> UISheetPresentationController.Detent {
+        .custom(identifier: .init("pairing.approval")) { context in
+            let category = (traits ?? UITraitCollection.current).preferredContentSizeCategory
+            if category.isAccessibilityCategory {
+                return context.maximumDetentValue
+            }
+            let scaled = UIFontMetrics.default.scaledValue(for: 510, compatibleWith: traits)
+            return min(context.maximumDetentValue, max(context.maximumDetentValue / 2, scaled))
+        }
+    }
+
+    static func detents(for traits: UITraitCollection?) -> [UISheetPresentationController.Detent] {
+        if traits?.preferredContentSizeCategory.isAccessibilityCategory == true {
+            return [.large()]
+        }
+        return [detent(for: traits), .large()]
     }
 
     override func inputs(of item: Item) -> AnyHashable {
+        let category = traitCollection.preferredContentSizeCategory.rawValue
         switch item {
         case .header:
-            return AnyHashable([presented.approval.deviceName, presented.serverName])
+            return AnyHashable([presented.approval.deviceName, presented.serverName, category])
         case .method:
-            return AnyHashable(presented.approval.method)
+            return AnyHashable([presented.approval.method, category])
         case .source:
-            return AnyHashable(presented.approval.source ?? "")
+            return AnyHashable([presented.approval.source ?? "", category])
         case .requested:
-            return AnyHashable(presented.approval.requestedAt)
+            return AnyHashable([String(presented.approval.requestedAt), category])
         case .expires:
-            return AnyHashable(tick)
+            return AnyHashable([String(tick), category])
         }
     }
 
@@ -199,8 +244,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
         guard let self else { return }
         cell.configure(
             deviceName: presented.approval.deviceName,
-            serverName: presented.serverName,
-            symbol: PairingApprovalPromptFormatting.deviceSymbol(presented.approval.deviceName)
+            serverName: presented.serverName
         )
     }
 
@@ -218,6 +262,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
         var content = content(.info)
         let approval = presented.approval
+        let isAccessibility = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         switch item {
         case .method:
             content.text = String(localized: "Method")
@@ -239,15 +284,33 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
         case .header:
             break
         }
+        if isAccessibility, item != .header {
+            // Keep the deciding facts (code and time left) clearly large yet compact enough to fit
+            // above the action buttons without scrolling even at AX5 on iPhone SE with a 64-char name.
+            content.textProperties.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: .systemFont(ofSize: 15), maximumPointSize: 19
+            )
+            if item == .expires {
+                let base = UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .regular)
+                content.secondaryTextProperties.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+                    for: base, maximumPointSize: 24
+                )
+            } else {
+                content.secondaryTextProperties.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+                    for: .systemFont(ofSize: 17), maximumPointSize: 24
+                )
+            }
+            content.textToSecondaryTextVerticalPadding = 2
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+        }
         cell.contentConfiguration = content
     }
 }
 
 // MARK: - Header
 
-/// The device symbol, its name, and "wants to pair with <server>", centered on the page (no card).
+/// The requesting device's name and "wants to pair with <server>", compact and centered (no card).
 final class PairingApprovalHeaderCell: UICollectionViewListCell {
-    private let symbolView = UIImageView()
     private let nameLabel = UILabel()
     private let serverLabel = UILabel()
 
@@ -255,11 +318,12 @@ final class PairingApprovalHeaderCell: UICollectionViewListCell {
         super.init(frame: frame)
         // On the page itself, not on a card.
         configurationUpdateHandler = { cell, _ in cell.backgroundConfiguration = .clear() }
-        symbolView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 32)
-        symbolView.contentMode = .scaleAspectFit
-        symbolView.isAccessibilityElement = false
-        nameLabel.font = UIFont.scaled(.title2, .bold)
-        serverLabel.font = .preferredFont(forTextStyle: .subheadline)
+        nameLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+            for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 22
+        )
+        serverLabel.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+            for: .systemFont(ofSize: 13), maximumPointSize: 18
+        )
         for label in [nameLabel, serverLabel] {
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
@@ -267,16 +331,15 @@ final class PairingApprovalHeaderCell: UICollectionViewListCell {
         }
         nameLabel.accessibilityIdentifier = "pairing.approval.deviceName"
         serverLabel.accessibilityIdentifier = "pairing.approval.server"
-        let stack = UIStackView(arrangedSubviews: [symbolView, nameLabel, serverLabel])
+        let stack = UIStackView(arrangedSubviews: [nameLabel, serverLabel])
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 2
-        stack.setCustomSpacing(6, after: symbolView)
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
             stack.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
         ])
@@ -285,11 +348,8 @@ final class PairingApprovalHeaderCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func configure(deviceName: String, serverName: String, symbol: String) {
-        // The old prompt's tokens: themeBlue, themeFg, themeFgDim.
+    func configure(deviceName: String, serverName: String) {
         let palette = ThemeRuntimeState.currentPalette()
-        symbolView.image = UIImage(systemName: symbol)
-        symbolView.tintColor = palette.ui.blue
         nameLabel.text = deviceName
         nameLabel.textColor = palette.ui.fg
         serverLabel.text = String(localized: "wants to pair with \(serverName)")
@@ -307,6 +367,7 @@ final class PairingApprovalActionBar: UIView {
     private let errorLabel = UILabel()
     private let approveButton = UIButton(configuration: .filled())
     private let denyButton = UIButton(configuration: .bordered())
+    private let stack = UIStackView()
     private let hairline = UIView()
     private lazy var hairlineHeight = hairline.heightAnchor.constraint(equalToConstant: 1)
 
@@ -330,7 +391,9 @@ final class PairingApprovalActionBar: UIView {
             errorLabel.leadingAnchor.constraint(equalTo: errorRow.leadingAnchor, constant: 4),
             errorLabel.trailingAnchor.constraint(equalTo: errorRow.trailingAnchor, constant: -4),
         ])
-        let stack = UIStackView(arrangedSubviews: [errorRow, approveButton, denyButton])
+        for view in [errorRow, approveButton, denyButton] as [UIView] {
+            stack.addArrangedSubview(view)
+        }
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -358,7 +421,7 @@ final class PairingApprovalActionBar: UIView {
         hairlineHeight.constant = 1 / max(traitCollection.displayScale, 1)
     }
 
-    func configure(isBusy: Bool, canApprove: Bool, errorMessage: String?, palette: ThemePalette) {
+    func configure(isBusy: Bool, canApprove: Bool, errorMessage: String?, isAccessibility: Bool, palette: ThemePalette) {
         backgroundColor = palette.ui.bg
         hairline.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
         let message = errorMessage.flatMap { $0.isEmpty ? nil : $0 }
@@ -366,21 +429,35 @@ final class PairingApprovalActionBar: UIView {
         errorLabel.textColor = palette.ui.red
         errorLabel.superview?.isHidden = message == nil
 
+        stack.spacing = isAccessibility ? 8 : 10
+        let buttonSize: UIButton.Configuration.Size = isAccessibility ? .medium : .large
+        let titleTransformer: UIConfigurationTextAttributesTransformer? = isAccessibility
+            ? UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+                    for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 24
+                )
+                return out
+            }
+            : nil
+
         var approve = UIButton.Configuration.filled()
         approve.title = String(localized: "Approve")
-        approve.buttonSize = .large
+        approve.buttonSize = buttonSize
         approve.cornerStyle = .capsule
         approve.baseBackgroundColor = palette.ui.blue
         approve.showsActivityIndicator = isBusy
+        approve.titleTextAttributesTransformer = titleTransformer
         approveButton.configuration = approve
         approveButton.isEnabled = canApprove
 
         var deny = UIButton.Configuration.tinted()
         deny.title = String(localized: "Deny")
-        deny.buttonSize = .large
+        deny.buttonSize = buttonSize
         deny.cornerStyle = .capsule
         deny.baseForegroundColor = palette.ui.red
         deny.baseBackgroundColor = palette.ui.red
+        deny.titleTextAttributesTransformer = titleTransformer
         denyButton.configuration = deny
         denyButton.isEnabled = !isBusy
     }
@@ -389,26 +466,6 @@ final class PairingApprovalActionBar: UIView {
 // MARK: - Formatting
 
 enum PairingApprovalPromptFormatting {
-    static func deviceSymbol(_ deviceName: String) -> String {
-        // Whole words only: "Camacho" and "Machine" are not Macs.
-        let words = deviceName.lowercased()
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-        if words.contains("ipad") { return "ipad" }
-        if words.contains("iphone") { return "iphone" }
-        if words.contains("macbook") { return "laptopcomputer" }
-        if words.contains("imac") { return "desktopcomputer" }
-        if let mac = words.firstIndex(of: "mac"), mac + 1 < words.count {
-            switch words[mac + 1] {
-            case "mini": return "macmini"
-            case "studio": return "macstudio"
-            case "pro": return "macpro.gen3"
-            default: break
-            }
-        }
-        return "ipad.and.iphone"
-    }
-
     static func method(_ raw: String) -> String {
         switch raw.lowercased() {
         case "invite": "Invite"
@@ -454,10 +511,12 @@ final class PairingApprovalPresentation {
     private let slot = RouterModalPresenter()
     private let controller: PairingApprovalController
     private let root: AppRootEnvironment
+    private weak var anchor: UIViewController?
 
     init(controller: PairingApprovalController, root: AppRootEnvironment, anchor: UIViewController) {
         self.controller = controller
         self.root = root
+        self.anchor = anchor
         slot.anchor = anchor
     }
 
@@ -466,9 +525,10 @@ final class PairingApprovalPresentation {
         let presented = controller.presented
         let controller = controller
         let root = root
+        let detents = PairingApprovalViewController.detents(for: anchor?.traitCollection)
         slot.update(
             id: presented?.id,
-            presentation: .sheet.detents([PairingApprovalViewController.detent, .large()]).inNavigation(),
+            presentation: .sheet.detents(detents).inNavigation(),
             root: root,
             clear: { controller.dismiss(snooze: true) },
             screen: {

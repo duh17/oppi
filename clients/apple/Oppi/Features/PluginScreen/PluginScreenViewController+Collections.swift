@@ -25,6 +25,19 @@ struct PluginScreenTileInputs: Hashable {
 extension PluginScreenViewController {
     // MARK: - Menus
 
+    /// An item's own context menu (`menu`), with its pane-open links ahead of it; nil in Edit,
+    /// while locked, or when the item has no menu (letting `ListScreenController` fall back to swipes).
+    func itemContextMenu(for item: String) -> UIMenu? {
+        guard editOrder == nil, !isScopedChatLocked else { return nil }
+        guard let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
+            return nil
+        }
+        let open = paneEntry(of: row) == nil ? [] : [
+            UIDeferredMenuElement.uncached { [weak self] show in show(self?.linkOpenElements(row) ?? []) },
+        ]
+        return UIMenu(children: open + menuElements(menu, row: row.id, section: section, identifier: identifier(row.id, in: section)))
+    }
+
     /// `entries` as menu elements: an action asks first when it has a confirmation, then sends
     /// `act` for `row` or for the header of `section` with the entry's values; a page opens; a
     /// group is a submenu, or a run set apart by separators.
@@ -231,9 +244,16 @@ extension PluginScreenViewController {
 
     /// A session card's own controls: the card opens its chat, as the item's link does.
     func sessionActions(for row: PluginScreenRow) -> SessionListRowActions {
+        let connection = connection
         let serverId = connection?.currentServerId
         return SessionListRowActions(
             open: { [weak self] _ in self?.openItem(row) },
+            rename: { [weak self] session in
+                guard let self else { return nil }
+                return SessionListLifecycle.renameAction(session, connection: connection, from: self) { [weak self] in
+                    self?.errorAlerts.show(message: $0)
+                }
+            },
             lockTarget: { session in serverId.map { ScopedLockTarget.session(session, serverId: $0) } }
         )
     }

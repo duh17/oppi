@@ -208,11 +208,15 @@ struct PlaceSessionListTests {
         _ = root
     }
 
-    @Test("Before it says what it serves, a server known to have places offers no Files, Git or Outline, and marks no session durable")
+    @Test("Before it says what it serves, a server known to have places offers no Files, Git, Outline, Agents, Extensions or Server Settings, and marks no session durable")
     func beforeCapabilities() async throws {
         let (_, connection) = try await root()
         connection.serverCapabilities = nil
-        #expect(connection.offersFiles && connection.offersGit && connection.offersSessionOutline, "any other server does")
+        #expect(
+            connection.offersFiles && connection.offersGit && connection.offersSessionOutline
+                && connection.offersAgents && connection.offersExtensions && connection.offersServerSettings,
+            "any other server does"
+        )
         var durable = makeTestSession(id: "s", workspaceId: "w")
         durable.engine = .durable
         #expect(connection.showsDurableMark(for: durable))

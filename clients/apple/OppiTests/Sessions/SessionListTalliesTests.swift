@@ -424,27 +424,31 @@ struct SessionListTalliesTests {
         #expect(socket.pingCount <= 2, "10 watches on an open socket flooded \(socket.pingCount) watch_ping frames")
 
         // 4. Cached tallies stay in memory when a row scrolls away, and changing one session's tallies
-        //    does not invalidate an observer of unrelated rows.
+        //    fires onTalliesChanged ONLY for that session (not unrelated rows or duplicate values).
         let watchFrame = try #require(socket.sent.first { $0.contains(#""scope":"session:s-stay-0""#) }.flatMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
         })
         let watchId = try #require(watchFrame["watch"] as? String)
-        let observedInvalidations = OSAllocatedUnfairLock(initialState: 0)
-        withObservationTracking {
-            _ = watcher.tallies(for: "s-stay-1", connection: connection)
-        } onChange: {
-            observedInvalidations.withLock { $0 += 1 }
+        var changedSessions: [String] = []
+        watcher.onTalliesChanged = { sessionId, _ in
+            changedSessions.append(sessionId)
         }
-        socket.yield("""
+        let s0Payload = """
         {"type":"value","watch":"\(watchId)","value":{"title":"Chat","sections":[{"id":"views","rows":[
           {"kind":"item","id":"crew","title":"Crew","link":"oppi://panel?session=s-stay-0&id=crew","tallies":[
             {"title":"Needs you","value":1,"tone":"warning"}
           ]}
         ]}]}}
-        """)
+        """
+        socket.yield(s0Payload)
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
             watcher.tallies(for: "s-stay-0", connection: connection).map(\.value) == [1]
         })
+        // Repeating identical tallies must not trigger another row redraw.
+        socket.yield(s0Payload)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(changedSessions == ["s-stay-0"], "onTalliesChanged fired unexpectedly: \(changedSessions)")
+
         // Scrolling s-stay-0 off screen unwatches it, but keeps its last known tallies in memory.
         watcher.didEndDisplaying(cell: stayedCells[0])
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
@@ -454,9 +458,100 @@ struct SessionListTalliesTests {
             watcher.tallies(for: "s-stay-0", connection: connection).map(\.value) == [1],
             "scrolling off screen discarded cached tallies instead of keeping them while the screen lives"
         )
+        #expect(changedSessions == ["s-stay-0"])
+
+        // 5. A watch ending with `gone` is remembered and not re-asked on subsequent syncs/scrolls.
+        let s1WatchId = try #require(socket.sent.first { $0.contains(#""scope":"session:s-stay-1""#) }.flatMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }?["watch"] as? String)
+        let s1WatchCountBefore = socket.sent.filter { $0.contains(#""scope":"session:s-stay-1""#) }.count
+        socket.yield(#"{"type":"ended","watch":"\#(s1WatchId)","reason":"gone"}"#)
         try? await Task.sleep(for: .milliseconds(50))
-        let invalidations = observedInvalidations.withLock { $0 }
-        #expect(invalidations == 0, "unrelated row observation invalidated \(invalidations) times")
+        watcher.syncVisibleWatches()
+        watcher.didEndDisplaying(cell: stayedCells[1])
+        watcher.willDisplay(cell: stayedCells[1], sessionId: "s-stay-1", connection: connection)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) {
+            socket.sent.filter { $0.contains(#""scope":"session:s-stay-1""#) }.count == s1WatchCountBefore
+        }, "a gone session tally watch was re-asked without a server reconnect")
+
+        // 6. Once the list has been without the session, it is asked about again.
+        watcher.syncVisibleWatches(listed: ["s-stay-1", "s-stay-2"])
+        watcher.didEndDisplaying(cell: stayedCells[1])
+        watcher.syncVisibleWatches(listed: ["s-stay-2"])
+        watcher.willDisplay(cell: stayedCells[1], sessionId: "s-stay-1", connection: connection)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            socket.sent.filter { $0.contains(#""scope":"session:s-stay-1""#) }.count == s1WatchCountBefore + 1
+        })
+    }
+
+    /// Archiving ends the session's watch with `gone`; restored, it is listed as new and its counts return.
+    @Test(.timeLimit(.minutes(1)))
+    func aRestoredSessionsCountsAreAskedForAgain() async throws {
+        let serverId = "sha256:tallies-restored-\(UUID().uuidString)"
+        let workspace = makeTestWorkspace(id: "ws-res", name: "Restore")
+        let routes = TestURLProtocol.routeScope { _ in throw URLError(.cannotConnectToHost) }
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(
+            readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "tallies-restored.test")
+        )
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.setSplitStreamCapabilitiesForTesting(pluginChat: [Self.entry("crew", inLists: true)])
+        connection.workspaceStore.upsert(workspace, serverId: serverId)
+        func hear(_ type: String) throws {
+            let summary = #"{"id":"s-res","workspaceId":"ws-res","name":"Harvest","status":"ready","createdAt":1000,"lastActivity":2000,"messageCount":1,"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"cost":0}"#
+            let event = #"{"type":"\#(type)","sessionId":"s-res","workspaceId":"ws-res","emittedAt":1,"summary":\#(summary)}"#
+            connection.handleAppEvent(try JSONDecoder().decode(AppEventMessage.self, from: Data(event.utf8)))
+        }
+        try hear("session_created")
+
+        let factory = ScriptedScreenSocketFactory(pings: [])
+        let url = try #require(URL(string: "wss://127.0.0.1:7749/screens/stream"))
+        let stream = PluginScreenStream(
+            endpoint: {
+                PluginScreenStream.Endpoint(
+                    url: url, token: { "tok" }, renewer: nil,
+                    tlsCertFingerprint: nil, tlsServerName: nil, tunnelRoute: .direct
+                )
+            },
+            webSocketFactory: factory.makeTransport
+        )
+        PluginScreenStream._installForTesting(stream, for: connection)
+        let detail = WorkspaceDetailViewController(
+            root: root, target: WorkspaceNavTarget(serverId: serverId, workspace: workspace)
+        )
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UINavigationController(rootViewController: detail)
+        window.makeKeyAndVisible()
+        defer {
+            detail.list.tallies.stopAll()
+            hideTestWindow(window)
+        }
+        func asked() -> [String] {
+            factory.sockets.flatMap(\.sent).filter { $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-res""#) }
+        }
+        func settles(_ ready: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                detail.updatePropertiesIfNeeded()
+                window.layoutIfNeeded()
+                return ready()
+            }
+        }
+        #expect(await settles { asked().count == 1 })
+        let watch = try #require(asked().first.flatMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }?["watch"] as? String)
+
+        try await factory.socket(0).yield(#"{"type":"ended","watch":"\#(watch)","reason":"gone"}"#)
+        #expect(await settles { detail.list.tallies.watches.isEmpty })
+        try hear("session_deleted")
+        // A list keeps a removed row's cell, hidden, to use again: only the visible ones count.
+        let rows = try #require(Self.descendants(of: detail.view).compactMap { $0 as? UICollectionView }.first)
+        #expect(await settles {
+            !rows.visibleCells.flatMap(Self.descendants).contains { ($0 as? UILabel)?.text == "Harvest" }
+        })
+        try hear("session_created")
+        #expect(await settles { asked().count == 2 })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -651,5 +746,113 @@ struct SessionListTalliesTests {
             pluginHeightAfter > pluginHeightBefore + 5,
             "a row without tallies left room for them: \(pluginHeightBefore), with them \(pluginHeightAfter)"
         )
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func workspaceDetailReturningWhileLockedOrConnectingStartsTallyWatchesOnceContentAppears() async throws {
+        let serverId = "sha256:ws-tallies-return-\(UUID().uuidString)"
+        let workspace = makeTestWorkspace(id: "ws-ret", name: "Return")
+        let routes = TestURLProtocol.routeScope { _ in
+            throw URLError(.cannotConnectToHost)
+        }
+        defer { routes.end() }
+
+        let client = makeTestURLProtocolClient(host: "ws-return.test")
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.setSplitStreamCapabilitiesForTesting(pluginChat: [Self.entry("crew", inLists: true)])
+        connection.workspaceStore.upsert(workspace, serverId: serverId)
+        var session = Self.makeSession(id: "s-ws-ret", name: "Return Session")
+        session.workspaceId = workspace.id
+        session.engine = .durable
+        connection.sessionStore.upsert(session)
+
+        let factory = ScriptedScreenSocketFactory(pings: [])
+        let url = try #require(URL(string: "wss://127.0.0.1:7749/screens/stream"))
+        let stream = PluginScreenStream(
+            endpoint: {
+                PluginScreenStream.Endpoint(
+                    url: url, token: { "tok" }, renewer: nil,
+                    tlsCertFingerprint: nil, tlsServerName: nil, tunnelRoute: .direct
+                )
+            },
+            webSocketFactory: factory.makeTransport
+        )
+        PluginScreenStream._installForTesting(stream, for: connection)
+
+        let detail = WorkspaceDetailViewController(
+            root: root, target: WorkspaceNavTarget(serverId: serverId, workspace: workspace)
+        )
+        let nav = UINavigationController(rootViewController: detail)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        defer {
+            ScopedLockService.shared.forgetServer(serverId)
+            detail.list.tallies.stopAll()
+            hideTestWindow(window)
+        }
+
+        func allSent() -> [String] { factory.sockets.flatMap(\.sent) }
+
+        // Initial appearance starts a watch for the visible session row.
+        let initialWatch = await waitForMainActorCondition(timeout: .seconds(3)) {
+            window.layoutIfNeeded()
+            detail.updatePropertiesIfNeeded()
+            return allSent().contains {
+                $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-ws-ret""#)
+            }
+        }
+        #expect(initialWatch)
+        let watchesBefore = allSent().filter {
+            $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-ws-ret""#)
+        }.count
+
+        // Push a cover screen (viewDidDisappear pauses tallies) and lock the workspace before returning.
+        nav.pushViewController(UIViewController(), animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            allSent().contains { $0.contains(#""type":"unwatch""#) }
+        })
+
+        let workspaceScope = ScopedLockScope.workspace(serverId: serverId, workspaceId: workspace.id)
+        ScopedLockService.shared.lock(workspaceScope)
+        nav.popViewController(animated: false)
+        // Wait for viewIsAppearing to run while locked (phase == .locked).
+        try await Task.sleep(for: .milliseconds(150))
+        detail.updatePropertiesIfNeeded()
+
+        // Unlock the workspace while on screen: content opens and tally watches must start again.
+        ScopedLockService.shared.noteCreated(.workspace(serverId: serverId, workspaceId: workspace.id))
+        detail.setNeedsUpdateProperties()
+        let restartedAfterUnlock = await waitForMainActorCondition(timeout: .seconds(3)) {
+            window.layoutIfNeeded()
+            detail.updatePropertiesIfNeeded()
+            return allSent().filter {
+                $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-ws-ret""#)
+            }.count > watchesBefore
+        }
+        #expect(restartedAfterUnlock, "tally watches never started after a locked workspace unlocked on return")
+
+        // Also test returning while still connecting (connection == nil during viewIsAppearing).
+        let watchesAfterUnlock = allSent().filter {
+            $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-ws-ret""#)
+        }.count
+        let unwatchesBefore = allSent().filter { $0.contains(#""type":"unwatch""#) }.count
+        nav.pushViewController(UIViewController(), animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            allSent().filter { $0.contains(#""type":"unwatch""#) }.count > unwatchesBefore
+        })
+        detail.connection = nil
+        nav.popViewController(animated: false)
+        let restartedAfterConnect = await waitForMainActorCondition(timeout: .seconds(3)) {
+            window.layoutIfNeeded()
+            detail.updatePropertiesIfNeeded()
+            return allSent().filter {
+                $0.contains(#""type":"watch""#) && $0.contains(#""scope":"session:s-ws-ret""#)
+            }.count > watchesAfterUnlock
+        }
+        #expect(restartedAfterConnect, "tally watches never started after a connecting workspace opened on return")
     }
 }

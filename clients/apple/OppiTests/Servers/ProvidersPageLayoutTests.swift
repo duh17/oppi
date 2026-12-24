@@ -275,4 +275,48 @@ struct ProvidersPageLayoutTests {
         #expect(again.sections().first { $0.id == .connected }?.fold?.isFolded == true)
         #expect(!again.shownItems.contains(.provider("anthropic")))
     }
+
+    @Test("read-only provider names do not truncate when space is available")
+    func providerNameDoesNotTruncateWithNoAction() {
+        let provider = ProviderAuthProviderStatus(
+            id: "orchard",
+            name: "orchard",
+            supportsApiKey: false,
+            oauth: nil,
+            authenticated: true,
+            credentialType: nil,
+            expiresAt: nil,
+            maskedKey: nil,
+            destination: nil,
+            suggested: nil
+        )
+        let config = ProviderRowConfiguration(
+            provider: provider,
+            usage: nil,
+            action: .noAction,
+            themeID: .dark,
+            now: Date(),
+            hostLabel: "Pi Roam",
+            inHostSection: false
+        )
+        let contentView = config.makeContentView()
+        contentView.frame = CGRect(x: 0, y: 0, width: 358, height: 60)
+        contentView.layoutIfNeeded()
+
+        func findLabel(_ text: String, in view: UIView) -> UILabel? {
+            if let label = view as? UILabel, label.text == text { return label }
+            for sub in view.subviews {
+                if let found = findLabel(text, in: sub) { return found }
+            }
+            return nil
+        }
+
+        let nameLabel = findLabel("orchard", in: contentView)
+        #expect(nameLabel != nil)
+        if let nameLabel {
+            let intrinsicWidth = nameLabel.intrinsicContentSize.width
+            #expect(nameLabel.bounds.width >= intrinsicWidth - 0.5,
+                    "provider name width \(nameLabel.bounds.width) must fit intrinsic width \(intrinsicWidth) without truncating")
+        }
+    }
 }

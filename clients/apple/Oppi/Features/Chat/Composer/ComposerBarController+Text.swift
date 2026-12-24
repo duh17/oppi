@@ -30,6 +30,7 @@ extension ComposerBarController {
                 pendingReviewCommentCount: content.pendingReviewCommentCount,
                 isBusy: content.isBusy,
                 busyStreamingBehavior: content.busyStreamingBehavior,
+                busyWords: content.busyWords,
                 isListening: isListening
             )
         // A long status (an approval, the agent's progress) stays on the draft's line.

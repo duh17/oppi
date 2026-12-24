@@ -69,8 +69,9 @@ extension PluginScreenViewController {
             && content?.sections.first { $0.id == section }?.rows.count == 1
     }
 
-    /// Whether an item or a session matches the query by its title or its other words; other rows stay.
+    /// Whether an item, session, or counts row matches the query; other rows stay.
     func matches(_ row: PluginScreenRow) -> Bool {
+        if drawnKind(row) == "counts" { return !matchingCountRows(of: row).isEmpty }
         guard ["item", "session"].contains(row.kind) else { return true }
         let row = redactedForLock(row)
         let fields = [row.title, row.subtitle, row.status?.text, reason(of: row)].compactMap { $0 }

@@ -200,7 +200,7 @@ final class ChatActionHandler {
                         context: sendContext,
                         clientTurnId: queueTurnId
                     )
-                    let errorPrefix = busyStreamingBehavior == .steer ? "Steer" : "Follow-up"
+                    let errorPrefix = BusySendWords(hasPlaces: connection.hasPlaces).action(busyStreamingBehavior)
                     log.error("SEND \(commandName, privacy: .public) FAILED: \(error.localizedDescription, privacy: .public)")
                     ClientLog.error(
                         "Action",
@@ -433,6 +433,25 @@ final class ChatActionHandler {
         sessionManager: ChatSessionManager,
         sessionId: String
     ) {
+        Task { @MainActor in
+            _ = await self.stopAndAwait(
+                connection: connection,
+                reducer: reducer,
+                sessionStore: sessionStore,
+                sessionManager: sessionManager,
+                sessionId: sessionId
+            )
+        }
+    }
+
+    @discardableResult
+    func stopAndAwait(
+        connection: ServerConnection,
+        reducer: TimelineReducer,
+        sessionStore: SessionStore,
+        sessionManager: ChatSessionManager,
+        sessionId: String
+    ) async -> Bool {
         guard connection.isFocusedSession(sessionId) else {
             reducer.process(
                 .error(
@@ -440,29 +459,28 @@ final class ChatActionHandler {
                     message: "Failed to stop: \(WebSocketError.notConnected.localizedDescription)"
                 )
             )
-            return
+            return false
         }
 
         isStopping = true
 
-        Task { @MainActor in
-            do {
-                if let sendStopHook = self._sendStopForTesting {
-                    try await sendStopHook(connection)
-                } else {
-                    try await connection.sendStop(sessionIdOverride: sessionId)
-                }
-            } catch {
-                isStopping = false
-                reducer.process(.error(sessionId: sessionId, message: "Failed to stop: \(error.localizedDescription)"))
-                return
+        do {
+            if let sendStopHook = self._sendStopForTesting {
+                try await sendStopHook(connection)
+            } else {
+                try await connection.sendStop(sessionIdOverride: sessionId)
             }
-
-            // Stop-turn must never escalate to stop-session automatically.
-            // If graceful stop fails, server emits stop_failed and the session
-            // remains alive for the next prompt.
-            sessionManager.reconcileAfterStop(connection: connection, sessionStore: sessionStore)
+        } catch {
+            isStopping = false
+            reducer.process(.error(sessionId: sessionId, message: "Failed to stop: \(error.localizedDescription)"))
+            return false
         }
+
+        // Stop-turn must never escalate to stop-session automatically.
+        // If graceful stop fails, server emits stop_failed and the session
+        // remains alive for the next prompt.
+        sessionManager.reconcileAfterStop(connection: connection, sessionStore: sessionStore)
+        return true
     }
 
     /// Reset stop state when session leaves busy.
@@ -692,7 +710,7 @@ final class ChatActionHandler {
     // MARK: - Helpers
 
     /// Normalize a name the user typed: first line, strip wrapping quotes and trailing punctuation, cap length.
-    private static func normalizeSessionName(_ raw: String?) -> String? {
+    static func normalizeSessionName(_ raw: String?) -> String? {
         guard var title = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { return nil }
 

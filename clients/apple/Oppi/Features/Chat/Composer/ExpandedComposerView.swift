@@ -13,6 +13,8 @@ struct ExpandedComposerLiveState {
     var pendingRepoPointers: [PendingFileReference] = []
     var isBusy = false
     var busyStreamingBehavior: StreamingBehavior = .followUp
+    /// What this chat's server calls the busy send modes.
+    var busyWords: BusySendWords = .followUp
     var slashCommands: [SlashCommand] = []
     var fileSuggestions: [FileSuggestion] = []
     var modelCatalog: [ModelInfo] = []
@@ -480,7 +482,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             return title
         }
         guard live.isBusy else { return "Compose" }
-        return live.busyStreamingBehavior == .steer ? "Steer Agent" : "Queue Follow-up"
+        return live.busyWords.title(live.busyStreamingBehavior)
     }
 
     private var trimmedHeaderMessage: String? {
@@ -804,6 +806,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                     baseText: live.text,
                     getText: { [weak self] in self?.live.text ?? "" },
                     setText: { [weak self] value in self?.setComposerText(value) },
+                    getTextBeforeRecording: { [weak self] in self?.live.textBeforeRecording },
                     setTextBeforeRecording: { [weak self] value in self?.setPrefix(value) },
                     setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value },
                     getFocusRequestID: { [weak self] in self?.focusRequestID ?? 0 },

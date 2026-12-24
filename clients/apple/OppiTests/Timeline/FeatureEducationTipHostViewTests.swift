@@ -54,4 +54,35 @@ struct FeatureEducationTipHostViewTests {
         #expect(coordinator.activePresentation == nil)
         #expect(coordinator.claim(tipID: FeatureEducationTips.busySendMode.id, ownerID: UUID()))
     }
+
+    @Test func topBarTipOnlyNamesToolsTheServerOffersAndHidesWhenNoneAreOffered() {
+        let full = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: true, offersGit: true, offersOutline: true, offersTerminal: true
+        )
+        #expect(full == FeatureEducationTips.topBarMoreTools)
+
+        let roam = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: false, offersGit: false, offersOutline: false, offersTerminal: false
+        )
+        #expect(roam == nil, "a server with no extra tools in the menu should not show the tools tip")
+
+        let filesOnly = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: true, offersGit: false, offersOutline: false, offersTerminal: false
+        )
+        #expect(filesOnly?.message.contains("Files") == true)
+        #expect(filesOnly?.message.contains("Git") == false)
+
+        let gitOnly = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: false, offersGit: true, offersOutline: false, offersTerminal: false
+        )
+        #expect(gitOnly?.message.contains("Git") == true)
+        #expect(gitOnly?.message.contains("Files") == false)
+
+        let outlineOnly = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: false, offersGit: false, offersOutline: true, offersTerminal: false
+        )
+        #expect(outlineOnly?.message.contains("Outline") == true)
+        #expect(outlineOnly?.message.contains("Files") == false)
+        #expect(outlineOnly?.message.contains("Git") == false)
+    }
 }

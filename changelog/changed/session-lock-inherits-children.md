@@ -1,1 +1,1 @@
-- **Client:** Locking a session now also locks its subagents and the sessions it launched; children of an Incognito session are locked while App Lock is on.
+- **Client:** Locking a session now also locks its subagents and the sessions it launched; children of an Incognito session are locked while App Lock is on. Deleting a locked session leaves each session it launched locked, with its own Unlock; an archived session comes back locked.

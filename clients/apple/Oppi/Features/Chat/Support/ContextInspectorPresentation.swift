@@ -122,10 +122,11 @@ enum ContextInspectorPresentation {
     /// A row's name: what the section is, in words where its kind says it, without repeating
     /// the panel section it is listed in; otherwise the part's own name (Oppi's texts), or the
     /// last part of its key.
-    static func promptTitle(_ section: ContextPromptSectionSnapshot) -> String {
+    static func promptTitle(_ section: ContextPromptSectionSnapshot, hasPlaces: Bool = false) -> String {
         let key = section.key.split(separator: "/").last.map(String.init) ?? section.key
         return switch section.sourceKind {
-        case .workspace: String(localized: "Workspace instructions")
+        case .workspace:
+            if hasPlaces { String(localized: "Project instructions") } else { String(localized: "Workspace instructions") }
         case .agents: String(localized: "Project context")
         case .skills: String(localized: "Skills list")
         case .mcp: String(localized: "Server list")
@@ -135,7 +136,7 @@ enum ContextInspectorPresentation {
         }
     }
 
-    static func promptKindLabel(_ kind: ContextPromptSectionSnapshot.SourceKind) -> String {
+    static func promptKindLabel(_ kind: ContextPromptSectionSnapshot.SourceKind, hasPlaces: Bool = false) -> String {
         switch kind {
         case .pi: String(localized: "Pi")
         case .oppi: String(localized: "Oppi")
@@ -144,7 +145,8 @@ enum ContextInspectorPresentation {
         case .skills: String(localized: "Skills")
         case .agents: String(localized: "AGENTS")
         case .agent: String(localized: "Agent")
-        case .workspace: String(localized: "Workspace")
+        case .workspace:
+            if hasPlaces { String(localized: "Project") } else { String(localized: "Workspace") }
         case .extensions: String(localized: "Extensions")
         case .provider: String(localized: "Provider")
         }
@@ -155,9 +157,9 @@ enum ContextInspectorPresentation {
     /// row's name or kind. A provider row always shows the source it reported: it is what the
     /// extension called that part of the prompt, and a key that spells it differently is still
     /// worth both.
-    static func promptDetail(_ section: ContextPromptSectionSnapshot) -> String? {
-        let title = promptTitle(section)
-        let kind = promptKindLabel(section.sourceKind)
+    static func promptDetail(_ section: ContextPromptSectionSnapshot, hasPlaces: Bool = false) -> String? {
+        let title = promptTitle(section, hasPlaces: hasPlaces)
+        let kind = promptKindLabel(section.sourceKind, hasPlaces: hasPlaces)
         let named: String? = switch section.sourceKind {
         case .plugin, .agent, .pi, .provider: section.sourceName.isEmpty ? nil : section.sourceName
         default: nil

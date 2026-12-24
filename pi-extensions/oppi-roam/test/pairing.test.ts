@@ -329,6 +329,24 @@ it("applies the requested thinking level over a configured Session defaults mode
   });
 });
 
+it("renames a session over HTTP command without an open chat socket", async () => {
+  const created = await phone.call("POST", "/workspaces/global/sessions", { name: "Before Rename" });
+  assert.equal(created.status, 201);
+  const id = created.json.session.id as string;
+
+  const renamed = await phone.call("POST", `/workspaces/global/sessions/${id}/command`, {
+    type: "set_session_name",
+    name: "After Rename",
+    requestId: "req-rename-1",
+  });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual(renamed.json.messages, [{ type: "command_result", command: "set_session_name", success: true, requestId: "req-rename-1" }]);
+
+  const loaded = await phone.call("GET", `/sessions/${id}`);
+  assert.equal(loaded.status, 200);
+  assert.equal(loaded.json.session.name, "After Rename");
+});
+
 it("keeps a new session's first message back when it would go to another provider than the one the app asked about", async () => {
   const barn = (
     await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Barn", input: { folder: pi.server.home } }, ctx))

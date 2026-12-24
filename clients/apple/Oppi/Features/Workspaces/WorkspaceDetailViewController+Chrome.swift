@@ -68,6 +68,9 @@ extension WorkspaceDetailViewController {
             showsDictation: showsDictation,
             showsUnlockedBadge: detail.lockBadge == .unlocked,
             configurationLabel: Self.configurationAccessibilityLabel(detail.workspace, hasPlaces: detail.connection.hasPlaces),
+            filesLabel: detail.connection.hasPlaces
+                ? String(localized: "Open project files")
+                : String(localized: "Open workspace files"),
             // Offered only where it can actually open: the workspace has a host
             // folder a shell can start in, and a device can reach a shell there.
             showsGit: detail.connection.offersGit && ChatBarItems.mayOfferGit(
@@ -175,7 +178,7 @@ extension WorkspaceDetailViewController {
                 if bars.showsFiles {
                     bottom.append(SessionListBarItems.files(
                         isEnabled: true,
-                        accessibilityLabel: String(localized: "Open workspace files"),
+                        accessibilityLabel: bars.filesLabel,
                         railTitle: String(localized: "Files"),
                         palette: palette,
                         action: openFiles
@@ -205,7 +208,7 @@ extension WorkspaceDetailViewController {
                     parksNowPlayingNextToCompose: bars.parksNowPlayingNextToCompose,
                     files: bars.showsFiles ? SessionListBarItems.files(
                         isEnabled: true,
-                        accessibilityLabel: String(localized: "Open workspace files"),
+                        accessibilityLabel: bars.filesLabel,
                         railTitle: nil,
                         palette: palette,
                         action: openFiles

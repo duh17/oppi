@@ -216,6 +216,7 @@ extension ServerConnection {
         let previous = sessionStore.session(id: normalized.id)
         let previousWorkspaceId = previous?.workspaceId
         sessionStore.applySummary(normalized)
+        rememberSessionParent(normalized.session)
         // A background session that stops running reaches here, not the focused stream.
         if previous?.status.isRunning == true, normalized.session.status.isTerminal {
             notePushDiscoveryMoment()
@@ -235,14 +236,31 @@ extension ServerConnection {
         sessionId: String,
         workspaceId: String?
     ) {
-        let resolvedWorkspaceId = workspaceId ?? sessionStore.workspaceId(for: sessionId)
+        let deletedSession = sessionStore.session(id: sessionId)
+        let resolvedWorkspaceId = workspaceId ?? deletedSession?.workspaceId
         removeSession(sessionId)
+        if let currentServerId {
+            forgetLock(ofDeletedSession: sessionId, record: deletedSession, serverId: currentServerId)
+        }
         clearSessionScopedAppEventState(for: event, sessionId: sessionId)
         syncScreenAwake()
         if let resolvedWorkspaceId {
             syncWorkspaceSummary(workspaceId: resolvedWorkspaceId)
         }
         syncLiveActivityState()
+    }
+
+    /// Forgets the lock of a session its server no longer has and hands it to the session's direct
+    /// children, but only where gone means deleted: an archived session comes back locked.
+    /// `record` is what this device had loaded of it.
+    func forgetLock(ofDeletedSession sessionId: String, record: Session?, serverId: String) {
+        guard deletesSessionsPermanently else { return }
+        scopedLocks.forgetSession(
+            serverId: serverId,
+            sessionId: sessionId,
+            parentSessionId: record?.parentSessionId,
+            directChildren: sessionStore.sessions.filter { $0.parentSessionId == sessionId }
+        )
     }
 
     /// Drops a session this device knows is gone (the server deleted it, or

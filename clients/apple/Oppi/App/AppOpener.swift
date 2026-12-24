@@ -936,7 +936,7 @@ final class AppOpener {
         guard isCurrent(generation) else { return .finished }
         if connection.sessionStore.session(id: sessionId) == nil, load == .failed, scopedLock.hasSessionLock(on: serverId) {
             restoreServer(previousServerId, after: serverId)
-            toastUnreachableIfFirstAttempt(serverId)
+            toastLockUnreachableIfFirstAttempt(serverId)
             return .unreachable
         }
         if let outcome = await ensureLockAncestorsLoaded(
@@ -966,8 +966,22 @@ final class AppOpener {
         guard isCurrent(generation) else { return .finished }
 
         // Hydrated dialogs can name a workspace the record did not; the route
-        // gate uses the same value.
+        // gate uses the same value. If neither the record nor dialogs could
+        // identify the session while the server has any lock, refuse to open unread.
         let workspaceId = connection.sessionReentryWorkspaceId(for: sessionId)
+        if connection.sessionStore.session(id: sessionId) == nil,
+           workspaceId == nil,
+           load == .failed,
+           scopedLock.hasAnyLock(on: serverId) {
+            connection.abandonExternalSessionOpen(
+                sessionId: sessionId,
+                restoringActiveSessionId: previousActiveSessionId,
+                restoringFocusedSessionId: previousFocusedSessionId
+            )
+            restoreServer(previousServerId, after: serverId)
+            toastLockUnreachableIfFirstAttempt(serverId)
+            return .unreachable
+        }
         let unlocked = await timer.time("lockAuthorizeMs") {
             await scopedLock.authorize(scopedLock.sessionTarget(
                 serverId: serverId,
@@ -1314,6 +1328,16 @@ final class AppOpener {
         )
     }
 
+    /// A message an intent could not send waits as the draft of the session made for it. It is on disk
+    /// before this returns, since the app may be suspended next; false when it could not be saved.
+    func keepUnsentPrompt(_ prompt: String, serverId: String, sessionId: String, workspaceId: String) async -> Bool {
+        guard let key = ComposerDraftKey(serverID: serverId, workspaceID: workspaceId, sessionID: sessionId) else { return false }
+        await composerDraftStore.load()
+        composerDraftStore.setDraft(ComposerDraftPayload(text: prompt, repoPointers: [], attachments: []), for: key)
+        await composerDraftStore.flush()
+        return composerDraftStore.lastError == nil
+    }
+
     /// A receipt opens at launch only within a parked request's lifetime. An
     /// older one lost its launch slot to another open; opening it now would
     /// jump to a Siri session the person asked for long ago. A receipt with
@@ -1475,6 +1499,11 @@ final class AppOpener {
     func toastUnreachableIfFirstAttempt(_ serverId: String) {
         let name = serverStore.server(for: serverId)?.name ?? "Server \(serverId.prefix(8))"
         toastIfFirstAttempt("Could not reach \(name)")
+    }
+
+    func toastLockUnreachableIfFirstAttempt(_ serverId: String) {
+        let name = serverStore.server(for: serverId)?.name ?? "Server \(serverId.prefix(8))"
+        toastIfFirstAttempt(String(localized: "Could not reach \(name) to check this session\u{2019}s lock"))
     }
 
     private func toastIfFirstAttempt(_ message: String) {

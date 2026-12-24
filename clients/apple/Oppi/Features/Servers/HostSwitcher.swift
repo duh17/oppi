@@ -303,18 +303,21 @@ enum HostSwitcherBadgeState {
                     )
                 ),
                 availability: .offline,
-                isPreparing: coordinator.preparingServerIds.contains(server.id)
+                isPreparing: coordinator.preparingServerIds.contains(server.id),
+                isUnreached: !coordinator.attemptIsPlanned(for: server.id)
             )
         }
+        let hasSyncFailure = connection.workspaceStore.lastSyncFailed
+            || connection.sessionStore.lastSyncFailed
         return ServerBadgeConnectionState(
             WorkspaceServerStatusPresentation.derive(
                 health: connection.serverHealth(forServer: server.id)
             ),
             availability: connection.availability,
-            hasSyncFailure: connection.workspaceStore.lastSyncFailed
-                || connection.sessionStore.lastSyncFailed,
+            hasSyncFailure: hasSyncFailure,
             isPreparing: coordinator.preparingServerIds.contains(server.id),
-            isFocusedStreamRecovering: connection.isFocusedSessionStreamRecovering
+            isFocusedStreamRecovering: connection.isFocusedSessionStreamRecovering,
+            isUnreached: connection.isUnreached || hasSyncFailure
         )
     }
 }

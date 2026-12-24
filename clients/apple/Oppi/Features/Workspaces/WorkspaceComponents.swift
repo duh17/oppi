@@ -26,7 +26,8 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         availability: ConnectionAvailability,
         hasSyncFailure: Bool = false,
         isPreparing: Bool = false,
-        isFocusedStreamRecovering: Bool = false
+        isFocusedStreamRecovering: Bool = false,
+        isUnreached: Bool = true
     ) {
         // Connection availability first: a live catalog is not a connection.
         switch availability {
@@ -39,7 +40,14 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .waking:
             self = .connecting
             return
-        case .offline, .wireGuardUnavailable:
+        case .offline:
+            if isPreparing {
+                self = hasSyncFailure ? .recovering : .connecting
+            } else {
+                self = isUnreached ? .disconnected : .connecting
+            }
+            return
+        case .wireGuardUnavailable:
             self = isPreparing ? (hasSyncFailure ? .recovering : .connecting) : .disconnected
             return
         case .connected:
@@ -60,7 +68,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .syncing:
             self = .connected
         case .offline:
-            self = .disconnected
+            self = isUnreached ? .disconnected : .connecting
         }
     }
 
@@ -121,7 +129,8 @@ enum ServerConnectionLanePresentation {
         // A refused pairing is the whole answer, prepared or not: no attempt on
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
-        if isPreparing, state != .connected {
+        let isConnectingWithoutRoute = state == .connecting && (connection == nil || connection?.credentials == nil)
+        if isPreparing || isConnectingWithoutRoute, state != .connected {
             if server.wireGuardProfileId != nil { return "Connecting over WireGuard" }
             return TunnelRoute.routes(host: server.host)
                 ? "Connecting over Tailscale"

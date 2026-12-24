@@ -162,6 +162,7 @@ extension PluginScreenViewController {
         shownPage = option.page
         failures = [:]
         expanded = []
+        openCounts = [:]
         showsAll = []
         parts = [:]
         startWatching()

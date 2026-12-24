@@ -624,13 +624,6 @@ final class ChatBarItems {
     /// session launched without one).
     func makeSessionMenu() -> UIMenu {
         guard let chat else { return UIMenu() }
-        let agentItem = chat.assistantIdentityPresentation == .globalAvatar
-            ? UIAction(title: "Pi Settings", image: UIImage(systemName: "gearshape")) { [weak chat] _ in
-                chat?.openSessionAgentPage()
-            }
-            : UIAction(title: "Edit Agent", image: UIImage(systemName: "person.crop.circle")) { [weak chat] _ in
-                chat?.openSessionAgentPage()
-            }
         var actions: [UIMenuElement] = [
             UIAction(title: "Copy Session ID", image: UIImage(systemName: "doc.on.doc")) { [weak chat] _ in
                 chat?.copySessionID()
@@ -645,14 +638,28 @@ final class ChatBarItems {
                 chat?.shareSessionFromTitleMenu()
             })
         }
-        actions.append(agentItem)
+        if offersAgentPage(for: chat) {
+            actions.append(chat.assistantIdentityPresentation == .globalAvatar
+                ? UIAction(title: "Pi Settings", image: UIImage(systemName: "gearshape")) { [weak chat] _ in
+                    chat?.openSessionAgentPage()
+                }
+                : UIAction(title: "Edit Agent", image: UIImage(systemName: "person.crop.circle")) { [weak chat] _ in
+                    chat?.openSessionAgentPage()
+                })
+        }
         return UIMenu(children: [UIMenu(title: chat.sessionDisplayName, options: .displayInline, children: actions)])
+    }
+
+    /// Whether this server serves the page the menu's Pi Settings or Edit Agent opens.
+    private func offersAgentPage(for chat: ChatViewController) -> Bool {
+        guard chat.connection.offersAgents else { return false }
+        return chat.assistantIdentityPresentation != .globalAvatar || chat.connection.offersServerSettings
     }
 
     /// What the menu says and offers, so a pass that changes none of it leaves
     /// the open menu attached to its owner.
     private func sessionMenuKey(for chat: ChatViewController) -> String {
-        "\(chat.sessionDisplayName)\u{1F}\(chat.hasShareSlashCommand)\u{1F}\(chat.assistantIdentityPresentation == .globalAvatar)"
+        "\(chat.sessionDisplayName)\u{1F}\(chat.hasShareSlashCommand)\u{1F}\(chat.assistantIdentityPresentation == .globalAvatar)\u{1F}\(offersAgentPage(for: chat))"
     }
 }
 
@@ -885,20 +892,29 @@ extension ChatViewController {
     }
 
     func presentRenameAlert() {
+        Self.presentRenameAlert(currentName: session?.name ?? "", from: self) { [weak self] in self?.rename(to: $0) }
+    }
+
+    /// The rename alert of the chat's title menu and of a session row's menu.
+    static func presentRenameAlert(
+        currentName: String,
+        from presenter: UIViewController,
+        onRename: @escaping @MainActor (String) -> Void
+    ) {
         let alert = UIAlertController(title: "Rename Session", message: nil, preferredStyle: .alert)
         // The theme's accent, as SwiftUI alerts get from the app root's `.tint(.themeBlue)`.
-        let palette = root?.themeStore.activeThemeID.palette ?? ThemeRuntimeState.currentPalette()
+        let palette = AppRootEnvironment.near(presenter)?.themeStore.activeThemeID.palette
+            ?? ThemeRuntimeState.currentPalette()
         alert.view.tintColor = ComposerThemeColors(palette: palette).blue
-        let currentName = session?.name ?? ""
         alert.addTextField { field in
             field.placeholder = "Session name"
             field.text = currentName
         }
-        alert.addAction(UIAlertAction(title: "Rename", style: .default) { [weak self, weak alert] _ in
-            self?.rename(to: alert?.textFields?.first?.text ?? "")
+        alert.addAction(UIAlertAction(title: "Rename", style: .default) { [weak alert] _ in
+            onRename(alert?.textFields?.first?.text ?? "")
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        Router.topPresenter(from: self).present(alert, animated: true)
+        Router.topPresenter(from: presenter).present(alert, animated: true)
     }
 
     /// The session slot's icon on the rail, on the same 32 pt circle the title
@@ -959,11 +975,19 @@ extension ChatViewController {
     /// need it. The coordinator decides whether it is this hint's turn among
     /// the chat's tips, and shows each tip once.
     func updateTopBarTip() {
+        let descriptor = FeatureEducationTips.topBarMoreToolsDescriptor(
+            offersFiles: connection.offersFiles,
+            offersGit: mayHaveGit,
+            offersOutline: connection.offersSessionOutline,
+            offersTerminal: hasUsableTerminalFolder
+        )
         let eligible = hasAppeared
             && viewIfLoaded?.window != nil
             && session?.workspaceId != nil
             && AppPreferences.ChatTopBar.layout.isDefault
-        if eligible {
+            && descriptor != nil
+        if eligible, let descriptor {
+            topBarTip.updateDescriptor(descriptor)
             topBarTip.start()
         } else {
             topBarTip.stop()

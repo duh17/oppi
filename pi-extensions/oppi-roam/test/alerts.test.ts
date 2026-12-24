@@ -501,6 +501,16 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
     await say(chat, "Hello");
     await until("its answer", async () => Number((await pi.as(ann, (ctx) => sessionNow(ctx, chat))).lastAgentReplyAt ?? 0) > 0);
   }
+  // Wait until all three sessions are idle and visible in `openSessions` so all three enter the very first batch together.
+  await until("all three idle in sessions list", () =>
+    pi.as(ann, async (ctx) => {
+      const rows = (await untilValue(await openSessions(ctx as Ctx), () => true, ctx)).rows;
+      return chats.every((chat) => {
+        const s = rows.find((r) => (r.row as string) === chat)?.summary as { run?: string; busy?: number; answeredAt?: number } | undefined;
+        return s?.run === "idle" && !s.busy && (s.answeredAt ?? 0) > since;
+      });
+    }),
+  );
   // Register first so `from` is before the three answers, then start Alerts once all three have answered.
   const folder = mkdtempSync(join(tmpdir(), "oppi-roam-batch-"));
   const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
@@ -510,35 +520,47 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
   const store = new AlertStore(join(folder, "alerts.json"));
   store.want(ann.person, "sessions", { since });
 
+  const stop = new AbortController();
+  const readCtx = withAbortSignal(stop.signal, context);
   let readsStarted = 0;
+  let othersFinished = 0;
   let releaseFirst = () => {};
-  const allThreeStarted = new Promise<void>((resolve) => {
+  const othersDone = new Promise<void>((resolve) => {
     releaseFirst = resolve;
   });
+  stop.signal.addEventListener("abort", releaseFirst, { once: true });
   let watchStarted = false;
+  const logs: string[] = [];
   const host = {
     root: async <T>(work: (ctx: unknown) => Promise<T>, ctx: unknown, options?: { principal?: unknown }) => {
       if (options?.principal !== undefined) {
         if (!watchStarted) {
           watchStarted = true;
-        } else {
-          const nth = (readsStarted += 1);
-          if (nth === 3) releaseFirst();
-          if (nth === 1) {
-            await Promise.race([
-              allThreeStarted,
-              wait(10_000).then(() => assert.fail("alerts in one batch were read one after another")),
-            ]);
-          }
+          return pi.server.host.root(work as never, ctx as never, options as never);
+        }
+        const nth = (readsStarted += 1);
+        // Strip `#read`'s wall-clock `READ_MS` timeout in this test (keeping `stop.signal` for teardown) so a loaded
+        // machine cannot turn a slow read into `"unread"` and reorder via retry; production `READ_MS` is unchanged.
+        if (nth === 1) {
+          const result = await pi.server.host.root(work as never, readCtx as never, options as never);
+          // Hold the first alert until the other two have both started AND finished reading: proves side-by-side
+          // reading and in-order sending even when the first finishes reading last, without depending on the clock.
+          await othersDone;
+          return result;
+        }
+        try {
+          return await pi.server.host.root(work as never, readCtx as never, options as never);
+        } finally {
+          if ((othersFinished += 1) === 2) releaseFirst();
         }
       }
-      return pi.server.host.root(work as never, ctx as never, options as never);
+      return pi.server.host.root(work as never, readCtx as never, options as never);
     },
   };
   const setupAlerts = new Alerts({
     store,
     identity,
-    host: host as never,
+    host: pi.server.host as never,
     phones: changing<readonly PairedPhone[] | undefined>([paired]),
     pairings: changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] }),
     changed: changing<object>({}),
@@ -564,16 +586,17 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
     pairings: changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] }),
     changed: changing<object>({}),
     inboxOpen: () => false,
-    log: () => {},
+    log: (words) => void logs.push(words),
     pace: { quiet: 0, looking: 1200, again: 400 },
   });
   batchAlerts.setRelay(relay.origin);
 
-  const stop = new AbortController();
-  const done = pi.server.host.root((ctx) => batchAlerts.run(ctx as Ctx), withAbortSignal(stop.signal, context));
+  const done = pi.server.host.root((ctx) => batchAlerts.run(ctx as Ctx), readCtx);
   try {
     await until("all three batch alerts pushed", () => relay.pushed.length === 3);
-    assert.ok(readsStarted >= 3);
+    assert.deepEqual(logs, []);
+    assert.equal(readsStarted, 3);
+    assert.equal(othersFinished, 2);
     const read = await Promise.all(relay.pushed.map(({ envelope }) => openPush(envelope, identity.publicKeyRaw)));
     assert.deepEqual(read.map(({ title }) => title), ["Batch One", "Batch Two", "Batch Three"]);
   } finally {

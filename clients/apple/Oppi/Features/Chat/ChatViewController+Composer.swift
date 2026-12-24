@@ -123,16 +123,25 @@ extension ChatViewController {
         hasQueuedMessages || model.messageQueueError != nil
     }
 
+    /// What this chat's server calls the busy send modes.
+    var busySendWords: BusySendWords { BusySendWords(hasPlaces: connection.hasPlaces) }
+
     var messageQueueSurfaceConfiguration: MessageQueueSurfaceConfiguration {
-        MessageQueueSurfaceConfiguration(
+        let canTakeQueue = connection.runsSessionCommand("take_queue")
+        let canRemoveQueued = connection.runsSessionCommand("remove_queued_message")
+        return MessageQueueSurfaceConfiguration(
             queue: messageQueueState,
-            onRemove: connection.runsSessionCommand("remove_queued_message") ? { [weak self] itemId in
+            onRemove: canRemoveQueued ? { [weak self] itemId in
                 guard let self else { return }
                 self.model.messageQueueError = nil
                 try await self.connection.removeQueuedMessage(itemId: itemId, sessionIdOverride: self.sessionId)
             } : nil,
-            onEditInComposer: connection.runsSessionCommand("take_queue")
+            onEditInComposer: canTakeQueue
                 ? { [weak self] in try await self?.restoreQueuedMessagesToComposer() }
+                : nil,
+            words: busySendWords,
+            onEditItem: (!canTakeQueue && canRemoveQueued)
+                ? { [weak self] item in try await self?.editQueuedMessageInComposer(item) }
                 : nil,
             error: model.messageQueueError,
             onDismissError: { [weak self] in self?.model.messageQueueError = nil }
@@ -300,9 +309,28 @@ extension ChatViewController {
         )
     }
 
+    private static func userRowIDs(in items: [ChatItem]) -> Set<String> {
+        Set(items.compactMap { if case .userMessage(let id, _, _, _, _) = $0 { id } else { nil } })
+    }
+
     func stopTurn() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // Such a host keeps a stopped run's waiting messages itself: note which ones waited,
+            // stop at once, then bring them back. Also after a Stop that timed out, which the
+            // host may still have carried out.
+            if self.connection.offersReturnedQueue {
+                let draft = self.composerDraftController
+                draft.returnedIDs.stopped += self.queuedMessageIDs.subtracting(draft.returnedIDs.stopped).sorted()
+                if !draft.returnedIDs.isEmpty { draft.saveToDisk() }
+                self.model.userRowsBeforeStop = Self.userRowIDs(in: self.reducer.items)
+                await self.actionHandler.stopAndAwait(
+                    connection: self.connection, reducer: self.reducer, sessionStore: self.sessionStore,
+                    sessionManager: self.sessionManager, sessionId: self.sessionId
+                )
+                self.bringBackReturnedMessages()
+                return
+            }
             let abort: @MainActor () async -> Void = { [weak self] in
                 guard let self, self.connection.isFocusedSession(self.sessionId) else { return }
                 self.actionHandler.stop(
@@ -329,17 +357,185 @@ extension ChatViewController {
         guard connection.isFocusedSession(sessionId) else { return }
         model.messageQueueError = nil
         let withdrawn = try await connection.takeMessageQueue(sessionIdOverride: sessionId)
+        applyRestoredQueueToComposer(withdrawn)
+    }
+
+    private var queuedMessageIDs: Set<String> {
+        Set((messageQueueState.steering + messageQueueState.followUp).map(\.id))
+    }
+
+    private var draftWords: [String] {
+        [composerDraftController.messageText] + composerDraftController.pendingAttachments.map(\.id)
+    }
+
+    /// Nobody typed, dictated or sent since the draft read `words`.
+    private func draftStillReads(_ words: [String]) -> Bool {
+        draftWords == words && !composerDraftController.isSubmissionInFlight && model.composerTextBeforeRecording == nil
+    }
+
+    /// A message on its way still counts as the draft's until it settles; adding to the draft
+    /// before that would put the sent words back into the field.
+    private func composerSendSettled() async {
+        let draft = composerDraftController
+        for await isSending in Observations({ draft.isSubmissionInFlight }) where !isSending { return }
+    }
+
+    /// Edit: the message goes into the composer, and only once it is stored there does the host
+    /// drop it from its queue.
+    private func editQueuedMessageInComposer(_ item: MessageQueueItem) async throws {
+        await composerSendSettled()
+        guard sessionManager.ownsFocusClaim else { return }
+        model.messageQueueError = nil
+        let draft = composerDraftController
+        let typed = (text: draft.messageText, attachments: draft.pendingAttachments)
+        // An earlier Edit whose answer was lost: the host may have dropped it then.
+        let askedBefore = draft.returnedIDs.inDraft.contains(item.id)
+        if !askedBefore { draft.returnedIDs.inDraft.append(item.id) }
+        if !askedBefore || !draftHolds(item) {
+            applyRestoredQueueToComposer(MessageQueueState(version: 0, steering: [], followUp: [item]))
+        }
+        let edited = draftWords
+        func forget() { draft.returnedIDs.inDraft.removeAll { $0 == item.id } }
+        guard draft.saveToDisk() else {
+            if !askedBefore { forget() }
+            draft.replaceMessage(text: typed.text, pendingAttachments: typed.attachments)
+            throw DraftNotStoredError()
+        }
+        // A chat that took over meanwhile holds the draft now, this id included.
+        defer { if sessionManager.ownsFocusClaim { draft.saveToDisk() } }
+        do {
+            try await connection.removeQueuedMessage(itemId: item.id, sessionIdOverride: sessionId)
+            forget()
+        } catch {
+            guard sessionManager.ownsFocusClaim else { throw error }
+            // Only "already sent" settles it; after any other failure the message may be gone
+            // from the queue, so the words stay.
+            if case CommandRequestError.rejected(_, let reason?) = error,
+               reason.localizedCaseInsensitiveContains("already sent") {
+                forget()
+                if !askedBefore, draftStillReads(edited) {
+                    draft.replaceMessage(text: typed.text, pendingAttachments: typed.attachments)
+                }
+            }
+            throw error
+        }
+    }
+
+    private struct DraftNotStoredError: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "The draft can't be saved right now, so the message stays in the queue.")
+        }
+    }
+
+    private func draftHolds(_ item: MessageQueueItem) -> Bool {
+        let attachmentIDs = Set(composerDraftController.pendingAttachments.map(\.id))
+        return composerDraftController.messageText.contains(item.message)
+            && (item.attachments ?? []).allSatisfy { attachmentIDs.contains($0.id) }
+    }
+
+    /// Finishes what this phone's Stop or Edit began on a host with `offersReturnedQueue`. Runs
+    /// after Stop, on each new socket, and when a run ends; one pass at a time.
+    func bringBackReturnedMessages() {
+        guard connection.offersReturnedQueue, !composerDraftController.returnedIDs.isEmpty else { return }
+        let previous = model.returnedMessagesTask
+        model.returnedMessagesTask = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.moveReturnedMessagesIntoDraft()
+        }
+    }
+
+    /// Into the draft, onto disk, and only then ticked off on the host: at every moment each
+    /// message is in one of the two. Only while this chat owns the focus: a socket reaches one
+    /// session, where the same item id may be another message, and a second controller of this
+    /// session (a layout change swaps them) has a copy of the draft that this one's would replace.
+    private func moveReturnedMessagesIntoDraft() async {
+        let draft = composerDraftController
+        var restored: [MessageQueueItem] = []
+        var listedIDs: Set<String> = []
+        var typed = (text: draft.messageText, attachments: draft.pendingAttachments)
+        var takenElsewhere = 0
+        if !draft.returnedIDs.stopped.isEmpty {
+            guard sessionManager.ownsFocusClaim,
+                  let listed = try? await connection.getReturnedMessages(sessionIdOverride: sessionId) else { return }
+            await composerSendSettled()
+            guard sessionManager.ownsFocusClaim else { return }
+            // Others were returned by a Stop on the desktop, which takes them itself.
+            let mine = listed.filter { draft.returnedIDs.stopped.contains($0.id) }
+            listedIDs = Set(mine.map(\.id))
+            let carried = mine.filter(\.isCarriable)
+            // Neither returned nor waiting any more: it ran, or another device took it. Not while
+            // the run goes on: a slow Stop has yet to return it.
+            let gone = sessionManager.showsHostState && !sessionManager.isBusy
+                ? Set(draft.returnedIDs.stopped).subtracting(listedIDs).subtracting(queuedMessageIDs) : []
+            draft.returnedIDs.stopped.removeAll { listedIDs.contains($0) || gone.contains($0) }
+            if let before = model.userRowsBeforeStop, !AppScenePhase.shared.pausesTimelinePresentation,
+               Self.userRowIDs(in: reducer.items).isSubset(of: before) {
+                takenElsewhere = gone.count
+            }
+            typed = (draft.messageText, draft.pendingAttachments)
+            restored = carried.filter { !draft.returnedIDs.inDraft.contains($0.id) || !draftHolds($0) }
+            applyRestoredQueueToComposer(MessageQueueState(version: 0, steering: [], followUp: restored))
+            draft.returnedIDs.inDraft += carried.map(\.id).filter { !draft.returnedIDs.inDraft.contains($0) }
+            showQueueNotice(count: mine.count - carried.count, one: "1 message with links waits in Pi Roam") {
+                "\($0) messages with links wait in Pi Roam"
+            }
+        }
+        guard draft.saveToDisk() else { return }
+        var untouched = draftWords
+        for id in draft.returnedIDs.inDraft {
+            guard sessionManager.ownsFocusClaim,
+                  let taken = try? await connection.takeReturnedMessage(itemId: id, sessionIdOverride: sessionId),
+                  sessionManager.ownsFocusClaim else { break }
+            // An Edit without its answer: the message still waits, and the next Edit finds the id.
+            if !taken, !listedIDs.contains(id), queuedMessageIDs.contains(id) { continue }
+            draft.returnedIDs.inDraft.removeAll { $0 == id }
+            guard !taken, draftStillReads(untouched),
+                  let index = restored.firstIndex(where: { $0.id == id }) else { continue }
+            // The desktop was first, and the draft is as this pass left it: take it out again.
+            restored.remove(at: index)
+            let plan = MessageQueueComposerRestore.plan(
+                queue: MessageQueueState(version: 0, steering: [], followUp: restored),
+                currentText: typed.text,
+                currentPendingAttachments: typed.attachments
+            )
+            draft.replaceMessage(
+                text: plan?.text ?? typed.text,
+                pendingAttachments: plan?.pendingAttachments ?? typed.attachments
+            )
+            untouched = draftWords
+            takenElsewhere += 1
+        }
+        guard sessionManager.ownsFocusClaim else { return }
+        draft.saveToDisk()
+        showQueueNotice(count: takenElsewhere, one: "1 waiting message went back to Pi Roam on your computer") {
+            "\($0) waiting messages went back to Pi Roam on your computer"
+        }
+    }
+
+    private func showQueueNotice(count: Int, one: String, many: (Int) -> String) {
+        guard count > 0 else { return }
+        sessionManager.showConversationClientRow(.system(count == 1 ? one : many(count)))
+    }
+
+    private func applyRestoredQueueToComposer(_ withdrawn: MessageQueueState) {
+        let typed = composerDraftController.messageText
         guard let plan = MessageQueueComposerRestore.plan(
             queue: withdrawn,
-            currentText: composerDraftController.text,
+            currentText: typed,
             currentPendingAttachments: composerDraftController.pendingAttachments
         ) else { return }
+        if composerDraftController.mode == .message, let before = model.composerTextBeforeRecording {
+            // A take under way writes this text and its words over the draft: the restored
+            // messages go in front of both.
+            let isTypedBlank = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let front = isTypedBlank && !plan.text.isEmpty ? plan.text + "\n\n" : String(plan.text.dropLast(typed.count))
+            model.composerTextBeforeRecording = front + before
+        }
         composerDraftController.replaceMessage(text: plan.text, pendingAttachments: plan.pendingAttachments)
         if !plan.context.isEmpty,
            let error = reviewComments.restage(plan.context, localScopeId: reviewCommentLocalScopeId, sessionId: sessionId) {
             connection.extensionToast = error
         }
-        model.composerTextBeforeRecording = nil
         if !model.showComposer { composer.requestFocus() }
     }
 
@@ -502,6 +698,7 @@ extension ChatViewController {
             composerDraftController.setAsideMessage()
         }
         synchronizeComposerMode()
+        if sessionManager.showsHostState { bringBackReturnedMessages() }
     }
 
     func synchronizeComposerMode() {

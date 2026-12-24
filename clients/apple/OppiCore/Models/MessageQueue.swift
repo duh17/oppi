@@ -15,10 +15,14 @@ struct MessageQueueItem: Codable, Sendable, Equatable, Identifiable {
     /// Local-only optimistic thumbnails for queued image uploads.
     /// Not encoded on the wire; server queue state carries attachment refs only.
     var optimisticImages: [ImageAttachment]? = nil
+    /// False when the host reports mentions/links this client cannot carry back into the composer.
+    var carried: Bool? = nil
     var createdAt: Int
 
+    var isCarriable: Bool { carried != false }
+
     enum CodingKeys: String, CodingKey {
-        case id, message, attachments, context, createdAt
+        case id, message, attachments, context, carried, createdAt
     }
 
     init(
@@ -27,6 +31,7 @@ struct MessageQueueItem: Codable, Sendable, Equatable, Identifiable {
         attachments: [ChatAttachmentRef]? = nil,
         context: [PromptContextItem]? = nil,
         optimisticImages: [ImageAttachment]? = nil,
+        carried: Bool? = nil,
         createdAt: Int
     ) {
         self.id = id
@@ -34,6 +39,7 @@ struct MessageQueueItem: Codable, Sendable, Equatable, Identifiable {
         self.attachments = attachments
         self.context = context
         self.optimisticImages = optimisticImages
+        self.carried = carried
         self.createdAt = createdAt
     }
 }
@@ -165,10 +171,10 @@ enum MessageQueueAttachmentPresentation {
 
     /// What the queue holds, naming only the kinds it has: "1 follow-up",
     /// "2 steering • 3 follow-ups".
-    static func countSubtitle(steeringCount: Int, followUpCount: Int) -> String {
+    static func countSubtitle(steeringCount: Int, followUpCount: Int, words: BusySendWords = .followUp) -> String {
         var parts: [String] = []
-        if steeringCount > 0 { parts.append("\(steeringCount) steering") }
-        if followUpCount > 0 { parts.append("\(followUpCount) \(followUpCount == 1 ? "follow-up" : "follow-ups")") }
+        if steeringCount > 0 { parts.append(words.steeringCount(steeringCount)) }
+        if followUpCount > 0 { parts.append(words.followUpCount(followUpCount)) }
         return parts.isEmpty ? "Empty" : parts.joined(separator: " • ")
     }
 

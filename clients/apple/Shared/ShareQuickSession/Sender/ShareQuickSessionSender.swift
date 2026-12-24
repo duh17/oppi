@@ -284,6 +284,8 @@ actor ShareQuickSessionSender {
         struct CreateResponse: Decodable {
             struct Session: Decodable { let id: String }
             let session: Session
+            /// False when the server made the session and did not send it the text.
+            let prompted: Bool?
         }
 
         let createBody = CreateBody(
@@ -296,7 +298,9 @@ actor ShareQuickSessionSender {
             path: ["workspaces", workspace.id, "sessions"],
             jsonBody: createBody
         )
-        let sessionID = try JSONDecoder().decode(CreateResponse.self, from: createData).session.id
+        let created = try JSONDecoder().decode(CreateResponse.self, from: createData)
+        let sessionID = created.session.id
+        if attachments.isEmpty, created.prompted == false { throw ShareQuickSessionSendError.promptNotSent }
 
         if !attachments.isEmpty {
             // A session created without a prompt is not started, and the server refuses a
@@ -556,6 +560,8 @@ enum ShareQuickSessionSendError: LocalizedError {
     case invalidAttachment(String)
     case invalidResponse
     case insecureServer
+    /// The session is there without the text: its server waits for an answer only Oppi can ask for.
+    case promptNotSent
     case promptRefused(String)
     case server(status: Int, message: String)
 
@@ -569,6 +575,8 @@ enum ShareQuickSessionSendError: LocalizedError {
             return "The server returned an invalid response."
         case .insecureServer:
             return "This server isn’t paired over HTTPS."
+        case .promptNotSent:
+            return "Nothing was sent. Your text is still here: copy it, then open the new chat in Oppi to send it."
         case .promptRefused(let message):
             return message
         case .server(_, let message):

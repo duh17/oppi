@@ -16,6 +16,8 @@ extension PluginScreenViewController {
             AnyHashable(chatLocked),
             AnyHashable(sessionLock(row)),
             AnyHashable(SessionRowIdentity.current.side),
+            AnyHashable(drawsLargeText),
+            AnyHashable(traitCollection.preferredContentSizeCategory),
             AnyHashable(chatLocked ? [] : sessionTallies.tallies(for: row.id, connection: connection)),
         ])
     }
@@ -32,7 +34,7 @@ extension PluginScreenViewController {
 
     func sessionLock(_ row: PluginScreenRow) -> ScopedLockState {
         guard let serverId = connection?.currentServerId else { return .none }
-        return ScopedLockService.shared.badge(.session(session(of: row), serverId: serverId))
+        return scopedLocks.badge(.session(session(of: row), serverId: serverId))
     }
 
     /// Why a session failed; a locked one keeps it to itself, as in the app's own lists.
@@ -45,6 +47,12 @@ extension PluginScreenViewController {
         let serverId = connection?.currentServerId
         return SessionListRowActions(
             open: { [weak self] _ in self?.openItem(row) },
+            rename: { [weak self] session in
+                guard let self else { return nil }
+                return SessionListLifecycle.renameAction(session, connection: connection, from: self) { [weak self] in
+                    self?.errorAlerts.show(message: $0)
+                }
+            },
             archive: { [weak self] session in
                 guard let self else { return nil }
                 return SessionListLifecycle.archiveAction(session, connection: connection) { [weak self] in
@@ -83,15 +91,9 @@ extension PluginScreenViewController {
         let session = session(of: drawn)
         let actions = sessionRowActions(drawn)
         // VoiceOver reaches the swipes as the row's own actions (hidden on locked chats).
-        cell.accessibilityCustomActions = chatLocked ? [] : [
-            actions.archive(session).map { archive in
-                UIAccessibilityCustomAction(name: ServerPlaceWords.archiveSession) { _ in
-                    archive()
-                    return true
-                }
-            },
-            actions.pin(session)?.accessibilityAction,
-        ].compactMap(\.self)
+        cell.accessibilityCustomActions = chatLocked ? [] : SessionListRowMenus.accessibilityActions(
+            for: session, actions: actions, locks: scopedLocks
+        )
         let tallies = chatLocked ? [] : sessionTallies.tallies(for: drawn.id, connection: connection)
         cell.contentConfiguration = ControlViewContent(
             insets: .init(top: 6, leading: 0, bottom: 6, trailing: 0), separatorLeading: SessionRowIdentity.current.textInset
@@ -101,6 +103,16 @@ extension PluginScreenViewController {
                 large: drawsLargeText, palette: palette
             )
         }
+    }
+
+    /// The sessions the page's rows and cards show, on screen or not.
+    var listedSessionIds: Set<String> {
+        Set(dataSource?.snapshot().itemIdentifiers.compactMap { slot -> String? in
+            guard let item = slot.pageItem else { return nil }
+            if let row = sessionRow(item) { return row.id }
+            if case .session(let content)? = tileDrawing(of: item) { return content.entry.session.id }
+            return nil
+        } ?? [])
     }
 
     func reconfigureSessionRow(_ sessionId: String) {

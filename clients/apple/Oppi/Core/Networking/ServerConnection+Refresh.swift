@@ -8,8 +8,18 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Conn
 /// Per-connection state for background lock-ancestor link loading (beside list refresh).
 struct LockAncestorRefreshState {
     var task: Task<Void, Never>?
+    var taskId: UInt64 = 0
     var missingIds: Set<String> = []
     var rootIds: Set<String> = []
+    /// Ancestors the server returned, roots included.
+    var foundIds: Set<String> = []
+
+    /// A connection set up again asks anew.
+    mutating func forgetAnswers() {
+        missingIds.removeAll()
+        rootIds.removeAll()
+        foundIds.removeAll()
+    }
 }
 
 extension ServerConnection {
@@ -230,7 +240,13 @@ extension ServerConnection {
                 if let serverId = self.currentServerId {
                     await cache.saveSessionList(cachedSessions, serverId: serverId)
                     self.scopedLocks.rememberParents(serverId: serverId, sessions: self.sessionStore.sessions)
-                    if self.scopedLocks.hasSessionLock(on: serverId) {
+                    if self.deletesSessionsPermanently {
+                        self.scopedLocks.pruneParentLinks(
+                            serverId: serverId,
+                            presentSessionIds: Set(self.sessionStore.sessions.map(\.id))
+                        )
+                    }
+                    if self.scopedLocks.hasSessionLock(on: serverId) || self.scopedLocks.hasDeletedRecord(on: serverId) {
                         self.startLoadingMissingLockAncestors(serverId: serverId, ownership: ownership)
                     }
                 }
@@ -286,6 +302,8 @@ extension ServerConnection {
     /// Runs apart from the list refresh (after `markSyncSucceeded`) to learn parent links of
     /// unloaded ancestors without inserting old sessions into the session lists. Collects missing
     /// parents in one pass, remembers 404s for this connection, and stops on the first network error.
+    /// Also asks once about a locked parent whose own parent is known: one deleted while this device
+    /// was away has no row to unlock, so its 404 hands the lock to its children (`forgetLock`).
     private func startLoadingMissingLockAncestors(serverId: String, ownership: ListRefreshOwnership) {
         let loaded = sessionStore.sessions
         let loadedIds = Set(loaded.map(\.id))
@@ -295,30 +313,28 @@ extension ServerConnection {
             var next = session.parentSessionId
             var visited: Set<String> = [session.id]
             while let parentId = next, !parentId.isEmpty, visited.insert(parentId).inserted {
-                if loadedIds.contains(parentId) { break }
-                if let known = scopedLocks.knownParent(serverId: serverId, childSessionId: parentId) {
-                    next = known
-                    continue
-                }
-                if !lockAncestorState.missingIds.contains(parentId),
-                   !lockAncestorState.rootIds.contains(parentId),
-                   seen.insert(parentId).inserted {
+                if loadedIds.contains(parentId)
+                    || scopedLocks.isRecordedDeleted(serverId: serverId, sessionId: parentId) { break }
+                let known = scopedLocks.knownParent(serverId: serverId, childSessionId: parentId)
+                let asks = known == nil
+                    ? !lockAncestorState.rootIds.contains(parentId)
+                    : scopedLocks.isFlagged(.session(serverId: serverId, sessionId: parentId))
+                        && !lockAncestorState.foundIds.contains(parentId)
+                if asks, !lockAncestorState.missingIds.contains(parentId), seen.insert(parentId).inserted {
                     frontier.append(parentId)
                 }
-                break
+                next = known
             }
         }
         guard !frontier.isEmpty else { return }
         lockAncestorState.task?.cancel()
+        lockAncestorState.taskId &+= 1
+        let currentTaskId = lockAncestorState.taskId
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                if self.ownsListRefresh(ownership) { self.lockAncestorState.task = nil }
-            }
-            var learned: [(child: String, parent: String)] = []
-            defer {
-                if !learned.isEmpty {
-                    self.scopedLocks.rememberParentLinks(serverId: serverId, links: learned)
+                if self.lockAncestorState.taskId == currentTaskId {
+                    self.lockAncestorState.task = nil
                 }
             }
             var queue = frontier
@@ -338,8 +354,13 @@ extension ServerConnection {
                         return
                     }
                     guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
+                    self.lockAncestorState.foundIds.insert(record.id)
                     if let parentId = record.parentSessionId, !parentId.isEmpty, parentId != record.id {
-                        learned.append((child: record.id, parent: parentId))
+                        self.scopedLocks.rememberParent(
+                            serverId: serverId,
+                            childSessionId: record.id,
+                            parentSessionId: parentId
+                        )
                         if !loadedIds.contains(parentId),
                            self.scopedLocks.knownParent(serverId: serverId, childSessionId: parentId) == nil,
                            !self.lockAncestorState.missingIds.contains(parentId),
@@ -352,7 +373,16 @@ extension ServerConnection {
                     }
                 } catch {
                     if Self.isNotFoundError(error) {
-                        self.lockAncestorState.missingIds.insert(missingId)
+                        guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
+                        self.forgetLock(ofDeletedSession: missingId, record: nil, serverId: serverId)
+                        // A locked one is asked about again once the server says what gone means.
+                        if self.serverCapabilities != nil
+                            || !self.scopedLocks.isFlagged(.session(serverId: serverId, sessionId: missingId)) {
+                            self.lockAncestorState.missingIds.insert(missingId)
+                        }
+                        continue
+                    }
+                    if Self.isServerError(error) {
                         continue
                     }
                     return
@@ -365,6 +395,12 @@ extension ServerConnection {
     private static func isNotFoundError(_ error: Error) -> Bool {
         if case APIError.server(let status, _) = error, status == 404 { return true }
         if case APIError.codedServer(let status, _, _) = error, status == 404 { return true }
+        return false
+    }
+
+    private static func isServerError(_ error: Error) -> Bool {
+        if case APIError.server = error { return true }
+        if case APIError.codedServer = error { return true }
         return false
     }
 

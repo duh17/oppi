@@ -187,16 +187,19 @@ extension QuickSessionViewController {
             pill.accessibilityTraits = model.isInitialized ? .button : [.button, .notEnabled]
         }
 
-        let agent = model.selectedAgent
-        agentPill.apply(QuickSessionPillButton.Content(
-            icon: agent.map { .choice($0.icon, purpose: .agent, sandbox: false) } ?? .piAvatar,
-            iconAssetCache: model.selectedServerIconAssetCache,
-            title: agent?.name,
-            titleColor: colors.fg,
-            trailingSymbol: "chevron.down"
-        ), colors: colors)
-        agentPill.accessibilityLabel = agent.map { "Agent picker, current agent \($0.name)" }
-            ?? "Agent picker, Pi with no agent"
+        agentRow.setHiddenIfChanged(!model.offersAgents)
+        if model.offersAgents {
+            let agent = model.selectedAgent
+            agentPill.apply(QuickSessionPillButton.Content(
+                icon: agent.map { .choice($0.icon, purpose: .agent, sandbox: false) } ?? .piAvatar,
+                iconAssetCache: model.selectedServerIconAssetCache,
+                title: agent?.name,
+                titleColor: colors.fg,
+                trailingSymbol: "chevron.down"
+            ), colors: colors)
+            agentPill.accessibilityLabel = agent.map { "Agent picker, current agent \($0.name)" }
+                ?? "Agent picker, Pi with no agent"
+        }
 
         let presentation = model.modelPresentation
         let modelId = model.effectiveModelId ?? presentation.pillText

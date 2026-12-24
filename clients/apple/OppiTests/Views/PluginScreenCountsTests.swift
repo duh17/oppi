@@ -39,7 +39,6 @@ struct PluginScreenCountsTests {
         PluginScreenViewController(entry: Self.entry, scope: scope, page: page, title: "", root: root)
     }
 
-    @discardableResult
     private func settle(
         _ screen: PluginScreenViewController,
         until ready: @escaping () -> Bool = { true }
@@ -105,11 +104,14 @@ struct PluginScreenCountsTests {
         // Tap Working: opens only its rows + "Show all" (value 2 > 1 row, push "working").
         let closedBorder = working.layer.borderWidth
         working.sendActions(for: .primaryActionTriggered)
-        await settle(screen) {
+        #expect(await settle(screen) {
             screen.items(in: "subagents") == ["states", "sync-engine", PluginScreenViewController.showAllRow + "states"]
-        }
+        })
+        #expect(screen.items(in: "subagents") == ["states", "sync-engine", PluginScreenViewController.showAllRow + "states"])
         #expect(working.isSelected)
         #expect(working.accessibilityTraits.contains(.selected))
+        #expect(working.accessibilityValue == "Expanded")
+        #expect(needs.accessibilityValue == "Collapsed")
         #expect(!needs.accessibilityTraits.contains(.selected))
         // Non-colour marker: thicker border when open.
         #expect(working.layer.borderWidth > closedBorder)
@@ -118,14 +120,16 @@ struct PluginScreenCountsTests {
 
         // Tap Needs you: switches open count (only one open at a time), no Show all (value 1 == 1 row).
         needs.sendActions(for: .primaryActionTriggered)
-        await settle(screen) { screen.items(in: "subagents") == ["states", "migration-plan"] }
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "migration-plan"] })
+        #expect(screen.items(in: "subagents") == ["states", "migration-plan"])
         #expect(needs.isSelected && needs.accessibilityTraits.contains(.selected))
         #expect(!working.isSelected && !working.accessibilityTraits.contains(.selected))
         #expect(views(UIButton.self, id("subagents", "states.working.showAll"), in: screen).isEmpty)
 
         // Second tap on Needs you closes it back to `closed` rows.
         needs.sendActions(for: .primaryActionTriggered)
-        await settle(screen) { screen.items(in: "subagents") == ["states", "migration-plan", "sync-engine"] }
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "migration-plan", "sync-engine"] })
+        #expect(screen.items(in: "subagents") == ["states", "migration-plan", "sync-engine"])
         #expect(!needs.isSelected && !needs.accessibilityTraits.contains(.selected))
 
         // Tapping a push-only count ("done", no inline rows) pushes its page immediately.
@@ -136,11 +140,11 @@ struct PluginScreenCountsTests {
         }
         #expect(pushedDone)
         nav.popToRootViewController(animated: false)
-        await settle(screen)
+        #expect(await settle(screen))
 
         // Tapping "Show all" under Working pushes the "working" page.
         working.sendActions(for: .primaryActionTriggered)
-        await settle(screen) { !self.views(UIButton.self, self.id("subagents", "states.working.showAll"), in: screen).isEmpty }
+        #expect(await settle(screen) { !self.views(UIButton.self, self.id("subagents", "states.working.showAll"), in: screen).isEmpty })
         let showAllButton = try #require(views(UIButton.self, id("subagents", "states.working.showAll"), in: screen).first)
         showAllButton.sendActions(for: .touchUpInside)
         let pushedWorking = await waitForMainActorCondition(timeout: .seconds(2)) {
@@ -188,7 +192,7 @@ struct PluginScreenCountsTests {
         let window = try show(screen)
         defer { hideTestWindow(window) }
         screen.receive(.value(watch: "w", value: page))
-        await settle(screen) { !self.views(PluginScreenCountButton.self, self.id("subagents", "states.failed"), in: screen).isEmpty }
+        #expect(await settle(screen) { !self.views(PluginScreenCountButton.self, self.id("subagents", "states.failed"), in: screen).isEmpty })
 
         // Closed question is rendered whole with numberOfLines == 0.
         let q1Button = try #require(views(UIButton.self, id("subagents", "q1"), in: screen).first)
@@ -204,7 +208,7 @@ struct PluginScreenCountsTests {
         // Open Failed: failure reason is whole with numberOfLines == 0.
         let failedButton = try #require(views(PluginScreenCountButton.self, id("subagents", "states.failed"), in: screen).first)
         failedButton.sendActions(for: .primaryActionTriggered)
-        await settle(screen) { screen.items(in: "subagents") == ["states", "f1"] }
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "f1"] })
         let f1Button = try #require(views(UIButton.self, id("subagents", "f1"), in: screen).first)
         let f1Cell = try #require(screen.collectionView.visibleCells.first { f1Button.isDescendant(of: $0) })
         let f1Subtitle = try #require(Self.descendants(of: f1Cell).compactMap { $0 as? UILabel }.first { $0.text == longReason })
@@ -215,9 +219,10 @@ struct PluginScreenCountsTests {
         screen.receive(.ops(watch: "w", ops: [
             .set([.key("sections"), .index(0), .key("rows"), .index(0), .key("counts"), .index(1), .key("value")], .number(2)),
         ]))
-        await settle(screen) { failedButton.accessibilityLabel == "2 Failed" }
+        #expect(await settle(screen) { failedButton.accessibilityLabel == "2 Failed" })
         let failedAfter = try #require(views(PluginScreenCountButton.self, id("subagents", "states.failed"), in: screen).first)
         #expect(failedAfter === failedButton)
+        #expect(failedAfter.accessibilityLabel == "2 Failed")
         #expect(failedAfter.isSelected)
         #expect(screen.items(in: "subagents") == ["states", "f1"])
         #expect(screen.collectionView.contentOffset == offsetBefore)
@@ -270,7 +275,7 @@ struct PluginScreenCountsTests {
         defer { hideTestWindow(window) }
 
         screen.receive(.value(watch: "w", value: try Self.countsFixture()))
-        await settle(screen) { !self.views(UIButton.self, self.id("subagents", "migration-plan"), in: screen).isEmpty }
+        #expect(await settle(screen) { !self.views(UIButton.self, self.id("subagents", "migration-plan"), in: screen).isEmpty })
 
         // Counts are still visible.
         let needs = try #require(views(PluginScreenCountButton.self, id("subagents", "states.needs"), in: screen).first)
@@ -531,10 +536,11 @@ struct PluginScreenCountsTests {
             ]),
             "sections": .array([]),
         ])))
-        _ = await settle(stateScreen)
+        #expect(await settle(stateScreen))
         let stateTexts = stateScreen.collectionView.visibleCells.flatMap { Self.descendants(of: $0) }
             .compactMap { ($0 as? UILabel)?.text }
         #expect(!stateTexts.contains { $0.contains("Secret State Title") || $0.contains("Secret State Message") })
+        #expect(stateTexts.contains("Locked"), "locked empty/failed page was blank instead of showing a Locked row")
 
         // No row menus, swipe actions, VoiceOver actions, trailing action button, or detail chevron.
         let subRow = try #require(showAllScreen.locate("sub-1")?.row)
@@ -631,5 +637,157 @@ struct PluginScreenCountsTests {
         let tapPath = try #require(subIndexPath, "subagent row did not appear in All Sessions")
         inboxCollection.delegate?.collectionView?(inboxCollection, didSelectItemAt: tapPath)
         #expect(subOnlyRoot.navigation.workspaceStackRouteElements.isEmpty, "real row tap in All Sessions opened a subagent of a locked parent")
+    }
+
+    @Test("search matches non-open count rows, shows No results when nothing matches, and Edit disables counts and Show all")
+    func countsSearchEditInertAndAllZeroEdgeCases() async throws {
+        let page: JSONValue = .object([
+            "title": .string("Subagents"),
+            "search": .object(["prompt": .string("Filter")]),
+            "edit": .object(["action": .string("reorder")]),
+            "sections": .array([
+                .object([
+                    "id": .string("subagents"),
+                    "rows": .array([.object([
+                        "kind": .string("counts"),
+                        "id": .string("states"),
+                        "closed": .array([.string("q1")]),
+                        "counts": .array([
+                            .object([
+                                "id": .string("needs"), "title": .string("Needs you"), "value": .number(1), "tone": .string("warning"),
+                                "rows": .array([.object(["kind": .string("item"), "id": .string("q1"), "title": .string("planner")])]),
+                            ]),
+                            .object([
+                                "id": .string("working"), "title": .string("Working"), "value": .number(5), "tone": .string("accent"),
+                                "push": .string("working"),
+                                "rows": .array([.object(["kind": .string("item"), "id": .string("w1"), "title": .string("hidden-worker")])]),
+                            ]),
+                            .object([
+                                "id": .string("failed"), "title": .string("Failed"), "value": .number(1), "tone": .string("danger"),
+                                "rows": .array([.object(["kind": .string("item"), "id": .string("f1"), "title": .string("broken-job")])]),
+                            ]),
+                            .object([
+                                "id": .string("inert"), "title": .string("Inert"), "value": .number(2), "tone": .string("secondary"),
+                            ]),
+                        ]),
+                    ])]),
+                ]),
+                .object([
+                    "id": .string("empty-counts"),
+                    "rows": .array([.object([
+                        "kind": .string("counts"),
+                        "id": .string("all-zero"),
+                        "counts": .array([.object(["id": .string("z"), "title": .string("Done"), "value": .number(0)])]),
+                    ])]),
+                ]),
+                .object([
+                    "id": .string("pins"),
+                    "reorderable": .bool(true),
+                    "rows": .array([.object(["kind": .string("item"), "id": .string("p1"), "title": .string("Pin One")])]),
+                ]),
+            ]),
+        ])
+
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        screen.receive(.value(watch: "w", value: page))
+        #expect(await settle(screen) {
+            !self.views(PluginScreenCountButton.self, self.id("subagents", "states.inert"), in: screen).isEmpty
+        })
+
+        // All-zero counts row is omitted instead of drawing an empty card cell.
+        #expect(screen.items(in: "empty-counts").isEmpty)
+
+        // Inert count button (no rows, no push) is disabled with .staticText trait; 4 counts stack on 390pt width.
+        let needs = try #require(views(PluginScreenCountButton.self, id("subagents", "states.needs"), in: screen).first)
+        let working = try #require(views(PluginScreenCountButton.self, id("subagents", "states.working"), in: screen).first)
+        let inert = try #require(views(PluginScreenCountButton.self, id("subagents", "states.inert"), in: screen).first)
+        #expect(!inert.isEnabled)
+        #expect(inert.accessibilityTraits == [.staticText])
+        #expect(needs.accessibilityValue == "Collapsed")
+        let needsRect = needs.convert(needs.bounds, to: screen.collectionView)
+        let workingRect = working.convert(working.bounds, to: screen.collectionView)
+        #expect(needsRect.maxY <= workingRect.minY + 1, "4 counts on 390pt width should stack vertically")
+
+        // Search finds a row inside a closed count ("hidden-worker").
+        screen.query = "hidden-worker"
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "w1"] })
+
+        // Search with no match hides the counts section and shows "No results".
+        screen.query = "zzzz-no-match"
+        #expect(await settle(screen) {
+            screen.collectionView.visibleCells
+                .flatMap { Self.descendants(of: $0) }
+                .compactMap { ($0 as? UILabel)?.text }
+                .contains { $0.contains("No results") }
+        })
+        screen.query = ""
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "q1"] })
+
+        // Open Working (shows Show all), then enter Edit mode: Show all hides and count buttons disable.
+        working.sendActions(for: .primaryActionTriggered)
+        #expect(await settle(screen) {
+            screen.items(in: "subagents") == ["states", "w1", PluginScreenViewController.showAllRow + "states"]
+        })
+        screen.toggleEditing()
+        #expect(await settle(screen) { screen.items(in: "subagents") == ["states", "w1"] })
+        let workingInEdit = try #require(views(PluginScreenCountButton.self, id("subagents", "states.working"), in: screen).first)
+        #expect(!workingInEdit.isEnabled)
+        screen.tapCount(try #require(screen.locate("states")?.row.counts?[0]), in: try #require(screen.locate("states")?.row))
+        #expect(screen.openCounts["states"] == "working", "tapCount mutated openCounts during Edit mode")
+        screen.toggleEditing()
+    }
+
+    @Test("searching with no match on a locked page shows only Locked and never No results")
+    func searchingWithNoMatchOnLockedPageShowsOnlyLocked() async throws {
+        let fingerprint = "sha256:lock-search-\(UUID().uuidString)"
+        let sessionId = "sess-lock-search"
+        let server = try #require(PairedServer(from: ServerCredentials(
+            host: "lock-search.invalid",
+            port: 7749,
+            token: "sk_test",
+            name: "Host",
+            serverFingerprint: fingerprint
+        )))
+        let root = makeTestAppRoot()
+        root.coordinator.serverStore.replaceServersForPreview([server])
+        #expect(root.navigation.chooseServer(server.id, coordinator: root.coordinator))
+        ScopedLockService.shared.lock(.session(serverId: server.id, sessionId: sessionId))
+        defer { ScopedLockService.shared.forgetServer(server.id) }
+
+        let page: JSONValue = .object([
+            "title": .string("Subagents"),
+            "search": .object(["prompt": .string("Filter")]),
+            "sections": .array([
+                .object([
+                    "id": .string("subagents"),
+                    "rows": .array([
+                        .object(["kind": .string("item"), "id": .string("r1"), "title": .string("planner")]),
+                    ]),
+                ]),
+            ]),
+        ])
+
+        let screen = screen(scope: "session:\(sessionId)", root: root)
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        screen.receive(.value(watch: "w", value: page))
+        #expect(await settle(screen))
+
+        screen.query = "zzzz-no-match"
+        #expect(await settle(screen) {
+            screen.collectionView.visibleCells
+                .flatMap { Self.descendants(of: $0) }
+                .compactMap { ($0 as? UILabel)?.text }
+                .contains("Locked")
+        })
+
+        #expect(screen.sections().count == 1, "locked search with no match should show only the Locked section, got \(screen.sections().map(\.id))")
+        let labels = screen.collectionView.visibleCells
+            .flatMap { Self.descendants(of: $0) }
+            .compactMap { ($0 as? UILabel)?.text }
+        #expect(labels.contains("Locked"))
+        #expect(!labels.contains { $0.contains("No results") }, "locked search with no match showed both Locked and No results: \(labels)")
     }
 }

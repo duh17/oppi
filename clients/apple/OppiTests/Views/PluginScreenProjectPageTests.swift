@@ -314,7 +314,7 @@ struct PluginScreenProjectPageTests {
         #expect(!swipe.performsFirstActionWithFullSwipe)
         func titles(_ element: UIMenuElement) -> [String] { (element as? UIMenu)?.children.flatMap(titles) ?? [element.title] }
         let menu = SessionListRowMenus.menu(for: shown.screen.session(of: row), actions: shown.screen.sessionRowActions(row), in: UIView())
-        #expect(titles(menu) == ["Open", "Lock", "Copy Session ID"] + (keepsPlaces ? ["Archive"] : []))
+        #expect(titles(menu) == (keepsPlaces ? ["Open", "Rename", "Lock", "Copy Session ID", "Archive"] : ["Open", "Lock", "Copy Session ID"]))
         // A press lands on the list's own row, not on a button that would keep it from the menu and the drag.
         let list = shown.screen.collectionView
         let cell = try #require(shown.session("s-heat"))

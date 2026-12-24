@@ -77,7 +77,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
     private var heightConstraint: NSLayoutConstraint?
     private lazy var tipHost: FeatureEducationTipHostView = {
         let host = FeatureEducationTipHostView(
-            descriptor: FeatureEducationTips.busySendMode,
+            descriptor: FeatureEducationTips.busySendMode(current?.busyWords ?? .followUp),
             insets: NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 2, trailing: 12),
             ownsHeight: false
         )
@@ -433,12 +433,14 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         source?.composerIgnoreAsk(request, completion: completion)
     }
 
+    /// Read from the screen, not `current`: a covered chat makes no passes, and a take can end
+    /// after its draft changed there.
     private var textAccess: (get: () -> String, set: (String) -> Void) {
-        ({ [weak self] in self?.current?.text ?? "" }, { [weak self] in self?.setText($0) })
+        ({ [weak self] in self?.source?.composerContent.text ?? "" }, { [weak self] in self?.setText($0) })
     }
 
     private var prefixAccess: (get: () -> String?, set: (String?) -> Void) {
-        ({ [weak self] in self?.current?.textBeforeRecording }, { [weak self] in self?.setTextBeforeRecording($0) })
+        ({ [weak self] in self?.source?.composerContent.textBeforeRecording }, { [weak self] in self?.setTextBeforeRecording($0) })
     }
 
     private var suppressAccess: (get: () -> Bool, set: (Bool) -> Void) {
@@ -466,6 +468,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             baseText: baseText,
             getText: textAccess.get,
             setText: textAccess.set,
+            getTextBeforeRecording: prefixAccess.get,
             setTextBeforeRecording: prefixAccess.set,
             setSuppressKeyboard: suppressAccess.set,
             getFocusRequestID: { [weak self] in self?.focusRequestID ?? 0 },

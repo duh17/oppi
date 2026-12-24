@@ -1192,6 +1192,36 @@ struct SessionStorePartitioningTests {
         #expect(store.session(id: "ghost") == nil)
     }
 
+    /// A session archived and restored is in the next list read, however soon after its deletion.
+    @Test func aListAskedForAfterTheDeletionBringsTheSessionBack() {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        let session = makeTestSession(id: "back", workspaceId: "w1", status: .ready)
+        store.upsert(session)
+        store.remove(id: "back")
+        store.applyRecentWorkspaceSummaryProjection(
+            workspaceIds: ["w1"], summaries: [SessionSummary(from: session)], requestStartedAt: Date().addingTimeInterval(1)
+        )
+        #expect(store.listProjectionSessions.map(\.id) == ["back"])
+    }
+
+    /// An archived chat opened on this device before: its record, asked for again, names the chat and
+    /// stays out of the lists.
+    @Test func aRecordAskedForAfterTheDeletionStandsForItsChatOnly() {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        store.upsert(makeTestSession(id: "kept", workspaceId: "w1", name: "Harvest"))
+        store.remove(id: "kept")
+        let archived = makeTestSession(id: "kept", workspaceId: "w1", name: "Harvest · Archived")
+
+        store.upsertFetched(archived, askedAt: Date().addingTimeInterval(-60))
+        #expect(store.session(id: "kept") == nil, "an answer from before the deletion stays refused")
+
+        store.upsertFetched(archived, askedAt: Date().addingTimeInterval(1))
+        #expect(store.session(id: "kept")?.name == "Harvest · Archived")
+        #expect(store.listProjectionSessions.isEmpty)
+    }
+
     @Test func summaryUpdateDoesNotReaddDeletedSession() {
         let store = SessionStore()
         store.switchServer(to: "srv1")

@@ -338,9 +338,23 @@ final class ConnectionCoordinator {
     /// Server IDs whose transport is being prepared. Views keep showing their
     /// current connection until the requested server's API surface is ready.
     private(set) var preparingServerIds: Set<String> = []
+    /// Paired servers the launch has yet to try: it goes through them one after the other.
+    private var launchAttemptServerIds: Set<String> = []
     private var connectionPreparationTasks: [String: ConnectionPreparation] = [:]
     private var retryPreparationAfterBoundaryServerIds: Set<String> = []
     private var serverLifetimes: [String: UUID] = [:]
+
+    /// Whether `serverId` is being set up, or the launch still comes to it: until then no screen calls
+    /// it offline. After that only an attempt that runs or waits on a timer counts
+    /// (`ServerConnection.availability`).
+    func attemptIsPlanned(for serverId: String) -> Bool {
+        preparingServerIds.contains(serverId) || launchAttemptServerIds.contains(serverId)
+    }
+
+    /// The launch will try every paired server; `endLaunchAttempts()` when it is over.
+    func planLaunchAttempts() { launchAttemptServerIds = Set(serverStore.servers.map(\.id)) }
+
+    func endLaunchAttempts() { launchAttemptServerIds.removeAll() }
 
     private func serverLifetime(for id: String) -> UUID {
         if let lifetime = serverLifetimes[id] { return lifetime }
@@ -493,6 +507,7 @@ final class ConnectionCoordinator {
         guard connectionPreparationTasks[serverId]?.id == id else { return }
         connectionPreparationTasks.removeValue(forKey: serverId)
         preparingServerIds.remove(serverId)
+        launchAttemptServerIds.remove(serverId)
     }
 
     private func prepareConnection(
@@ -707,6 +722,7 @@ final class ConnectionCoordinator {
 
     private func initializeStores(for connection: ServerConnection, serverId: String) {
         connection.listedServerName = { [serverStore] in serverStore.server(for: serverId)?.name }
+        connection.attemptIsPlanned = { [weak self] in self?.attemptIsPlanned(for: serverId) == true }
         connection.sessionStore.switchServer(to: serverId)
         connection.askRequestStore.switchServer(to: serverId)
         connection.workspaceStore.switchServer(to: serverId)

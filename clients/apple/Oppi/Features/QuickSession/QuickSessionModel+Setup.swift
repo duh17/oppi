@@ -126,7 +126,9 @@ extension QuickSessionModel {
         // The call starts unattended, so it starts only where it was asked to: never in a
         // fallback workspace or with another Agent the user did not see picked.
         guard liveVoicePickIsRequested, selectedWorkspace != nil else {
-            error = "Choose a workspace for Live Voice."
+            error = selectedServerConnection()?.hasPlaces == true
+                ? String(localized: "Choose a project for Live Voice.")
+                : "Choose a workspace for Live Voice."
             return
         }
         if let requestedAgentId, selectedAgentId != requestedAgentId {

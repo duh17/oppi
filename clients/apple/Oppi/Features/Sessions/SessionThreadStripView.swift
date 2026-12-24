@@ -45,6 +45,8 @@ final class SessionThreadStripView: UIControl {
         /// A lead's card inside an open thread: its dots stay still (the top-level card's dots pulse as they
         /// always have).
         var isBranch = false
+        /// The thread's server calls workspaces projects (`ServerConnection.hasPlaces`).
+        var hasPlaces = false
 
         func classification(_ session: Session) -> SessionListClassification {
             let classification = SessionListPresentation.classify(
@@ -146,7 +148,9 @@ final class SessionThreadStripView: UIControl {
         }
 
         var parts: [String] = [statusSummary.text]
-        let workspacesNote = rollup.workspaceCount > 1 ? "\(rollup.workspaceCount) workspaces" : nil
+        let workspacesNote = rollup.workspaceCount > 1
+            ? "\(rollup.workspaceCount) \(content.hasPlaces ? "projects" : "workspaces")"
+            : nil
         if let workspacesNote { parts.append(workspacesNote) }
         // Same rule as a row: unknown or zero cost is absent, never "$0.00". It comes last, where the line
         // draws it, beside the chevron.

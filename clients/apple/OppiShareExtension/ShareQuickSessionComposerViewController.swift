@@ -259,7 +259,7 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                         } catch {
                             return .failure(
                                 serverID: server.id,
-                                message: Self.refusedPairingMessage(error, serverName: server.name)
+                                message: Self.wholeMessage(error, serverName: server.name)
                                     ?? "Couldn’t load \(server.name): \(error.localizedDescription)"
                             )
                         }
@@ -392,16 +392,18 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                 self.sendTask = nil
                 self.setSending(false)
                 self.statusLabel.textColor = .systemRed
-                self.statusLabel.text = Self.refusedPairingMessage(error, serverName: selectedWorkspace.server.name)
+                self.statusLabel.text = Self.wholeMessage(error, serverName: selectedWorkspace.server.name)
                     ?? "Couldn’t start the session: \(error.localizedDescription)"
                 UIAccessibility.post(notification: .announcement, argument: self.statusLabel.text)
             }
         }
     }
 
-    /// What the sheet says when the server refused this device's pairing: the fix is in
-    /// Oppi, so a generic error sentence would send the person nowhere. Nil for any other error.
-    nonisolated private static func refusedPairingMessage(_ error: Error, serverName: String) -> String? {
+    /// What the sheet says when the server refused this device's pairing, or made the session without
+    /// the text: the next step is in Oppi, so a generic error sentence would send the person nowhere.
+    /// Nil for any other error.
+    nonisolated private static func wholeMessage(_ error: Error, serverName: String) -> String? {
+        if case ShareQuickSessionSendError.promptNotSent = error { return error.localizedDescription }
         guard case DeviceAuthError.pairingRefused = error else { return nil }
         return "\(DevicePairingState.unpairedTitle(serverName: serverName)). Open Oppi to pair again."
     }

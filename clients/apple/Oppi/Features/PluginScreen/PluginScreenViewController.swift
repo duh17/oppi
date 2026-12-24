@@ -208,6 +208,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     static let noteSection = "\u{1}note"
     private static let noteRow = "\u{1}note"
     private static let stateSection = "\u{1}state"
+    private static let lockedSection = "\u{1}locked"
+    private static let lockedRow = "\u{1}locked"
     private static let noResultsSection = "\u{1}noResults"
     private static let failureSection = "\u{1}failure"
     private static let failureRow = "\u{1}failure"
@@ -605,7 +607,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func updateProperties() {
         // A drag in flight holds the list still: a new snapshot would pull the row from under it.
         guard !isMoving else { return }
-        sessionTallies.syncVisibleWatches()
+        sessionTallies.syncVisibleWatches(listed: listedSessionIds)
         followParts()
         // The connection learned the pairing is gone, or this device paired again:
         // the watch follows, without waiting for a reload.
@@ -782,11 +784,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let host, !switcherInBand { sections.append(host) }
         if let leadRow { sections.append(ListSection(Self.leadSection, footer: leadRow.footer, items: [Self.leadItem])) }
         guard let content else {
+            if chatLocked { return sections + [ListSection(Self.lockedSection, items: [Self.lockedRow])] }
             let state: LoadState = problem.map { .failed(title: $0, message: nil, retry: nil) } ?? (stalled ? stalledState : .loading(nil))
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: state, identifier: stateRowIdentifier))]
         }
         if let state = content.state {
-            if chatLocked { return sections }
+            if chatLocked { return sections + [ListSection(Self.lockedSection, items: [Self.lockedRow])] }
             let shown = stalled && state.kind == "loading" ? stalledState : loadState(state)
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: shown, identifier: stateRowIdentifier))]
         }
@@ -812,8 +815,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let shown = folded ? [] : rows.dropLast(waiting).flatMap { [$0] + openDetail(of: $0) }
             if shown.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
             var items = shown.flatMap { row -> [String] in
-                [row.id] + shownCountItems(of: row, searching: searching)
+                if drawnKind(row) == "counts", visibleCounts(of: row).isEmpty { return [] }
+                return [row.id] + shownCountItems(of: row, searching: searching)
             }
+            if items.contains(where: { locate($0)?.row.drawsAsItself == false }) { drawsUnknownKind = true }
             if !folded, more(in: section) != nil { items.append(Self.moreRow + section.id) }
             if showsDropSlot(section) { items.append(Self.dropSlot + section.id) }
             if !chatLocked, failures[section.id] != nil { items.append(Self.failureRow + section.id) }
@@ -822,7 +827,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 fold: section.layout == nil ? fold(of: section, folded: folded) : nil
             ))
         }
-        if searching, !matched {
+        if chatLocked, !matched {
+            sections.append(ListSection(Self.lockedSection, items: [Self.lockedRow]))
+        } else if searching, !matched {
             sections.append(ListSection(Self.noResultsSection, items: [], state: ListStateRow(
                 state: .empty(title: String(localized: "No results for “\(query)”"), systemImage: "magnifyingglass", message: nil),
                 identifier: stateRowIdentifier
@@ -939,6 +946,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A row redraws when what it draws changes. A field never redraws from the draft, so typing
     /// keeps its keyboard and selection.
     override func inputs(of item: String) -> AnyHashable {
+        if item == Self.lockedRow { return AnyHashable(isScopedChatLocked) }
         if item == Self.noteRow { return AnyHashable(content?.note) }
         if item == Self.leadItem { return leadRow?.inputs() ?? AnyHashable(0) }
         if item == Self.hostRow {
@@ -1130,6 +1138,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// Which registration draws `item` now, from its kind and fields and its section: a text row
     /// is a card as a note and a plain row otherwise, so the same row can change between them.
     func rowCell(_ item: String) -> RowCell {
+        if item == Self.lockedRow { return .card }
         if item == Self.hostRow { return .host }
         if item == Self.leadItem { return .lead }
         if item.hasPrefix(Self.dropSlot) { return .drop }
@@ -1272,6 +1281,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// action and chevron follow it). A note and a failed action's words: one read-only element.
     override func configureCard(_ cell: SidebarListCell, item: String) {
         let palette = palette
+        if item == Self.lockedRow { return configureLockedRow(cell, palette: palette) }
         if let section = moreSection(item) { return configureMore(cell, section, palette: palette) }
         if let target = showAllTarget(for: item) { return configureShowAll(cell, target, palette: palette) }
         guard let (row, section) = locate(item) else {
@@ -1392,19 +1402,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         openItem(row)
     }
 
-    /// An item's context menu: its `menu` when it has one, else its swipe actions (the kit's). In
-    /// Edit, a long press drags instead. A row's button takes the press, so it carries the menu
-    /// (`configureItem`); a tile's comes from the list.
+    /// An item's context menu: its `menu` when it has one, else its swipe actions (the kit's).
     override func rowMenu(for item: String) -> UIMenu? {
         guard editOrder == nil, !isScopedChatLocked else { return nil }
-        guard let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
-            return super.rowMenu(for: item)
-        }
-        // Where its link opens first, as a link's own menu does; read as the menu opens, since it names the panes.
-        let open = paneEntry(of: row) == nil ? [] : [
-            UIDeferredMenuElement.uncached { [weak self] show in show(self?.linkOpenElements(row) ?? []) },
-        ]
-        return UIMenu(children: open + menuElements(menu, row: row.id, section: section, identifier: identifier(row.id, in: section)))
+        return itemContextMenu(for: item) ?? super.rowMenu(for: item)
     }
 
     override func collectionView(
@@ -1427,7 +1428,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
         }
         if let row = sessionRow(item) {
-            return SessionListRowMenus.contextMenu(for: session(of: row), actions: sessionRowActions(row), in: collectionView)
+            return SessionListRowMenus.contextMenu(for: session(of: row), actions: sessionRowActions(row), in: collectionView, locks: scopedLocks)
         }
         guard let menu = rowMenu(for: item) else {
             return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
@@ -1444,7 +1445,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func trailingSwipeActions(for item: String) -> UISwipeActionsConfiguration? {
         guard !isScopedChatLocked else { return nil }
         guard let row = sessionRow(item) else { return super.trailingSwipeActions(for: item) }
-        return SessionListRowMenus.trailingSwipe(for: session(of: row), actions: sessionRowActions(row), palette: palette)
+        return SessionListRowMenus.trailingSwipe(for: session(of: row), actions: sessionRowActions(row), palette: palette, locks: scopedLocks)
     }
 
     /// Whether `section`'s items keep the action's column: some item in it has an action.

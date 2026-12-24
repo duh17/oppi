@@ -50,6 +50,11 @@ final class SessionListTalliesWatcher {
     private var pendingStarts: [Key: Task<Void, Never>] = [:]
     /// Last known non-zero tallies per session while this screen lives.
     private var cachedTallies: [Key: [PluginScreenTally]] = [:]
+    /// Sessions whose `oppi.chat` watch ended with `gone`; skipped until the server reconnects or the
+    /// list has been without them, as one archived and restored has.
+    private var goneKeys: Set<Key> = []
+    /// Tracks servers observed disconnected so a reconnect clears their `goneKeys`.
+    private var wasDisconnected: [String: Bool] = [:]
     private var isActive = true
     private var cells: [ObjectIdentifier: CellRegistration] = [:]
     private var refCounts: [Key: Int] = [:]
@@ -103,13 +108,24 @@ final class SessionListTalliesWatcher {
     }
 
     /// Reconciles active watches with current server capabilities (e.g. when `/server/info`
-    /// arrives after cells were already displayed).
-    func syncVisibleWatches() {
+    /// arrives after cells were already displayed). `listed` is what the list holds as this pass
+    /// begins, on screen or not: a gone session missing there is asked about again when it returns.
+    func syncVisibleWatches(listed: @autoclosure () -> Set<String>? = nil) {
+        if !goneKeys.isEmpty, let listed = listed() {
+            goneKeys = goneKeys.filter { listed.contains($0.sessionId) }
+        }
         guard isActive else { return }
         for (key, count) in refCounts where count > 0 {
             guard let connection = connectionsByKey[key]?.value else {
                 stopWatch(for: key)
                 continue
+            }
+            let connected = connection.serverHealth().transportState == .connected
+            if !connected {
+                wasDisconnected[key.serverId] = true
+            } else if wasDisconnected[key.serverId] == true {
+                wasDisconnected[key.serverId] = false
+                goneKeys = goneKeys.filter { $0.serverId != key.serverId }
             }
             if connection.listTallyEntryIds.isEmpty {
                 stopWatch(for: key)
@@ -139,6 +155,8 @@ final class SessionListTalliesWatcher {
         refCounts.removeAll()
         connectionsByKey.removeAll()
         cachedTallies.removeAll()
+        goneKeys.removeAll()
+        wasDisconnected.removeAll()
         cancelAllActiveWatches()
     }
 
@@ -148,6 +166,7 @@ final class SessionListTalliesWatcher {
 
     private func scheduleWatchIfNeeded(for key: Key, connection: ServerConnection) {
         guard isActive,
+              !goneKeys.contains(key),
               activeWatches[key] == nil,
               pendingStarts[key] == nil,
               !connection.listTallyEntryIds.isEmpty else { return }
@@ -173,7 +192,8 @@ final class SessionListTalliesWatcher {
         let watchId = stream.watch(
             entry: ChatViews.indexEntry,
             scope: ChatViews.scope(sessionId: key.sessionId),
-            page: ChatViews.indexPage
+            page: ChatViews.indexPage,
+            coalescePing: true
         ) { [weak self, weak connection] message in
             guard let self, let connection, let assignedId else { return }
             self.receive(message, for: key, watchId: assignedId, connection: connection)
@@ -208,6 +228,7 @@ final class SessionListTalliesWatcher {
         case .ended(_, let reason):
             activeWatches.removeValue(forKey: key)
             if reason == "gone" {
+                goneKeys.insert(key)
                 setCachedTallies([], for: key)
             }
         case .failed, .result, .authRenewResult, .unknown:

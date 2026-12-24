@@ -12,6 +12,7 @@ extension ComposerBarController {
         guard let host else { return }
         let picker = ComposerBusyModePickerController(
             selected: host.content.busyStreamingBehavior,
+            words: host.content.busyWords,
             colors: host.content.colors,
             onSelect: { [weak self] behavior in
                 self?.host?.setBusyStreamingBehavior(behavior)

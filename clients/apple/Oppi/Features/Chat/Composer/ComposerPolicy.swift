@@ -122,6 +122,7 @@ enum ComposerPolicy {
         pendingReviewCommentCount: Int,
         isBusy: Bool,
         busyStreamingBehavior: StreamingBehavior,
+        busyWords: BusySendWords = .followUp,
         isListening: Bool = false
     ) -> String {
         if isListening { return "Listening" }
@@ -140,7 +141,7 @@ enum ComposerPolicy {
             return includesMultiSelect ? "Select options…" : "Choose an option…"
         }
         guard isBusy else { return "Message…" }
-        return busyStreamingBehavior == .steer ? "Steer agent…" : "Queue follow-up…"
+        return busyWords.placeholder(busyStreamingBehavior)
     }
 
     static func primaryActionKind(

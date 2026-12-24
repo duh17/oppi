@@ -136,7 +136,7 @@ extension PluginScreenViewController {
                         rows[detail.id] = (number, at, .detail(inner))
                         if detail.drawsAsItself, detail.trailingAction != nil { withActions.insert(section.id) }
                     }
-                    if row.kind == "counts", let counts = row.counts {
+                    if row.drawsAsItself, row.kind == "counts", let counts = row.counts {
                         for (ci, count) in counts.enumerated() {
                             for (ri, item) in (count.rows ?? []).enumerated() {
                                 rows[item.id] = (number, at, .count(count: ci, row: ri))

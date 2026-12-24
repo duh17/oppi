@@ -353,6 +353,15 @@ struct ServerInfo: Codable, Sendable, Equatable {
             sessionCommands?.commands.contains(type) ?? true
         }
 
+        /// Whether Stop keeps the caller's returned queued messages on the host until the phone
+        /// lists them with `get_returned`, saves them to the draft, and ticks each off with
+        /// `take_returned`. Oppi servers leave `sessionCommands` out and restore via `take_queue`
+        /// before Stop instead.
+        var offersReturnedQueue: Bool {
+            sessionCommands?.commands.contains("get_returned") == true
+                && sessionCommands?.commands.contains("take_returned") == true
+        }
+
         /// The server's host can boot a sandbox VM (`host.sandbox`); a server that does not say
         /// (or has not read its host yet) can.
         var offersSandbox: Bool {

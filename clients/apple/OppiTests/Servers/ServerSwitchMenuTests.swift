@@ -54,6 +54,17 @@ struct ServerSwitchMenuTests {
         #expect(png(rows[0].image) != png(rows[1].image))
     }
 
+    @Test("While the launch still comes to the servers, their rows say connecting; after it, offline")
+    func theLaunchTriesEveryServerBeforeOneIsOffline() throws {
+        let alpha = try server("sha256:menu-launch", "Alpha", badge: .macStudio)
+        let coordinator = coordinator([alpha])
+        let menu = ServerSwitchMenu(coordinator: coordinator, currentServerId: nil, activate: { _ in })
+        coordinator.planLaunchAttempts()
+        #expect(try rows(menu.elements()).map(\.title) == ["Alpha — Connecting"])
+        coordinator.endLaunchAttempts()
+        #expect(try rows(menu.elements()).map(\.title) == ["Alpha — Offline"])
+    }
+
     @Test("A gated server's row wears its lock and says it is locked")
     func gatedServerWearsItsLock() throws {
         let locked = try server("sha256:menu-locked-\(UUID().uuidString)", "Locked", badge: .macStudio)

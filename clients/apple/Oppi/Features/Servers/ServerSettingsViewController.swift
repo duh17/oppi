@@ -260,7 +260,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 + settingsEntries.map { .plugin($0.id) }
                 // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
                 + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
-                + [.pairedDevices, .about]),
+                // A server with places lists its devices itself.
+                + (serverHasPlaces ? [] : [.pairedDevices])
+                + [.about]),
             ListSection(
                 .badge,
                 footer: String(localized: "The badge color shows the connection: green connected, blue connecting, orange recovering, red offline."),
@@ -473,7 +475,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         }
     }
 
-    private var serverHasPlaces: Bool { model.info?.capabilities?.hasPlaces == true }
+    private var serverHasPlaces: Bool {
+        model.info?.capabilities?.hasPlaces ?? model.connection()?.hasPlaces ?? false
+    }
 
     private var workspaceCount: String? {
         coordinator.connection(for: server.id).map { String($0.workspaceStore.workspaces.count) }

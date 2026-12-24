@@ -550,6 +550,28 @@ final class MessageSender {
         return withdrawn
     }
 
+    func getReturnedMessages(sessionIdOverride: String? = nil) async throws -> [MessageQueueItem] {
+        let data = try await sendCommandAwaitingResult(command: "get_returned", sessionIdOverride: sessionIdOverride) { requestId in
+            .getReturned(requestId: requestId)
+        }
+        // Queue items without the time they were queued, which only the queue sorts by.
+        guard let items = data?.objectValue?["items"]?.arrayValue?.compactMap(\.objectValue) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Missing returned items"))
+        }
+        let dated = items.map { $0.merging(["createdAt": .number(0)]) { own, _ in own } }
+        return try JSONDecoder().decode([MessageQueueItem].self, from: JSONEncoder().encode(dated))
+    }
+
+    func takeReturnedMessage(itemId: String, sessionIdOverride: String? = nil) async throws -> Bool {
+        let data = try await sendCommandAwaitingResult(command: "take_returned", sessionIdOverride: sessionIdOverride) { requestId in
+            .takeReturned(itemId: itemId, requestId: requestId)
+        }
+        guard let taken = data?.objectValue?["taken"]?.boolValue else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Missing taken flag"))
+        }
+        return taken
+    }
+
     func getForkMessages() async throws -> [ForkMessage] {
         let data = try await sendCommandAwaitingResult(command: "get_fork_messages") { requestId in
             .getForkMessages(requestId: requestId)

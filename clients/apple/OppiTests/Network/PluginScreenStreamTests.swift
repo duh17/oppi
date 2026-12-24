@@ -79,6 +79,35 @@ struct PluginScreenStreamTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func personOpenedPagesAlwaysPingWhileCoalescedListWatchesShareAPing() async throws {
+        let factory = ScriptedScreenSocketFactory(pings: [.succeed])
+        let stream = makeStream(factory: factory)
+        let received = Received()
+        let first = watch(stream, page: "first", into: received)
+        let socket = try await factory.socket(0)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { socket.watched == ["first"] })
+        let baselinePings = socket.pingCount
+
+        // Coalesced watches (list tallies) share a single ping within the 5 s window.
+        let listWatches = (0..<5).map { index in
+            stream.watch(entry: "oppi.chat", scope: "session:s-\(index)", page: "list", coalescePing: true) {
+                received.messages.append($0)
+            }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { socket.pingCount == baselinePings + 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(socket.pingCount == baselinePings + 1)
+
+        // A page opened by a person (default coalescePing: false) always checks the socket immediately.
+        let opened = watch(stream, page: "detail", into: received)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { socket.pingCount == baselinePings + 2 })
+
+        stream.unwatch(first)
+        stream.unwatch(opened)
+        for id in listWatches { stream.unwatch(id) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aFailedSendReplacesTheSocketInsteadOfLosingTheWatch() async throws {
         let factory = ScriptedScreenSocketFactory(pings: [.succeed, .succeed])
         let stream = makeStream(factory: factory)

@@ -448,6 +448,7 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     private let chevron = UIImageView()
     private lazy var subtitleWidthCap = subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 150)
     private var appliedTallies: [PluginScreenTally] = []
+    private var appliedTalliesTrailing: String?
     private var appliedPalette: ThemePalette?
     var onTap: (() -> Void)?
     /// Open in Pane (`ExtensionPanelPillRole.openInPane`): the pill's menu and its accessibility action.
@@ -488,9 +489,29 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
 
     override func pillScaleDidChange() {
         guard !appliedTallies.isEmpty, let palette = appliedPalette else { return }
-        subtitleLabel.attributedText = PluginScreenStyle.talliesText(
-            appliedTallies, font: subtitleLabel.font, palette: palette
+        subtitleLabel.attributedText = Self.talliesSubtitleText(
+            tallies: appliedTallies,
+            trailing: appliedTalliesTrailing,
+            font: subtitleLabel.font,
+            palette: palette
         )
+    }
+
+    private static func talliesSubtitleText(
+        tallies: [PluginScreenTally],
+        trailing: String?,
+        font: UIFont,
+        palette: ThemePalette
+    ) -> NSAttributedString? {
+        guard let base = PluginScreenStyle.talliesText(tallies, font: font, palette: palette) else { return nil }
+        guard let trailing, !trailing.isEmpty else { return base }
+        let combined = NSMutableAttributedString(attributedString: base)
+        let monoFont = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .semibold)
+        combined.append(NSAttributedString(
+            string: " \u{00B7} \(trailing)",
+            attributes: [.font: monoFont, .foregroundColor: palette.ui.comment]
+        ))
+        return combined
     }
 
     override func contextMenuInteraction(
@@ -527,15 +548,20 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         titleLabel.text = entry.title
         titleLabel.textColor = palette.ui.fg
         let subtitle = entry.subtitle?.trimmedNonEmpty
+        let trailing = entry.talliesTrailingDetail?.trimmedNonEmpty
         if !entry.tallies.isEmpty,
-           let attributed = PluginScreenStyle.talliesText(entry.tallies, font: subtitleLabel.font, palette: palette) {
+           let attributed = Self.talliesSubtitleText(
+               tallies: entry.tallies, trailing: trailing, font: subtitleLabel.font, palette: palette
+           ) {
             appliedTallies = entry.tallies
+            appliedTalliesTrailing = trailing
             appliedPalette = palette
             subtitleWidthCap.isActive = false
             subtitleLabel.attributedText = attributed
             subtitleLabel.isHidden = false
         } else {
             appliedTallies = []
+            appliedTalliesTrailing = nil
             appliedPalette = nil
             subtitleWidthCap.isActive = true
             subtitleLabel.attributedText = nil
@@ -1172,7 +1198,8 @@ final class ExtensionSurfacePanelView: UIView {
                 steeringCount: messageQueue.queue.steering.count,
                 followUpCount: messageQueue.queue.followUp.count,
                 photoCount: media.photos,
-                fileCount: media.files
+                fileCount: media.files,
+                words: messageQueue.words
             ))
         }
         return result

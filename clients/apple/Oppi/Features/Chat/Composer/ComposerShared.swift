@@ -724,6 +724,7 @@ enum ComposerShared {
         baseText: String,
         getText: (() -> String)? = nil,
         setText: ((String) -> Void)? = nil,
+        getTextBeforeRecording: (() -> String?)? = nil,
         setTextBeforeRecording: @escaping (String?) -> Void,
         setSuppressKeyboard: @escaping (Bool) -> Void,
         getFocusRequestID: @escaping () -> Int,
@@ -743,6 +744,13 @@ enum ComposerShared {
 
         // The draft a take that finishes on its own left while its final pass ran.
         var shownDraft: String?
+        // Queued messages can come back in front of the draft while the take runs, so the text
+        // before it is read when the take ends, not when it began.
+        var before = prefix
+        func draftAtEnd(with words: String) -> String {
+            before = getTextBeforeRecording?() ?? before
+            return words.isEmpty ? String(before.dropLast(prefix.count - baseText.count)) : before + words
+        }
         do {
             try await prepare?()
             guard manager.composerStartupID == startupID else { throw CancellationError() }
@@ -754,7 +762,7 @@ enum ComposerShared {
                     // The take is finishing on its own: its words stay in the draft meanwhile,
                     // so a Send sends them.
                     guard manager?.composerStartupID == startupID else { return }
-                    let draft = shown.isEmpty ? baseText : prefix + shown
+                    let draft = draftAtEnd(with: shown)
                     setText?(draft)
                     setTextBeforeRecording(nil)
                     shownDraft = draft
@@ -764,7 +772,7 @@ enum ComposerShared {
                     // Stop keeps them, and the next take appends. As with tap-to-stop, an
                     // edit or a Send made while it finished wins over its final text.
                     guard manager?.composerStartupID == startupID else { return }
-                    let draft = heard.isEmpty ? baseText : prefix + heard
+                    let draft = draftAtEnd(with: heard)
                     if let shownDraft {
                         guard getText?() == shownDraft, draft != shownDraft else { return }
                     }
@@ -799,8 +807,10 @@ enum ComposerShared {
         setTextBeforeRecording: @escaping (String?) -> Void,
         stopPath: TelemetryTag.StopPath = .stop
     ) async {
-        let prefix = getTextBeforeRecording() ?? ""
+        let atStop = getTextBeforeRecording()
         let transcript = await manager.stopRecording(path: stopPath)
+        // Queued messages may have come back in front of it meanwhile.
+        let prefix = getTextBeforeRecording() ?? atStop ?? ""
         setTextBeforeRecording(nil)
         if !transcript.isEmpty {
             setText(prefix + transcript)

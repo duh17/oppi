@@ -209,16 +209,20 @@ extension ServerConnection {
     /// The focused stream carries the rename only when bound to this session (the
     /// server rejects a mismatched envelope if focus moves mid-send); otherwise the
     /// session-addressed HTTP command does.
-    func setSessionName(_ name: String, sessionId: String) async throws {
+    func setSessionName(
+        _ name: String,
+        sessionId: String,
+        routeScope: SessionRouteScope? = nil
+    ) async throws {
         let message = ClientMessage.setSessionName(name: name)
         if isFocusedSession(sessionId) {
             try await sender.dispatchSend(message, sessionIdOverride: sessionId)
             return
         }
-        guard let routeScope = sessionStore.routeScope(for: sessionId), let apiClient else {
+        guard let resolvedScope = routeScope ?? sessionStore.routeScope(for: sessionId), let apiClient else {
             throw WebSocketError.notConnected
         }
-        try await apiClient.sendSessionCommand(scope: routeScope, sessionId: sessionId, message: message)
+        try await apiClient.sendSessionCommand(scope: resolvedScope, sessionId: sessionId, message: message)
     }
 
     func compact(instructions: String? = nil) async throws {

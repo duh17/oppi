@@ -366,6 +366,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
     private let statusIcon = UIImageView()
     private let statusLabel = UILabel()
     private var windowViews: [String: ProviderQuotaWindowView] = [:]
+    private var trailingZeroWidth: NSLayoutConstraint?
+    private var textToTrailingConstraint: NSLayoutConstraint?
     private var onAction: (() -> Void)?
     private var iconKey: (provider: String, theme: ThemeID)?
     /// The provider whose actions the button's menu carries. A reused view
@@ -394,8 +396,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameLabel.font = .preferredFont(forTextStyle: .body)
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.numberOfLines = 0
-        nameLabel.setContentHuggingPriority(.required, for: .horizontal)
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         credentialLabel.font = .preferredFont(forTextStyle: .caption1)
         credentialLabel.adjustsFontForContentSizeCategory = true
         credentialLabel.numberOfLines = 0
@@ -428,6 +430,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
         let trailing = UIStackView(arrangedSubviews: [spinner, actionButton])
         trailing.axis = .horizontal
         trailing.alignment = .center
+        trailing.setContentHuggingPriority(.required, for: .horizontal)
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         for label in [footnoteLabel, statusLabel] {
             label.font = .scaled(.caption1)
@@ -473,6 +477,10 @@ private final class ProviderRowContentView: UIView, UIContentView {
         rows.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rows)
         let margins = layoutMarginsGuide
+        let textToTrailing = text.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -8)
+        let trailingZero = trailing.widthAnchor.constraint(equalToConstant: 0)
+        textToTrailingConstraint = textToTrailing
+        trailingZeroWidth = trailingZero
         NSLayoutConstraint.activate([
             rows.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             rows.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
@@ -486,7 +494,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
             text.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: textInset),
             text.topAnchor.constraint(equalTo: header.topAnchor),
             text.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            text.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -8),
+            textToTrailing,
             trailing.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: text.centerYAnchor),
             trailing.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor),
@@ -613,6 +621,9 @@ private final class ProviderRowContentView: UIView, UIContentView {
             if spinner.isAnimating { spinner.stopAnimating() }
         }
         Self.setHidden(actionButton, !showButton)
+        let hasTrailing = isBusy || showButton
+        trailingZeroWidth?.isActive = !hasTrailing
+        textToTrailingConstraint?.constant = hasTrailing ? -8 : 0
     }
 
     private func applyUsage(_ usage: ProviderUsage?, provider: ProviderAuthProviderStatus, palette: ThemePalette, now: Date) {

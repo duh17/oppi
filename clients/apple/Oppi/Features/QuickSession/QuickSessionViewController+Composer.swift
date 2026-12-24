@@ -62,6 +62,7 @@ extension QuickSessionViewController: ChatComposerSource {
             onThinkingSelect: { [weak self] in self?.model.selectThinkingLevel($0) },
             onSaveThinkingAsDefault: nil
         )
+        guard model.offersAgents else { return toolbar }
         let agent = model.selectedAgent
         let agentAction = ComposerAction.agent(
             agentName: agent?.name,

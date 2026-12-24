@@ -17,6 +17,9 @@ struct SessionListRowActions {
     var resumes: (Session) -> Bool = { _ in true }
     /// Nil when this list cannot delete the session.
     var delete: (Session) -> (() -> Void)? = { _ in nil }
+    /// Renames the session through the chat's own alert, on a server that keeps sessions in places.
+    /// Nil elsewhere.
+    var rename: (Session) -> (() -> Void)? = { _ in nil }
     /// Archives the session, on a server that keeps sessions in places
     /// (`ServerConnection.hasPlaces`): the one lifecycle action there, in place of Stop, Resume,
     /// Dismiss and Delete. Nil elsewhere.
@@ -317,7 +320,8 @@ final class SessionListEntryContentView: UIView, UIContentView {
                     hidesDetails: row.lockBadge(of: thread.root) == .locked,
                     hidesCost: thread.members.contains { row.lockBadge(of: $0) == .locked },
                     isExpanded: entry.isExpanded,
-                    isBranch: isBranch
+                    isBranch: isBranch,
+                    hasPlaces: row.hasPlaces
                 ),
                 display: configuration.display,
                 style: style,

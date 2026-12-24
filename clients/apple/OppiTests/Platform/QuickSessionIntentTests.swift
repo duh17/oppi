@@ -517,6 +517,38 @@ struct AskOppiIntentTests {
         #expect(AskOppiIntent.authenticationPolicy == .requiresLocalDeviceAuthentication)
     }
 
+    @Test(arguments: [true, false])
+    func aMessageTheServerDidNotSendIsKeptAndSaidSo(prompted: Bool) async throws {
+        let serverId = "ask-held-\(UUID().uuidString)"
+        let routes = TestURLProtocol.routeScope { request in
+            switch request.url?.path {
+            case "/models":
+                return try mockJSONResponse(json: #"{"models":[{"id":"acme/m1","name":"M1","provider":"acme","contextWindow":1000,"isDefault":true}]}"#, for: request)
+            case "/workspaces/w/sessions":
+                return try mockJSONResponse(status: 201, json: #"{"session":{"id":"held","workspaceId":"w","name":"Plants","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0},"prompted":\#(prompted)}"#, for: request)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+        defer { routes.end() }
+        let api = makeTestURLProtocolClient(host: "ask-held.test")
+        let recipient = try #require(AISharingConsent.Recipient.modelProvider(modelId: nil, catalog: try await api.listModels()))
+        AISharingConsent.device.grant(recipient, serverId: serverId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let intent = AskOppiIntent()
+        intent.message = "Water the plants"
+        intent.workspace = WorkspaceEntity(
+            serverId: serverId, workspaceId: "w", name: "Garden", serverName: "Studio", showsServerSubtitle: false
+        )
+        var kept: [String] = []
+        let dialog = await intent.performRequest(api: api, serverId: serverId) { sessionId, workspaceId in
+            kept.append("\(workspaceId)/\(sessionId)")
+            return true
+        }
+        #expect(kept == (prompted ? [] : ["w/held"]))
+        #expect(dialog.hasPrefix("Nothing was sent.") == !prompted, "\(dialog)")
+    }
+
     @Test func parameterDefaults() {
         let intent = AskOppiIntent()
         // Optional parameters should default to nil

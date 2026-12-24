@@ -161,6 +161,11 @@ export interface MessageQueuePayload {
 export interface MessageQueueItem extends MessageQueuePayload {
   id: string;
   createdAt: number;
+  /**
+   * False when the item carries links/mentions the phone cannot restore into its composer;
+   * omitted or true otherwise. Clients hide per-item Edit and offer only Remove when false.
+   */
+  carried?: boolean;
 }
 
 export interface MessageQueueState {
@@ -1318,6 +1323,8 @@ export interface SessionCommandsCapability {
     | ConversationStreamAttach["type"]
     | ConversationStreamDetach["type"]
     | ConversationStreamOlder["type"]
+    | "get_returned"
+    | "take_returned"
   )[];
 }
 

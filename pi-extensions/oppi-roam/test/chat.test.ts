@@ -35,6 +35,25 @@ describe("a phone's chat", () => {
     assert.deepEqual(attachmentTarget((entry?.model[0]?.content[1]?.attachment as { id: string }).id), { kind: "mention", entry: 3, index: 0 });
   });
 
+  it("formats trailing non-image file attachments as an Attached files block while leaving inline mentions in prose", () => {
+    const trailing = { type: "pi.files.file", subject: { machine: "m", path: "/u/x-notes.txt" }, label: "notes.txt", at: 6, end: 16, blocks: 1, outcome: "expanded" };
+    const relPath = { type: "pi.files.file", subject: { machine: "m", path: "/repo/src/a.ts" }, label: "src/a.ts", at: 5, end: 14, blocks: 1, outcome: "expanded" };
+    const inline = { type: "pi.files.file", subject: { machine: "m", path: "/u/x-a.txt" }, label: "a.txt", at: 4, end: 10, blocks: 1, outcome: "expanded" };
+    const { chat, frames } = stream({
+      entries: [
+        said(3, "Check @notes.txt", [trailing], [{ type: "text", text: "" }]),
+        said(4, "Read @src/a.ts", [relPath], [{ type: "text", text: "" }]),
+        said(5, "See @a.txt please", [inline], [{ type: "text", text: "" }]),
+      ],
+      docs: {},
+    });
+    chat.attach({});
+    const [first, second, third] = frames[0]?.entries as { model: { content: { text?: string }[] }[] }[];
+    assert.equal(first?.model[0]?.content[0]?.text, "Check\n\nAttached files:\n- notes.txt: notes.txt");
+    assert.equal(second?.model[0]?.content[0]?.text, "Read\n\nAttached files:\n- a.ts: src/a.ts");
+    assert.equal(third?.model[0]?.content[0]?.text, "See @a.txt please");
+  });
+
   it("shows the pictures a message holds in its order, by their place in it, then the mentioned ones, none twice", () => {
     const image = (ref: string) => ({ type: "image", mimeType: "image/png", ref, width: 4, height: 3 });
     // A mention's own picture stands at the message's end, for the agent.
@@ -76,6 +95,21 @@ describe("a phone's chat", () => {
     assert.equal((frames[0]?.entries as { model: { content: { text: string }[] }[] }[])[0]?.model[0]?.content[0]?.text, "Attached files:");
     // A person's own words.
     for (const text of [`My list:\n${file("a.png")}`, `${block("a.png")}\nand more`, `So:\n${block("a.png")}`]) assert.equal(shown(text, image), text);
+  });
+
+  it("says of a waiting message that holds a picture itself that the phone can't send it again", () => {
+    const image = { type: "image", mimeType: "image/png", ref: "a" };
+    const mention = { type: "pi.files.file", subject: { machine: "m", path: "/u/cat.png" }, label: "cat.png", at: 5, end: 13, blocks: 0, outcome: "expanded" };
+    const queued = (...extra: object[]) => {
+      const entry = said(4, "Look @cat.png", [mention], extra);
+      const { chat, frames } = stream({ entries: [], docs: { "pi.inbox": { items: [{ id: 4, mode: "steer", content: entry.model?.[0]?.content, entry }] } } });
+      chat.attach({});
+      const [item] = (frames[0]?.docs as unknown as Record<string, { steering: { message: string; carried?: boolean; attachments?: object[] }[] }>)["pi.inbox"]?.steering ?? [];
+      return [item?.message, item?.carried, item?.attachments?.length];
+    };
+    assert.deepEqual(queued(), ["Look", undefined, 1]);
+    assert.deepEqual(queued({ type: "text", text: "and" }), ["Look\n\nand", undefined, 1]);
+    assert.deepEqual(queued(image), ["Look @cat.png", false, undefined]);
   });
 
   it("shows another agent's message as a card, never as the person's words", () => {

@@ -274,7 +274,7 @@ final class FeatureEducationTipHostView: UIView {
     private(set) var reservedHeight: CGFloat = 0
 
     private let banner = FeatureEducationTipBannerView()
-    private let descriptor: FeatureEducationTipDescriptor
+    private var descriptor: FeatureEducationTipDescriptor
     private let insets: NSDirectionalEdgeInsets
     private let ownerID = UUID()
     private let coordinator: FeatureEducationTipPresentationCoordinator
@@ -356,6 +356,21 @@ final class FeatureEducationTipHostView: UIView {
         updatesTask?.cancel()
         if isPresented {
             coordinator.release(tipID: descriptor.id, ownerID: ownerID)
+        }
+    }
+
+    func updateDescriptor(_ next: FeatureEducationTipDescriptor) {
+        guard next != descriptor else { return }
+        descriptor = next
+        if isPresented {
+            banner.configure(descriptor: descriptor) { [weak self] in
+                guard let self else { return }
+                self.invalidateTip()
+                self.coordinator.release(tipID: self.descriptor.id, ownerID: self.ownerID)
+                self.isPresented = false
+                self.applyHeight()
+            }
+            applyHeight()
         }
     }
 

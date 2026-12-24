@@ -30,7 +30,9 @@ enum MessageQueueComposerRestore {
     static func content(queue: MessageQueueState, currentText: String) -> MessageQueueComposerContent? {
         let items = queue.steering + queue.followUp
         guard !items.isEmpty else { return nil }
-        let queuedText = items.map(\.message).joined(separator: "\n\n")
+        let queuedText = items.map(\.message)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n\n")
         let text = [queuedText, currentText]
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: "\n\n")

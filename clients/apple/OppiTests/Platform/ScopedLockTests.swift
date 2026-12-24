@@ -318,6 +318,27 @@ struct ScopedLockServiceTests {
         #expect(harness.locks.isLocked(grandTarget))
     }
 
+    /// With an observer on the main queue, a preferences write on another thread waits for this one. The
+    /// delete must not wait for it in turn, and what locks the children is still stored when it returns.
+    @Test func aDeletedLockIsStoredAtOnceWhileAnotherWriteWaitsForThisThread() throws {
+        let harness = ScopedHarness(appLock: .off, outcomes: [])
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: harness.defaults, queue: .main
+        ) { _ in }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        harness.locks.lock(.session(serverId: "srv", sessionId: "parent"))
+        harness.locks.rememberParent(serverId: "srv", childSessionId: "child", parentSessionId: "parent")
+        // The links' own background write gets as far as the observer.
+        Thread.sleep(forTimeInterval: 0.1)
+
+        harness.locks.forgetSession(serverId: "srv", sessionId: "parent")
+
+        let data = try #require(harness.defaults.data(forKey: ScopedLockService.parentLinksKey))
+        let stored = try JSONDecoder().decode([String: [String: String]].self, from: data)
+        #expect(stored["srv"]?["parent"]?.hasPrefix("deleted:") == true)
+        #expect(harness.locks.isFlagged(.session(serverId: "srv", sessionId: "child")))
+    }
+
     @Test func learnedParentLinksSurviveColdStartAndClearOnForgetServer() {
         let harness = ScopedHarness(appLock: .off, outcomes: [])
         let parent = makeTestSession(id: "sess-parent", workspaceId: "w1", status: .ready)
@@ -386,6 +407,275 @@ struct ScopedLockServiceTests {
 
         // Child of an Incognito parent is gated while App Lock is on.
         #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: incogChild.id)))
+    }
+
+    @Test func forgettingAMiddleSessionLocksItsChildrenAndPruningDropsOnlyLinksNobodyNeeds() {
+        let harness = ScopedHarness(appLock: .off, outcomes: [])
+        var grandchild = makeTestSession(id: "grandchild", workspaceId: "w1", status: .ready)
+        grandchild.parentSessionId = "middle"
+        harness.locks.sessionLookup = { serverId, sessionId in
+            serverId == "srv" && sessionId == "grandchild" ? grandchild : nil
+        }
+        harness.locks.lock(.session(serverId: "srv", sessionId: "root"))
+        harness.locks.rememberParentLinks(serverId: "srv", links: [
+            (child: "middle", parent: "root"),
+            (child: "grandchild", parent: "middle"),
+            (child: "leaf", parent: "root"),
+            (child: "orphan-child", parent: "orphan-parent"),
+        ])
+
+        // Locked grandparent, unlocked parent deleted: grandchild gets its own lock flag and middle's link goes.
+        harness.locks.forgetSession(serverId: "srv", sessionId: "middle", directChildren: [grandchild])
+        #expect(harness.locks.knownParent(serverId: "srv", childSessionId: "middle") == nil)
+        #expect(!harness.locks.isFlagged(.session(serverId: "srv", sessionId: "middle")))
+        #expect(harness.locks.isFlagged(.session(serverId: "srv", sessionId: "grandchild")))
+        #expect(harness.locks.isLocked(.session(grandchild, serverId: "srv")))
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: "grandchild")))
+
+        // Pruning after a server session list drops links no present or flagged session needs. A present
+        // session keeps its whole chain, so a later lock at its top still reaches it.
+        harness.locks.rememberParentLinks(serverId: "srv", links: [
+            (child: "present", parent: "old-parent"),
+            (child: "old-parent", parent: "old-middle"),
+            (child: "old-middle", parent: "old-top"),
+        ])
+        harness.locks.pruneParentLinks(serverId: "srv", presentSessionIds: ["leaf", "present"])
+        #expect(harness.locks.knownParent(serverId: "srv", childSessionId: "leaf") == "root")
+        #expect(harness.locks.knownParent(serverId: "srv", childSessionId: "orphan-child") == nil)
+        harness.locks.lock(.session(serverId: "srv", sessionId: "old-top"))
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: "present")))
+    }
+
+    @Test func anEndedIncognitoSessionLeavesNoLockOnItsChildrenAndARunningOneKeepsGatingThem() {
+        let harness = ScopedHarness(appLock: .immediately, outcomes: [])
+        var incognito = makeTestSession(id: "incognito", workspaceId: "w1", status: .ready)
+        incognito.ephemeral = true
+        var child = makeTestSession(id: "child", workspaceId: "w1", status: .ready)
+        child.parentSessionId = incognito.id
+        var grandchild = makeTestSession(id: "grandchild", workspaceId: "w1", status: .ready)
+        grandchild.parentSessionId = child.id
+        var loaded = [incognito.id: incognito, child.id: child, grandchild.id: grandchild]
+        harness.locks.sessionLookup = { serverId, sessionId in serverId == "srv" ? loaded[sessionId] : nil }
+        harness.locks.rememberParents(serverId: "srv", sessions: Array(loaded.values))
+
+        // The session between is deleted while the Incognito session runs: still gated, no flag.
+        loaded.removeValue(forKey: child.id)
+        harness.locks.forgetSession(
+            serverId: "srv", sessionId: child.id, parentSessionId: incognito.id, directChildren: [grandchild]
+        )
+        harness.locks.pruneParentLinks(serverId: "srv", presentSessionIds: Set(loaded.keys))
+        #expect(harness.locks.isLocked(.session(grandchild, serverId: "srv")))
+        #expect(harness.locks.flags.isEmpty)
+
+        // The Incognito session ends: a child still running under it opens, with no flag of its own.
+        var sibling = makeTestSession(id: "sibling", workspaceId: "w1", status: .ready)
+        sibling.parentSessionId = incognito.id
+        loaded[sibling.id] = sibling
+        #expect(harness.locks.isLocked(.session(sibling, serverId: "srv")))
+        loaded.removeValue(forKey: incognito.id)
+        harness.locks.forgetSession(serverId: "srv", sessionId: incognito.id, directChildren: [sibling])
+        #expect(harness.locks.flags.isEmpty)
+        #expect(!harness.locks.isLocked(.session(sibling, serverId: "srv")))
+        #expect(!harness.locks.isLocked(.session(grandchild, serverId: "srv")))
+    }
+
+    @Test func aChildFirstSeenAfterItsLockedParentWasDeletedIsLockedOnceAndStaysUnlockedAfterUnlock() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.success])
+        harness.locks.lock(.session(serverId: "srv", sessionId: "parent"))
+        harness.locks.forgetSession(serverId: "srv", sessionId: "parent")
+        // The delete is reported twice (the row's own request and the server's event).
+        harness.locks.forgetSession(serverId: "srv", sessionId: "parent")
+        #expect(harness.locks.flags.isEmpty)
+
+        // First seen after a restart: locked in the very first render, then with a flag of its own.
+        let locks = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        var child = makeTestSession(id: "child", workspaceId: "w1", status: .stopped)
+        child.parentSessionId = "parent"
+        let scope = ScopedLockScope.session(serverId: "srv", sessionId: "child")
+        #expect(locks.isLocked(.session(child, serverId: "srv")))
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { locks.isFlagged(scope) })
+
+        // Unlocked, then seen again: by a list, after pruning without it, and after a restart.
+        #expect(await locks.removeLock(scope))
+        locks.pruneParentLinks(serverId: "srv", presentSessionIds: [])
+        locks.rememberParents(serverId: "srv", sessions: [child])
+        #expect(!locks.isLocked(.session(child, serverId: "srv")))
+        let reloaded = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        reloaded.rememberParents(serverId: "srv", sessions: [child])
+        #expect(!reloaded.isLocked(.session(child, serverId: "srv")))
+
+        // Another late child still gets its lock, from a session list too.
+        var late = makeTestSession(id: "late", workspaceId: "w1", status: .stopped)
+        late.parentSessionId = "parent"
+        reloaded.rememberParents(serverId: "srv", sessions: [child, late])
+        #expect(reloaded.flags == [.session(serverId: "srv", sessionId: "late")])
+    }
+
+    @Test func deletingTheParentOfAnOpenChildLeavesItOpenUntilOppiLeavesTheForeground() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.success])
+        harness.locks.rememberParent(serverId: "srv", childSessionId: "child", parentSessionId: "parent")
+        harness.locks.lock(.session(serverId: "srv", sessionId: "parent"))
+        let child = ScopedLockTarget.session(serverId: "srv", workspaceId: "w1", sessionId: "child", isIncognito: false)
+        #expect(await harness.locks.authorize(child))
+
+        harness.locks.forgetSession(serverId: "srv", sessionId: "parent")
+        #expect(harness.locks.access(child) == .unlocked)
+
+        harness.appLock.appDidEnterBackground()
+        harness.appLock.sceneDidBecomeActive()
+        #expect(harness.locks.isLocked(child))
+    }
+
+    @Test func deletedLockedParentPromotesOwnFlagToLoadedAndUnloadedChildrenAndLastChildLeavesNoFlag() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.success])
+        let parent = makeTestSession(id: "parent", workspaceId: "w1", status: .stopped)
+        var loadedChild = makeTestSession(id: "child-loaded", workspaceId: "w1", status: .ready)
+        loadedChild.parentSessionId = parent.id
+        let unloadedChildId = "child-unloaded"
+
+        let unlockedParent = makeTestSession(id: "unlocked-parent", workspaceId: "w1", status: .stopped)
+        var unlockedChild = makeTestSession(id: "unlocked-child", workspaceId: "w1", status: .ready)
+        unlockedChild.parentSessionId = unlockedParent.id
+
+        var loaded: [String: Session] = [
+            parent.id: parent,
+            loadedChild.id: loadedChild,
+            unlockedParent.id: unlockedParent,
+            unlockedChild.id: unlockedChild,
+        ]
+        harness.locks.sessionLookup = { serverId, sessionId in
+            serverId == "srv" ? loaded[sessionId] : nil
+        }
+        harness.locks.rememberParentLinks(serverId: "srv", links: [
+            (child: loadedChild.id, parent: parent.id),
+            (child: unloadedChildId, parent: parent.id),
+            (child: unlockedChild.id, parent: unlockedParent.id),
+        ])
+        harness.locks.lock(.session(serverId: "srv", sessionId: parent.id))
+
+        // Delete locked parent: parent's flag and links go; BOTH loaded and unloaded direct children get their own flag.
+        loaded.removeValue(forKey: parent.id)
+        harness.locks.forgetSession(serverId: "srv", sessionId: parent.id, directChildren: [loadedChild])
+        #expect(!harness.locks.isFlagged(.session(serverId: "srv", sessionId: parent.id)))
+        #expect(harness.locks.isFlagged(.session(serverId: "srv", sessionId: loadedChild.id)))
+        #expect(harness.locks.isFlagged(.session(serverId: "srv", sessionId: unloadedChildId)))
+        #expect(harness.locks.isLocked(.session(loadedChild, serverId: "srv")))
+        #expect(harness.locks.isLocked(harness.locks.sessionTarget(serverId: "srv", sessionId: unloadedChildId)))
+
+        // Cold start reload still keeps both children flagged and locked, with no dead parent flag.
+        let reloaded = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        #expect(reloaded.flags == [
+            .session(serverId: "srv", sessionId: loadedChild.id),
+            .session(serverId: "srv", sessionId: unloadedChildId),
+        ])
+        #expect(reloaded.isLocked(reloaded.sessionTarget(serverId: "srv", sessionId: loadedChild.id)))
+        #expect(reloaded.isLocked(reloaded.sessionTarget(serverId: "srv", sessionId: unloadedChildId)))
+
+        // A promoted child carries its own flag, so Unlock (removeLock) can remove it cleanly.
+        #expect(await reloaded.removeLock(.session(serverId: "srv", sessionId: loadedChild.id)))
+        #expect(!reloaded.isFlagged(.session(serverId: "srv", sessionId: loadedChild.id)))
+
+        // Deleting an unlocked parent gives its child no lock flag.
+        loaded.removeValue(forKey: unlockedParent.id)
+        reloaded.forgetSession(serverId: "srv", sessionId: unlockedParent.id, directChildren: [unlockedChild])
+        #expect(!reloaded.isFlagged(.session(serverId: "srv", sessionId: unlockedChild.id)))
+        #expect(!reloaded.isLocked(.session(unlockedChild, serverId: "srv")))
+
+        // Deleting the last remaining locked child leaves zero flags behind.
+        reloaded.forgetSession(serverId: "srv", sessionId: unloadedChildId)
+        #expect(reloaded.flags.isEmpty)
+        let afterLastChild = ScopedLockService(defaults: harness.defaults, appLock: harness.appLock, didLock: { _ in })
+        #expect(afterLastChild.flags.isEmpty)
+
+        // Deleting a workspace forgets its session flags/links and promotes a lock to any surviving child in another workspace.
+        reloaded.lock(.session(serverId: "srv", sessionId: "ws1-parent"), workspaceId: "w1")
+        reloaded.rememberParentLinks(serverId: "srv", links: [
+            (child: "ws1-child", parent: "ws1-parent"),
+            (child: "ws2-child", parent: "ws1-parent"),
+        ])
+        reloaded.forgetWorkspace(serverId: "srv", workspaceId: "w1", sessionIds: ["ws1-parent", "ws1-child"])
+        #expect(!reloaded.isFlagged(.session(serverId: "srv", sessionId: "ws1-parent")))
+        #expect(!reloaded.isFlagged(.session(serverId: "srv", sessionId: "ws1-child")))
+        #expect(reloaded.isFlagged(.session(serverId: "srv", sessionId: "ws2-child")))
+        #expect(reloaded.knownParent(serverId: "srv", childSessionId: "ws1-child") == nil)
+        // The kept link says ws2-child has had its flag, so an Unlock there holds.
+        #expect(reloaded.knownParent(serverId: "srv", childSessionId: "ws2-child") == "ws1-parent")
+    }
+
+    @Test func archivedSessionOnPlacesServerKeepsLockAndLinkWhileOrdinaryServerDeletePromotesAndForgets() async throws {
+        // 1. Places server (Pi Roam): archiving / session_deleted keeps the lock flag and link so it returns locked.
+        let placesHarness = ScopedHarness(appLock: .off, outcomes: [])
+        let placesServerId = "sha256:places-archive"
+        let placesConn = ServerConnection()
+        await configureTestConnection(placesConn, credentials: makeTestCredentials(fingerprint: placesServerId))
+        placesConn.setSplitStreamCapabilitiesForTesting()
+        placesConn.serverCapabilities?.places = ServerInfo.CapabilityVersion(version: 1)
+        placesConn.scopedLocks = placesHarness.locks
+        placesHarness.locks.sessionLookup = { sId, sessId in
+            sId == placesServerId ? placesConn.sessionStore.session(id: sessId) : nil
+        }
+
+        let archivedParent = makeTestSession(id: "arch-parent", workspaceId: "place-1", status: .ready)
+        var archivedChild = makeTestSession(id: "arch-child", workspaceId: "place-1", status: .ready)
+        archivedChild.parentSessionId = archivedParent.id
+        placesConn.sessionStore.upsert(archivedParent)
+        placesConn.sessionStore.upsert(archivedChild)
+        placesHarness.locks.rememberParents(serverId: placesServerId, sessions: placesConn.sessionStore.sessions)
+        placesHarness.locks.lock(.session(serverId: placesServerId, sessionId: archivedParent.id))
+
+        // Server reports session_deleted via both AppEvent and stream update (Pi Roam archive).
+        placesConn.handleAppEvent(.sessionDeleted(sessionId: archivedParent.id, workspaceId: "place-1", emittedAt: 1))
+        placesConn.applySharedStoreUpdate(for: .sessionDeleted(sessionId: archivedParent.id), sessionId: archivedParent.id)
+        #expect(placesHarness.locks.isFlagged(.session(serverId: placesServerId, sessionId: archivedParent.id)))
+        #expect(placesHarness.locks.knownParent(serverId: placesServerId, childSessionId: archivedChild.id) == archivedParent.id)
+        #expect(placesHarness.locks.isLocked(.session(archivedChild, serverId: placesServerId)))
+
+        // Restored from archive: returns locked.
+        placesConn.sessionStore.upsert(archivedParent)
+        #expect(placesHarness.locks.isLocked(.session(archivedParent, serverId: placesServerId)))
+
+        // 2. Unknown capabilities (serverCapabilities == nil): keep the flag when deletion vs archive cannot be known.
+        let unknownHarness = ScopedHarness(appLock: .off, outcomes: [])
+        let unknownServerId = "sha256:unknown-caps"
+        let unknownConn = ServerConnection()
+        await configureTestConnection(unknownConn, credentials: makeTestCredentials(fingerprint: unknownServerId))
+        unknownConn.serverCapabilities = nil
+        unknownConn.scopedLocks = unknownHarness.locks
+        unknownHarness.locks.lock(.session(serverId: unknownServerId, sessionId: "maybe-archived"))
+        unknownConn.handleAppEvent(.sessionDeleted(sessionId: "maybe-archived", workspaceId: "w1", emittedAt: 1))
+        #expect(unknownHarness.locks.isFlagged(.session(serverId: unknownServerId, sessionId: "maybe-archived")))
+
+        // 3. Ordinary server (serverCapabilities loaded, no places): true delete promotes lock to direct child and drops parent.
+        let ordinaryHarness = ScopedHarness(appLock: .off, outcomes: [])
+        let ordinaryServerId = "sha256:ordinary-delete"
+        let ordinaryConn = ServerConnection()
+        await configureTestConnection(ordinaryConn, credentials: makeTestCredentials(fingerprint: ordinaryServerId))
+        ordinaryConn.setSplitStreamCapabilitiesForTesting()
+        ordinaryConn.scopedLocks = ordinaryHarness.locks
+        ordinaryHarness.locks.sessionLookup = { sId, sessId in
+            sId == ordinaryServerId ? ordinaryConn.sessionStore.session(id: sessId) : nil
+        }
+
+        let root = makeTestSession(id: "root", workspaceId: "w1", status: .ready)
+        var middle = makeTestSession(id: "middle", workspaceId: "w1", status: .ready)
+        middle.parentSessionId = root.id
+        var grandchild = makeTestSession(id: "grandchild", workspaceId: "w1", status: .ready)
+        grandchild.parentSessionId = middle.id
+        var leaf = makeTestSession(id: "leaf", workspaceId: "w1", status: .ready)
+        leaf.parentSessionId = root.id
+        for session in [root, middle, grandchild, leaf] {
+            ordinaryConn.sessionStore.upsert(session)
+        }
+        ordinaryHarness.locks.rememberParents(serverId: ordinaryServerId, sessions: ordinaryConn.sessionStore.sessions)
+        ordinaryHarness.locks.lock(.session(serverId: ordinaryServerId, sessionId: root.id))
+
+        ordinaryConn.handleAppEvent(.sessionDeleted(sessionId: leaf.id, workspaceId: "w1", emittedAt: 1))
+        #expect(ordinaryHarness.locks.knownParent(serverId: ordinaryServerId, childSessionId: leaf.id) == nil)
+
+        ordinaryConn.handleAppEvent(.sessionDeleted(sessionId: middle.id, workspaceId: "w1", emittedAt: 2))
+        #expect(ordinaryHarness.locks.knownParent(serverId: ordinaryServerId, childSessionId: middle.id) == nil)
+        #expect(ordinaryHarness.locks.isFlagged(.session(serverId: ordinaryServerId, sessionId: grandchild.id)))
+        #expect(ordinaryHarness.locks.isLocked(.session(grandchild, serverId: ordinaryServerId)))
     }
 }
 

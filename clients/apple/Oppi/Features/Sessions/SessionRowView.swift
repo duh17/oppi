@@ -355,7 +355,7 @@ final class SessionRowView: UIView {
         incognitoBadge.setHiddenIfChanged(!isIncognito)
         applyIncognito()
         applyTallies(tallies, sessionId: sessionId)
-        metricsCluster.setHiddenIfChanged(!isIncognito && talliesLabel.isHidden)
+        metricsCluster.setHiddenIfChanged(metricsCluster.arrangedSubviews.allSatisfy(\.isHidden))
         applyStatus(status)
     }
 
@@ -556,11 +556,33 @@ final class SessionRowView: UIView {
         guard layout == .full else { return false }
         let first: [UIView] = [contextCluster, firstSpacer, mirrorIndicator]
         let second: [UIView] = [metricsCluster, secondSpacer, statusCluster]
+        let talliesOwnLine = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        var movedTallies = false
+        if talliesOwnLine {
+            if talliesLabel.superview !== column {
+                metricsCluster.removeArrangedSubview(talliesLabel)
+                talliesLabel.removeFromSuperview()
+                column.addArrangedSubview(talliesLabel)
+                movedTallies = true
+            }
+            talliesLabel.numberOfLines = 0
+            talliesLabel.lineBreakMode = .byWordWrapping
+        } else {
+            if talliesLabel.superview !== metricsCluster {
+                column.removeArrangedSubview(talliesLabel)
+                talliesLabel.removeFromSuperview()
+                metricsCluster.addArrangedSubview(talliesLabel)
+                movedTallies = true
+            }
+            talliesLabel.numberOfLines = 1
+            talliesLabel.lineBreakMode = .byTruncatingTail
+        }
+        metricsCluster.setHiddenIfChanged(metricsCluster.arrangedSubviews.allSatisfy(\.isHidden))
         let firstHidden = content?.hidesDetails == true
             || !first.contains { $0 !== firstSpacer && !$0.isHidden }
         // A session at rest on a server with places has no status word, and may have no numbers.
         let secondHidden = metricsCluster.isHidden && blockedBadge.isHidden && statusLabel.text?.isEmpty != false
-        let rearranged = firstRow.arrangedSubviews != first || firstRow.isHidden != firstHidden || secondRow.isHidden != secondHidden
+        let rearranged = movedTallies || firstRow.arrangedSubviews != first || firstRow.isHidden != firstHidden || secondRow.isHidden != secondHidden
         if firstRow.arrangedSubviews != first {
             for view in firstRow.arrangedSubviews + secondRow.arrangedSubviews { view.removeFromSuperview() }
             first.forEach(firstRow.addArrangedSubview)

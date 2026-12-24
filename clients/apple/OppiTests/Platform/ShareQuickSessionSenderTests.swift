@@ -108,6 +108,26 @@ struct ShareQuickSessionSenderTests {
         #expect(json["launchIdempotencyKey"] as? String == "share-123")
     }
 
+    /// A server can make the session and hold the text back; calling that sent would delete it.
+    @Test func aTextTheServerDidNotSendFailsTheShare() async throws {
+        let transport = ShareSenderStubTransport(responses: [.json(201, #"{"session":{"id":"session-5"},"prompted":false}"#)])
+        let server = try #require(PairedServer(
+            from: ServerCredentials(
+                host: "mac.example", port: 7749, token: "device-token", name: "Mac", serverFingerprint: "server-1"
+            ),
+            sortOrder: 0
+        ))
+        do {
+            _ = try await ShareQuickSessionSender(transport: transport).send(
+                payloadID: "share-held",
+                text: "Review this URL",
+                attachments: [],
+                workspace: ShareQuickSessionWorkspace(id: "ws-1", name: "Oppi", server: server)
+            )
+            Issue.record("A text that was not sent must fail the share")
+        } catch ShareQuickSessionSendError.promptNotSent {}
+    }
+
     /// A session created without a prompt is not started, and the server refuses a prompt for
     /// it, so a share with attachments starts the session before it uploads and prompts.
     @Test func startsTheSessionBeforeUploadingAndPrompting() async throws {

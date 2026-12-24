@@ -245,6 +245,11 @@ final class QuickSessionModel {
         modelPresentation.displayModelId
     }
 
+    /// Whether the selected server supports saved Agents (`ServerConnection.offersAgents`).
+    var offersAgents: Bool {
+        selectedServerConnection()?.offersAgents ?? true
+    }
+
     var effectiveThinkingLevel: ThinkingLevel {
         if selectedAgentId != nil {
             return NewSessionThinkingPresentation.displayedLevel(

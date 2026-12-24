@@ -29,7 +29,8 @@ extension LoadState {
     /// A pane's content that is gone (`PaneLeafState.missing`), in the same
     /// words wherever a pane shows it: its leaf state, or a file viewer whose
     /// file the server no longer has.
-    static func paneMissing(_ content: PaneMissingContent, retry: RetryAction? = nil) -> LoadState {
+    /// A server with places (`ServerConnection.hasPlaces`) calls its workspaces projects.
+    static func paneMissing(_ content: PaneMissingContent, hasPlaces: Bool = false, retry: RetryAction? = nil) -> LoadState {
         switch content {
         case .session:
             .missing(
@@ -47,9 +48,11 @@ extension LoadState {
             )
         case .workspace:
             .missing(
-                title: String(localized: "Workspace Not Found"),
+                title: hasPlaces ? String(localized: "Project Not Found") : String(localized: "Workspace Not Found"),
                 systemImage: "folder.badge.questionmark",
-                message: String(localized: "This workspace no longer exists."),
+                message: hasPlaces
+                    ? String(localized: "This project no longer exists.")
+                    : String(localized: "This workspace no longer exists."),
                 retry: retry
             )
         case .server:

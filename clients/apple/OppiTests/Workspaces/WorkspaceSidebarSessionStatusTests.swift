@@ -64,6 +64,27 @@ struct WorkspaceCatalogAvailabilityTests {
             lastSyncFailed: true
         ) == .available)
     }
+
+    @Test func unattemptedConnectionStaysLoadingInsteadOfUnavailable() {
+        #expect(WorkspaceCatalogAvailability(
+            hasWorkspaces: false,
+            isLoaded: false,
+            isSyncing: false,
+            lastSyncFailed: false,
+            hasAPIClient: false,
+            isPreparing: false,
+            isUnreached: false
+        ) == .loading)
+        #expect(WorkspaceCatalogAvailability(
+            hasWorkspaces: false,
+            isLoaded: false,
+            isSyncing: false,
+            lastSyncFailed: false,
+            hasAPIClient: false,
+            isPreparing: false,
+            isUnreached: true
+        ) == .unavailable)
+    }
 }
 
 @Suite("Session inbox transport availability")
@@ -72,6 +93,22 @@ struct SessionInboxTransportAvailabilityTests {
         #expect(SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: false))
         #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: true))
         #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: true, isPreparing: false))
+        #expect(!SessionInboxTransportAvailability.isUnavailable(hasAPIClient: false, isPreparing: false, isUnreached: false))
+    }
+}
+
+@Suite("Screen watch unreached state")
+@MainActor
+struct ScreenWatchUnreachedTests {
+    @Test func aServerIsUnreachedOnceNoAttemptIsComing() {
+        let connection = ServerConnection()
+        let watch = ScreenWatch<[String]>(entry: "oppi.places", page: "tree", connection: connection)
+        #expect(watch.isUnreached, "nobody is going to try it")
+        connection.attemptIsPlanned = { true }
+        #expect(!watch.isUnreached, "before any connect attempt fails, watch must not report unreached")
+
+        connection.failTransportTerminallyForTesting()
+        #expect(watch.isUnreached, "after a connect attempt fails, watch reports unreached")
     }
 }
 

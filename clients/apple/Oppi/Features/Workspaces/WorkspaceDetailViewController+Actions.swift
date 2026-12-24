@@ -148,8 +148,9 @@ extension WorkspaceDetailViewController {
         }
     }
 
-    private func deleteSession(_ session: Session) async {
+    func deleteSession(_ session: Session) async {
         guard let connection, connection.apiClient != nil else { return }
+        guard await connection.scopedLocks.authorize(.session(session, serverId: serverId)) else { return }
         let deleted = await SessionListLifecycle.delete(
             session,
             scope: routeScope(for: session),

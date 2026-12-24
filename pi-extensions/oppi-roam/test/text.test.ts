@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { withoutData } from "../phone/cards.ts";
-import { saidText } from "../phone/entries.ts";
+import { saidFrom } from "../phone/entries.ts";
 import { sendFrame } from "../phone/socket.ts";
 import { cut, mended } from "../phone/text.ts";
 
@@ -25,7 +25,7 @@ it("sends no frame with half a character, and every other as it is", () => {
 const LONG = 200_000;
 it("reads any long text in a time that grows with its length alone", { timeout: 30_000 }, () => {
   const image = { type: "image" };
-  const said = (text: string) => saidText([{ type: "text", text: "<sender/>" }, { type: "text", text }, image], { kind: "pi.harness.input", data: { author: {} } });
+  const said = (text: string) => saidFrom([{ type: "text", text: "<sender/>" }, { type: "text", text }, image], { kind: "pi.harness.input", data: { author: {} } }).text;
   const lines = ["a: /", "a: ", "/", "- a: /a", " "].map((part) => `- a: /${part.repeat(LONG / part.length)}`);
   for (const line of lines) assert.equal(said(`Attached files:\n${line}.`), `Attached files:\n${line}.`);
   assert.equal(said(`Attached files:\n${"- a.txt: /a.txt\n".repeat(LONG / 16)}- b.png: /b.png`).includes("b.png"), false);

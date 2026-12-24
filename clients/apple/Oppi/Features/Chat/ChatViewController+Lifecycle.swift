@@ -369,6 +369,7 @@ extension ChatViewController {
             askRequestID: activeComposerAskRequest?.id,
             toolsExpanded: extensionSurfaceState.toolsExpanded,
             editorTextRevision: chatState.extensionEditorTextUpdate?.revision,
+            hostStateChanges: sessionManager.hostStateChanges,
             showsNowPlayingPill: showsNowPlayingPill,
             showsReviewCommentPill: showsReviewCommentPill,
             liveVoiceHoldsComposer: liveVoiceCall?.holdsComposer == true,
@@ -396,6 +397,9 @@ extension ChatViewController {
         }
         if previous.editorTextRevision != next.editorTextRevision {
             handleExtensionEditorTextUpdate()
+        }
+        if previous.hostStateChanges != next.hostStateChanges {
+            bringBackReturnedMessages()
         }
         if previous.askRequestID != next.askRequestID {
             if next.askRequestID != nil {
@@ -436,6 +440,7 @@ extension ChatViewController {
             // The draft set aside when the call started returns when it ends.
             composerDraftController.restoreSetAsideMessage()
             synchronizeComposerMode()
+            bringBackReturnedMessages()
         }
     }
 
@@ -885,6 +890,7 @@ struct ChatObservedValues: Equatable {
     var askRequestID: String?
     var toolsExpanded: Bool?
     var editorTextRevision: Int?
+    var hostStateChanges = 0
     var showsNowPlayingPill = false
     var showsReviewCommentPill = false
     var liveVoiceHoldsComposer = false
@@ -904,6 +910,7 @@ struct ChatObservedValues: Equatable {
         askRequestID: String?,
         toolsExpanded: Bool?,
         editorTextRevision: Int?,
+        hostStateChanges: Int,
         showsNowPlayingPill: Bool,
         showsReviewCommentPill: Bool,
         liveVoiceHoldsComposer: Bool,
@@ -921,6 +928,7 @@ struct ChatObservedValues: Equatable {
         self.askRequestID = askRequestID
         self.toolsExpanded = toolsExpanded
         self.editorTextRevision = editorTextRevision
+        self.hostStateChanges = hostStateChanges
         self.showsNowPlayingPill = showsNowPlayingPill
         self.showsReviewCommentPill = showsReviewCommentPill
         self.liveVoiceHoldsComposer = liveVoiceHoldsComposer

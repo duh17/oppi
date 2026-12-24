@@ -2,6 +2,7 @@
 // dev/architecture-server/durable-conversation-stream.md) over the view Roam's `AgentConversation` gives. Both are the
 // same Durable entries and documents, so a frame is a projection and a diff, never a translation.
 
+import { drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
   type AttachRequest,
   calculateContextTokens,
@@ -19,7 +20,8 @@ import {
   toolCallsOf,
 } from "../core/oppi.js";
 import { type About, failedAnswer } from "./cards.ts";
-import { entryView, saidText } from "./entries.ts";
+import { entryView, saidFrom } from "./entries.ts";
+import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
 
 /** Durable's conversation view as Roam sends it. */
@@ -61,13 +63,21 @@ function runFailure({ docs, entries }: View): { readonly task: unknown; readonly
 /** Durable commits partial text about this often; faster frames gain nothing. */
 const FRAME_MS = 100;
 
-type QueuedItem = {
+export type QueuedItem = {
   readonly id: number;
   readonly mode: string;
   readonly content?: unknown;
   readonly createdAt?: number;
   readonly entry?: { readonly kind: string; readonly data?: unknown };
 };
+
+/** Whether queued inbox item `item` is a typed message belonging to `person` (not a write, drawn widget input, or another sender's). */
+export function isOwnQueuedItem(item: QueuedItem, person: string | undefined): boolean {
+  if (person === undefined || item.mode === "write") return false;
+  if (drawnInput(item.entry) !== undefined) return false;
+  const author = inputAuthor(item.entry);
+  return author?.kind === "person" && author.person === person;
+}
 
 /** The entries the model reads now: the newest head entry (a compaction or a reset) first, then those it keeps. */
 export function activeEntries(view: Pick<View, "entries">): { head: Entry | undefined; entries: readonly Entry[] } {
@@ -121,11 +131,18 @@ export class Projector {
   /** A model provider's name for the app, by its Roam thing id. */
   readonly #providerName: (provider: string) => string;
   readonly #about: About;
+  readonly #ownQueued: (item: QueuedItem) => boolean;
 
-  constructor(session: string, providerName: (provider: string) => string, about: About = () => undefined) {
+  constructor(
+    session: string,
+    providerName: (provider: string) => string,
+    about: About = () => undefined,
+    ownQueued: (item: QueuedItem) => boolean = () => true,
+  ) {
     this.#session = session;
     this.#providerName = providerName;
     this.#about = about;
+    this.#ownQueued = ownQueued;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
@@ -148,10 +165,16 @@ export class Projector {
     return docs;
   }
 
-  /** The messages waiting for the agent, as the app's queue shows them. */
-  queue(view: View): JsonRecord {
+  /** The caller's own queued items in `view`'s `pi.inbox`, in inbox order. */
+  queuedItems(view: View): QueuedItem[] {
+    const items = (view.docs["pi.inbox"]?.items as readonly QueuedItem[] | undefined) ?? [];
+    return items.filter((item) => item.mode !== "write" && this.#ownQueued(item));
+  }
+
+  /** The messages waiting for the agent, as the app's queue shows them (optionally omitting already-withdrawn ids). */
+  queue(view: View, exclude?: ReadonlySet<number>): JsonRecord {
     const inbox = view.docs["pi.inbox"];
-    return inbox ? queueView(inbox, this.#presenter(view)) : { steering: [], followUp: [] };
+    return inbox ? queueView(inbox, this.#presenter(view, exclude)) : { steering: [], followUp: [] };
   }
 
   #agent(agent: JsonRecord): JsonRecord {
@@ -159,10 +182,8 @@ export class Projector {
     return model ? { ...agent, model: { ...model, provider: this.#providerName(model.provider) } } : agent;
   }
 
-  #presenter(view: View): DocPresenter {
-    const queued = ((view.docs["pi.inbox"]?.items as readonly QueuedItem[] | undefined) ?? []).filter(
-      (item) => item.mode !== "write",
-    );
+  #presenter(view: View, exclude?: ReadonlySet<number>): DocPresenter {
+    const queued = this.queuedItems(view);
     return {
       call: (name, args) => renderToolCall(this.#renderers, name, args),
       committedCall: (callId) => {
@@ -174,8 +195,27 @@ export class Projector {
         return undefined;
       },
       queuedInput: (id) => {
+        if (exclude?.has(id)) return undefined;
         const item = queued.find((each) => each.id === id);
-        return item && { id: String(id), message: saidText(item.content, item.entry), createdAt: item.createdAt ?? 0 };
+        if (item === undefined) return undefined;
+        const { raw, text, files, lossless } = saidFrom(item.content, item.entry);
+        if (!lossless) {
+          return {
+            id: String(id),
+            message: raw,
+            carried: false,
+            createdAt: item.createdAt ?? 0,
+          };
+        }
+        const attachments = files.map((file) =>
+          restageUpload(this.#session, file.label, file.subject, file.mimeType, `item:${id}:${file.index}`),
+        );
+        return {
+          id: String(id),
+          message: text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          createdAt: item.createdAt ?? 0,
+        };
       },
       rowStream: () => undefined,
       taskStartedAt: () => undefined,

@@ -113,6 +113,8 @@ class PastableUITextView: UITextView {
     var acceptsImagePaste = true
     var onCommandEnter: (() -> Void)?
     var onAlternateEnter: (() -> Void)?
+    /// What the keyboard shortcut overlay calls Option-Return.
+    var alternateReturnTitle = BusySendWords.followUp.title(.followUp)
     var onKeyboardRestoreRequest: (() -> Void)?
     var onUserTouchBegan: (() -> Void)?
 
@@ -484,7 +486,7 @@ class PastableUITextView: UITextView {
         send.discoverabilityTitle = "Send"
 
         let queueFollowUp = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(handleAlternateReturn))
-        queueFollowUp.discoverabilityTitle = "Queue Follow-up"
+        queueFollowUp.discoverabilityTitle = alternateReturnTitle
 
         return [send, queueFollowUp]
     }

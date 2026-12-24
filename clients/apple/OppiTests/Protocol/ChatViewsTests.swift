@@ -164,6 +164,30 @@ struct ChatViewsTests {
         #expect(attributed.attribute(.foregroundColor, at: workingRange.location, effectiveRange: nil) as? UIColor == palette.ui.blue)
         #expect(attributed.attribute(.foregroundColor, at: doneRange.location, effectiveRange: nil) as? UIColor == palette.ui.comment)
         #expect(!attributed.string.contains("Failed"))
+
+        // Tallies alongside since and progress visually keep since and progress after the tallies.
+        let runningPill = ChatViewPill(
+            id: "crew-run", title: "Crew", symbol: "person.2",
+            since: Date().addingTimeInterval(-83).timeIntervalSince1970 * 1000,
+            progress: 0.42,
+            tallies: [PluginScreenTally(title: "Working", value: 2, tone: "accent")]
+        )
+        panel.apply(ExtensionSurfacePanelView.Content(
+            surface: ExtensionSurfaceState(),
+            themeID: themeID,
+            collapseRequestID: 0,
+            chatViews: [runningPill]
+        ))
+        let runningControl = try #require(
+            descendants(of: panel).first { $0.accessibilityIdentifier == "extension-strip-aboveEditor-pill-view-crew-run" }
+        )
+        let runningSubtitle = try #require(
+            descendants(of: runningControl).compactMap { ($0 as? UILabel)?.attributedText?.string }.first {
+                $0.contains("2 Working")
+            }
+        )
+        #expect(runningSubtitle.contains("1:23") || runningSubtitle.contains("1:24"), "pill dropped since visually: \(runningSubtitle)")
+        #expect(runningSubtitle.contains("42%"), "pill dropped progress visually: \(runningSubtitle)")
     }
 
     @Test func serverInfoSaysWhatEachChatViewOpensIn() throws {

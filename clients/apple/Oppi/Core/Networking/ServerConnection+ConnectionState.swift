@@ -175,6 +175,20 @@ extension ServerConnection {
         }
     }
 
+    /// The server is away and nothing says otherwise yet: an attempt failed, or none runs and none is
+    /// planned. A first attempt still to come leaves it false, so a fresh start shows no early "offline".
+    var isUnreached: Bool {
+        route.hasFailed || route.wireGuardFailure != nil || (availability == .offline && !attemptIsPlanned())
+    }
+
+    /// Why a list screen has no API client: connecting while the first attempt is still to come,
+    /// else `availability.unavailableTitle`.
+    var noClientTitle: String {
+        availability == .offline && !isUnreached
+            ? String(localized: "Connecting to the server…")
+            : availability.unavailableTitle
+    }
+
     var isFocusedSessionStreamRecovering: Bool {
         focusedStreamBinder.isRecovering(focusedSessionId: focusedSessionId)
     }
@@ -317,6 +331,7 @@ extension ServerConnection {
         self.streamCapabilitiesLoaded = false
         self.streamCapabilitiesRefreshFailed = false
         self.clearFocusedSessionStreamEndpoint()
+        self.lockAncestorState.forgetAnswers()
         self.transportPath = transportPath
     }
 

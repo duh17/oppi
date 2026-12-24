@@ -154,11 +154,17 @@ extension AppOpener {
               SessionThreadGrouping.missingAncestorId(of: sessionId, in: connection.sessionStore.sessions) != nil else {
             return nil
         }
+        let slowNotice = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self, self.isCurrent(generation) else { return }
+            self.toast(String(localized: "Checking session lock\u{2026}"))
+        }
         let ancestorsLoaded = await loadMissingAncestors(of: sessionId, on: connection, generation: generation)
+        slowNotice.cancel()
         guard isCurrent(generation) else { return .finished }
         guard ancestorsLoaded else {
             restoreServer(previousServerId, after: serverId)
-            toastUnreachableIfFirstAttempt(serverId)
+            toastLockUnreachableIfFirstAttempt(serverId)
             return .unreachable
         }
         return nil

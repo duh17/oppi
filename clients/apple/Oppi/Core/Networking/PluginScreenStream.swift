@@ -167,10 +167,12 @@ final class PluginScreenStream {
     }
 
     /// Watches `page` of `entry` in `scope` (`server`, `workspace:<id>`); `onMessage` gets its
-    /// `value`, `ops`, `failed` and `ended`. `draws` goes with an item's watch. An open socket is pinged first thing: one the
-    /// network dropped is replaced, and the new one sends this watch with the others.
+    /// `value`, `ops`, `failed` and `ended`. `draws` goes with an item's watch. An open socket is
+    /// pinged first thing so a silently dropped connection is replaced; list tally watches pass
+    /// `coalescePing: true` to share one ping per 5 s window instead of flooding pings on scroll.
     func watch(
         entry: String, scope: String, page: String, draws: [String]? = nil,
+        coalescePing: Bool = false,
         onMessage: @escaping (PluginScreenServerMessage) -> Void
     ) -> String {
         nextId += 1
@@ -179,7 +181,7 @@ final class PluginScreenStream {
         if let socket {
             send(.watch(watch: id, entry: entry, scope: scope, page: page, draws: draws), on: socket)
             let now = ContinuousClock.now
-            if lastWatchPingAt.map({ now - $0 >= .seconds(5) }) ?? true {
+            if !coalescePing || lastWatchPingAt.map({ now - $0 >= .seconds(5) }) ?? true {
                 lastWatchPingAt = now
                 checkAlive(socket, reason: "watch_ping")
             }

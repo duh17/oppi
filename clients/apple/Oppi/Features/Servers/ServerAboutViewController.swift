@@ -120,7 +120,8 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         sections.append(ListSection<Section, Item>(
             .status,
             header: String(localized: "Status"),
-            footer: String(localized: "Pi SDK is the embedded Pi coding-agent package that runs Oppi sessions. Pi TUI is the pi command-line app installed on this server."),
+            footer: placesName.map { String(localized: "Manage paired devices in \($0) on your computer.") }
+                ?? String(localized: "Pi SDK is the embedded Pi coding-agent package that runs Oppi sessions. Pi TUI is the pi command-line app installed on this server."),
             items: statusItems,
             state: stateRow(
                 hasContent: model.info != nil,
@@ -155,6 +156,12 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         return sections
     }
 
+    /// The name of a server with places: software of its own, which its version row names instead of
+    /// the Pi SDK, and which lists its paired devices itself.
+    private var placesName: String? {
+        model.info?.capabilities?.hasPlaces == true ? model.info?.name : nil
+    }
+
     private func backend(_ feature: String) -> ServerInfo.VoiceBackend? {
         model.info?.voiceBackends?.first { $0.feature == feature }
     }
@@ -180,7 +187,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         case .connection:
             return AnyHashable(ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator))
         case .uptime: return AnyHashable(info?.uptimeLabel ?? "")
-        case .piSDK: return AnyHashable(info?.piVersion ?? "")
+        case .piSDK: return AnyHashable([info?.piVersion, placesName])
         case .piTUI: return AnyHashable(info?.piCliVersion ?? "")
         case .oppiServer: return AnyHashable(info?.version ?? "")
         case .voice(let feature): return AnyHashable(String(describing: backend(feature)))
@@ -258,7 +265,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             config.secondaryText = info?.uptimeLabel
             cell.accessibilityIdentifier = "server.about.uptime"
         case .piSDK:
-            config.text = String(localized: "Pi SDK")
+            config.text = placesName ?? String(localized: "Pi SDK")
             config.secondaryText = info?.piVersion
             cell.accessibilityIdentifier = "server.about.piSDK"
         case .piTUI:

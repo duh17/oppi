@@ -33,6 +33,9 @@ final class ChatScreenModel {
     /// Files of a stopped send that did reach the server; the next send skips them.
     @ObservationIgnored var uploadedAttachmentRefs: [String: ChatAttachmentRef] = [:]
     @ObservationIgnored var uploadSendTask: Task<Void, Never>?
+    @ObservationIgnored var returnedMessagesTask: Task<Void, Never>?
+    /// The timeline's user rows when Stop was pressed here: a newer one may be a message that waited.
+    @ObservationIgnored var userRowsBeforeStop: Set<String>?
     var messageQueueError: String?
 
     /// The chat's one open panel (`showPanel`): beside the chat in its

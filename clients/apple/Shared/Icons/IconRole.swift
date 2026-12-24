@@ -83,7 +83,9 @@ enum IconRole: String, CaseIterable, Sendable {
     /// Ask Pi something from Siri or a Shortcut.
     case actionAsk = "action.ask"
     case actionAdd = "action.add"
+    case actionEdit = "action.edit"
     case actionRemove = "action.remove"
+    case actionRename = "action.rename"
     case actionSignIn = "action.signIn"
     case actionSignOut = "action.signOut"
     /// Give permission that was withdrawn or never given.

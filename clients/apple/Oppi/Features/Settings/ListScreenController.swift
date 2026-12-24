@@ -281,15 +281,21 @@ struct LoadFailure: LocalizedError, Equatable {
     /// when the connection has one again.
     var waitsForConnection = false
 
-    init(_ message: String) { self.message = message }
+    init(_ message: String, waitsForConnection: Bool = false) {
+        self.message = message
+        self.waitsForConnection = waitsForConnection
+    }
 
     /// The page's connection has no client: a rebuild or a reconnect is under way,
     /// or it has no route at all. `ListScreenController.requireAPIClient()` throws
     /// this, and `ListScreenController` reloads the page when a client arrives.
     static func noConnection(_ availability: ConnectionAvailability) -> Self {
-        var failure = Self(availability.unavailableTitle)
-        failure.waitsForConnection = true
-        return failure
+        Self(availability.unavailableTitle, waitsForConnection: true)
+    }
+
+    @MainActor
+    static func noConnection(_ connection: ServerConnection?) -> Self {
+        Self(connection?.noClientTitle ?? ConnectionAvailability.offline.unavailableTitle, waitsForConnection: true)
     }
 
     var errorDescription: String? { message }
@@ -591,9 +597,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     }
 
     /// Why a load cannot run now: a rebuild or a reconnect says it is reconnecting,
-    /// a connection that gave up (or has no server at all) says it is offline.
+    /// an unattempted connection says it is connecting, and a connection that gave up
+    /// (or has no server at all) says it is offline.
     func noConnectionFailure() -> LoadFailure {
-        .noConnection(loadConnection()?.availability ?? .offline)
+        .noConnection(loadConnection())
     }
 
     /// The page's subject changed: drop what the old one showed.
@@ -1039,7 +1046,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         // doing now: an attempt on its way is reconnecting, nothing pending is
         // offline.
         if !hasClient, let failure = loadFailure, failure.waitsForConnection,
-           let words = connection?.availability.unavailableTitle, failure.title != words {
+           let words = connection?.noClientTitle, failure.title != words {
             loadFailure = LoadFailureReport(title: words, waitsForConnection: true)
         }
         // A client arriving is the recovery, whatever this pass can do with it.

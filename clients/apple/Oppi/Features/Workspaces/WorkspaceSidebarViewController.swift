@@ -342,13 +342,15 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             let workspaceStore = connection?.workspaceStore
             let summaries = workspaceStore?.workspaceSummaries(forServer: serverId) ?? [:]
             let workspaces = sortedWorkspacesForList(workspaceStore?.workspaces ?? [], summaries: summaries)
+            let isUnreached = connection?.isUnreached ?? !coordinator.attemptIsPlanned(for: serverId)
             let availability = WorkspaceCatalogAvailability(
                 hasWorkspaces: !workspaces.isEmpty,
                 isLoaded: workspaceStore?.isLoaded ?? false,
                 isSyncing: workspaceStore?.isSyncing ?? false,
                 lastSyncFailed: workspaceStore?.lastSyncFailed ?? false,
                 hasAPIClient: connection?.apiClient != nil,
-                isPreparing: coordinator.preparingServerIds.contains(serverId)
+                isPreparing: coordinator.preparingServerIds.contains(serverId),
+                isUnreached: isUnreached
             )
             let isUnpaired = connection?.devicePairing == .rejected
             let isWaking = connection?.isWakingServer == true
@@ -364,9 +366,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                     model.mainItems.append(.unpaired)
                 } else if isWaking {
                     model.mainItems.append(.waking)
-                } else if connection == nil
-                    || connection?.serverHealth(forServer: serverId).transportState == .disconnected
-                    || workspaceStore?.lastSyncFailed == true {
+                } else if isUnreached || workspaceStore?.lastSyncFailed == true {
                     model.mainItems.append(.stale)
                 }
                 // A diffable list traps on a repeated item; a repeated workspace id shows once.

@@ -16,13 +16,14 @@ enum WorkspaceCatalogAvailability: Equatable {
         isSyncing: Bool,
         lastSyncFailed: Bool,
         hasAPIClient: Bool = true,
-        isPreparing: Bool = false
+        isPreparing: Bool = false,
+        isUnreached: Bool = true
     ) {
         if hasWorkspaces {
             self = .available
         } else if isSyncing || isPreparing {
             self = .loading
-        } else if lastSyncFailed || !hasAPIClient {
+        } else if lastSyncFailed || (!hasAPIClient && isUnreached) {
             self = .unavailable
         } else if isLoaded {
             self = .empty

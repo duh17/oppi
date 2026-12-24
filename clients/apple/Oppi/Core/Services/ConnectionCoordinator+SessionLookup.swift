@@ -71,17 +71,21 @@ extension ConnectionCoordinator {
 
     /// `GET /sessions/:id` on one server; a found record lands in its store.
     private func fetchSession(id: String, on serverId: String) async -> SessionLookup {
-        guard let connection = connections[serverId] else { return .unreachable }
+        let askedAt = Date()
         do {
             let session: Session
+            let connection: ServerConnection
             if let fetchHook = _getSessionRecordForTesting {
+                guard let existing = connections[serverId] else { return .unreachable }
+                connection = existing
                 session = try await fetchHook(serverId, id)
-            } else if let api = await apiClientReady(for: serverId) {
+            } else if let api = await apiClientReady(for: serverId), let ready = connections[serverId] {
+                connection = ready
                 session = try await api.getSessionRecord(sessionId: id)
             } else {
                 return .unreachable
             }
-            connection.sessionStore.upsert(session)
+            connection.sessionStore.upsertFetched(session, askedAt: askedAt)
             return .found(SessionLookupResult(serverId: serverId, connection: connection))
         } catch {
             if case APIError.server(let status, _) = error, status == 404 { return .notFound }

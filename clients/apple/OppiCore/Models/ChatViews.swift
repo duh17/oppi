@@ -58,6 +58,16 @@ struct ChatViewPill: Equatable, Hashable, Sendable {
         .panel(session: sessionId, id: id, page: page)
     }
 
+    /// Elapsed time and progress after tallies or status, joined by a middle dot.
+    func trailingDetail(at now: Date) -> String? {
+        var parts: [String] = []
+        if let since { parts.append(ElapsedCount.text(since: ElapsedCount.start(epochMilliseconds: since), at: now)) }
+        if let progress, progress.isFinite {
+            parts.append("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
+
     /// The pill's words after its title, at `now`: tallies (or the status word), the running count,
     /// and the progress, as text. Nothing on a pill moves but this count.
     func detail(at now: Date) -> String? {
@@ -68,10 +78,7 @@ struct ChatViewPill: Equatable, Hashable, Sendable {
         } else if let text = status?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
             parts.append(text)
         }
-        if let since { parts.append(ElapsedCount.text(since: ElapsedCount.start(epochMilliseconds: since), at: now)) }
-        if let progress, progress.isFinite {
-            parts.append("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")
-        }
+        if let trailing = trailingDetail(at: now) { parts.append(trailing) }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 }

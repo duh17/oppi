@@ -3431,6 +3431,95 @@ struct VoiceInputManagerTests {
         ) == "note: hello wor")
     }
 
+    /// The take ends by itself (a lost microphone, a call, Siri) after queued messages came back
+    /// in front of the draft: recording, with words or none, and while it still starts.
+    @Test(arguments: [("hello", "returned\n\nnote: hello"), ("", "returned\n\nnote:"), (nil, "returned\n\nnote:")] as [(String?, String)])
+    func takeEndingByItselfKeepsTextPutInFrontOfItMeanwhile(heard: String?, expected: String) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        let starting = AsyncGate()
+        let finishStart = AsyncGate()
+        if heard == nil { session.startHandler = { await starting.open(); await finishStart.wait() } }
+        session.stopHandler = { @MainActor [weak session] in session?.finishEvents() }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.captureRebuildSettleDelay = .zero
+        var draft = "note:"
+        var prefix: String?
+        let text = DraftValue(get: { draft }, set: { draft = $0 })
+        let before = DraftValue(get: { prefix }, set: { prefix = $0 })
+        let start = Task {
+            try await ComposerShared.startVoiceInput(
+                manager: manager, keyboardLanguage: "en-US", owner: .inlineComposer,
+                baseText: draft, getText: text.get, setText: text.set,
+                getTextBeforeRecording: before.get, setTextBeforeRecording: before.set,
+                setSuppressKeyboard: { _ in },
+                getFocusRequestID: { 0 }, setFocusRequestID: { _ in }, playActivationHaptic: {}
+            )
+        }
+        if heard == nil {
+            await starting.wait()
+        } else {
+            _ = try await start.value
+        }
+        if let heard, !heard.isEmpty {
+            session.yieldEvent(.replaceFinalTranscript(heard, committedText: heard, activeText: ""))
+            #expect(await waitForMainActorCondition { manager.currentTranscript == heard })
+        }
+        prefix = "returned\n\n" + (prefix ?? "")
+        draft = "returned\n\nnote:"
+
+        await manager.handleLostBluetoothRoute(
+            rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+            previousHadBluetooth: true
+        )
+        await finishStart.open()
+        _ = try? await start.value
+
+        #expect(draft == expected)
+        #expect(prefix == nil)
+    }
+
+    /// Queued messages can come back in front of the draft while a stopped take still finishes.
+    @Test func finishingTakeLandsBehindTextPutInFrontOfItMeanwhile() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        var prefix: String? = "note: "
+        try await manager.startRecording(
+            keyboardLanguage: "en-US", source: ComposerShared.VoiceInputOwner.inlineComposer.rawValue
+        )
+        session.stopHandler = { @MainActor [weak session] in
+            prefix = "returned\n\nnote: "
+            session?.yieldEvent(.replaceFinalTranscript("hello", snap: true))
+            session?.finishEvents()
+        }
+
+        var draft = ""
+        await ComposerShared.stopVoiceInput(
+            manager: manager,
+            setText: { draft = $0 },
+            getTextBeforeRecording: { prefix },
+            setTextBeforeRecording: { prefix = $0 }
+        )
+
+        #expect(draft == "returned\n\nnote: hello")
+        #expect(prefix == nil)
+    }
+
     /// Verifies that stopRecording returns the correct transcript even when
     /// the typewriter animator was mid-animation at the time of stop.
     @Test func stopRecordingReturnValueIncludesAnimatedText() async throws {

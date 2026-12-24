@@ -22,6 +22,8 @@ enum ClientMessage: Sendable {
     case getQueue(requestId: String? = nil)
     case removeQueuedMessage(itemId: String, requestId: String? = nil)
     case takeQueue(requestId: String? = nil)
+    case getReturned(requestId: String? = nil)
+    case takeReturned(itemId: String, requestId: String? = nil)
 
     // ── Model ──
     case setModel(provider: String, modelId: String, requestId: String? = nil, persist: Bool? = nil)
@@ -255,6 +257,15 @@ extension ClientMessage: Encodable {
             try c.encode("take_queue", forKey: .type)
             try c.encodeIfPresent(reqId, forKey: .requestId)
 
+        case .getReturned(let reqId):
+            try c.encode("get_returned", forKey: .type)
+            try c.encodeIfPresent(reqId, forKey: .requestId)
+
+        case .takeReturned(let itemId, let reqId):
+            try c.encode("take_returned", forKey: .type)
+            try c.encode(itemId, forKey: .itemId)
+            try c.encodeIfPresent(reqId, forKey: .requestId)
+
         // ── Model ──
         case .setModel(let provider, let modelId, let reqId, let persist):
             try c.encode("set_model", forKey: .type)
@@ -410,6 +421,8 @@ extension ClientMessage {
         case .getQueue: return "get_queue"
         case .removeQueuedMessage: return "remove_queued_message"
         case .takeQueue: return "take_queue"
+        case .getReturned: return "get_returned"
+        case .takeReturned: return "take_returned"
         case .setModel: return "set_model"
         case .runCardAction: return "run_card_action"
         case .setThinkingLevel: return "set_thinking_level"

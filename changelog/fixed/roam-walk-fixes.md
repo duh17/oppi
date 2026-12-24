@@ -1,0 +1,6 @@
+- **Client:** Chat view pills (such as Subagents) stay reachable while an agent question is open or folded above the composer, and an open drawer folds when a new question arrives.
+- **Client:** Server Settings hides server-configuration switches on servers that do not serve them instead of showing switches that fail.
+- **Client:** Relaunching with a chat open shows connecting state until a connection attempt actually fails, instead of flashing "Is Offline" while a healthy server connects.
+- **Client:** The new-device approval sheet opens at full height at the largest accessibility text sizes so the verification code and time left fit above Approve and Deny without scrolling on iPhone 16 Pro and iPhone SE, and at normal text no row is clipped in half.
+- **Client:** Provider names no longer truncate when there is room, empty state rows show their title and description on separate lines, and the chat top-bar menu tip only names tools the server actually offers.
+- **Server:** Quick Session and fresh chats on Pi Roam use Roam's default model automatically when none is picked and report it before sending, only asking to choose a model when Roam has no model configured.

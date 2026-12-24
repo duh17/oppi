@@ -6,7 +6,7 @@ enum ServerPlaceWords {
     static var archiveSession: String { String(localized: "Archive") }
     static var archive: String { String(localized: "Archived Projects") }
     static var inArchive: String { String(localized: "In the Archive") }
-    static var archived: String { String(localized: "This project is in the Archive. Restore it on your computer to use it again.") }
+    static var archived: String { String(localized: "This project is in the Archive. Restore it to use it again.") }
     static var projectGone: String { String(localized: "This project was deleted, or you can no longer see it.") }
     static var olderServer: String { String(localized: "This page needs a newer version of Oppi there.") }
     static var thingGone: String { String(localized: "This thing no longer exists.") }

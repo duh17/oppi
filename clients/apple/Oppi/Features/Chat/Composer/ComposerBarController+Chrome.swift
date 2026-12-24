@@ -72,7 +72,7 @@ extension ComposerBarController {
         // A row of pop-up buttons (regular width) takes the "+" and the busy
         // send mode in the same style.
         let popUpRow = (content.actionRow.leading + content.actionRow.trailing).contains { $0.chrome == .popUp }
-        let busyTitle = content.busyStreamingBehavior == .steer ? "Steering" : "Follow-up"
+        let busyTitle = content.busyWords.mode(content.busyStreamingBehavior)
         if popUpRow {
             busyModeButton.applyPopUpStyle(colors: colors, title: busyTitle)
         } else {
@@ -81,6 +81,7 @@ extension ComposerBarController {
         busyModeButton.accessibilityValue = busyTitle
 
         textView.acceptsImagePaste = content.allowsAttachments
+        textView.alternateReturnTitle = content.busyWords.title(.followUp)
         let leadingAttach = content.allowsAttachments && content.attachmentButtonPlacement == .leading
         let trailingAttach = content.allowsAttachments && content.attachmentButtonPlacement == .trailing
         attachButton.setHiddenIfChanged(!leadingAttach || !showActionRow)

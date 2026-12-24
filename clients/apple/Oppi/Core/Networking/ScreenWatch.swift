@@ -18,10 +18,13 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     private(set) var end: End?
 
     /// The server is not reached, or its last refresh failed: what the app has of it may be out of date.
+    /// While the first connect attempt is still to come, this stays false so screens show loading instead of an early error.
     var isUnreached: Bool {
         guard let connection else { return true }
-        return connection.apiClient == nil || connection.workspaceStore.lastSyncFailed
-            || connection.serverHealth().transportState == .disconnected || stream?.health.isLost == true
+        if connection.apiClient == nil { return connection.isUnreached }
+        return connection.workspaceStore.lastSyncFailed
+            || connection.route.hasFailed
+            || stream?.health.isLost == true
     }
 
     @ObservationIgnored private(set) weak var connection: ServerConnection?

@@ -109,14 +109,7 @@ export async function sessionReader(ctx: Ctx): Promise<(id: string) => Promise<J
   const [places, waiting, newest] = await Promise.all([
     placesNow(ctx),
     openInbox(ctx).then((inbox) => waitingNow(inbox, ctx)),
-    openSessions(ctx).then(
-      async (sessions) => (await until(sessions, () => true, ctx)).rows,
-      (error: unknown) => {
-        // Someone let in to some places alone has no list of all.
-        if (refused(error)) return [];
-        throw error;
-      },
-    ),
+    rowsNow(ctx),
   ]);
   const needing = new Set(waiting.flatMap((view) => askedIn(view) ?? []));
   const crews = new Map<string, ReturnType<typeof readCrew>>();
@@ -126,11 +119,27 @@ export async function sessionReader(ctx: Ctx): Promise<(id: string) => Promise<J
     crews.set(session, crew);
     return crew;
   };
+  const lists = new Map<string, ReturnType<typeof rowsNow>>();
+  const rowsIn = (place: string) => {
+    const rows = lists.get(place) ?? rowsNow(ctx, SessionsHere, place);
+    lists.set(place, rows);
+    return rows;
+  };
   return (id) =>
-    readSession(id, { places, waiting, needing, newest, crewOf }, ctx).catch((error: unknown) =>
+    readSession(id, { places, waiting, needing, newest, rowsIn, crewOf }, ctx).catch((error: unknown) =>
       orArchived(error, () => archivedRow(ctx, id, (place) => places.get(place)?.title ?? "")),
     );
 }
+
+/** A list's sessions; undefined for a place the person may not list, as Global is to someone let in to some places alone. */
+const rowsNow = async (...list: Parameters<typeof openSessions>): Promise<readonly SelectionRow[] | undefined> => {
+  try {
+    return (await until(await openSessions(...list), () => true, list[0])).rows;
+  } catch (error) {
+    if (refused(error)) return undefined;
+    throw error;
+  }
+};
 
 /** Session `id`'s place, agent and subagents. */
 async function readCrew(id: string, ctx: Ctx) {
@@ -143,10 +152,12 @@ type Shared = {
   readonly places: ReadonlyMap<string, Place>;
   readonly waiting: Awaited<ReturnType<typeof waitingNow>>;
   readonly needing: ReadonlySet<string>;
-  readonly newest: readonly SelectionRow[];
+  /** Undefined for someone without a list of all: then `rowsIn` the session's own place has it. */
+  readonly newest: Awaited<ReturnType<typeof rowsNow>>;
+  rowsIn(place: string): ReturnType<typeof rowsNow>;
   crewOf(session: string): ReturnType<typeof readCrew>;
 };
-async function readSession(id: string, { places, waiting, needing, newest, crewOf }: Shared, ctx: Ctx): Promise<JsonRecord> {
+async function readSession(id: string, { places, waiting, needing, newest, rowsIn, crewOf }: Shared, ctx: Ctx): Promise<JsonRecord> {
   const target = parseChatId(id);
   if (target.kind === "subagent") {
     const { parent, open, subagents } = await crewOf(target.session);
@@ -184,7 +195,8 @@ async function readSession(id: string, { places, waiting, needing, newest, crewO
   const { workspace, name, parent } = held.info.value;
   const activity = await until(allowed(held.activity, "read it"), () => true, ctx);
   // Only a list has what the person has read.
-  const marks = newest.find(({ row }) => row === workspace)?.marks;
+  const rows = newest ?? (parent ? await rowsIn(parent) : undefined);
+  const marks = rows?.find(({ row }) => row === workspace)?.marks;
   return sessionView({ ...activity, marks, row: workspace, name, parent: parent as WorkspaceId }, places, needing, ctx);
 }
 

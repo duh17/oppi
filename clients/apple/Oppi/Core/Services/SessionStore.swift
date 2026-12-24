@@ -83,7 +83,8 @@ final class SessionStore {
     /// Sessions deleted locally or confirmed deleted by the server.
     ///
     /// Keep a short-lived tombstone so older in-flight snapshots or summary
-    /// events cannot resurrect a just-deleted row in the workspace list.
+    /// events cannot resurrect a just-deleted row in the workspace list. What the
+    /// server gives in answer to a later request ends it (`isNewerThanDeletion`).
     private var serverDeletedSessionTombstones: [String: [String: Date]] = [:]
     private static let deletedSessionTombstoneTTL: TimeInterval = 600
 
@@ -384,6 +385,15 @@ final class SessionStore {
         return true
     }
 
+    /// Keep the record the server gave in answer to a request made at `askedAt`. One of a session
+    /// deleted before that is read from an archive: it stands for its chat, and the lists take it
+    /// back only when the server lists it.
+    @discardableResult
+    func upsertFetched(_ session: Session, askedAt: Date) -> Bool {
+        guard isDeletedSessionTombstoned(session.id) else { return upsert(session) }
+        return isNewerThanDeletion(session.id, askedAt: askedAt) && cacheSessionForNavigation(session)
+    }
+
     /// Insert or update several sessions as a single store mutation.
     ///
     /// Use for REST list refreshes so cold list projections are invalidated once
@@ -470,7 +480,8 @@ final class SessionStore {
         let currentBacking = sessions
         let incomingForWorkspaces = normalizedRecentWorkspaceSessions(
             targetWorkspaceIds: targetWorkspaceIds,
-            summaries: incomingSummaries
+            summaries: incomingSummaries,
+            requestStartedAt: requestStartedAt
         )
         let nextBacking = recentWorkspaceSnapshot(
             current: currentBacking,
@@ -536,7 +547,8 @@ final class SessionStore {
 
         let incomingForWorkspaces = normalizedRecentWorkspaceSessions(
             targetWorkspaceIds: targetWorkspaceIds,
-            summaries: incomingSummaries
+            summaries: incomingSummaries,
+            requestStartedAt: requestStartedAt
         )
         let incomingIds = Set(incomingForWorkspaces.map(\.id))
         var backing = sessions
@@ -596,11 +608,12 @@ final class SessionStore {
 
     private func normalizedRecentWorkspaceSessions(
         targetWorkspaceIds: Set<String>,
-        summaries incomingSummaries: [SessionSummary]
+        summaries incomingSummaries: [SessionSummary],
+        requestStartedAt: Date
     ) -> [Session] {
         let singleWorkspaceId = targetWorkspaceIds.count == 1 ? targetWorkspaceIds.first : nil
         return incomingSummaries.map(\.session).compactMap { session -> Session? in
-            guard !isDeletedSessionTombstoned(session.id) else { return nil }
+            guard isNewerThanDeletion(session.id, askedAt: requestStartedAt) else { return nil }
             var normalized = session
             if normalized.workspaceId == nil, let singleWorkspaceId {
                 normalized.workspaceId = singleWorkspaceId
@@ -814,6 +827,16 @@ final class SessionStore {
     /// The server lists the session again (`session_created`): one brought back from an archive.
     func forgetDeletion(of sessionId: String) {
         serverDeletedSessionTombstones[activeServerKey]?[sessionId] = nil
+    }
+
+    /// Whether an answer to a request made at `askedAt` may bring `sessionId`: always, but for one asked
+    /// before this device heard of its deletion. A later one ends the deletion.
+    private func isNewerThanDeletion(_ sessionId: String, askedAt: Date) -> Bool {
+        guard let deletedAt = serverDeletedSessionTombstones[activeServerKey]?[sessionId],
+              isDeletedSessionTombstoned(sessionId) else { return true }
+        guard askedAt > deletedAt else { return false }
+        forgetDeletion(of: sessionId)
+        return true
     }
 
     private func isDeletedSessionTombstoned(_ sessionId: String, now: Date = Date()) -> Bool {

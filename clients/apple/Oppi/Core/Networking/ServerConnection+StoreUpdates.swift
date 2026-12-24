@@ -76,10 +76,11 @@ extension ServerConnection {
             return applySessionSummary(summary)
 
         case .sessionDeleted(let deletedId):
-            let workspaceId = sessionStore.session(id: deletedId)?.workspaceId
+            let deletedSession = sessionStore.session(id: deletedId)
+            let workspaceId = deletedSession?.workspaceId
             removeSession(deletedId)
             if let currentServerId {
-                scopedLocks.forgetSession(serverId: currentServerId, sessionId: deletedId)
+                forgetLock(ofDeletedSession: deletedId, record: deletedSession, serverId: currentServerId)
             }
             if let workspaceId {
                 syncWorkspaceSummary(workspaceId: workspaceId)
@@ -116,6 +117,7 @@ extension ServerConnection {
         applyStoreUpdate()
 
         let currentSession = sessionStore.sessions.first(where: { $0.id == sessionId }) ?? fallbackSession
+        rememberSessionParent(currentSession)
         let stateContext = StoreUpdateResult.SessionStateContext(
             previousSession: previousSession,
             currentSession: currentSession

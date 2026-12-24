@@ -55,6 +55,7 @@ final class ChatFilePanelViewController: UIViewController {
     private var searchScope = FileBrowserSearchScope.everywhere
     private var chrome = FileBrowserEmbeddedChrome.root
     private var lastThemeID: ThemeID?
+    private var lastNoWorkspaceHasPlaces: Bool?
     private var barKey: BarKey?
     private lazy var backItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
@@ -147,11 +148,14 @@ final class ChatFilePanelViewController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         let themeID = root.themeStore.activeThemeID
-        if themeID != lastThemeID {
+        let inputs = readInputs()
+        let hasPlaces = inputs?.connection.hasPlaces == true
+        if themeID != lastThemeID || hasPlaces != lastNoWorkspaceHasPlaces {
             lastThemeID = themeID
-            applyTheme(themeID.palette)
+            lastNoWorkspaceHasPlaces = hasPlaces
+            applyTheme(themeID.palette, hasPlaces: hasPlaces)
         }
-        guard let inputs = readInputs() else { return }
+        guard let inputs else { return }
         let scope = BrowserScope(inputs)
         if scope != shownScope {
             showBrowser(for: inputs, scope: scope)
@@ -160,21 +164,27 @@ final class ChatFilePanelViewController: UIViewController {
         syncBar(browses: browser != nil)
     }
 
-    private func applyTheme(_ palette: ThemePalette) {
+    private func applyTheme(_ palette: ThemePalette, hasPlaces: Bool) {
         view.backgroundColor = palette.ui.bg
         noWorkspace.configuration = UIContentUnavailableConfiguration.loadState(
-            Self.noWorkspaceState,
+            Self.noWorkspaceState(hasPlaces: hasPlaces),
             palette: palette,
             background: palette.ui.bg
         )
         barKey = nil
     }
 
-    private static let noWorkspaceState = LoadState.empty(
-        title: String(localized: "No Workspace"),
-        systemImage: "folder.badge.questionmark",
-        message: String(localized: "This session is not attached to a workspace.")
-    )
+    private static let noWorkspaceState = noWorkspaceState(hasPlaces: false)
+
+    private static func noWorkspaceState(hasPlaces: Bool) -> LoadState {
+        .empty(
+            title: hasPlaces ? String(localized: "No Project") : String(localized: "No Workspace"),
+            systemImage: "folder.badge.questionmark",
+            message: hasPlaces
+                ? String(localized: "This session is not attached to a project.")
+                : String(localized: "This session is not attached to a workspace.")
+        )
+    }
 
     // MARK: Browser
 
