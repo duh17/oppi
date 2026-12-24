@@ -1,8 +1,15 @@
 # Privacy Policy
 
-_Last updated: 2026-12-16_
+_Last updated: 2026-12-24_
 
-This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. On iPhone and iPad, Oppi can also run Pi inside the app with no server paired, as **This iPhone** (or **This iPad**); see [This iPhone](#this-iphone). Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
+This policy covers the Oppi app for iPhone and iPad, versions 1.2.1 and 1.3.0, and the program you pair it with on your own computer. That program is one of two:
+
+- **An Oppi server**, which runs the Pi coding agent.
+- **Pi Roam** with Oppi's plugin, from version 1.3.0 of the app. See [Pi Roam](#pi-roam).
+
+In this policy, "your server" and "the paired server" mean either one, and "Oppi server" means only the first. **From 1.3.0** marks what version 1.2.1 does not do.
+
+Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi and Pi Roam are made by Earendil, not by Oppi's developer. What they send for themselves, such as a check for updates, is in [Earendil's privacy policy](https://pi.dev/privacy).
 
 You choose the server, workspace, model providers, speech-to-text service, and text-to-speech service. Those choices decide where your content goes and how long it stays there. Check the Pi version and configuration your server uses.
 
@@ -10,44 +17,44 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 
 - Pairing credentials and connection preferences stay on your Apple device. Server credentials are in the iOS Keychain.
 - Prompts, session history, workspace metadata, tool results, and attachments can be stored by the paired server and by Pi in the server's data and workspace locations.
-- On **This iPhone**, sessions and workspace files stay on the device, and the app itself sends each turn to the model provider you choose, with your own API key, which stays in this device's Keychain. See [This iPhone](#this-iphone).
+- With Pi Roam, your projects, chats, files, and provider sign-ins are kept on your own computer too. See [Pi Roam](#pi-roam).
 - A selected photo or file is read by the app and uploaded to the paired server with the session turn. The app does not collect photos or files in the background.
-- Dictation uses Apple's on-device speech by default. On iPhone and iPad you can instead download Cohere's speech model from Hugging Face and dictate with it on the device; with either, the audio and transcript stay on the device until you send the prompt. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend. See [Dictation and voice](#dictation-and-voice).
-- Calendar Events (an experiment, off by default) reads this device's calendar to show events in Schedules. Events stay on the device; an event's details go to your server only when you schedule an agent for it. See [Calendar](#calendar).
+- Dictation uses Apple's on-device speech by default. On iPhone and iPad you can instead download Cohere's speech model from Hugging Face and dictate with it on the device; with either, the audio and transcript stay on the device until you send the prompt. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend. From 1.3.0 you can also set up a dictation server of your own choice. The app then sends dictation audio straight to it, not through the paired server. It can be your own computer or a company's service, whose terms then apply. See [Dictation and voice](#dictation-and-voice).
+- Calendar Events (an experiment, off by default; called **Calendar in Schedules** from 1.3.0) reads this device's calendar to show events in Schedules. Events stay on the device; an event's details go to your server only when you schedule an agent for it. From 1.3.0, Phone tools (off by default) let an agent read or add events after you approve it on the device. See [Calendar](#calendar).
 - Web pages you open in a pane load in a web view of their own, with one persistent website data store shared by those panes and kept apart from Safari's and from Oppi's other web views. Their cookies and site data are kept on this device, the sites you visit apply their own privacy policies, and the page gets none of Oppi's pairing credentials: Oppi adds no script and no bridge to the app.
-- HTML pages from a workspace or a session open in a separate sandboxed web view with no network access, no app privileges, and no persistent storage. A page can load only files from its own folder and the libraries built into the app, and Oppi asks before it opens an outside link. See [HTML pages](viewers.md#html-pages).
+- HTML pages from a workspace or a session open in a separate sandboxed web view with no app privileges and no persistent storage. In 1.2.1 a page has no network access. From 1.3.0 it can load files from its own folder and public code libraries, and you can allow a page the internet. See [HTML pages](#html-pages).
 - Live Voice (an experiment, off by default) streams your voice during a call through the paired server to the voice backend the server sets: speech services the server operator chooses, or xAI's Grok Voice, which also receives the text of what the agent says aloud. See [Live Voice](#live-voice).
 - Model, speech, and voice providers can receive the content needed for the operation you choose. Their privacy policies and retention rules apply.
-- Before your content first goes to one of those services, the app names it, says what is sent, and asks; nothing is sent until you tap **Allow**. See [AI sharing consent](#ai-sharing-consent).
+- Before you first send a message or speak to one of those services from the app, the app names it, says what is sent, and asks; nothing you write or say is sent until you tap **Allow**. [AI sharing consent](#ai-sharing-consent) also says what is not asked about.
 - Public builds upload diagnostics only after you enable **Settings → Privacy & Security → Send Diagnostics**, and they go to your paired server, not a hosted Oppi service.
 - Push notifications and Live Activities are off until you turn them on for a server, and a server operator can turn push off for that server. When on, alert content is encrypted on your server to a key only your device holds; a push relay and Apple carry it without being able to read it. See [Push notifications](#push-notifications).
 - Signing in to Tailscale in the app (optional) makes the app its own device on your tailnet, registered with the control server you choose: Tailscale, unless you set your own, such as Headscale. See [Tailscale](#tailscale).
 - Adding a WireGuard configuration (optional, iPhone and iPad) keeps its private key in this device's Keychain only and sends traffic for bound servers only through your configured peer. See [WireGuard](#wireguard).
 - Remote connections use authenticated HTTPS/WSS, including LAN and Tailscale HTTPS. The network path can see ordinary connection metadata such as IP addresses, hostnames, timing, and traffic volume.
 - Unsaved workspace file edits are kept as protected draft files in the app's sandbox until the paired server confirms the save, or until you choose Use Disk Version.
-- Removing a server from the app removes its local pairing credential and the session history, lists, file indexes, and Dictation Dictionary copy cached for it on this device. It does not delete the server, workspace files, session history on the server, provider data, or backups.
+- Removing a server from the app removes its local pairing credential and what is cached for it on this device, such as session history, lists, and file indexes. It does not delete the server, workspace files, session history on the server, provider data, or backups.
 
 ## Data locations and control boundaries
 
 1. **The Apple device.** The app stores pairing state, preferences, caches, and bounded diagnostic context in its sandbox and Keychain.
 2. **The paired server and the services it contacts.** The server stores session and workspace state and can send prompts, attachments, and generated content to the providers you configure.
-3. **This iPhone and the model provider you choose.** The app stores This iPhone sessions and workspaces on the device and sends each turn directly to that provider.
+3. **A dictation server, if you set one up,** from 1.3.0. The app sends your dictation audio and your **Words** list straight to it. Whoever runs it decides what it keeps.
 
 The person who operates the paired server controls its filesystem, backups, configuration, Pi session files, workspace directories, provider credentials, and diagnostics. Oppi cannot delete data held by a model provider, speech or voice backend, network provider, operating-system backup, or another server operator.
 
 ## What Oppi's developer receives
 
-Oppi's developer receives data only through the optional push relay: this device's push token, App Attest key, and Live Activity tokens, as [Push notifications](#push-notifications) describes. The relay uses them only to deliver your notifications and enforce their limits. It does not link them to your identity or use them for tracking or advertising. Prompts, files, session history, and diagnostics go to your paired server and the services it uses, which Oppi's developer cannot access. The app includes no analytics, advertising, or crash-reporting service. Crash reports you choose to share with app developers in iOS come through Apple, under Apple's privacy policy.
+Oppi's developer receives data only through the optional push relay: this device's push token, App Attest key, and Live Activity tokens, as [Push notifications](#push-notifications) describes. The relay uses them only to deliver your notifications and enforce their limits. It does not link them to your identity or use them for tracking or advertising. Prompts, files, session history, and diagnostics go to your paired server and the services it uses, which Oppi's developer cannot access. The same is true of dictation audio sent to a [dictation server you set up](#your-own-dictation-server). The app includes no analytics, advertising, or crash-reporting service. Crash reports you choose to share with app developers in iOS come through Apple, under Apple's privacy policy.
 
 ## Information you choose to use with Oppi
 
 Oppi can process the following when you use the matching feature:
 
 - Prompts, replies, tool calls, tool output, approval responses, and session metadata.
-- Files selected through the Files picker and files referenced from a paired or This iPhone workspace.
-- Photos and videos from the photo library, camera captures, object scans (Scan Object), and images or files shared through the Share extension.
+- Files selected through the Files picker and files referenced from a workspace on the paired server.
+- Photos and videos from the photo library, camera captures, object scans (**Scan Object**, from 1.3.0), and images or files shared through the Share extension.
 - Microphone audio while dictation or a Live Voice call is active.
-- Model-provider credentials you enter or authorize through the paired server's provider setup, or enter for This iPhone.
+- Model-provider credentials you enter or authorize through an Oppi server's provider setup.
 - Optional voice-reply text and audio produced by a server-side voice extension.
 
 Oppi needs no photo, camera, or microphone access to pair or to show existing sessions. iOS permission prompts control those features.
@@ -56,9 +63,9 @@ Oppi needs no photo, camera, or microphone access to pair or to show existing se
 
 **Pairing and Keychain state.** Each paired server is a Keychain item in the shared App Group: HTTPS host and port, server identity fingerprint, TLS certificate pin when present, and the current device credential (a server-issued device ID, short-lived access token, expiry, and refresh challenge). A separate Keychain item holds the device's P-256 signing key, in the Secure Enclave on supported hardware and Keychain-sealed otherwise; it is not written into the paired-server record. Keychain items use `WhenUnlockedThisDeviceOnly` protection. A small server-ID index in shared and standard `UserDefaults` lets the app and its extensions find paired servers.
 
-**Preferences and caches.** Settings such as appearance, text size, voice mode, haptics, diagnostics consent, quick-session choices, and the last keyboard language are device-local. A bounded diagnostic context can keep coarse values such as a session, workspace, or server identifier, screen, lifecycle state, and resource measurements for a later diagnostic payload. The app caches server responses under `Library/Caches/`: JSON copies of session traces, session lists, workspaces, Skills, and Skill details. That cache is sandbox-private, excluded from backup, and disposable, with a 256 MB disk budget and 30-day trace age by default (iOS can evict it sooner). The file-browser index is a separate cache. On-device dictation's copy of each server's Dictation Dictionary selection lives in app preferences, not `Library/Caches/`, so device backups include it. Traffic to your server is not written to the system HTTP cache (`Cache.db`): the API, WebSocket, event-stream, and dictation connections use no URL cache, so response bodies and bearer headers never land there, and on launch the app deletes any `Cache.db` an older build left behind.
+**Preferences and caches.** Settings such as appearance, text size, voice mode, haptics, diagnostics consent, quick-session choices, and the last keyboard language are device-local. A bounded diagnostic context can keep coarse values such as a session, workspace, or server identifier, screen, lifecycle state, and resource measurements for a later diagnostic payload. The app caches server responses under `Library/Caches/`: JSON copies of session traces, session lists, workspaces, Skills, and Skill details. That cache is sandbox-private, excluded from backup, and disposable, with a 256 MB disk budget and 30-day trace age by default (iOS can evict it sooner). The file-browser index is a separate cache. From 1.3.0, on-device dictation keeps a copy of each server's Dictation Dictionary selection in app preferences, not `Library/Caches/`, so device backups include it; removing the server removes it. Also from 1.3.0, app preferences hold **Words**, your own list of names and terms for dictation, and the address of a dictation server you set up; that server's key is in the Keychain. See [Your own dictation server](#your-own-dictation-server). Traffic to your server is not written to the system HTTP cache (`Cache.db`): the API, WebSocket, event-stream, and dictation connections use no URL cache, so response bodies and bearer headers never land there, and on launch the app deletes any `Cache.db` an older build left behind.
 
-**Encryption at rest.** Files the app and Share extension store (caches, message and file-edit drafts, the shared-file inbox) use iOS Data Protection class *Complete unless open*. Closed files cannot be read while the device is locked; files already open stay accessible until closed. The first launch after updating from an older build upgrades files it left at the iOS default. `UserDefaults` holds settings, identifiers, and review comment drafts; unsent Start Session prompts are protected draft files, not preferences.
+**Encryption at rest.** Files the app and Share extension store (caches, message and file-edit drafts, the shared-file inbox) use iOS Data Protection class *Complete unless open*. Closed files cannot be read while the device is locked; files already open stay accessible until closed. The first launch after updating from an older build upgrades files it left at the iOS default. `UserDefaults` holds settings, identifiers, and review comment drafts; unsent Start Session prompts are protected draft files, not preferences. From app 1.3.0, when Oppi asks whether an AI service may get an answer you sent from a server's page, such as Pi Roam's Inbox, it keeps that answer in such a file while the question is up. Password fields and device backups are left out. If iOS ends Oppi during the question, the file stays until you open that page again, the page shows the question as settled, you remove the server, or Oppi opens a day or more later. App 1.2.1 and older keep no such file.
 
 **App Lock.** **Settings → Privacy & Security → App Lock** (Off, Immediately, or after 1, 5, or 15 minutes in the background) asks for Face ID, Touch ID, or the device passcode before Oppi shows content. On a device with no passcode, Oppi stays locked, and so does the Share sheet, until you set one. Oppi never locks while open, and the timeout uses the system's monotonic clock. While on, the app-switcher snapshot is covered, Oppi's own local notifications show no session text (nor does the Live Activity card), the Share sheet asks before listing workspaces, and removing a server, revoking a device, deleting a workspace, changing provider credentials or signing in, and turning off Confirm New Servers ask first. Audio and video keep playing while locked. `oppi://` links and notification taps wait for unlock, Siri and Shortcuts open Oppi to unlock before starting a session and list no servers, workspaces, or Agents, and push notifications show no session name. Siri's phrases need the names of your saved Agents and workspaces: iOS keeps the names Oppi last gave it while unlocked, and Spotlight and the Shortcuts app can show them while Oppi is locked. App Lock protects against someone holding your unlocked device. It encrypts nothing further and does not protect data on your servers or other paired devices. It is stored in the shared App Group preferences so the Share extension honors it.
 
@@ -67,6 +74,8 @@ Oppi needs no photo, camera, or microphone access to pair or to show existing se
 **Settings → Storage & About → Clear Local Cache** clears the timeline cache, file-browser index, and any leftover HTTP cache. It does not delete the paired server, server workspaces, Pi session files, provider data, or backups. Removing the app does not delete server-side data.
 
 ## Paired-server storage
+
+This section is about an Oppi server. For the other kind, see [Pi Roam](#pi-roam).
 
 The server's data directory defaults to `~/.config/oppi/` (change it with `OPPI_DATA_DIR` or `--data-dir`). It can contain:
 
@@ -98,13 +107,29 @@ These are implementation boundaries, not promises that every copy disappears at 
 
 An Incognito session is left out of server search, and the app asks the server to delete it when you leave its chat, removing what deleting any session removes (Live Voice call records included). Its prompts still go to the model provider like any other session's. If the app closes before you leave the chat, or the delete fails (for example the server is unreachable), the session stays on the server and shows in your list again at the next sync.
 
-## This iPhone
+## Pi Roam
 
-**This iPhone** (**This iPad** on iPad) runs Pi inside the app with no server paired. The app runs Pi in Apple's JavaScriptCore from code built into the app and downloads no code to run. The agent's tools read, write, edit, list, and search files only inside the session's workspace folder. They have no shell and cannot reach files outside that folder.
+From 1.3.0, Oppi can use Pi Roam on your own computer in place of an Oppi server. You install Oppi's plugin in your Pi Roam and pair the app with it. On the device, the app keeps what [What stays on the Apple device](#what-stays-on-the-apple-device) says, as for an Oppi server.
 
-- **On the device:** each session's history is a database in the app's Application Support folder, and deleting the session deletes it. Workspace folders are in the app's Documents folder, which the Files app shows under **On My iPhone › Oppi**.
-- **Provider keys:** the Anthropic or OpenRouter API key you enter is stored in this device's Keychain (`AfterFirstUnlockThisDeviceOnly`), is not synced, and is read for each request. Oppi's developer never receives it.
-- **What leaves the device:** for each turn, the app sends your prompt, the conversation so far, your workspace instructions, and tool results (including the contents of files the agent read) over HTTPS to the provider of the selected model, with your key. With OpenRouter, the app also asks OpenRouter which models your key can use, so your OpenRouter account's privacy settings apply. The provider processes and keeps that content under its own terms. Before the first prompt to each provider, the app asks; see [AI sharing consent](#ai-sharing-consent).
+**What stays on your computer.** Your projects, chats, files, and sign-ins to model providers are where Pi Roam keeps them, also when you use them from the app. Files you attach go to Pi Roam's uploads there. Oppi's plugin adds a folder of its own inside Pi Roam's data, which only your user account on that computer can open. It holds the plugin's key, the names and public keys of your paired devices, and, for alerts, each device's push registration, which alerts you want, and which were sent. Icons you give to projects are in Pi Roam's own data, and so is what you choose on the plugin's settings page: the address, the names you give devices, the relay for alerts, and whether agents' questions and project icons are on. So are the schedules of Oppi's plugin for schedules, with their prompts and the history of their runs, which holds each run's last words. Removing a plugin leaves all of this in place.
+
+**What goes to an AI provider.** Your computer sends it, not the app: your message, the conversation so far, what you attach, and what the agent read or ran. It goes to the provider whose model the chat uses, with the sign-in on your computer. The app asks before the first time; see [AI sharing consent](#ai-sharing-consent). With Oppi's plugin for usage limits, your computer also asks your providers what is left of your limits, and the app shows the answer.
+
+**Alerts.** Off until you turn them on. They use a push relay with the same encryption as an Oppi server's; see [Push notifications](#push-notifications). Until a relay is set on your computer, none are sent. An alert can hold the question or request that waits for you, the start of an answer, the first line of an error, or the name of a device. Live Activities are not available with Pi Roam.
+
+**The way between the app and your computer.** Encrypted HTTPS to an address you set up: with Tailscale on the computer and the Tailscale app on the device, where Tailscale's privacy policy applies, or an HTTPS address of your own. Oppi does not use Radius, Earendil's paid service for remote access.
+
+**Who gets in.** Only the owner of a Pi Roam can pair a device, and a paired device can do there what the owner can. If you share a project with other people in Pi Roam, they see in it what Pi Roam shows them, also what you wrote from the app.
+
+**Deleting and unpairing.**
+
+- **Delete** on a chat in the app moves it to Pi Roam's archive. Delete it for good in Pi Roam on your computer.
+- **Remove Server** in the app deletes what this device kept for that Pi Roam. From app 1.3.0 it first ends the device's sign-in on your computer. If your Pi Roam does not confirm that within about two seconds, the server is removed from the device anyway, and the app tells you that the sign-in may still be there. App 1.2.1 and older leave the sign-in in place: end it yourself, as the next line says.
+- To end a sign-in that remained, or that of a device you lost, open **Settings → Oppi** in Pi Roam on your computer and press **Unpair**. A device that was not used for 30 days must pair again.
+
+**Not available with Pi Roam:** dictation through the paired server, read aloud, Live Voice, Incognito sessions, live streams, and render previews. What this policy says about them is for an Oppi server. [Your own dictation server](#your-own-dictation-server) does work, because the app reaches it directly. The plugin also takes no diagnostics from the app.
+
+**What Oppi's developer gets:** nothing from your Pi Roam. If you turn alerts on, the relay gets what [Push notifications](#push-notifications) lists.
 
 ## Prompts, files, and photos
 
@@ -112,31 +137,50 @@ A prompt goes over the authenticated connection to the server you paired, which 
 
 When you select a photo, video, or file, the app holds it while preparing the turn, creates an upload on the paired server before sending, and the server validates it, stores it in the upload store, and copies it into the session's workspace attachment directory when Pi materializes the turn. Images can also go to the selected model as image input; videos stay local files and are attached as workspace files. A photo, video, or file you cancel before sending is not uploaded. The Share extension stages shared files in the app's shared container until the quick-session handoff succeeds or is cancelled, then removes them; the source app controls any copy it keeps. Saving an image to the photo library is a separate, explicit action, and Oppi does not read the photo library or camera continuously.
 
-**Scan Object** takes its photos with the camera into a temporary folder on the device and builds the 3D model there, on the device. The photos never leave the device: only the finished USDZ model is attached, and it is sent like any other file you attach, with the same [AI sharing consent](#ai-sharing-consent). The photos and the working files are deleted once the model is attached, and when you cancel or the scan fails; a scan interrupted by quitting the app is deleted when the next scan starts.
+**Scan Object** (from 1.3.0) takes its photos with the camera into a temporary folder on the device and builds the 3D model there, on the device. The photos never leave the device: only the finished USDZ model is attached, and it is sent like any other file you attach, with the same [AI sharing consent](#ai-sharing-consent). The photos and the working files are deleted once the model is attached, and when you cancel or the scan fails; a scan interrupted by quitting the app is deleted when the next scan starts.
+
+## HTML pages
+
+An HTML page an agent made, or one from your files, opens in a sandboxed web view that cannot use the app's data or sign-ins and keeps nothing when you close it.
+
+- **In 1.2.1,** a page loads nothing from the network or from other files.
+- **From 1.3.0,** a page can load files from its own folder on the paired server. It can also use code libraries that are built into the app or that the app downloads from four public library hosts: `unpkg.com`, `cdn.jsdelivr.net`, `esm.sh`, and `cdnjs.cloudflare.com`. A library host receives the address of the library and, as with any web request, this device's IP address; the app sends it no cookies, sign-ins, or page content. Downloaded libraries are kept on the device.
+- **Allow Internet,** from 1.3.0, is off for every page. If you choose it in a page's menu and confirm, that page can reach any website until you close it, and can send there what it can read, including the files in its folder. Oppi asks each time and does not remember the choice.
 
 ## Model providers and server extensions
 
-Oppi operates no hosted model service. The paired server uses Pi's configured providers and credentials. The Model Providers screen sends API-key entry to the server over the existing Oppi connection and the server saves the credential through its provider runtime; OAuth flows can open a provider authorization page in a browser. Depending on your settings and session, Pi or a provider can receive prompt text, conversation context, tool results, selected files, images, and other content needed to respond, and can process or retain it under its own terms. Check the provider's privacy policy before sending sensitive content.
+Oppi operates no hosted model service. The paired server uses the providers and credentials set up on it. On an Oppi server, the Model Providers screen (**Providers** from 1.3.0) sends API-key entry to the server over the existing Oppi connection and the server saves the credential through its provider runtime; OAuth flows can open a provider authorization page in a browser. With Pi Roam, you sign in to providers in Pi Roam on your computer. Depending on your settings and session, Pi or a provider can receive prompt text, conversation context, tool results, selected files, images, and other content needed to respond, and can process or retain it under its own terms. Check the provider's privacy policy before sending sensitive content.
 
 ### AI sharing consent
 
-Your paired server, not Oppi, sends your content to the model provider, speech service, or voice service it is configured with. On This iPhone, the app sends it to the model provider you chose, with your key. Because the app is where you type, attach, and speak, it asks before any of that content first leaves the device for such a service:
+Your paired server, not Oppi, sends your content to the model provider, speech service, or voice service it is configured with. There is one exception, from 1.3.0: the app itself sends to a dictation server you set up. Because the app is where you type, attach, and speak, it asks before you first send any of that content to such a service:
 
-- **Model providers.** Before the first prompt to a session whose model belongs to a provider this device has not allowed on that server, the app shows a sheet naming the provider (for example Anthropic or OpenRouter) and what is sent: your prompts, the conversation so far, files and photos you attach, and tool results, which your server forwards with its own account, or This iPhone sends with your key, under that provider's terms. This covers the chat composer, Quick Session, the Oppi bar on settings pages, answers to an extension's questions, branch summaries, and **Run Now**. The provider is the selected model's, or the server's default model's when none is chosen; if Oppi cannot tell which provider that is, it sends nothing and asks you to choose a model. A schedule runs on your server rather than in the app, so its saved prompt goes to its model provider each time it fires without the app asking first; **Run Now** asks before it runs.
+- **Model providers.** Before the first prompt to a session whose model belongs to a provider this device has not allowed on that server, the app shows a sheet naming the provider (for example Anthropic or OpenRouter) and what is sent: your prompts, the conversation so far, files and photos you attach, and tool results, which your server forwards with its own account under that provider's terms. This covers the chat composer, Quick Session, the Oppi bar on settings pages, answers to an extension's questions, branch summaries, and **Run Now**. From 1.3.0 it also covers **Switch model** on a failed answer and your answer to an agent's question in Pi Roam's Inbox. From 1.3.0 the app also asks when you switch a chat to a model of a provider you have not allowed; in 1.2.1 it asks at your next message, and a running answer or waiting messages can go to the new provider before that. The provider is the selected model's, or the server's default model's when none is chosen; if Oppi cannot tell which provider that is, it sends nothing and asks you to choose a model. A schedule runs on your server rather than in the app, so its saved prompt goes to its model provider each time it fires without the app asking first; **Run Now** asks before it runs.
 - **Server dictation and Live Voice.** Before the first server dictation, and before the first Live Voice call, the app names the server's speech or voice backend from what the server reports: a third-party service such as xAI, a speech service at a named host, or a speech service on the server's own computer. A Live Voice call also needs the session's model provider allowed, since what you say becomes messages to the agent.
+- **Read aloud,** from 1.3.0. Before the first message you have read aloud, the app names the server's text-to-speech service and says that it gets the message's text.
+- **Your own dictation server,** from 1.3.0. Before the first dictation through it, the app names its host and says that your audio and your **Words** go there. Nothing is recorded until you tap **Allow**. The answer is kept on this device for that server, and a new address asks again. The app checks the server when you save it, before this question; [that check](#your-own-dictation-server) sends your key, but no audio and no Words.
 - **Allow** keeps the answer on this device; **Not Now** or swiping the sheet away sends nothing and leaves your draft as it was. Siri and Shortcuts (Ask Pi, Start Session) and the Share sheet cannot show the sheet, so for a provider you have not allowed they create and send nothing and say to open Oppi.
 
-Answers are kept per device and per paired server (This iPhone counts as its own server): a provider name belongs to that server's Pi configuration and is sent with that server's credentials, so allowing Anthropic on one server does not allow it on another, and a changed voice backend asks again. They are stored in the app's shared preferences (so the Share extension and Siri read them) and are never sent anywhere. **Settings → Privacy & Security → AI Services** lists each allowed service with its server; withdraw one and the app asks again before it next sends there. Withdrawing does not delete what the service already received. Removing a server removes its answers.
+**The address, from 1.3.0.** When your server says which host it sends to, the sheet names that host, and the app asks again when the provider uses another one. When your server does not say, your answer goes by the provider's name. Some providers, such as Azure and GitHub Copilot, get their address from your sign-in; for those, too, your answer can go by the name.
 
-Automatic session titles come from the optional `auto-name` Pi extension, which runs on the paired server (or in terminal Pi) and sends the first message to a model through Pi's providers, the same boundary as other model calls.
+**What is not asked about:**
 
-On **This iPhone** (sessions the app runs itself), `auto-name` and `composer-suggestions` are built in and off until you turn them on in **Extensions**. They use only Apple's on-device model: the first message (for a title) and the end of your last message and the reply (for suggestions) stay on the device. When Apple Intelligence is off or the device does not support it, they do nothing and never fall back to the session's model.
+- Messages you did not send from the app: a schedule, an agent, or the command line.
+- A run that your answer in Pi Roam's Inbox starts, such as **Run again** on a failed schedule, if its plugin does not say which model that run would use.
+- A change after you send. If the provider's address changes on your server while an answer is running or a message waits in the queue, the rest of that work goes to the new address.
+- Other models that an agent, an extension, or a setting on your server picks, such as for subagents, fallback models, chat titles, and suggested replies. They can send parts of a chat to another provider. From 1.3.0 the app asks once about a model set for titles and suggestions.
+- Speech an agent or extension makes by itself on your server, such as voice messages and the replies you hear in a Live Voice call.
+- What you write on one of Pi Roam's own web pages, if you let the app show them.
 
-Server-side Skills, Extensions, tools, and voice features run on the paired server, and the iOS app does not download or execute server extension code. On This iPhone, the agent's tools, `auto-name`, and `composer-suggestions` are code built into the app; the app downloads no extension code. A voice extension can send text to the server's configured text-to-speech service and store the audio as a session attachment.
+Answers are kept per device and per paired server: a provider name belongs to that server's Pi configuration and is sent with that server's credentials, so allowing Anthropic on one server does not allow it on another, and a changed voice backend asks again. They are stored in the app's shared preferences, so the Share extension and Siri read them. In 1.2.1 they are never sent anywhere. From 1.3.0 each message carries the ones for its server, so that server can compare them; an Oppi server keeps them with the message, and Pi Roam does not keep them. They go nowhere else, except into a [state store](server-admin.md#state-store) if you set one up. **Settings → Privacy & Security → AI Services** lists each allowed service with its server; withdraw one and the app asks again before it next sends there. Withdrawing does not delete what the service already received. Removing a server removes its answers.
+
+On an Oppi server, automatic session titles come from the optional `auto-name` Pi extension, which runs on that server (or in terminal Pi) and sends the first message to a model through Pi's providers, the same boundary as other model calls.
+
+Server-side Skills, Extensions, tools, and voice features run on the paired server, and the iOS app does not download or execute server extension code. A voice extension can send text to the server's configured text-to-speech service and store the audio as a session attachment.
 
 ## Dictation and voice
 
-**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic uses your chosen **On-Device Model** (**Apple**, or on iPhone and iPad **Cohere Nano** once downloaded) instead.
+**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. From 1.3.0 it can also be [your own dictation server](#your-own-dictation-server), once you set one up. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic uses your chosen **On-Device Model** (**Apple**, or on iPhone and iPad **Cohere Nano** once downloaded) instead.
 
 **On-device dictation with Apple** captures microphone audio for Apple's on-device Speech or Dictation transcriber, and the transcript stays local until you submit the prompt, which follows the normal server and provider flow. Apple can manage installation of the speech assets, and Apple's terms apply to those system services.
 
@@ -148,6 +192,20 @@ While you dictate with Cohere Nano, the audio and transcript stay on this device
 
 **Voice replies** are generated by the paired server and its configured extensions or providers, and the audio can stream to the app or be stored as a session attachment. **Read aloud** sends the text of the reply you choose, without code blocks or URLs, from the server to the text-to-speech service in its `tts` config: a Yuwp server, xAI, or an OpenAI-compatible host named by `tts.modelProvider` (using that Pi model provider's key and base URL) or `tts.endpoint`; the audio streams to the app and is not stored.
 
+### Your own dictation server
+
+From 1.3.0 you can enter, scan, or paste the address and key of a transcription server under **Settings → Voice & Dictation → Dictation Server**. It can run on your own computer or be a company's service, such as OpenAI's. It needs no paired server. Saving it makes it your dictation engine.
+
+**What it gets.** While you dictate with it, the app streams the microphone audio (16-bit mono PCM at 16 or 24 kHz) straight to that address and gets the text back. The names and terms in your **Words** list go along, so that the server can spell them. The app does not send the Dictation Dictionary of a paired server. On a weak connection, or when live text was lost, the app sends the missing phrases or the whole take to the same address as a compressed recording. If the server cannot do it, this device transcribes the audio with the on-device model or Apple's transcriber.
+
+**Who runs it.** Whoever runs that server receives the audio, your Words, and the text, and decides how long to keep them. For a company's service, that company's terms and privacy policy apply. The connection is encrypted with HTTPS, and the app follows no redirect to another address.
+
+**Checking the server.** The app asks the address whether it works when you save it, open its page, or change its settings. While it is your dictation engine, the app also asks when Oppi opens, when the network changes, and when a take could not use it. A check sends your key, reads the list of models, and opens a session without audio. Your Words are part of it only after you allowed this server.
+
+**What stays on this device.** The key is in this device's Keychain. It is not synced or backed up, and goes only to that server. The address, the model names you enter, and your Words are app preferences, which device backups include. With **Send Diagnostics** on, the app can report the model's name and the timing of a take to your paired server, never the address, the key, the audio, or the text.
+
+**Remove Dictation Server** deletes the address, the key, and your permission from this device. It does not delete what the server already received.
+
 ### Live Voice
 
 Live Voice is an experiment, off until you turn on **Settings → Experiments → Live Voice**. During a call, the app streams 16 kHz microphone audio to the paired server until the call ends. The server's `asr.liveVoiceBackend` decides where it goes:
@@ -155,7 +213,7 @@ Live Voice is an experiment, off until you turn on **Settings → Experiments �
 - `yuwp` (the default): the server sends the audio to `asr.sttEndpoint` for transcription, with the Dictation Dictionary phrases for the call's workspace and the global list as vocabulary hints. With a `tts` config, the text-to-speech service read aloud uses speaks the opening of each agent reply while it is written, the agent's spoken heads-ups, and a failed run's error.
 - `grok-voice`: the server sends the audio to xAI (`wss://api.x.ai/v1/realtime`) with the server's xAI sign-in or API key. xAI transcribes it, decides which of your words to pass to the agent, and receives the text of everything the agent says aloud. xAI's privacy policy and retention apply.
 - `fish-realtime`: the server sends the audio to Yuwp's Fish Realtime socket at `asr.fishRealtimeEndpoint` (by default `ws://127.0.0.1:7939/v1/realtime`, on the server's own machine) without a credential. That server transcribes it, decides which of your words to pass to the agent, and receives the text of everything the agent says aloud. For the call's live captions, it also passes your turns to Yuwp's dictation server on the same machine.
-- `openrouter`: the server cuts the audio into utterances at each pause and sends each one to OpenRouter (`https://openrouter.ai/api/v1/audio/transcriptions`, model `openai/whisper-large-v3-turbo`) with the server's OpenRouter API key, and sends the text it speaks to OpenRouter's speech endpoint (model `microsoft/mai-voice-2.1-flash`). OpenRouter routes them to an upstream provider (for example Groq, DeepInfra, or Azure). The privacy policies and retention of OpenRouter and that provider apply. Dictation Dictionary phrases are not sent.
+- `openrouter`: the server cuts the audio into utterances at each pause and sends each one to OpenRouter (`https://openrouter.ai/api/v1/audio/transcriptions`) with the server's OpenRouter API key, and sends the text it speaks to OpenRouter's speech endpoint. OpenRouter routes them to an upstream provider (for example Groq, DeepInfra, or Azure). The privacy policies and retention of OpenRouter and that provider apply. Dictation Dictionary phrases are not sent.
 
 The call runs inside Oppi, not as a system phone call: nothing about the session goes to the system's call screen, the Lock Screen, the Phone app's Recents, a paired Apple Watch, or CarPlay. While the call uses the microphone, iOS shows its usual microphone indicator.
 
@@ -192,11 +250,13 @@ It deletes a registration when Apple reports the token invalid, after 30 days wi
 
 ## Calendar
 
-Calendar Events is an experiment, off until you turn on **Settings → Experiments → Calendar Events**. Turning it on is the only time Oppi asks for calendar access. With access, the Schedules calendar reads the events of the calendars you choose under **Calendars** (all of them by default) each time it draws a day, week, or month, and shows them beside your runs. Oppi does not copy, store, or sync events, and it never sends them to your server or anyone else just to show them. It reads only; it never adds, changes, or deletes an event.
+Calendar Events (**Calendar in Schedules** from 1.3.0) is an experiment, off until you turn it on in **Settings → Experiments**. In 1.2.1, turning it on is the only time Oppi asks for calendar access. With access, the Schedules calendar reads the events of the calendars you choose under **Calendars** (all of them by default) each time it draws a day, week, or month, and shows them beside your runs. Oppi does not copy, store, or sync events, and it never sends them to your server or anyone else just to show them. It reads only; it never adds, changes, or deletes an event.
 
 An event's details leave the device in one case: you touch and hold the event, choose **Schedule Agent…**, and save the schedule. The new schedule's prompt holds the event's title, time, location, calendar name, and notes (cut to 4,000 characters), which you can edit before you save. Saving sends the prompt to your server, which stores it with the schedule. When the schedule runs, the server sends the prompt to its model provider, after the same [AI sharing consent](#ai-sharing-consent) as any other prompt. Deleting the schedule deletes its prompt from the server, not what a run already sent.
 
 Turn the experiment off to stop reading, or remove Oppi's calendar access in iOS Settings → Apps → Oppi → Calendars.
+
+**Phone tools,** from 1.3.0, are a separate switch that is off by default: **MCP Servers → Phone**. They let an agent list your calendars, read events, and add an event. Every call asks you on the device first, naming who asks and what will be read or added, unless you chose **Always Allow** for that tool. iOS asks for calendar access the first time you allow one. What an allowed call reads goes to the server whose session asked, and to that session's model provider. On Pi Roam, agents can ask only after you also turn this on there. Your **Always Allow** choices, and a record for 30 days that keeps an event from being added twice, stay on the device. Take a choice back on the same page.
 
 ## Tailscale
 
@@ -224,7 +284,7 @@ Saved hosts (address, port, user name, sign-in method, Run on Connect command) a
 
 ## Live streams
 
-Live Streams is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video and audio to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen or in Picture in Picture, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video or audio to disk, and Oppi sends none of it to a model provider or to diagnostics. Diagnostics count only how playback and publishing went (timings, frame and byte counts, the codec, and why a stream ended or was refused), never a stream's name, key, or pictures. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
+Live Streams, on an Oppi server, is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video and audio to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen or in Picture in Picture, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video or audio to disk, and Oppi sends none of it to a model provider or to diagnostics. Diagnostics count only how playback and publishing went (timings, frame and byte counts, the codec, and why a stream ended or was refused), never a stream's name, key, or pictures. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
 
 ## Render previews
 
@@ -255,9 +315,12 @@ You control whether to:
 
 - Pair a server and keep or remove its device credential.
 - Choose on-device (Apple or Cohere) or server dictation, and download or delete the Cohere model.
+- Set up a dictation server of your own, from 1.3.0, and remove it.
 - Allow, or withdraw, sending your content to each model provider and speech or voice service, per server.
 - Select, send, or cancel a prompt attachment.
 - Connect or disconnect a model-provider credential on the paired server.
+- Allow a single HTML page the internet, from 1.3.0.
+- Let agents ask for your calendar, from 1.3.0, and approve each request.
 - Enable or disable public-build diagnostics upload.
 - Let this device draw render previews for agents, or not.
 - Turn push notifications on or off for each paired server.
