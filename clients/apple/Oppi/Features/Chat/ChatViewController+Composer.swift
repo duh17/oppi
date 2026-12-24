@@ -940,7 +940,7 @@ extension ChatViewController {
         _ answers: [String: AskAnswer],
         completion: @escaping AskResponseSubmission.Completion
     ) {
-        guard let payload = ask.responsePayload(from: answers) else {
+        guard let payload = ask.responsePayload(from: answers, takesRemarks: connection.offersAskAnswers) else {
             connection.extensionToast = "Couldn't prepare this response. Try again."
             completion(.retryableFailure)
             return
@@ -986,7 +986,14 @@ extension ChatViewController {
                 },
                 reconcile: { await connection.hydrateSessionDialogs(sessionId: ask.sessionId) },
                 isPending: { connection.askRequestStore.pending(for: ask.sessionId)?.id == ask.id },
-                showFailure: { connection.extensionToast = "Couldn't confirm response: \($0.localizedDescription). Try again." }
+                showFailure: { error, isPending in
+                    // The card says why while it is there; without it, a toast does.
+                    if let refused = error as? AskAnswerRefused {
+                        if !isPending { connection.extensionToast = refused.words }
+                    } else {
+                        connection.extensionToast = "Couldn't confirm response: \(error.localizedDescription). Try again."
+                    }
+                }
             )
             completion(result)
         }
@@ -1000,19 +1007,27 @@ extension ChatViewController {
         send: () async throws -> Void,
         reconcile: () async -> Void,
         isPending: () -> Bool,
-        showFailure: (Error) -> Void
+        showFailure: (_ error: Error, _ isPending: Bool) -> Void
     ) async -> AskResponseSubmission.Result {
         do {
             try await send()
             return .completed
+        } catch is AISharingRequiredError {
+            // Not Now, when asked about where the answer would go: nothing was taken.
+            return .notSent
         } catch {
+            let refusal = error as? AskAnswerRefused
             // Do not start a stale request's repair after live settlement or
             // replacement. Hydration also fences store writes during its await.
-            guard isPending() else { return .completed }
-            await reconcile()
-            guard isPending() else { return .completed }
-            showFailure(error)
-            return .retryableFailure
+            if isPending() { await reconcile() }
+            guard isPending() else {
+                // Settled elsewhere: only a refusal says that this answer wasn't the one.
+                if let refusal { showFailure(refusal, false) }
+                return .completed
+            }
+            showFailure(error, true)
+            guard let refusal else { return .retryableFailure }
+            return .refused(refusal.words)
         }
     }
 

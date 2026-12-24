@@ -200,7 +200,7 @@ final class AskCardIntentRegressionPreviewController: UIViewController {
 }
 
 /// An inline Ask card on the chat composer: one question with enough
-/// options to exceed the inline Ask cap so the card must scroll instead of
+/// options to exceed the screen's room so the card must scroll instead of
 /// stretching the composer.
 final class AskCardTallScrollPreviewController: UIViewController {
     static let tallRequest = AskRequest(
@@ -251,17 +251,27 @@ final class AskCardTallScrollPreviewController: UIViewController {
         view.addSubview(composer.view)
         composer.didMove(toParent: self)
         let safe = view.safeAreaLayoutGuide
+        // The keyboard decides, never the top: a card still too tall for a moment must not come loose from it.
+        let top = composer.view.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor)
+        top.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            composer.view.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor),
+            top,
             composer.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             composer.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
             composer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
         ])
     }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // As the chat says it: from the screen's top to the keyboard.
+        composer.room = view.keyboardLayoutGuide.layoutFrame.minY - view.safeAreaInsets.top - 16
+        composer.composer.roomMayHaveChanged()
+    }
 }
 
 /// One single-choice question on the chat composer whose context is too long
-/// for the card (it is cut off with a fade) and whose options each have a
+/// for the screen (the card scrolls) and whose options each have a
 /// detail page, as an agent comparing designs sends it. The status line names
 /// what was sent.
 final class AskCardOptionDetailPreviewController: UIViewController {
@@ -320,6 +330,7 @@ final class AskCardOptionDetailPreviewController: UIViewController {
             case .single(let choice): value = choice
             case .multi(let choices): value = choices.sorted().joined(separator: ",")
             case .custom(let text): value = text
+            case .remarked(let choices, let remark): value = "\(choices.sorted().joined(separator: ",")) \(remark)"
             case nil: value = "none"
             }
             self?.statusLabel.text = "Submitted \(value)"
@@ -351,11 +362,17 @@ final class AskCardOptionDetailPreviewController: UIViewController {
         NSLayoutConstraint.activate([
             statusLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
             statusLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
-            composer.view.topAnchor.constraint(greaterThanOrEqualTo: statusLabel.bottomAnchor, constant: 12),
             composer.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             composer.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             composer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Under the status line, which says what was sent.
+        composer.room = view.keyboardLayoutGuide.layoutFrame.minY - statusLabel.frame.maxY - 12
+        composer.composer.roomMayHaveChanged()
     }
 }
 

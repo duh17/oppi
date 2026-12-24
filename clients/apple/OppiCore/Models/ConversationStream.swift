@@ -49,6 +49,8 @@ struct ConversationEntryCard: Codable, Equatable, Sendable {
     var output: Output?
     /// Buttons, drawn by kind (`TraceEventPresentation.runnableActions`).
     var actions: [TraceEventPresentation.Action]?
+    /// What was answered: the card is an answered question.
+    var answers: [TraceEventPresentation.Answer]?
     /// Epoch milliseconds.
     var at: Double
 }

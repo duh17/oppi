@@ -77,6 +77,22 @@ struct FullScreenViewerPresentationPolicyTests {
 
 
 
+    @Test("a question in front keeps a linked file above it, and never lets a push go under it")
+    func questionInFrontKeepsLinksAbove() async throws {
+        let harness = OverlayHarness.make()
+        defer { harness.teardown() }
+        #expect(FullScreenViewerPresentationPolicy.screenForLinksAbove(from: harness.root) == nil)
+
+        let question = QuestionScreen()
+        harness.root.present(question, animated: false)
+        #expect(FullScreenViewerPresentationPolicy.screenForLinksAbove(from: harness.root) === question)
+
+        await FullScreenViewerPresentationPolicy.dismissCoveringOverlayThenNavigate(from: harness.root, animated: false) {}
+        #expect(harness.root.presentedViewController == nil)
+    }
+
+    private final class QuestionScreen: UIViewController, LinksOpenAbove {}
+
     @Test("covering presented viewer is dismissed then navigation runs")
     func coveringPresentedViewerIsDismissedThenNavigationRuns() async throws {
         let harness = OverlayHarness.make()

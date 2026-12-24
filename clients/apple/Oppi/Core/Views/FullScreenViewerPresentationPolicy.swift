@@ -1,7 +1,24 @@
 import UIKit
 
+/// A modal that stays while a file its words link to opens above it: a question someone is in
+/// the middle of answering. Any other link closes it first, like a reader, and never opens under it.
+@MainActor
+protocol LinksOpenAbove: UIViewController {}
+
 @MainActor
 enum FullScreenViewerPresentationPolicy {
+    /// The modal in front of `root` that a linked file opens above, if one asks for that.
+    static func screenForLinksAbove(from root: UIViewController?) -> UIViewController? {
+        var front = root?.presentedViewController
+        var stays = false
+        while let screen = front {
+            stays = stays || screen is LinksOpenAbove
+            guard let above = screen.presentedViewController, !above.isBeingDismissed else { break }
+            front = above
+        }
+        return stays ? front : nil
+    }
+
     /// A wide window is covered; a compact one gets the large page sheet. The
     /// window decides, not `presenter`'s pane, which may lay out compact
     /// beside another.
@@ -58,7 +75,7 @@ enum FullScreenViewerPresentationPolicy {
     }
 
     private static func containsFullScreenCodeViewer(_ controller: UIViewController) -> Bool {
-        if controller is FullScreenCodeViewController {
+        if controller is FullScreenCodeViewController || controller is LinksOpenAbove {
             return true
         }
         if let navigation = controller as? UINavigationController {

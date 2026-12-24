@@ -165,12 +165,20 @@ protocol ComposerBarHosting: AnyObject {
     func barHeightDidChange()
     /// The inline Ask card folded or expanded.
     func askCollapsedDidChange(_ collapsed: Bool)
+    /// A question's half-made answer, to keep while its chat is away; nil once it is sent.
+    func askDraftDidChange(_ draft: AskDraft?, for requestID: String)
+    func askDraft(for requestID: String) -> AskDraft?
+    /// The tallest the bar may be on its screen; nil before it is known.
+    var barRoom: CGFloat? { get }
 }
 
 extension ComposerBarHosting {
     var askAutoAdvanceController: AskInlineAutoAdvanceController? { nil }
     func barHeightDidChange() {}
     func askCollapsedDidChange(_ collapsed: Bool) {}
+    func askDraftDidChange(_ draft: AskDraft?, for requestID: String) {}
+    func askDraft(for requestID: String) -> AskDraft? { nil }
+    var barRoom: CGFloat? { nil }
 }
 
 /// Thinking-level list plus optional "Save as Default". UIKit so the composer
@@ -666,7 +674,7 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     /// the app theme's palette.
     var micColors: ComposerThemeColors?
 
-    var askClearing = AskComposerClearingState()
+    let askClearing = AskComposerClearingState()
     var inlineVisualLineCount = 1
     /// Whether the expand control shows, as `applyTextLayout` last decided.
     var showsExpandControl = false
@@ -679,12 +687,15 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     var isInputFocused = false
     var canvasBackgroundImage: UIImage?
     var canvasReplacingAttachmentID: String?
-    private var lastAskRequestID: String?
+    private(set) var lastAskRequestID: String?
     private var lastSending = false
     /// The SwiftUI bar showed expand from the fourth visual line (its rounding
     /// counted one line ahead of a threshold of five); keep that feel.
     let expandVisibilityLineThreshold = 4
-    let composerHorizontalPadding: CGFloat = 12
+    /// The field stands on the question's edge while one is open.
+    var composerHorizontalPadding: CGFloat {
+        host?.content.askRequest == nil ? 12 : AskStyle.edge
+    }
     /// Text inset above and below the draft; the placeholder sits on the same line.
     let textVerticalInset: CGFloat = 6
 
@@ -694,11 +705,14 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let sendProgressView = ComposerSendProgressView()
     let capsule = ComposerThemedPanelView()
     let capsuleStack = UIStackView()
-    /// Ask slot: the UIKit Ask card at its natural height, capped; the card
-    /// scrolls its rows inside the cap.
+    /// Ask slot: the UIKit Ask card at its natural height, up to the room the screen leaves
+    /// it (`askRoom`); past that the card scrolls.
     let askContainer = UIView()
     var askHeightConstraint: NSLayoutConstraint?
     var askNaturalHeight: CGFloat = 0
+    var askRoom: CGFloat = .greatestFiniteMagnitude
+    /// Over the typed words while they are a remark: what they are a remark to.
+    let askRemarkLabel = UILabel()
     var askCard: AskCardViewController?
     var lastShowActionRow: Bool?
     let attachmentStrip = ComposerAttachmentStripView()
@@ -799,17 +813,26 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     func sizeThatFits(width: CGFloat) -> CGSize {
         let targetWidth = max(width, 1)
         applyTextLayout(proposedWidth: targetWidth)
-        if askCard != nil {
-            let outer: CGFloat = host?.content.appliesOuterPadding == true ? 32 : 0
-            measureAskCard(slotWidth: targetWidth - outer)
-            applyAskViewport(notifyHost: false)
-        }
         let target = CGSize(width: targetWidth, height: UIView.layoutFittingCompressedSize.height)
-        return view.systemLayoutSizeFitting(
-            target,
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        )
+        func fitted() -> CGSize {
+            view.systemLayoutSizeFitting(
+                target,
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+        }
+        guard askCard != nil else { return fitted() }
+        let outer: CGFloat = host?.content.appliesOuterPadding == true ? 32 : 0
+        measureAskCard(slotWidth: targetWidth - outer)
+        applyAskViewport(notifyHost: false)
+        var size = fitted()
+        let slot = askHeightConstraint?.constant ?? 0
+        let withoutAsk = size.height - (askContainer.isHidden ? 0 : slot)
+        askRoom = host?.barRoom.map { max($0 - withoutAsk, ComposerInputMetrics.leastAskCardHeight) }
+            ?? .greatestFiniteMagnitude
+        applyAskViewport(notifyHost: false)
+        size.height = withoutAsk + (askHeightConstraint?.constant ?? 0)
+        return size
     }
 
     /// The bar's height with a one-line draft and none of the rows that come
@@ -861,11 +884,19 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
         }
         lastSending = content.isSending
         if content.askRequest?.id != lastAskRequestID {
-            askClearing.applyRequestIDChange(content.askRequest?.id)
+            if lastAskRequestID != nil { endAskDictation() }
+            // First: what a settled answer calls back draws the bar for this request.
             lastAskRequestID = content.askRequest?.id
+            askClearing.applyRequestIDChange(
+                content.askRequest?.id,
+                draft: content.askRequest.flatMap { host.askDraft(for: $0.id) }
+            )
             DispatchQueue.main.async { [weak self] in
-                self?.syncComposerTextWithActiveAskQuestion()
-                self?.applyChrome()
+                guard let self else { return }
+                // A question left folded comes back folded.
+                if self.askClearing.isCollapsed { self.host?.askCollapsedDidChange(true) }
+                self.syncComposerTextWithActiveAskQuestion()
+                self.applyChrome()
             }
         }
         applyChrome()

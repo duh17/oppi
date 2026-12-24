@@ -21,6 +21,7 @@ import { dueNow } from "../inbox/due.ts";
 import { Known } from "../inbox/known.ts";
 import { answer, openInbox, readRequest } from "../inbox/requests.ts";
 import { FileReadLimiter, phoneKeyOf } from "../phone/browse.ts";
+import { cardOf } from "../phone/cards.ts";
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
@@ -130,9 +131,10 @@ it("gives the asking agent the exact pick, the remark and several answers, after
         question: "Water the seedlings tonight?",
         context: "The soil sensor reads <strong>18 %</strong>.",
         options: [
-          { value: "Yes, 10 minutes", label: "Yes, 10 minutes", description: "Recommended · Enough until Friday" },
+          { value: "Yes, 10 minutes", label: "Yes, 10 minutes", description: "Recommended · Enough until Friday", why: "Enough until Friday", recommended: true },
           { value: "No, wait for tomorrow", label: "No, wait for tomorrow", description: "I look again at 8:00" },
         ],
+        at: (await asAnn((ctx) => readRequest(String(asked.id), ctx)))?.raisedAt,
       },
     ],
   });
@@ -511,6 +513,36 @@ it("says on the card that comes again why a pick wasn't taken", async () => {
   assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Glass house"] }] });
 });
 
+it("takes a remark beside the picks, and draws the answered card with its picture", async () => {
+  const session = await working(asks({ ...icons, options: [icons.options[0], { ...icons.options[1], recommended: true }] }, seeds, day), "Asked.", "Noted.");
+  const { id, questions } = await card(session);
+  const [{ options }] = questions as [{ options: JsonRecord[] }];
+  const house = { kind: "picture", name: "house.png", size: 18, path: `.oppi-asked/${String(id)}/0/1/house.png` };
+  // What an app from before these fields reads stays beside them.
+  assert.deepEqual(options[1], { value: "Glass house", label: "Glass house", description: "Recommended", detail: `![Glass house](${house.path})`, why: "", recommended: true, file: house });
+  assert.equal(await fileOf(house.path), "picture of a house");
+  await assert.rejects(cardAnswer(session, id, { q0: { picked: ["Shed"], remark: "Darker" } }), /offers/);
+  await cardAnswer(session, id, { q0: { picked: ["Glass house"], remark: " Darker " }, q1: { picked: ["Winter lettuce", "Leeks"], remark: "A row of each" } });
+  assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Glass house"], remark: "Darker" }, { picked: ["Leeks", "Winter lettuce"], remark: "A row of each" }, { picked: [] }] });
+  const view = await asAnn((ctx) => readRequest(String(id), ctx));
+  const settled = cardOf({ id: 1, kind: "pi.things.request-status", data: { request: id, status: "resolved" }, model: [{ role: "user", content: "", timestamp: 5 }] } as never, () => view);
+  assert.deepEqual(settled?.answers, [
+    { question: "Which icon?", picked: ["Glass house"], remark: "Darker", file: house },
+    { question: "Which seeds should I sow?", picked: ["Leeks", "Winter lettuce"], remark: "A row of each" },
+    { question: "Which day?", picked: [] },
+  ]);
+  assert.match(String(settled?.body), /^“Which icon\?” Glass house \(“Darker”\)/);
+});
+
+it("leaves it to an app that waits for the result to say why a pick wasn't taken", async () => {
+  const session = await working(asks(icons), "Asked.");
+  const { id } = await card(session);
+  writeFileSync(join(folder, "art", "leaf.png"), "picture of a loaf");
+  await assert.rejects(asAnn((ctx) => answerCard(session, { id, value: JSON.stringify({ q0: "Leaf" }), requestId: "r" }, ctx)), /changed/);
+  assert.equal(((await card(session)).questions as [JsonRecord])[0].context, undefined);
+  writeFileSync(join(folder, "art", "leaf.png"), "picture of a leaf");
+});
+
 it("refuses files that are too much together", async () => {
   const files = ["one", "two", "three"].map((name) => join("art", `${name}.png`));
   for (const file of files) {
@@ -679,7 +711,8 @@ it("leaves Roam's own question as it is, led by its first line", async () => {
   const session = await working(callAnswer("codemode", { code: `return await tools.pi__things__workspace__ask(${JSON.stringify({ question: `Delete the **old** table?\n${rest}`, choices: ["Keep", "Delete"], why })})` }), "Asked.", "Fine.");
   const asked = await card(session);
   const options = ["Keep", "Delete"].map((label) => ({ value: label, label }));
-  assert.deepEqual(asked.questions, [{ id: "q0", question: "Delete the **old** table?", context: `${rest}\n\n${why}`, options }]);
+  const raised = (await asAnn((ctx) => readRequest(String(asked.id), ctx)))?.raisedAt;
+  assert.deepEqual(asked.questions, [{ id: "q0", question: "Delete the **old** table?", context: `${rest}\n\n${why}`, options, at: raised }]);
   await assert.rejects(cardAnswer(session, asked.id, { q0: "Burn it" }), /offered/);
   await cardAnswer(session, asked.id, { q0: "Keep" });
   assert.match(await hears(session, /Question status update/), /"answer":\{"text":"Keep"\}/);
@@ -690,15 +723,15 @@ it("leaves Roam's own question as it is, led by its first line", async () => {
 });
 
 it("says a headline as it was written, and names a file whatever it is called", () => {
-  const cardOf = (headline: string, path = "a(1) b.png") => (askCard("r1", { questions: [{ headline, options: [{ label: "A", file: { path, size: 1, sha256: "0".repeat(64) } }] }] }).questions as JsonRecord[])[0]!;
-  for (const headline of ["Rename user_id?", "2 * 3 * 4 & more: ok?", "Is List<String> right?", "-5 °C or 5?"]) assert.equal(cardOf(headline).question, headline);
+  const cardFor = (headline: string, path = "a(1) b.png") => (askCard("r1", { questions: [{ headline, options: [{ label: "A", file: { path, size: 1, sha256: "0".repeat(64) } }] }] }).questions as JsonRecord[])[0]!;
+  for (const headline of ["Rename user_id?", "2 * 3 * 4 & more: ok?", "Is List<String> right?", "-5 °C or 5?"]) assert.equal(cardFor(headline).question, headline);
   // The app would draw these as more than a title, without their marks.
   const marks = { "1. or 2.?": "1&#46; or 2.?", "# Plan?": "&#35; Plan?", "  # See [[notes.md]]?": "  &#35; See &#91; &#91;notes.md&#93;&#93;?", "- a or b?": "&#45; a or b?", "~~~ Deletes the backups?": "&#126;&#126;&#126; Deletes the backups?", "---": "&#45;--", "--- now?": "&#45;-- now?", "***": "&#42;&#42;&#42;" };
-  for (const [headline, question] of Object.entries(marks)) assert.equal(cardOf(headline).question, question);
-  assert.equal(((cardOf("Which?").options as JsonRecord[])[0]!).detail, "![A](.oppi-asked/r1/0/0/a%281%29%20b.png)");
+  for (const [headline, question] of Object.entries(marks)) assert.equal(cardFor(headline).question, question);
+  assert.equal(((cardFor("Which?").options as JsonRecord[])[0]!).detail, "![A](.oppi-asked/r1/0/0/a%281%29%20b.png)");
   // A drawing can hold scripts: a row to open, never drawn on a page.
   assert.equal(kindOf({ path: "x/leaf.svg", size: 1, sha256: "" }), "Drawing");
-  assert.match(String(((cardOf("Which?", "leaf.svg").options as JsonRecord[])[0]!).detail), /^\[Open leaf.svg\]\(/);
+  assert.match(String(((cardFor("Which?", "leaf.svg").options as JsonRecord[])[0]!).detail), /^\[Open leaf.svg\]\(/);
 });
 
 it("draws an agent's context without anything that loads or leads into the app", () => {

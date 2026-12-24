@@ -123,6 +123,7 @@ enum MarkdownMediaCaches {
         let markdown = trim()
         let stillFrames = InlineVideoStillFrameStore.shared.removeAll()
         let decoded = ImageDecodeCache.removeAll()
+        ArtifactPreviews.removeAll()
         guard !markdown.images.isEmpty
             || !markdown.data.isEmpty
             || !stillFrames.isEmpty

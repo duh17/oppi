@@ -403,6 +403,15 @@ extension ChatTimelineController {
 
     func systemEventRowConfiguration(itemID: String, item: ChatItem) -> (any UIContentConfiguration)? {
         if case .customEvent(_, let message, let presentation) = item {
+            if let answers = presentation.answers {
+                return AnsweredQuestionTimelineRowConfiguration(
+                    title: presentation.title,
+                    status: presentation.status,
+                    answers: answers,
+                    message: message,
+                    resourceAccess: markdownResourceAccess(includesInlineMedia: true)
+                )
+            }
             if let line = quietCardLine(itemID: itemID, presentation: presentation) { return line }
             // The collection cell has 16pt side insets and the card has 12pt
             // inner padding on each side; measure the preview at its actual width.

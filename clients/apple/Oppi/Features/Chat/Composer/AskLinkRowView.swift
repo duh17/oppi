@@ -80,20 +80,20 @@ final class AskLinkRowView: UIView {
     func apply(link: AskLink?, colors: ComposerThemeColors) {
         guard let link else { return }
         hostLabel.text = link.host
-        hostLabel.font = .scaled(.title3, .semibold)
-        hostLabel.textColor = colors.fg
+        hostLabel.font = AskStyle.linkHost
+        hostLabel.textColor = AskStyle.text(colors)
         hostLabel.accessibilityLabel = "Host: \(link.host)"
 
         addressLabel.text = link.address
-        addressLabel.font = .scaledMonospaced(.footnote)
-        addressLabel.textColor = colors.comment
+        addressLabel.font = AskStyle.linkAddress
+        addressLabel.textColor = AskStyle.quiet(colors)
         addressLabel.accessibilityLabel = "Address: \(link.address)"
 
         warningRow.setHiddenIfChanged(link.warning == nil)
         guard let warning = link.warning else { return }
-        warningIcon.tintColor = colors.orange
+        warningIcon.tintColor = AskStyle.trouble(colors)
         warningLabel.text = warning
-        warningLabel.font = .scaled(.footnote, .regular)
-        warningLabel.textColor = colors.orange
+        warningLabel.font = AskStyle.linkWarning
+        warningLabel.textColor = AskStyle.trouble(colors)
     }
 }

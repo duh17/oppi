@@ -1,0 +1,1 @@
+- **Client:** Questions show pictures and video stills side by side to pick from, and files with their type and size. Tap one to see it large, and swipe to compare. An answered question stays in the chat with your pick and remark.

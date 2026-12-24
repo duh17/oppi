@@ -5,6 +5,9 @@ extension ComposerBarController {
     var askCurrentPage: Int {
         get { askClearing.currentPage }
         set {
+            guard newValue != askClearing.currentPage else { return }
+            keepAskWords()
+            endAskDictation()
             askClearing.currentPage = newValue
             syncComposerTextWithActiveAskQuestion()
         }
@@ -18,21 +21,65 @@ extension ComposerBarController {
         }
     }
 
+    /// The question the field answers, folded or open: the shown page's, once the field was given
+    /// to it (`syncComposerTextWithActiveAskQuestion`). Before that the field holds the message
+    /// draft, which is never read as an answer.
+    private var answeredQuestion: AskQuestion? {
+        guard let request = host?.content.askRequest, request.allowCustom,
+              askClearing.fieldRequestID == request.id, !isCurrentAskSubmitted else { return nil }
+        return activeAskQuestion
+    }
+
+    /// The answers with what the field says now.
+    var askAnswersNow: [String: AskAnswer] {
+        var answers = askClearing.draftAnswers
+        guard let question = answeredQuestion else { return answers }
+        answers[question.id] = AskAnswer(
+            picks: answers[question.id]?.picks ?? [], words: composerDisplayText, multiSelect: question.multiSelect
+        )
+        return answers
+    }
+
+    /// Puts the typed words with their question before the field shows anything else.
+    private func keepAskWords() {
+        askClearing.draftAnswers = askAnswersNow
+    }
+
+    /// Ends a take with the question it answers. Its live words are kept there by now; what it
+    /// hears later would replace whatever the field holds next.
+    func endAskDictation() {
+        guard let host, let manager = host.content.voiceInputManager,
+              ComposerShared.ownsVoiceInput(manager, owner: .inlineComposer),
+              manager.isRecording || manager.isPreparing else { return }
+        Task { await host.cancelVoice() }
+    }
+
+    /// The host keeps a half-made answer as it stands, typed and dictated words with it, while the
+    /// question or its chat is away.
+    private func storeAskDraft(_ request: AskRequest, answers: [String: AskAnswer]) {
+        guard request.id == lastAskRequestID, !isCurrentAskSubmitted else { return }
+        host?.askDraftDidChange(
+            AskDraft(page: askClearing.currentPage, answers: answers, isCollapsed: askClearing.isCollapsed),
+            for: request.id
+        )
+    }
+
     var askSubmittedRequestID: String? { askClearing.submittedRequestID }
 
     var isAskCollapsed: Bool { askClearing.isCollapsed }
 
     func setAskCollapsed(_ collapsed: Bool) {
         guard askClearing.isCollapsed != collapsed else { return }
-        askClearing.isCollapsed = collapsed
+        applyAskCollapsed(collapsed)
         refreshAskCard()
         applyAskViewport()
-        host?.askCollapsedDidChange(collapsed)
     }
 
-    func askFailed(for request: AskRequest) -> Bool {
-        if case .failed(let id) = askClearing.submission.phase { return id == request.id }
-        return false
+    /// A view choice: the field goes on answering the question, and says so.
+    private func applyAskCollapsed(_ collapsed: Bool) {
+        askClearing.isCollapsed = collapsed
+        keepAskWords()
+        host?.askCollapsedDidChange(collapsed)
     }
 
     /// Keeps the UIKit Ask card in the Ask slot in step with the host's request.
@@ -48,13 +95,15 @@ extension ComposerBarController {
         card.voiceInputManager = content.voiceInputManager
         card.onPageChange = { [weak self] page in
             self?.askCurrentPage = page
+            self?.applyChrome()
         }
         card.onAnswersChange = { [weak self] answers in
             self?.askDraftAnswers = answers
+            self?.applyChrome()
         }
         card.onCollapsedChange = { [weak self] collapsed in
-            self?.askClearing.isCollapsed = collapsed
-            self?.host?.askCollapsedDidChange(collapsed)
+            self?.applyAskCollapsed(collapsed)
+            self?.applyChrome()
         }
         card.onSubmit = { [weak self] answers, complete in
             self?.submitAskResponse(request: request, answers: answers, completion: complete)
@@ -66,12 +115,14 @@ extension ComposerBarController {
             self?.askNaturalHeight = height
             self?.applyAskViewport()
         }
+        let answers = askAnswersNow
+        storeAskDraft(request, answers: answers)
         card.apply(
             request: request,
             currentPage: askClearing.currentPage,
-            answers: askClearing.draftAnswers,
+            answers: answers,
             submittedRequestID: askClearing.submittedRequestID,
-            responseFailed: askFailed(for: request),
+            failure: askClearing.submission.failure(of: request.id),
             isCollapsed: askClearing.isCollapsed,
             colors: content.colors,
             reduceMotion: content.reduceMotion,
@@ -112,27 +163,14 @@ extension ComposerBarController {
     func measureAskCard(slotWidth: CGFloat) {
         guard let askCard, slotWidth > 1 else { return }
         askCard.loadViewIfNeeded()
-        askCard.maximumHeight = askViewportCap
         askNaturalHeight = askCard.preferredHeight(for: slotWidth)
-    }
-
-    /// Tallest the Ask slot may be: shorter while the keyboard is up.
-    private var askViewportCap: CGFloat {
-        let focused = isInputFocused && !(host?.content.suppressKeyboard ?? false)
-        return focused
-            ? ComposerInputMetrics.inlineAskCardMaxHeightWithKeyboard
-            : ComposerInputMetrics.inlineAskCardMaxHeight
     }
 
     /// `notifyHost` is false while `sizeThatFits` is already measuring the bar.
     func applyAskViewport(notifyHost: Bool = true) {
         let hasAsk = host?.content.askRequest != nil
-        let cap = askViewportCap
-        // The card fits its message to the cap, so set it before reading the
-        // card's natural height.
-        askCard?.maximumHeight = cap
-        let natural = hasAsk ? max(askNaturalHeight, 0) : 0
-        let slot = min(natural, cap)
+        // The card grows to the room the screen leaves it, then scrolls.
+        let slot = hasAsk ? min(max(askNaturalHeight, 0), askRoom) : 0
         let slotChanged = askHeightConstraint?.constant != slot
         if slotChanged {
             askHeightConstraint?.constant = slot
@@ -148,21 +186,33 @@ extension ComposerBarController {
         askClearing.submittedRequestID != nil && askClearing.submittedRequestID == host?.content.askRequest?.id
     }
 
-    private var activeAskQuestionID: String? {
+    var activeAskQuestion: AskQuestion? {
         guard let askRequest = host?.content.askRequest,
-              askClearing.currentPage >= 0,
-              askClearing.currentPage < askRequest.questions.count else {
+              askRequest.questions.indices.contains(askClearing.currentPage) else {
             return nil
         }
-        return askRequest.questions[askClearing.currentPage].id
+        return askRequest.questions[askClearing.currentPage]
+    }
+
+    private var activeAskQuestionID: String? { activeAskQuestion?.id }
+
+    /// The question whose answer the field holds words for, and what is picked there.
+    var askFieldState: (question: AskQuestion, picks: Set<String>)? {
+        guard let question = activeAskQuestion else { return nil }
+        return (question, askClearing.draftAnswers[question.id]?.picks ?? [])
+    }
+
+    /// Whether Send goes on to another question first.
+    var askSendGoesOn: Bool {
+        guard let request = host?.content.askRequest else { return false }
+        return askClearing.currentPage < request.questions.count - 1
     }
 
     var pendingAskSendTransition: ComposerPolicy.AskComposerSendTransition? {
         ComposerPolicy.askComposerSendTransition(
             request: host?.content.askRequest,
             currentPage: askClearing.currentPage,
-            draftAnswers: askClearing.draftAnswers,
-            text: composerDisplayText
+            answers: askAnswersNow
         )
     }
 
@@ -191,11 +241,16 @@ extension ComposerBarController {
             completion(.completed)
             return
         }
+        // Also a declined question's words, for a delivery that fails.
+        keepAskWords()
+        endAskDictation()
         var submittedTextRevision: UInt64?
         askClearing.submission.submit(requestID: request.id, deliver: { complete in
             submittedTextRevision = self.askClearing.textRevision
-            self.host?.setText("")
-            self.host?.setTextBeforeRecording(nil)
+            if self.askClearing.fieldRequestID == request.id {
+                self.host?.setText("")
+                self.host?.setTextBeforeRecording(nil)
+            }
             if let answers {
                 self.host?.submitAsk(request, answers: answers, completion: complete)
             } else {
@@ -204,8 +259,10 @@ extension ComposerBarController {
             FeatureEducationTips.markPromptAnswered()
             self.applyChrome()
         }, completion: { result in
+            if result == .completed { self.host?.askDraftDidChange(nil, for: request.id) }
             // A failed or unsent answer goes back in the field, unless newer typing replaced it.
             if result != .completed,
+               self.askClearing.fieldRequestID == request.id,
                let submittedTextRevision,
                self.askClearing.textRevision == submittedTextRevision,
                self.host?.content.text.isEmpty == true,
@@ -223,13 +280,19 @@ extension ComposerBarController {
         })
     }
 
+    /// Gives the field to the shown question: its words so far, or none.
     func syncComposerTextWithActiveAskQuestion() {
+        guard let request = host?.content.askRequest else { return }
         guard let desiredText = ComposerPolicy.composerTextForActiveAskQuestion(
             request: host?.content.askRequest,
             activeQuestionID: activeAskQuestionID,
             draftAnswers: askClearing.draftAnswers,
             keepComposerClearedForSubmittedRequestID: askClearing.submittedRequestID
         ) else { return }
+        let holdsAnswer = askClearing.fieldRequestID == request.id
+        askClearing.fieldRequestID = request.id
+        // A pick made while dictating leaves the take alone.
+        if holdsAnswer, composerDisplayText == desiredText { return }
         guard host?.content.text != desiredText || host?.content.textBeforeRecording != nil else { return }
         host?.setText(desiredText)
         host?.setTextBeforeRecording(nil)

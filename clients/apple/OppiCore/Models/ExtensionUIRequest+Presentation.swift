@@ -224,10 +224,13 @@ extension ExtensionUIRequest {
 }
 
 extension AskRequest {
-    func responsePayload(from answers: [String: AskAnswer]) -> ExtensionUIResponsePayload? {
+    /// `takesRemarks`: the server reads picks with a remark (`capabilities.askAnswers`).
+    func responsePayload(from answers: [String: AskAnswer], takesRemarks: Bool = false) -> ExtensionUIResponsePayload? {
         switch responseEncoding {
         case .ask:
-            return ExtensionUIResponsePayload(value: AskResponseEncoder.encode(answers))
+            return ExtensionUIResponsePayload(
+                value: AskResponseEncoder.encode(answers, questions: questions, takesRemarks: takesRemarks)
+            )
 
         case .extensionSelect:
             guard case .single(let value) = answers[ExtensionUIRequest.inlineQuestionId] else {
@@ -243,9 +246,11 @@ extension AskRequest {
 
         case .extensionInput:
             switch answers[ExtensionUIRequest.inlineQuestionId] {
-            case .custom(let value), .single(let value):
+            case .custom(let value):
+                return ExtensionUIResponsePayload(value: value.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .single(let value):
                 return ExtensionUIResponsePayload(value: value)
-            case .multi, nil:
+            case .multi, .remarked, nil:
                 return .cancelled
             }
         }

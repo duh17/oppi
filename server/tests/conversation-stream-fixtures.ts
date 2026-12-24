@@ -186,6 +186,27 @@ const inputCardEntry: ConversationEntryView = {
   inputCard: true,
 };
 
+/** An answered question: what was picked, with its picture, and the remark. */
+const answeredEntry: ConversationEntryView = {
+  id: 29,
+  kind: "pi.user",
+  card: {
+    kind: "custom",
+    title: "Which icon?",
+    status: "You answered",
+    body: "Glass house (“Darker”)",
+    answers: [
+      {
+        picked: ["Glass house"],
+        remark: "Darker",
+        file: { kind: "picture", name: "house.png", size: 4_096, path: "art/house.png" },
+      },
+    ],
+    at: 1_791_650_007_000,
+  },
+  inputCard: true,
+};
+
 /** A child's report: who sent it and how its run ended; the text after `textOffset` shows. */
 const reportEntry: ConversationEntryView = {
   id: 24,
@@ -610,7 +631,7 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
   update_card_actions: {
     type: "update",
     conversationId: 3,
-    entries: [failureCardEntry, switchCardEntry],
+    entries: [failureCardEntry, switchCardEntry, answeredEntry],
   },
   update_ask_suggestions: {
     type: "update",

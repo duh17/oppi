@@ -16,9 +16,10 @@ extension ComposerBarController {
         host?.setInputFocused(false)
     }
 
-    /// A call's live transcript is display-only; typing waits until the user stops talking.
+    /// A call's live transcript is display-only; typing waits until the user stops talking. An
+    /// answer on its way takes no more words: they would go with its question.
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        callTranscript == nil
+        callTranscript == nil && !isCurrentAskSubmitted
     }
 
     func textViewDidChange(_ textView: UITextView) {

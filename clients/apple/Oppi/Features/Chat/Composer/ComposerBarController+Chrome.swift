@@ -10,7 +10,11 @@ extension ComposerBarController {
         rootStack.isLayoutMarginsRelativeArrangement = true
         rootStack.layoutMargins = padding
 
-        capsule.apply(colors: colors)
+        capsule.apply(colors: colors, surface: content.askRequest == nil ? nil : AskStyle.surface(colors))
+        for row in [textRow, actionRowStack] as [UIStackView] {
+            row.layoutMargins.left = composerHorizontalPadding
+            row.layoutMargins.right = composerHorizontalPadding
+        }
         let context = ComposerAutocomplete.context(for: content.text, isBusy: content.isBusy)
         let slash: [SlashCommand]
         if case .slash(let query) = context {

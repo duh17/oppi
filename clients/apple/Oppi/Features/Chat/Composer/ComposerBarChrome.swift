@@ -103,9 +103,12 @@ final class ComposerThemedPanelView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func apply(colors: ComposerThemeColors) {
+    /// `surface`: an opaque fill in place of the glass, while there is something to read on it.
+    func apply(colors: ComposerThemeColors, surface: UIColor? = nil) {
         layer.borderColor = colors.elevatedStroke.cgColor
         layer.borderWidth = 0.5
+        glassView.isHidden = surface != nil
+        contentView.backgroundColor = surface ?? .clear
     }
 
     override func layoutSubviews() {
@@ -177,8 +180,16 @@ final class ComposerCircleActionButton: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// A word in place of the symbol makes it a capsule as wide as the word needs.
     override var intrinsicContentSize: CGSize {
-        CGSize(width: visualDiameter, height: visualDiameter)
+        let width = configuration?.title == nil ? visualDiameter : max(super.intrinsicContentSize.width, visualDiameter)
+        return CGSize(width: width, height: visualDiameter)
+    }
+
+    func apply(title: String, colors: ComposerThemeColors) {
+        visualDiameter = ComposerInputMetrics.controlDiameter
+        configuration = AskStyle.button(.main, title: title, colors)
+        invalidateIntrinsicContentSize()
     }
 
     func apply(

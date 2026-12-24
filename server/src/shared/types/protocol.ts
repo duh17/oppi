@@ -2,6 +2,7 @@ import type {
   NestedToolCallRecord as PiNestedToolCallRecord,
   NestedToolCalls as PiNestedToolCalls,
 } from "@earendil-works/pi-ai";
+import type { AskQuestion, ConversationCardAnswer } from "./ask.js";
 import type { PairingMethod } from "./device.js";
 import type { GitStatus } from "./git.js";
 import type { RenderSettledOutcome } from "./render-preview.js";
@@ -380,6 +381,7 @@ export type ClientMessage =
     | {
         type: "extension_ui_response";
         id: string;
+        /** For `method: "ask"`, JSON of question id to `AskAnswerValue`. */
         value?: string;
         confirmed?: boolean;
         cancelled?: boolean;
@@ -431,25 +433,6 @@ export type ClientMessage =
      */
     sharing?: AiSharing;
   };
-
-/** Structured option for the ask extension UI. */
-export interface AskOption {
-  value: string;
-  label: string;
-  description?: string;
-  /** Markdown page that explains the option; clients open it on tap. */
-  detail?: string;
-}
-
-/** A single question in an ask request, with its own options and selection mode. */
-export interface AskQuestion {
-  id: string;
-  question: string;
-  /** Markdown note on what the question is about. */
-  context?: string;
-  options: AskOption[];
-  multiSelect?: boolean;
-}
 
 export interface ExtensionUIAccessibility {
   label?: string;
@@ -1097,6 +1080,11 @@ export interface ConversationEntryCard {
    * `run_card_action` with this entry's id and the action's `id`. Older apps ignore them.
    */
   actions?: Array<{ id: string; title: string; kind: "pickModel" }>;
+  /**
+   * What was answered, one for each question: the card is an answered question, and a client that
+   * draws these leaves out `body`, which says the same.
+   */
+  answers?: ConversationCardAnswer[];
   /** Epoch milliseconds. */
   at: number;
 }

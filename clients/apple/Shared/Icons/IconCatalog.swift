@@ -62,6 +62,9 @@ extension IconRole {
         case .actionEnterToken: "key"
         case .actionReload: "arrow.clockwise"
         case .actionMore: "ellipsis"
+        case .actionPicked: "checkmark"
+        case .actionViewLarge: "arrow.up.left.and.arrow.down.right"
+        case .actionPlay: "play.circle.fill"
 
         case .navPinned: "pin"
 

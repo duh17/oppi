@@ -80,6 +80,41 @@ struct AskResponseEncoderTests {
         #expect(encoded == #"{"choice":"swift","many":["a","b"],"note":"ship it"}"#)
     }
 
+    @Test("a remark beside picks goes as such only to a server that takes one")
+    func encodeRemark() {
+        let question = AskQuestion(
+            id: "q",
+            question: "Which?",
+            options: [AskOption(value: "l", label: "Leeks"), AskOption(value: "b", label: "Broad beans"), AskOption(value: "a", label: "Aubergine")],
+            multiSelect: true
+        )
+        let answers: [String: AskAnswer] = ["q": .remarked(["a", "l"], remark: " half each ")]
+        #expect(
+            AskResponseEncoder.encode(answers, questions: [question], takesRemarks: true)
+                == #"{"q":{"picked":["a","l"],"remark":"half each"}}"#
+        )
+        // Any other reads it as the person's own words, with the picks by name in their order.
+        #expect(
+            AskResponseEncoder.encode(answers, questions: [question])
+                == "{\"q\":\"Leeks, Aubergine (\u{201C}half each\u{201D})\"}"
+        )
+        // Without a remark both get what they always got.
+        let plain: [String: AskAnswer] = ["q": .multi(["a", "l"]), "r": .single("x"), "s": .custom("y")]
+        #expect(
+            AskResponseEncoder.encode(plain, questions: [question], takesRemarks: true)
+                == AskResponseEncoder.encode(plain)
+        )
+    }
+
+    @Test("picks and words make one answer, and blank words are none")
+    func answerFromParts() {
+        #expect(AskAnswer(picks: [], words: "  \n", multiSelect: false) == nil)
+        #expect(AskAnswer(picks: ["a"], words: nil, multiSelect: false) == .single("a"))
+        #expect(AskAnswer(picks: ["a"], words: " ", multiSelect: true) == .multi(["a"]))
+        #expect(AskAnswer(picks: [], words: "x", multiSelect: true) == .custom("x"))
+        #expect(AskAnswer(picks: ["a"], words: "x", multiSelect: false) == .remarked(["a"], remark: "x"))
+    }
+
     @Test("answer map keeps ignored questions as nil values")
     func answerMapOmitsIgnoredValues() {
         let questions = [

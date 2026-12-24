@@ -62,7 +62,13 @@ When idle, **Send** starts a turn. While working:
 | **Steering** | Steer agent… | Redirects the current turn |
 | **Follow-up** | Queue follow-up… | Queues until this turn finishes |
 
-With an empty composer during a turn, the main button is **Stop**. When the agent asks a question, an Ask card appears above the composer (tap its title to fold it while reading the chat).
+With an empty composer during a turn, the main button is **Stop**. When the agent asks a question, it opens on the composer, and the field takes your answer.
+
+- An answer with an arrow is sent by a tap. One with a circle or box, such as a picture or one of several questions, is marked by a tap and sent with the send button.
+- What you type is your own answer or, beside a pick, a remark to it. A tap never discards it.
+- Tap a picture or file to see it large.
+- **Skip** passes over one of several questions. **Decline** refuses all of them.
+- Tap the question's title to fold it while reading the chat. The field still takes your answer. Your message draft comes back once the question is settled.
 
 In a durable session, a plugin such as [`composer-suggestions`](settings.md#extensions) can suggest up to 3 replies, shown as chips above the empty composer while the chat is idle or while a single-question Ask card allows a typed answer. A tap puts the text in the composer to edit; it never sends. Typing or sending hides them.
 

@@ -1029,6 +1029,32 @@
             "accent": "info",
             "at": 1791650011000
           }
+        },
+        {
+          "id": 29,
+          "kind": "pi.user",
+          "card": {
+            "kind": "custom",
+            "title": "Which icon?",
+            "status": "You answered",
+            "body": "Glass house (“Darker”)",
+            "answers": [
+              {
+                "picked": [
+                  "Glass house"
+                ],
+                "remark": "Darker",
+                "file": {
+                  "kind": "picture",
+                  "name": "house.png",
+                  "size": 4096,
+                  "path": "art/house.png"
+                }
+              }
+            ],
+            "at": 1791650007000
+          },
+          "inputCard": true
         }
       ]
     },

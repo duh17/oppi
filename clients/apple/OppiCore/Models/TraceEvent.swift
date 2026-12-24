@@ -320,6 +320,9 @@ struct TraceEventPresentation: Codable, Equatable, Sendable {
     /// Buttons the server offers on the card. Drawn by `kind` only, never by a card's
     /// or action's name; an older server sends none.
     var actions: [Action]? = nil
+    /// What was answered, one for each question. Such a card is drawn as an answered question,
+    /// without `body`, which says the same.
+    var answers: [Answer]? = nil
 
     var terminalOutput: Output? { output?.kind == "terminal" ? output : nil }
 
@@ -332,6 +335,18 @@ struct TraceEventPresentation: Codable, Equatable, Sendable {
         let id: String
         let title: String
         let kind: String
+    }
+
+    /// One answered question. Neither picks nor a remark: it was passed over.
+    struct Answer: Codable, Equatable, Sendable {
+        /// The question, where the card's title does not say it (one of several).
+        var question: String?
+        /// The labels picked.
+        let picked: [String]
+        /// The person's words: beside the picks, or alone as their answer.
+        var remark: String?
+        /// The file of the pick, when it is one.
+        var file: ArtifactFile?
     }
 
     struct Output: Codable, Equatable, Sendable {

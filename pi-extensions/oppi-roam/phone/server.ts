@@ -824,6 +824,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               requestApprovals: { version: 1 },
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
+              askAnswers: { version: 1 },
               ...entries.capability,
               ...capabilities.value,
               surfaces: {

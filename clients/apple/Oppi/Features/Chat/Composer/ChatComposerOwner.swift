@@ -25,6 +25,11 @@ protocol ChatComposerSource: AnyObject {
     func composerInputFocusDidChange(_ focused: Bool)
     /// The inline Ask card folded or expanded.
     func composerAskCollapsedDidChange(_ collapsed: Bool)
+    /// A question's half-made answer, kept while the screen is away; nil once it is sent.
+    func composerAskDraftDidChange(_ draft: AskDraft?, for requestID: String)
+    func composerAskDraft(for requestID: String) -> AskDraft?
+    /// The height the screen can give the composer; nil measures up to the window's top.
+    var composerRoom: CGFloat? { get }
     func composerSend()
     func composerStop()
     func composerExpand()
@@ -52,6 +57,9 @@ extension ChatComposerSource {
     var composerAskAutoAdvanceController: AskInlineAutoAdvanceController? { nil }
     func composerInputFocusDidChange(_ focused: Bool) {}
     func composerAskCollapsedDidChange(_ collapsed: Bool) {}
+    func composerAskDraftDidChange(_ draft: AskDraft?, for requestID: String) {}
+    func composerAskDraft(for requestID: String) -> AskDraft? { nil }
+    var composerRoom: CGFloat? { nil }
 }
 
 /// The chat input bar in UIKit: `ComposerBarController` with the dictation
@@ -88,6 +96,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         return host
     }()
     private var tipShown = false
+    private var lastRoom: CGFloat?
     private let expandedPresenter = RouterModalPresenter()
 
     /// The last content read in `updateProperties()`, with this owner's own
@@ -219,8 +228,23 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     // MARK: - Layout
 
+    /// The keyboard or the screen gave the composer more or less room: a question's card follows.
+    func roomMayHaveChanged() {
+        guard bar.askCard != nil, abs((barRoom ?? 0) - (lastRoom ?? 0)) > 0.5 else { return }
+        updateHeight()
+    }
+
+    /// The bar's room: the screen's, less the notice over the bar.
+    var barRoom: CGFloat? {
+        guard let window = viewIfLoaded?.window else { return nil }
+        let room = source?.composerRoom
+            ?? view.convert(view.bounds, to: window).maxY - window.safeAreaInsets.top - 8
+        return room - (failureView.isHidden ? 0 : failureView.bounds.height + stack.spacing)
+    }
+
     private func updateHeight() {
         guard isViewLoaded else { return }
+        lastRoom = barRoom
         let width = view.bounds.width >= 280 && view.bounds.width < 10_000 ? view.bounds.width : 390
         var height = bar.sizeThatFits(width: width).height
         if !failureView.isHidden {
@@ -415,6 +439,14 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     func askCollapsedDidChange(_ collapsed: Bool) {
         source?.composerAskCollapsedDidChange(collapsed)
+    }
+
+    func askDraftDidChange(_ draft: AskDraft?, for requestID: String) {
+        source?.composerAskDraftDidChange(draft, for: requestID)
+    }
+
+    func askDraft(for requestID: String) -> AskDraft? {
+        source?.composerAskDraft(for: requestID)
     }
 
     func performSend() { source?.composerSend() }

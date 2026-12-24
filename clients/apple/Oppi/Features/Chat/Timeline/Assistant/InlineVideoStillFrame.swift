@@ -15,21 +15,36 @@ enum InlineVideoStillFrameGenerator {
     /// bounded by the loader's URLSession request timeout, which fails the
     /// loading request so `load` and `image(at:)` return.
     static func generate(source: AuthenticatedMediaSource, maxPixelSize: CGSize) async -> UIImage? {
+        await reading(source) { asset in
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = maxPixelSize
+            generator.requestedTimeToleranceBefore = .positiveInfinity
+            generator.requestedTimeToleranceAfter = .positiveInfinity
+
+            let seconds = await length(of: asset).map { min(sampleTimeLimitSeconds, $0 / 10) } ?? 0
+            return (try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)))
+                .map { UIImage(cgImage: $0.image) }
+        }
+    }
+
+    /// How long the video is, in seconds; nil when that cannot be read.
+    static func length(of source: AuthenticatedMediaSource) async -> TimeInterval? {
+        await reading(source) { await length(of: $0) }
+    }
+
+    private static func length(of asset: AVURLAsset) async -> TimeInterval? {
+        guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 else { return nil }
+        return seconds
+    }
+
+    private static func reading<Found: Sendable>(
+        _ source: AuthenticatedMediaSource, _ work: (AVURLAsset) async -> Found
+    ) async -> Found {
         let loader = AuthenticatedMediaResourceLoader(source: source)
         let asset = AVURLAsset(url: AuthenticatedMediaPlaybackSession.makeAssetURL())
         asset.resourceLoader.setDelegate(loader, queue: loader.delegateQueue)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = maxPixelSize
-        generator.requestedTimeToleranceBefore = .positiveInfinity
-        generator.requestedTimeToleranceAfter = .positiveInfinity
-
-        let duration = (try? await asset.load(.duration).seconds) ?? 0
-        let seconds = duration.isFinite && duration > 0
-            ? min(sampleTimeLimitSeconds, duration / 10)
-            : 0
-        let image = (try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)))
-            .map { UIImage(cgImage: $0.image) }
+        let found = await work(asset)
 
         // AVAssetResourceLoader does not retain its delegate. Detach it, then drain
         // the delegate queue while the loader is still retained so a queued
@@ -39,7 +54,7 @@ enum InlineVideoStillFrameGenerator {
             loader.delegateQueue.async { continuation.resume() }
         }
         withExtendedLifetime(loader) {}
-        return image
+        return found
     }
 }
 

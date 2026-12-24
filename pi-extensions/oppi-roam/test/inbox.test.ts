@@ -8,7 +8,7 @@ import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
 import { answerCard, cardsNow, followCards, Settled } from "../inbox/asks.ts";
-import { answer, sourceOf } from "../inbox/requests.ts";
+import { answer, readRequest, sourceOf } from "../inbox/requests.ts";
 import { entryView } from "../phone/entries.ts";
 import { placesNow, sessionNow, sessionsNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
@@ -162,7 +162,8 @@ it("shows a session's question in its chat until it is answered, there or elsewh
     await until(() => frames.length === 1);
     const [{ id, ...card } = {}] = frames;
     const options = ["Keep", "Delete"].map((label) => ({ value: label, label }));
-    assert.deepEqual(card, { type: "extension_ui_request", method: "ask", allowCustom: false, questions: [{ id: "q0", question: "Delete the old table?", context: "It is empty.", options }] });
+    const at = (await readRequest(String(id), ctx as Ctx))?.raisedAt;
+    assert.deepEqual(card, { type: "extension_ui_request", method: "ask", allowCustom: false, questions: [{ id: "q0", question: "Delete the old table?", context: "It is empty.", options, at }] });
     assert.equal((await sessionNow(ctx, session)).mark, "needs_you");
     const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
     const section = sectionOf(await list.until((value) => sectionOf(value, "Delete the old table?")), "Delete the old table?");

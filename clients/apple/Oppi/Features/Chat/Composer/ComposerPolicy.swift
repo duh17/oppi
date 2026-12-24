@@ -10,24 +10,35 @@ enum ComposerPrimaryActionKind: Equatable {
 /// Owns inline-ask paging, draft answers, whether the card is folded to its bar,
 /// and the submitted-request mark that keeps the composer empty after
 /// submit/ignore until a different ask arrives.
+///
+/// A class: a request that settles calls back while this changes, and what it calls reads it.
+/// A struct in the bar would trap there.
 @MainActor
-struct AskComposerClearingState {
+final class AskComposerClearingState {
     var currentPage = 0
     var draftAnswers: [String: AskAnswer] = [:]
     /// The card is folded to its one-line bar. A view choice, never an answer:
     /// it lives and dies with the pending ask, so a new ask arrives expanded.
     var isCollapsed = false
+    /// The request the field was given to. Nil while the field holds the message draft.
+    var fieldRequestID: String?
     var textRevision: UInt64 = 0
-    var submission = AskResponseSubmission()
+    let submission = AskResponseSubmission()
     var submittedRequestID: String? { submission.submittedRequestID }
 
-    /// Ask request id changed. Reset page, drafts, and the folded card. Keep the
-    /// submitted mark unless a *different* ask id arrived. Clearing the pending
+    init(currentPage: Int = 0, draftAnswers: [String: AskAnswer] = [:]) {
+        self.currentPage = currentPage
+        self.draftAnswers = draftAnswers
+    }
+
+    /// Ask request id changed. Its page, answers and fold are those it was left with, if any
+    /// (`AskDraft`). Keep the submitted mark unless a *different* ask id arrived. Clearing the pending
     /// request after a successful send must not drop the mark.
-    mutating func applyRequestIDChange(_ incomingRequestID: String?) {
-        currentPage = 0
-        draftAnswers = [:]
-        isCollapsed = false
+    func applyRequestIDChange(_ incomingRequestID: String?, draft: AskDraft? = nil) {
+        currentPage = draft?.page ?? 0
+        draftAnswers = draft?.answers ?? [:]
+        isCollapsed = draft?.isCollapsed ?? false
+        fieldRequestID = nil
         submission.applyRequestIDChange(incomingRequestID)
     }
 }
@@ -119,6 +130,9 @@ enum ComposerPolicy {
     /// listening it says so, without an ellipsis that reads as words being typed.
     static func composerPlaceholder(
         askRequest: AskRequest?,
+        askQuestion: AskQuestion? = nil,
+        askPicks: Set<String> = [],
+        isAskFolded: Bool = false,
         pendingReviewCommentCount: Int,
         isBusy: Bool,
         busyStreamingBehavior: StreamingBehavior,
@@ -130,18 +144,26 @@ enum ComposerPolicy {
             return "Send \(pendingReviewCommentCount) review \(pendingReviewCommentCount == 1 ? "comment" : "comments")…"
         }
         if let askRequest {
-            let includesMultiSelect = askRequest.questions.contains { $0.multiSelect }
-            if askRequest.allowCustom {
-                if let placeholder = askRequest.customPlaceholder?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !placeholder.isEmpty {
-                    return placeholder
-                }
-                return includesMultiSelect ? "Select options or type…" : "Type answer…"
+            let question = askQuestion ?? askRequest.questions.first
+            guard askRequest.allowCustom else {
+                return question?.multiSelect == true ? "Select options…" : "Choose an option…"
             }
-            return includesMultiSelect ? "Select options…" : "Choose an option…"
+            if let remark = askRemarkTitle(question: question, picks: askPicks) {
+                return "Add a remark to \(remark)…"
+            }
+            if let placeholder = AskOption.nonBlank(askRequest.customPlaceholder) { return placeholder }
+            if isAskFolded { return "Answer…" }
+            return question?.options.isEmpty == false ? "Or type an answer…" : "Type an answer…"
         }
         guard isBusy else { return "Message…" }
         return busyWords.placeholder(busyStreamingBehavior)
+    }
+
+    /// What typed words are a remark to: the pick by name, or how many there are. Nil without
+    /// a pick, where they are the answer.
+    static func askRemarkTitle(question: AskQuestion?, picks: Set<String>) -> String? {
+        let labels = question?.options.filter { picks.contains($0.value) }.map(\.label) ?? []
+        return labels.count > 1 ? "these \(labels.count)" : labels.first
     }
 
     static func primaryActionKind(
@@ -161,33 +183,6 @@ enum ComposerPolicy {
         isBusy && !hasAskRequest
     }
 
-    static func customAskAnswers(
-        request: AskRequest?,
-        activeQuestionID: String? = nil,
-        draftAnswers: [String: AskAnswer] = [:],
-        text: String
-    ) -> [String: AskAnswer]? {
-        guard let request,
-              request.allowCustom,
-              let question = customAskQuestion(request: request, activeQuestionID: activeQuestionID)
-        else { return nil }
-
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        var answers = draftAnswers
-        answers[question.id] = .custom(trimmed)
-        return answers
-    }
-
-    private static func customAskQuestion(request: AskRequest, activeQuestionID: String?) -> AskQuestion? {
-        if let activeQuestionID,
-           let question = request.questions.first(where: { $0.id == activeQuestionID }) {
-            return question
-        }
-        return request.questions.first
-    }
-
     static func shouldSubmitAskResponseImmediately(request: AskRequest?, currentPage: Int) -> Bool {
         guard let request else { return false }
         guard request.questions.count > 1 else { return true }
@@ -195,10 +190,7 @@ enum ComposerPolicy {
     }
 
     static func customAskText(answers: [String: AskAnswer], questionID: String?) -> String {
-        guard let questionID, case .custom(let text) = answers[questionID] else {
-            return ""
-        }
-        return text
+        questionID.flatMap { answers[$0]?.words } ?? ""
     }
 
     static func composerTextForActiveAskQuestion(
@@ -227,29 +219,17 @@ enum ComposerPolicy {
         let shouldSubmit: Bool
     }
 
+    /// What Send does with `answers`: goes on to the next question, or submits on the last. Nil
+    /// while the shown question has none.
     static func askComposerSendTransition(
         request: AskRequest?,
         currentPage: Int,
-        draftAnswers: [String: AskAnswer],
-        text: String
+        answers: [String: AskAnswer]
     ) -> AskComposerSendTransition? {
         guard let request,
-              request.questions.indices.contains(currentPage) else {
+              request.questions.indices.contains(currentPage),
+              answers[request.questions[currentPage].id] != nil else {
             return nil
-        }
-
-        let activeQuestionID = request.questions[currentPage].id
-        let answers: [String: AskAnswer]
-        if let customAnswers = customAskAnswers(
-            request: request,
-            activeQuestionID: activeQuestionID,
-            draftAnswers: draftAnswers,
-            text: text
-        ) {
-            answers = customAnswers
-        } else {
-            guard draftAnswers[activeQuestionID] != nil else { return nil }
-            answers = draftAnswers
         }
 
         if shouldSubmitAskResponseImmediately(request: request, currentPage: currentPage) {

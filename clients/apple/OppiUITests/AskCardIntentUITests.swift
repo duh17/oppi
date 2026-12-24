@@ -23,14 +23,14 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
 
         let ignore = inCardIgnore
         hold()
-        XCTAssertTrue(ignore.waitUntilExists(timeout: 2), "In-card Ignore → should stay available after a selection")
+        XCTAssertTrue(ignore.waitUntilExists(timeout: 2), "In-card Skip should stay available after a selection")
         ignore.tap()
 
-        XCTAssertTrue(questionTwo.waitUntilExists(timeout: 2), "In-card Ignore should move to question two immediately")
+        XCTAssertTrue(questionTwo.waitUntilExists(timeout: 2), "In-card Skip should move to question two immediately")
         releaseDelay()
         XCTAssertFalse(
             questionThree.waitForExistence(timeout: 1),
-            "Releasing a cancelled delay must not skip past Ignore to question three"
+            "Releasing a cancelled delay must not skip past Skip to question three"
         )
         saveScreenshot(name: "ask-intent-ignore")
     }
@@ -76,15 +76,15 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
     /// Composer X (`chat.askIgnore`) is the busy empty-ask control. Selecting an
     /// option sets a draft answer, `canSend` becomes true, and production replaces
     /// X with Send. Option-then-X is not a reachable race. This tests the reachable
-    /// X path: ignore-all before any answer, which still marks submitted.
+    /// X path: decline-all before any answer, which still marks submitted.
     func testComposerXIgnoresRequestBeforeSelection() {
         launchIntentPreview()
         XCTAssertTrue(delayIdle.waitUntilExists(timeout: 2), "No delay should be pending before a selection")
 
-        let composerIgnore = app.buttons["Ignore request"]
+        let composerIgnore = app.buttons["Decline request"]
         XCTAssertTrue(
             composerIgnore.waitUntilExists(timeout: 2),
-            "Composer X (Ignore request) is reachable only before a selectable answer makes Send the primary action"
+            "Composer X (Decline request) is reachable only before a selectable answer makes Send the primary action"
         )
         composerIgnore.tap()
 
@@ -128,27 +128,18 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
             "Tall Ask preview must start unfocused so the keyboard-down slot can be measured"
         )
         saveScreenshot(name: "ask-tall-keyboard-down")
-        XCTAssertLessThanOrEqual(
-            scroll.frame.height,
-            380 + 1,
-            "Unfocused Ask slot must stay at its cap"
-        )
-        XCTAssertGreaterThan(
-            scroll.frame.height,
-            80,
-            "Tall Ask must occupy the capped slot when unfocused"
-        )
+        XCTAssertGreaterThanOrEqual(scroll.frame.minY, app.frame.minY + 20, "The card must stay under the screen's top")
+        XCTAssertGreaterThan(scroll.frame.height, app.frame.height / 2, "A long question takes the room there is")
+        let openHeight = scroll.frame.height
 
         let input = app.textViews["chat.input"]
         XCTAssertTrue(input.waitUntilExists(timeout: 5), "Composer input missing")
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitUntilExists(timeout: 5), "Keyboard did not appear")
         saveScreenshot(name: "ask-tall-keyboard-up")
-        XCTAssertLessThanOrEqual(
-            scroll.frame.height,
-            240 + 1,
-            "Focused Ask slot must stay at the keyboard cap"
-        )
+        XCTAssertLessThan(scroll.frame.height, openHeight - 100, "The card gives the keyboard its room")
+        XCTAssertGreaterThanOrEqual(scroll.frame.minY, app.frame.minY + 20, "The card must stay under the screen's top")
+        XCTAssertLessThanOrEqual(input.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "The field stays above the keyboard")
 
         scroll.swipeUp()
         scroll.swipeUp()
@@ -162,23 +153,23 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
     func testIgnoreHitTargetOutsideGlyph() {
         launchIntentPreview()
         let ignore = inCardIgnore
-        XCTAssertTrue(ignore.waitUntilExists(timeout: 2), "In-card Ignore → should be visible")
+        XCTAssertTrue(ignore.waitUntilExists(timeout: 2), "In-card Skip should be visible")
         XCTAssertGreaterThanOrEqual(
             ignore.frame.height,
             44,
-            "Ignore hit frame height must be at least 44pt, not the caption glyph"
+            "Skip hit frame height must be at least 44pt, not the caption glyph"
         )
         XCTAssertGreaterThanOrEqual(
             ignore.frame.width,
             44,
-            "Ignore hit frame width must be at least 44pt"
+            "Skip hit frame width must be at least 44pt"
         )
 
         let outsideGlyph = ignore.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88))
         outsideGlyph.tap()
         XCTAssertTrue(
             questionTwo.waitUntilExists(timeout: 2),
-            "A tap in the Ignore padding, outside the caption glyph, must still Ignore"
+            "A tap in the padding around Skip must still skip"
         )
         saveScreenshot(name: "ask-intent-ignore-hit")
     }
@@ -224,7 +215,7 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(optionA.value as? String, "Selected, multi-select")
         XCTAssertEqual(optionC.value as? String, "Selected, multi-select")
         XCTAssertEqual(app.descendants(matching: .any)["ask.option.d"].value as? String, "Not selected, multi-select")
-        XCTAssertTrue(inCardIgnoreStaysReachable, "Ignore is reachable after expanding")
+        XCTAssertTrue(app.buttons["ask.decline"].waitUntilExists(timeout: 2), "Decline is reachable after expanding")
         saveScreenshot(name: "ask-collapse-3-reexpanded")
 
         let header = app.staticTexts["Question: Which should we pursue?"]
@@ -234,7 +225,7 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         saveScreenshot(name: "ask-collapse-4-header-tap")
     }
 
-    /// A single-choice question whose context is cut off and whose options
+    /// A single-choice question with more context than the screen holds, whose options
     /// have detail pages: a tap on the option's title answers with it at once,
     /// with no detail page and no full-screen sheet in between.
     func testOptionTapChoosesItWhenContextIsLongAndOptionHasDetails() {
@@ -244,6 +235,7 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(cards.waitUntilExists(timeout: 5), "The option row should be on the card")
         saveScreenshot(name: "ask-option-detail-1-before-\(device)")
 
+        scrollTo(cards)
         cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
 
         XCTAssertTrue(
@@ -263,6 +255,7 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         let compact = app.descendants(matching: .any)["ask.option.compact"]
         XCTAssertTrue(compact.waitUntilExists(timeout: 5), "The option row should be on the card")
 
+        scrollTo(compact)
         // The link sits at the row's leading inset, its last line of text.
         compact.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
             .withOffset(CGVector(dx: 40, dy: -14))
@@ -274,12 +267,15 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         saveScreenshot(name: "ask-option-detail-3-view-details-\(device)")
     }
 
-    private var inCardIgnoreStaysReachable: Bool {
-        app.buttons["ask.ignore"].waitUntilExists(timeout: 2)
+    /// Scrolls the card until all of `option` stands in it.
+    private func scrollTo(_ option: XCUIElement) {
+        let scroll = app.scrollViews["chat.ask.scroll"]
+        for _ in 0..<6 where option.frame.maxY > scroll.frame.maxY { scroll.swipeUp(velocity: .slow) }
+        XCTAssertLessThanOrEqual(option.frame.maxY, scroll.frame.maxY, "The option must be reachable by scrolling")
     }
 
     private var inCardIgnore: XCUIElement {
-        app.buttons["Ignore \u{2192}"]
+        app.buttons["ask.ignore"]
     }
     private var delayPending: XCUIElement {
         app.staticTexts["Delay pending"]

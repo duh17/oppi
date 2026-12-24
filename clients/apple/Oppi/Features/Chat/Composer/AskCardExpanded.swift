@@ -53,17 +53,16 @@ enum AskCardExpanded {
 /// ┌──────────────────────────────────────┐
 /// │ ‹ Back    Question 1 of 3         ⤡ │
 /// ├──────────────────────────────────────┤
-/// │ Full question (Markdown)             │ scrolls
-/// │ [☑ Select multiple]                  │
-/// │ option rows                          │
+/// │ Headline                             │ scrolls
+/// │ the asker's words in their frame     │
+/// │ rows, or tiles side by side          │
 /// ├──────────────────────────────────────┤
-/// │ Or type your answer                  │ custom answers only
-/// │ [🎤 Type your answer…              ] │
-/// │ Ignore ›                      Send   │
+/// │ [🎤 Add a remark to Leaf…          ] │ where own words are taken
+/// │ Decline   Skip                Send   │
 /// └──────────────────────────────────────┘
 /// ```
 @MainActor
-final class AskCardExpandedViewController: UIViewController, RouterModalContainer, UITextViewDelegate {
+final class AskCardExpandedViewController: UIViewController, RouterModalContainer, LinksOpenAbove, UITextViewDelegate {
     var onDismissed: (() -> Void)?
     var onPageChange: ((Int) -> Void)?
     var onAnswersChange: (([String: AskAnswer]) -> Void)?
@@ -90,7 +89,6 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private var dictationPrefixText = ""
     private var builtRequest: AskRequest?
     private var builtPage: Int?
-    private var optionRows: [AskOptionChoiceRowView] = []
 
     private let header = UIView()
     private let backButton = UIButton(type: .system)
@@ -100,12 +98,10 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let questionTitleLabel = UILabel()
-    private let markdownView = AssistantMarkdownContentView()
-    private let selectionPillRow = UIView()
+    private let captionLabel = UILabel()
+    private let contextView = AskContextView(density: .expanded)
     private let linkRow = AskLinkRowView()
-    private let selectionPill = AskSelectionModePillView()
-    private let optionsStack = UIStackView()
-    private let multiSelectDone = UIButton(type: .system)
+    private let optionList = AskOptionListView(density: .expanded)
 
     private let bottomChrome = UIView()
     private let bottomDivider = UIView()
@@ -117,7 +113,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private var customTextHeight: NSLayoutConstraint?
     private let micButton = MicButtonChromeView()
     private let footerStack = UIStackView()
-    private let ignoreButton = UIButton(type: .system)
+    private let declineButton = UIButton(type: .system)
+    private let skipButton = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
     private let pinnedStack = UIStackView()
@@ -159,7 +156,16 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        fitContent()
         layoutPinnedActions()
+    }
+
+    /// The words and the tiles measure themselves at the sheet's width.
+    private func fitContent() {
+        let width = scrollView.bounds.width - AskStyle.pageEdge * 2
+        guard width > 1 else { return }
+        if !contextView.isHidden { contextView.fit(width: width) }
+        optionList.fit(width: width)
     }
 
     /// Voice state is `@Observable`; reading it here re-runs this on every
@@ -228,7 +234,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         backButton.configuration = backConfig
         backButton.addAction(UIAction { [weak self] _ in self?.navigateBack() }, for: .touchUpInside)
 
-        titleLabel.font = UIFont.scaled(.subheadline, .medium)
+        titleLabel.font = AskStyle.pageTitle
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textAlignment = .center
 
@@ -265,47 +271,30 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         scrollView.accessibilityIdentifier = "ask.approval.scroll"
         contentStack.axis = .vertical
         contentStack.alignment = .fill
-        contentStack.spacing = 20
+        contentStack.spacing = AskStyle.sectionGap
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(contentStack)
-        // The markdown view sizes itself (intrinsic height at its width).
-        markdownView.backgroundColor = .clear
-        markdownView.setContentCompressionResistancePriority(.required, for: .vertical)
-        selectionPill.translatesAutoresizingMaskIntoConstraints = false
-        selectionPillRow.addSubview(selectionPill)
-        NSLayoutConstraint.activate([
-            selectionPill.leadingAnchor.constraint(equalTo: selectionPillRow.leadingAnchor),
-            selectionPill.trailingAnchor.constraint(lessThanOrEqualTo: selectionPillRow.trailingAnchor),
-            selectionPill.topAnchor.constraint(equalTo: selectionPillRow.topAnchor),
-            selectionPill.bottomAnchor.constraint(equalTo: selectionPillRow.bottomAnchor),
-        ])
-        optionsStack.axis = .vertical
-        optionsStack.spacing = 10
-        multiSelectDone.addAction(UIAction { [weak self] _ in self?.confirmMultiSelect() }, for: .touchUpInside)
-        let doneRow = UIView()
-        multiSelectDone.translatesAutoresizingMaskIntoConstraints = false
-        doneRow.addSubview(multiSelectDone)
-        NSLayoutConstraint.activate([
-            multiSelectDone.centerXAnchor.constraint(equalTo: doneRow.centerXAnchor),
-            multiSelectDone.topAnchor.constraint(equalTo: doneRow.topAnchor),
-            multiSelectDone.bottomAnchor.constraint(equalTo: doneRow.bottomAnchor),
-            multiSelectDone.heightAnchor.constraint(equalToConstant: side),
-        ])
+        optionList.onTap = { [weak self] option in
+            guard let self, let question = self.currentQuestion else { return }
+            self.selectOption(option, question: question)
+        }
+        optionList.onOpen = { [weak self] option in
+            guard let self, let question = self.currentQuestion else { return }
+            self.presentDetail(option, question: question)
+        }
         questionTitleLabel.numberOfLines = 0
-        questionTitleLabel.adjustsFontForContentSizeCategory = true
-        for view in [
-            questionTitleLabel, markdownView, linkRow, selectionPillRow, optionsStack, doneRow
-        ] as [UIView] {
+        captionLabel.numberOfLines = 0
+        for view in [captionLabel, questionTitleLabel, contextView, linkRow, optionList] as [UIView] {
             contentStack.addArrangedSubview(view)
         }
-        contentStack.setCustomSpacing(10, after: questionTitleLabel)
-        contentStack.setCustomSpacing(12, after: linkRow)
+        contentStack.setCustomSpacing(4, after: captionLabel)
+        contentStack.setCustomSpacing(AskStyle.headlineToContext, after: questionTitleLabel)
 
         NSLayoutConstraint.activate([
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: AskStyle.pageEdge),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -AskStyle.pageEdge),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: AskStyle.pageTop),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -AskStyle.pageTop),
             scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
 
@@ -342,12 +331,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             bottomChrome.addSubview(view)
         }
 
-        customHint.font = UIFont.scaled(.subheadline, .medium)
-        customHint.adjustsFontForContentSizeCategory = true
-        customHint.text = "Or type your answer"
-        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let bodyFont = AskStyle.fieldText
         customPlaceholder.font = bodyFont
-        customPlaceholder.text = "Type your answer..."
         customPlaceholder.isUserInteractionEnabled = false
         customTextView.delegate = self
         customTextView.backgroundColor = .clear
@@ -384,9 +369,6 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         customPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         customTextView.addSubview(customPlaceholder)
         customField.addSubview(inputRow)
-        customField.layer.cornerRadius = 12
-        customField.layer.cornerCurve = .continuous
-        customField.layer.borderWidth = 1
         NSLayoutConstraint.activate([
             customPlaceholder.leadingAnchor.constraint(equalTo: customTextView.leadingAnchor),
             customPlaceholder.topAnchor.constraint(equalTo: customTextView.topAnchor, constant: 4),
@@ -404,13 +386,16 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         customStack.translatesAutoresizingMaskIntoConstraints = false
         customWrap.addSubview(customStack)
         NSLayoutConstraint.activate([
-            customStack.leadingAnchor.constraint(equalTo: customWrap.leadingAnchor, constant: 20),
-            customStack.trailingAnchor.constraint(equalTo: customWrap.trailingAnchor, constant: -20),
-            customStack.topAnchor.constraint(equalTo: customWrap.topAnchor, constant: 12),
+            customStack.leadingAnchor.constraint(equalTo: customWrap.leadingAnchor, constant: AskStyle.pageEdge),
+            customStack.trailingAnchor.constraint(equalTo: customWrap.trailingAnchor, constant: -AskStyle.pageEdge),
+            customStack.topAnchor.constraint(equalTo: customWrap.topAnchor, constant: AskStyle.pageBarTop),
             customStack.bottomAnchor.constraint(equalTo: customWrap.bottomAnchor, constant: -4),
         ])
 
-        ignoreButton.addAction(UIAction { [weak self] _ in self?.handleIgnore() }, for: .touchUpInside)
+        declineButton.accessibilityIdentifier = "ask.expanded.decline"
+        declineButton.addAction(UIAction { [weak self] _ in self?.declineAll() }, for: .touchUpInside)
+        skipButton.accessibilityIdentifier = "ask.expanded.skip"
+        skipButton.addAction(UIAction { [weak self] _ in self?.skipQuestion() }, for: .touchUpInside)
         nextButton.addAction(UIAction { [weak self] _ in self?.navigateForward() }, for: .touchUpInside)
         sendButton.addAction(UIAction { [weak self] _ in
             Task { await self?.sendCurrent() }
@@ -419,7 +404,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footerStack.axis = .horizontal
         footerStack.alignment = .center
-        for view in [ignoreButton, footerSpacer, nextButton, sendButton] as [UIView] {
+        footerStack.spacing = 20
+        for view in [declineButton, skipButton, footerSpacer, nextButton, sendButton] as [UIView] {
             footerStack.addArrangedSubview(view)
         }
 
@@ -453,15 +439,16 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             customWrap.leadingAnchor.constraint(equalTo: bottomChrome.leadingAnchor),
             customWrap.trailingAnchor.constraint(equalTo: bottomChrome.trailingAnchor),
             customWrap.topAnchor.constraint(equalTo: bottomDivider.bottomAnchor),
-            footerStack.leadingAnchor.constraint(equalTo: bottomChrome.leadingAnchor, constant: 20),
-            footerStack.trailingAnchor.constraint(equalTo: bottomChrome.trailingAnchor, constant: -20),
+            footerStack.leadingAnchor.constraint(equalTo: bottomChrome.leadingAnchor, constant: AskStyle.pageEdge),
+            footerStack.trailingAnchor.constraint(equalTo: bottomChrome.trailingAnchor, constant: -AskStyle.pageEdge),
             footerStack.topAnchor.constraint(equalTo: customWrap.bottomAnchor, constant: 6),
             footerStack.bottomAnchor.constraint(equalTo: bottomChrome.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            pinnedStack.leadingAnchor.constraint(equalTo: bottomChrome.leadingAnchor, constant: 20),
-            pinnedStack.trailingAnchor.constraint(equalTo: bottomChrome.trailingAnchor, constant: -20),
+            pinnedStack.leadingAnchor.constraint(equalTo: bottomChrome.leadingAnchor, constant: AskStyle.pageEdge),
+            pinnedStack.trailingAnchor.constraint(equalTo: bottomChrome.trailingAnchor, constant: -AskStyle.pageEdge),
             pinnedStack.topAnchor.constraint(equalTo: customWrap.bottomAnchor, constant: 10),
             pinnedStack.bottomAnchor.constraint(equalTo: bottomChrome.safeAreaLayoutGuide.bottomAnchor, constant: -10),
-            ignoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
+            declineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
+            skipButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
             nextButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
             sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
             closeDetailsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: side),
@@ -495,119 +482,91 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         request.map(AskCardExpanded.usesPinnedConfirmationActions) ?? false
     }
 
-    private var hasCustomTextForCurrentQuestion: Bool {
-        guard let question = currentQuestion else { return false }
-        return !(customTexts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Whether a lone question's Send has something to send: a tap answer sends itself.
+    private var showsSendForLoneQuestion: Bool {
+        guard let request, let question = currentQuestion, let answer = answers[question.id] else { return false }
+        return AskAnswerStyle.of(question, in: request, answer: answer) == .pick
     }
 
     // MARK: - Apply
 
     private func applyChrome() {
         guard let request else { return }
-        view.backgroundColor = colors.bg
-        bottomChrome.backgroundColor = colors.bg
-        divider.backgroundColor = colors.comment.withAlphaComponent(0.15)
-        bottomDivider.backgroundColor = colors.comment.withAlphaComponent(0.15)
-        collapseButton.configuration?.baseForegroundColor = colors.comment
-        titleLabel.textColor = colors.comment
+        view.backgroundColor = AskStyle.page(colors)
+        bottomChrome.backgroundColor = AskStyle.page(colors)
+        divider.backgroundColor = AskStyle.hairline(colors)
+        bottomDivider.backgroundColor = AskStyle.hairline(colors)
+        collapseButton.configuration?.baseForegroundColor = AskStyle.quiet(colors)
+        titleLabel.textColor = AskStyle.quiet(colors)
         titleLabel.text = isSingleQuestionSingleSelect
             ? nil
             : "Question \(currentPage + 1) of \(request.questions.count)"
         titleLabel.setHiddenIfChanged(isSingleQuestionSingleSelect)
         backButton.setHiddenIfChanged(isSingleQuestionSingleSelect || currentPage == 0)
-        backButton.configuration?.baseForegroundColor = colors.blue
+        backButton.configuration?.baseForegroundColor = AskStyle.accent(colors)
 
         linkRow.setHiddenIfChanged(request.link == nil)
         linkRow.apply(link: request.link, colors: colors)
 
         guard let question = currentQuestion else { return }
-        // The markdown view skips an unchanged configuration, so this only
-        // re-renders for a new question or a theme change (new palette).
-        // The first plain paragraph leads as a title, split the way the folded card
-        // splits it; the rest is Markdown.
+        // The first plain paragraph leads as a title, split the way the card splits it.
         let parts = AskCard.withContext(
             AskCard.inlineQuestionParts(for: question.question, title: question.title),
             of: question
         )
         if let title = parts.title {
-            questionTitleLabel.attributedText = AskQuestionPreviewView.titleText(
+            questionTitleLabel.attributedText = AskContextView.titleText(
                 title,
                 verbatim: parts.titleIsVerbatim,
-                font: UIFont.scaled(.body, .semibold),
-                color: colors.fg
+                font: AskStyle.headline(.expanded, for: title),
+                color: AskStyle.text(colors)
             )
             questionTitleLabel.accessibilityLabel = "Question: \(title)"
         } else {
             questionTitleLabel.attributedText = nil
         }
         questionTitleLabel.setHiddenIfChanged(parts.title == nil)
-        markdownView.setHiddenIfChanged(parts.body == nil)
-        markdownView.apply(configuration: .make(
-            content: parts.body ?? "",
-            isStreaming: false,
-            themeID: ThemeRuntimeState.currentThemeID(),
-            textSelectionEnabled: true,
-            resourceAccess: resourceAccess
-        ))
+        contextView.setHiddenIfChanged(parts.body == nil)
+        if let body = parts.body {
+            contextView.apply(
+                markdown: body,
+                isAgents: request.responseEncoding == .ask,
+                colors: colors,
+                resourceAccess: resourceAccess
+            )
+        }
+        captionLabel.font = AskStyle.caption
+        captionLabel.textColor = AskStyle.quiet(colors)
+        // Of several, the header says which one it is.
+        captionLabel.text = request.questions.count > 1
+            ? AskCardShared.selectionModeHint(for: question)
+            : AskCard.caption(of: question, at: currentPage, in: request)
+        captionLabel.setHiddenIfChanged(captionLabel.text == nil)
         let pageChanged = builtRequest?.id != request.id || builtPage != currentPage
         if builtRequest != request || builtPage != currentPage {
-            rebuildPage(question)
+            fadeToNewPage()
             if pageChanged, builtPage != nil {
                 scrollView.setContentOffset(.zero, animated: false)
             }
             builtRequest = request
             builtPage = currentPage
         }
-        selectionPill.apply(question: question, colors: colors)
-        selectionPillRow.setHiddenIfChanged(selectionPill.isHidden)
-        for (row, option) in zip(optionRows, question.options) {
-            row.apply(
-                option: option,
-                isSelected: AskCardShared.isOptionSelected(option, in: question, answers: answers),
-                isMultiSelect: question.multiSelect,
-                colors: colors
-            )
-        }
-
-        let count = AskCardShared.multiSelectCount(for: question, answers: answers) ?? 0
-        let showsDone = question.multiSelect && count > 0 && !isLastQuestionPage
-        multiSelectDone.superview?.setHiddenIfChanged(!showsDone)
-        if showsDone {
-            var config = UIButton.Configuration.plain()
-            config.title = "Done (\(count) selected)"
-            config.baseForegroundColor = colors.blue
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var outgoing = incoming
-                outgoing.font = UIFont.scaled(.subheadline, .semibold)
-                return outgoing
-            }
-            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18)
-            config.background.backgroundColor = colors.blue.withAlphaComponent(0.14)
-            config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
-            config.background.cornerRadius = 18
-            multiSelectDone.configuration = config
-        }
-
+        optionList.setHiddenIfChanged(question.options.isEmpty || usesPinnedConfirmationActions)
+        optionList.apply(
+            question: question,
+            picks: answers[question.id]?.picks ?? [],
+            style: AskAnswerStyle.of(question, in: request, answer: answers[question.id]),
+            colors: colors,
+            access: resourceAccess,
+            isEnabled: true
+        )
+        fitContent()
         applyCustomField(question: question)
         applyFooterActions()
         applyMic()
     }
 
-    /// New request or page: option rows rebuild once; selection changes
-    /// afterwards update rows in place.
-    private func rebuildPage(_ question: AskQuestion) {
-        optionRows.forEach { $0.removeFromSuperview() }
-        optionRows = []
-        if !usesPinnedConfirmationActions {
-            for option in question.options {
-                let row = AskOptionChoiceRowView(density: .expanded)
-                row.onTap = { [weak self] in self?.selectOption(option, question: question) }
-                row.onDetail = { [weak self] in self?.presentDetail(option, question: question) }
-                optionsStack.addArrangedSubview(row)
-                optionRows.append(row)
-            }
-        }
-        optionsStack.setHiddenIfChanged(optionRows.isEmpty)
+    private func fadeToNewPage() {
         if builtPage != nil, !reduceMotion {
             UIView.transition(
                 with: contentStack,
@@ -621,11 +580,18 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private func applyCustomField(question: AskQuestion) {
         let show = request.map(AskCardExpanded.pinsCustomAnswerInBottomChrome) ?? false
         customWrap.setHiddenIfChanged(!show)
-        customHint.textColor = colors.comment
-        customHint.setHiddenIfChanged(focusedQuestionId == question.id)
-        customPlaceholder.textColor = colors.comment
-        customField.backgroundColor = colors.bgHighlight
-        customField.layer.borderColor = colors.comment.withAlphaComponent(0.12).cgColor
+        let picks = answers[question.id]?.picks ?? []
+        let remark = ComposerPolicy.askRemarkTitle(question: question, picks: picks)
+        customHint.textColor = AskStyle.quiet(colors)
+        customHint.font = AskStyle.caption
+        customHint.text = remark.map { "Remark to \($0)" }
+        customHint.setHiddenIfChanged(remark == nil || (customTexts[question.id] ?? "").isEmpty)
+        customPlaceholder.text = ComposerPolicy.composerPlaceholder(
+            askRequest: request, askQuestion: question, askPicks: picks,
+            pendingReviewCommentCount: 0, isBusy: false, busyStreamingBehavior: .steer
+        )
+        customPlaceholder.textColor = AskStyle.quiet(colors)
+        AskStyle.field(customField.layer, colors)
         let text = customTexts[question.id] ?? ""
         let draft = dictationQuestionId == question.id
             ? ComposerShared.draftPaint(
@@ -636,14 +602,14 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             : ComposerShared.DraftPaint.none
         customTextView.applyStyledText(
             text,
-            font: UIFont.preferredFont(forTextStyle: .body),
-            baseColor: colors.fg,
+            font: AskStyle.fieldText,
+            baseColor: AskStyle.text(colors),
             volatileSuffixLength: draft.suffixLength,
             volatileColor: draft.foregroundColor(colors),
             volatileBackgroundColor: draft.backgroundColor(colors)
         )
         customPlaceholder.isHidden = !text.isEmpty
-        customTextView.tintColor = colors.blue
+        customTextView.tintColor = AskStyle.accent(colors)
         if customTextView.isKeyboardSuppressed != suppressKeyboard {
             customTextView.setKeyboardSuppressed(suppressKeyboard)
         }
@@ -658,80 +624,26 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     }
 
     private func applyFooterActions() {
-        let onBlue = ComposerColorContrast.foreground(for: colors.blue, fg: colors.fg, bg: colors.bg)
         if usesPinnedConfirmationActions {
             footerStack.setHiddenIfChanged(true)
             pinnedStack.setHiddenIfChanged(false)
-            var closeConfig = UIButton.Configuration.plain()
-            closeConfig.title = AskCardExpanded.confirmationDismissTitle
-            closeConfig.baseForegroundColor = colors.comment
-            closeDetailsButton.configuration = closeConfig
-            cancelConfirmButton.configuration = Self.filledConfiguration(
-                title: "Cancel", foreground: colors.fg, fill: colors.bgHighlight, weight: .medium
-            )
-            confirmButton.configuration = Self.filledConfiguration(
-                title: "Confirm", foreground: onBlue, fill: colors.blue, weight: .semibold
-            )
+            closeDetailsButton.configuration = AskStyle.button(.quiet, title: AskCardExpanded.confirmationDismissTitle, colors)
+            cancelConfirmButton.configuration = AskStyle.button(.normal, title: "Cancel", colors)
+            confirmButton.configuration = AskStyle.button(.main, title: "Confirm", colors)
             layoutPinnedActions()
             return
         }
         footerStack.setHiddenIfChanged(false)
         pinnedStack.setHiddenIfChanged(true)
 
-        var ignoreConfig = UIButton.Configuration.plain()
-        ignoreConfig.title = isLastQuestionPage ? "Ignore & Send" : "Ignore"
-        ignoreConfig.image = UIImage(
-            systemName: "chevron.right",
-            withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption1)
-        )
-        ignoreConfig.imagePlacement = .trailing
-        ignoreConfig.imagePadding = 4
-        ignoreConfig.baseForegroundColor = colors.comment
-        ignoreConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8)
-        ignoreButton.configuration = ignoreConfig
-
-        let showsSend: Bool
-        if isSingleQuestionSingleSelect {
-            showsSend = hasCustomTextForCurrentQuestion
-        } else {
-            showsSend = isLastQuestionPage
-        }
-        nextButton.setHiddenIfChanged(isSingleQuestionSingleSelect || isLastQuestionPage)
-        sendButton.setHiddenIfChanged(!showsSend)
-        sendButton.configuration = Self.filledConfiguration(
-            title: "Send", foreground: onBlue, fill: colors.blue, weight: .semibold
-        )
-
-        var nextConfig = UIButton.Configuration.plain()
-        nextConfig.title = "Next"
-        nextConfig.image = UIImage(
-            systemName: "chevron.right",
-            withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption1, scale: .medium)
-        )
-        nextConfig.imagePlacement = .trailing
-        nextConfig.imagePadding = 4
-        nextConfig.baseForegroundColor = colors.blue
-        nextButton.configuration = nextConfig
-    }
-
-    private static func filledConfiguration(
-        title: String,
-        foreground: UIColor,
-        fill: UIColor,
-        weight: UIFont.Weight
-    ) -> UIButton.Configuration {
-        var config = UIButton.Configuration.plain()
-        config.title = title
-        config.baseForegroundColor = foreground
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UIFont.scaled(.body, weight)
-            return outgoing
-        }
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
-        config.background.backgroundColor = fill
-        config.background.cornerRadius = 12
-        return config
+        let isSeveral = (request?.questions.count ?? 1) > 1
+        declineButton.configuration = AskStyle.button(.quiet, title: "Decline", colors)
+        skipButton.configuration = AskStyle.button(.quiet, title: isLastQuestionPage ? "Skip & Send" : "Skip", colors)
+        skipButton.setHiddenIfChanged(!isSeveral)
+        nextButton.setHiddenIfChanged(!isSeveral || isLastQuestionPage)
+        nextButton.configuration = AskStyle.button(.main, title: "Next", colors)
+        sendButton.setHiddenIfChanged(isSeveral ? !isLastQuestionPage : !showsSendForLoneQuestion)
+        sendButton.configuration = AskStyle.button(.main, title: "Send", colors)
     }
 
     /// Confirm / Cancel / Close Details sit in one row when they fit and
@@ -744,7 +656,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             + cancelConfirmButton.intrinsicContentSize.width
             + confirmButton.intrinsicContentSize.width
             + 52
-        let vertical = needed > width - 40
+        let vertical = needed > width - AskStyle.pageEdge * 2
         guard vertical != (pinnedStack.axis == .vertical) else { return }
         let ordered: [UIView] = vertical
             ? [confirmButton, cancelConfirmButton, closeDetailsButton]
@@ -768,7 +680,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         let presentation = owns
             ? ComposerShared.micButtonPresentation(for: manager, owner: .askCard)
             : ComposerShared.blockedMicButtonPresentation(for: manager)
-        micButton.apply(presentation: presentation, accentColor: colors.blue, diameter: 32)
+        micButton.apply(presentation: presentation, accentColor: AskStyle.accent(colors), diameter: 32)
         micButton.isEnabled = presentation.isEnabled
         micButton.accessibilityLabel = presentation.accessibilityLabel
         micButton.accessibilityValue = presentation.accessibilityValue
@@ -788,42 +700,40 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             resourceAccess: resourceAccess,
             isSelected: { [weak self] option in
                 guard let self else { return false }
-                return AskCardShared.isOptionSelected(option, in: question, answers: self.answers)
+                return self.answers[question.id]?.picks.contains(option.value) == true
             },
             from: self,
-            onChoose: { [weak self] option in self?.selectOption(option, question: question) }
+            onChoose: { [weak self] option in self?.selectOption(option, question: question, clears: false) }
         )
     }
 
-    private func selectOption(_ option: AskOption, question: AskQuestion) {
+    private func selectOption(_ option: AskOption, question: AskQuestion, clears: Bool = true) {
         if let link = request?.link, option.value == ExtensionUIRequest.confirmValue {
             // The person consented: open the page where the app cannot read it, then answer.
             AskLinkOpener.open(link, from: self)
         }
-        cancelDictationIfNeeded(for: question.id)
-        suppressKeyboard = false
-        focusedQuestionId = nil
-        customTexts[question.id] = ""
-        var singleSelected = false
-        AskCardShared.handleOptionTap(option, question: question, answers: &answers) {
-            singleSelected = true
-        }
+        guard let request else { return }
+        let outcome = AskCardShared.handleOptionTap(
+            option, question: question, in: request, clears: clears, answers: &answers
+        )
         onAnswersChange?(answers)
-        if singleSelected, isSingleQuestionSingleSelect {
+        if outcome == .answered, request.questions.count == 1 {
             dismissAndSubmit()
             return
         }
         applyChrome()
     }
 
-    private func confirmMultiSelect() {
-        AppHaptics.impact(style: .light)
-        if !isLastQuestionPage {
-            navigateForward()
-        }
+    private func declineAll() {
+        AppHaptics.impact(style: .soft)
+        cancelDictationIfNeeded()
+        suppressKeyboard = false
+        Router.finish(self)
+        onIgnoreAll?()
     }
 
-    private func handleIgnore() {
+    /// Passes over one of several questions: an answer it had is left out.
+    private func skipQuestion() {
         AppHaptics.impact(style: .soft)
         if let question = currentQuestion {
             cancelDictationIfNeeded(for: question.id)
@@ -833,11 +743,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             customTexts[question.id] = ""
             onAnswersChange?(answers)
         }
-        if isSingleQuestionSingleSelect {
-            suppressKeyboard = false
-            Router.finish(self)
-            onIgnoreAll?()
-        } else if isLastQuestionPage {
+        if isLastQuestionPage {
             Task { await sendCurrent() }
         } else {
             navigateForward()
@@ -904,10 +810,13 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
 
     // MARK: - Custom text
 
+    /// The question's words as typed or dictated, beside its picks.
     private func commitCustomText(for question: AskQuestion) {
-        let text = (customTexts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        answers[question.id] = .custom(text)
+        answers[question.id] = AskAnswer(
+            picks: answers[question.id]?.picks ?? [],
+            words: customTexts[question.id],
+            multiSelect: question.multiSelect
+        )
         onAnswersChange?(answers)
     }
 
@@ -922,18 +831,14 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         guard let question = currentQuestion else { return }
         commitCustomText(for: question)
         focusedQuestionId = nil
-        if isSingleQuestionSingleSelect {
+        if isSingleQuestionSingleSelect, answers[question.id] != nil {
             suppressKeyboard = false
             dismissAndSubmit()
         }
     }
 
     private func loadCustomTextsFromAnswers() {
-        for (key, answer) in answers {
-            if case .custom(let text) = answer {
-                customTexts[key] = text
-            }
-        }
+        customTexts = answers.compactMapValues(\.words)
     }
 
     // MARK: - Dictation
@@ -1003,11 +908,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private func setDictatedText(_ combined: String, for questionId: String) {
         guard combined != customTexts[questionId] else { return }
         customTexts[questionId] = combined
-        let trimmed = combined.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            answers[questionId] = .custom(trimmed)
-            onAnswersChange?(answers)
-        }
+        if let question = request?.questions.first(where: { $0.id == questionId }) { commitCustomText(for: question) }
         if let question = currentQuestion {
             applyCustomField(question: question)
             applyFooterActions()
@@ -1022,7 +923,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             await ComposerShared.finishOwnedVoiceInputBeforeSubmit(
                 manager: manager,
                 owner: .askCard,
-                setText: { [weak self] value in self?.customTexts[questionId] = value },
+                setText: { [weak self] value in self?.setDictatedText(value, for: questionId) },
                 getTextBeforeRecording: { [weak self] in self?.dictationPrefixText },
                 setTextBeforeRecording: { [weak self] value in self?.dictationPrefixText = value ?? "" },
                 setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value }
@@ -1101,11 +1002,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         let newValue = textView.text ?? ""
         customTexts[question.id] = newValue
         customPlaceholder.isHidden = !newValue.isEmpty
-        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            answers[question.id] = .custom(trimmed)
-            onAnswersChange?(answers)
-        }
+        commitCustomText(for: question)
         applyCustomField(question: question)
         applyFooterActions()
     }

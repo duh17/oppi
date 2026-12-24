@@ -3,6 +3,7 @@
 export type * from "./types/icon.js";
 export type * from "./types/worktree.js";
 export * from "./types/session.js";
+export type * from "./types/ask.js";
 export type * from "./types/device.js";
 export type * from "./types/shared.js";
 export type * from "./types/git.js";

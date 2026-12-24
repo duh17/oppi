@@ -5,12 +5,8 @@ enum ComposerInputMetrics {
     static let controlDiameter: CGFloat = 44
     static let inlineMaxLines = 8
     static let inlineMaxLinesWithAttachments = 4
-    /// Leaves room for a four-line response and the composer action row above
-    /// the iPhone keyboard. Longer inline asks scroll within this viewport.
-    static let inlineAskCardMaxHeightWithKeyboard: CGFloat = 240
-    /// Without the keyboard there is room for a title, a few lines of the
-    /// message, two or three options, and the action row.
-    static let inlineAskCardMaxHeight: CGFloat = 380
+    /// The least a question's card keeps, however little room the keyboard and the field leave.
+    static let leastAskCardHeight: CGFloat = 132
     static let inlineTextMinHeight: CGFloat = 40
 
     static func maxTextHeight(

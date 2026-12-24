@@ -15,8 +15,10 @@ extension ComposerBarController {
         let submitted = isCurrentAskSubmitted
         switch kind {
         case .send:
-            let look = ComposerPrimaryActionLook.send(busy: content.isBusy, colors: colors)
-            if canSend || inFlight {
+            let look = ComposerPrimaryActionLook.send(busy: content.isBusy && askFieldState == nil, colors: colors)
+            if askSendGoesOn {
+                primaryButton.apply(title: "Next", colors: colors)
+            } else if canSend || inFlight {
                 primaryButton.apply(look, showsProgress: inFlight)
             } else {
                 primaryButton.apply(
@@ -30,7 +32,8 @@ extension ComposerBarController {
             }
             primaryButton.isEnabled = canSend && !inFlight && !submitted
             primaryButton.accessibilityIdentifier = content.sendAccessibilityIdentifier
-            primaryButton.accessibilityLabel = inFlight ? "Sending" : "Send"
+            primaryButton.accessibilityLabel = inFlight ? "Sending" : askSendGoesOn ? "Next question" : "Send"
+            primaryButton.accessibilityHint = nil
         case .ignoreAsk:
             primaryButton.apply(
                 systemImage: "xmark",
@@ -42,8 +45,8 @@ extension ComposerBarController {
             )
             primaryButton.isEnabled = !submitted
             primaryButton.accessibilityIdentifier = "chat.askIgnore"
-            primaryButton.accessibilityLabel = "Ignore request"
-            primaryButton.accessibilityHint = "Responds to the current extension request as ignored"
+            primaryButton.accessibilityLabel = "Decline request"
+            primaryButton.accessibilityHint = "Answers none of its questions"
         case .stop:
             primaryButton.apply(
                 .stop(stopping: content.isStopping, colors: colors),
@@ -111,7 +114,7 @@ extension ComposerBarController {
             accentColor: accent,
             diameter: ComposerInputMetrics.controlDiameter
         )
-        micButton.isEnabled = presentation.isEnabled
+        micButton.isEnabled = presentation.isEnabled && !isCurrentAskSubmitted
         micButton.accessibilityLabel = presentation.accessibilityLabel
         micButton.accessibilityValue = presentation.accessibilityValue
         let offersLiveVoice = host.content.onLiveVoiceSelected != nil

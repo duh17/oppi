@@ -123,6 +123,8 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
     /// extension request's title). Local to the app: it is not on the wire, so a
     /// decoded question has none. When set, `question` starts with it verbatim.
     let title: String?
+    /// When it was asked; nil where the sender does not say.
+    let askedAt: Date?
 
     init(
         id: String,
@@ -130,7 +132,8 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
         options: [AskOption],
         multiSelect: Bool,
         title: String? = nil,
-        context: String? = nil
+        context: String? = nil,
+        askedAt: Date? = nil
     ) {
         self.id = id
         self.question = question
@@ -138,6 +141,7 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
         self.options = options
         self.multiSelect = multiSelect
         self.title = title
+        self.askedAt = askedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -148,10 +152,11 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
         options = try c.decode([AskOption].self, forKey: .options)
         multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
         title = nil
+        askedAt = try c.decodeIfPresent(Double.self, forKey: .at).map { Date(timeIntervalSince1970: $0 / 1000) }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, question, context, options, multiSelect
+        case id, question, context, options, multiSelect, at
     }
 
     /// The context note when it has text.
@@ -168,12 +173,50 @@ struct AskOption: Sendable, Equatable, Decodable {
     /// A Markdown page that explains the option (screenshots, mockup links,
     /// diffs). Optional on the wire; an app that predates it ignores the key.
     let detail: String?
+    /// The sender would take this one.
+    let recommended: Bool
+    /// What the option stands for: a picture or clip on the card, any other file as a row.
+    let file: ArtifactFile?
+    /// Why to take it, without what `recommended` and `file` say. A sender of those may
+    /// say all three in `description` too, for an app that reads neither.
+    let why: String?
 
-    init(value: String, label: String, description: String? = nil, detail: String? = nil) {
+    init(
+        value: String,
+        label: String,
+        description: String? = nil,
+        detail: String? = nil,
+        recommended: Bool = false,
+        file: ArtifactFile? = nil,
+        why: String? = nil
+    ) {
         self.value = value
         self.label = label
         self.description = description
         self.detail = detail
+        self.recommended = recommended
+        self.file = file
+        self.why = why
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        value = try c.decode(String.self, forKey: .value)
+        label = try c.decode(String.self, forKey: .label)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        recommended = try c.decodeIfPresent(Bool.self, forKey: .recommended) ?? false
+        file = try c.decodeIfPresent(ArtifactFile.self, forKey: .file)
+        why = try c.decodeIfPresent(String.self, forKey: .why)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case value, label, description, detail, recommended, file, why
+    }
+
+    /// The line under the label.
+    var reason: String? {
+        Self.nonBlank(why ?? description)
     }
 
     /// The detail page when it has text; the card opens it on tap.

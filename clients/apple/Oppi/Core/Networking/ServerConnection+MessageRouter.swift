@@ -304,6 +304,13 @@ extension ServerConnection {
             return true
         }
 
+        // Whoever sent the answer hears how it went (`respondToExtensionUI`); one sent without
+        // waiting for the result still says why it failed, in the server's own words.
+        if command == "extension_ui_response" {
+            if !success, requestId == nil, let error { extensionToast = error }
+            return true
+        }
+
         if command == "get_queue" || command == "remove_queued_message" {
             let effects = ServerMessageEffects.queueEffectsForCommandResult(
                 command: command,

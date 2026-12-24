@@ -1,5 +1,12 @@
 import Foundation
 
+/// How far the person got with a question: what is picked and written, and where they were.
+struct AskDraft: Equatable, Sendable {
+    var page = 0
+    var answers: [String: AskAnswer] = [:]
+    var isCollapsed = false
+}
+
 /// Observable store for pending AskCard prompts (agent questions to the user).
 ///
 /// A session can have multiple blocking extension UI requests pending at once
@@ -13,6 +20,13 @@ import Foundation
 final class AskRequestStore {
     // Per-server backing storage: server id -> session id -> queued asks.
     private var serverPending: [String: [String: [AskRequest]]] = [:]
+
+    /// Half-made answers by request, so that leaving a chat loses none. In memory only.
+    @ObservationIgnored private var drafts: [String: AskDraft] = [:]
+
+    func draft(for requestId: String) -> AskDraft? { drafts[requestId] }
+
+    func setDraft(_ draft: AskDraft?, for requestId: String) { drafts[requestId] = draft }
 
     /// Which server's asks are currently active.
     private(set) var activeServerId: String?
@@ -73,6 +87,7 @@ final class AskRequestStore {
     /// Remove one request by id, preserving other queued requests for the same session.
     @discardableResult
     func remove(id requestId: String) -> [(sessionId: String, request: AskRequest)] {
+        drafts[requestId] = nil
         var queues = activePendingQueues
         var removed: [(sessionId: String, request: AskRequest)] = []
 

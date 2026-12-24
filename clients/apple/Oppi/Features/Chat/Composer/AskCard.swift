@@ -7,8 +7,10 @@ import UIKit
 @MainActor
 @Observable
 final class AskResponseSubmission {
-    enum Result {
+    enum Result: Equatable {
         case completed, retryableFailure
+        /// The server did not take it, and says why in words for the person.
+        case refused(String)
         /// Nothing left the device (the person chose Not Now on AI sharing consent): the
         /// request is open again as it was, with no failure to report.
         case notSent
@@ -20,6 +22,7 @@ final class AskResponseSubmission {
     typealias Delivery = (@escaping Completion) -> Void
 
     private(set) var phase: Phase = .idle
+    private var refusal: String?
     private var requestID: String?
     private var attemptID: UUID?
     private var completions: [Completion] = []
@@ -29,6 +32,11 @@ final class AskResponseSubmission {
         case .inFlight(let id), .completed(let id): id
         case .idle, .failed: nil
         }
+    }
+
+    /// Why the last answer to `requestID` didn't go through, in words for the person.
+    func failure(of requestID: String) -> String? {
+        phase == .failed(requestID) ? refusal ?? "Couldn't confirm response. Try again." : nil
     }
 
     func blocksResponse(to requestID: String) -> Bool {
@@ -62,9 +70,10 @@ final class AskResponseSubmission {
         deliver { [self] result in
             guard attemptID == attempt else { return }
             attemptID = nil
+            refusal = if case .refused(let words) = result { words } else { nil }
             phase = switch result {
             case .completed: .completed(requestID)
-            case .retryableFailure: .failed(requestID)
+            case .retryableFailure, .refused: .failed(requestID)
             case .notSent: .idle
             }
             finishCallbacks(result)
@@ -101,14 +110,16 @@ final class AskResponseSubmission {
 
 /// Rules for the inline Ask card in the composer (`AskCardViewController`).
 ///
-/// A single question with single choice sends on tap. Several questions page,
-/// one question per page, with no extra review page. Inline question text is
-/// capped so an urgent approval cannot cover the whole chat; the expanded
-/// sheet shows the full request.
+/// `AskAnswerStyle` says whether a tap sends or marks. Several questions page,
+/// one question per page, with no extra review page. The card shows all of a
+/// question and scrolls once it fills the room there is.
 @MainActor
 enum AskCard {
     static let quietControlMinimumHitSize: CGFloat = ComposerInputMetrics.controlDiameter
+    /// Passes over one of several questions.
     static let ignoreAccessibilityIdentifier = "ask.ignore"
+    /// Refuses the whole request.
+    static let declineAccessibilityIdentifier = "ask.decline"
     /// The chevron in the open card's header that folds it to the bar.
     static let collapseAccessibilityIdentifier = "ask.collapse"
     /// The folded bar; one button that opens the card again.
@@ -123,10 +134,19 @@ enum AskCard {
         let source = parts.title ?? parts.body ?? summary
         let text = parts.titleIsVerbatim
             ? source
-            : AskQuestionPreviewView.inlineMarkdown(source, font: .preferredFont(forTextStyle: .subheadline), color: .label).string
+            : AskContextView.inlineMarkdown(source, font: .preferredFont(forTextStyle: .subheadline), color: .label).string
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         return line.isEmpty ? "Review this request." : line
+    }
+
+    /// The small line over a question: "Question · 2m ago", "Question 1 of 2 · Pick any number".
+    static func caption(of question: AskQuestion, at page: Int, in request: AskRequest, now: Date = .now) -> String {
+        let total = request.questions.count
+        var parts = [total > 1 ? "Question \(page + 1) of \(total)" : "Question"]
+        if let hint = AskCardShared.selectionModeHint(for: question) { parts.append(hint) }
+        if parts.count == 1, total == 1, let asked = question.askedAt { parts.append(asked.relativeString(relativeTo: now)) }
+        return parts.joined(separator: " \u{00B7} ")
     }
 
     static func pageAccessibilityIdentifier(_ page: Int) -> String {
@@ -158,19 +178,9 @@ enum AskCard {
         let questionCount = request.questions.count
         let answeredCount = answers.count
         let selectedCount = answers.values.reduce(0) { count, answer in
-            switch answer {
-            case .single:
-                return count + 1
-            case .multi(let values):
-                return count + values.count
-            case .custom:
-                return count + 1
-            }
+            count + max(answer.picks.count, 1)
         }
-        let hasCustomAnswer = answers.values.contains { answer in
-            if case .custom = answer { return true }
-            return false
-        }
+        let hasCustomAnswer = answers.values.contains { $0.words != nil }
 
         return AppAskResponse(
             durationMs: durationMs,
@@ -219,16 +229,7 @@ enum AskCard {
         )
     }
 
-    static func inlineQuestionLineLimit(for category: UIContentSizeCategory) -> Int {
-        category.isAccessibilityCategory ? 8 : 6
-    }
-
-    /// Lines a title may take when a Markdown body follows it.
-    static func inlineTitleLineLimit(for category: UIContentSizeCategory) -> Int {
-        category.isAccessibilityCategory ? 5 : 3
-    }
-
-    /// The folded card's question, split into a title line and a Markdown body.
+    /// A question, split into a title line and a Markdown body.
     struct InlineQuestionParts: Equatable {
         /// The sender's own title, or the question's first paragraph when it is
         /// plain text.
@@ -240,8 +241,7 @@ enum AskCard {
         var titleIsVerbatim = false
     }
 
-    /// The question's context note follows its body, so the folded card's
-    /// fading preview and the expanded sheet show it under the question.
+    /// The question's context note follows its body.
     static func withContext(_ parts: InlineQuestionParts, of question: AskQuestion) -> InlineQuestionParts {
         guard let context = question.contextMarkdown else { return parts }
         let body = [parts.body, context].compactMap(\.self).joined(separator: "\n\n")
@@ -374,26 +374,6 @@ enum AskCard {
     private static func normalizedCommandPreview(_ command: String) -> String? {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    static func usesInlineQuestionPreview(
-        _ question: String,
-        contentSizeCategory: UIContentSizeCategory
-    ) -> Bool {
-        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        let nonEmptyLineCount = trimmed
-            .split(whereSeparator: \.isNewline)
-            .filter { !String($0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .count
-
-        if nonEmptyLineCount > inlineQuestionLineLimit(for: contentSizeCategory) {
-            return true
-        }
-
-        let characterLimit = contentSizeCategory.isAccessibilityCategory ? 420 : 280
-        return trimmed.count > characterLimit
     }
 
     /// VoiceOver announcement text when the page changes.

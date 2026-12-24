@@ -140,7 +140,7 @@ extension AppOpener {
             toastUnreachableIfFirstAttempt(target.serverId)
             return .unreachable
         }
-        await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation) { [weak self] in
+        await showLinkedFile(target, generation: generation) { [weak self] in
             self?.openLinkedFile(target, reference: reference)
         }
         return .finished
@@ -532,8 +532,9 @@ extension AppOpener {
                 return .unreachable
             }
 
-            await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation) { [weak self] in
-                self?.openLinkedFile(Self.linkedFileTarget(file, reference: reference), reference: reference)
+            let target = Self.linkedFileTarget(file, reference: reference)
+            await showLinkedFile(target, generation: generation) { [weak self] in
+                self?.openLinkedFile(target, reference: reference)
             }
             return .finished
 
@@ -552,8 +553,9 @@ extension AppOpener {
                 return .unreachable
             }
 
-            await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation) { [weak self] in
-                self?.openLinkedFile(Self.linkedFileTarget(file, reference: reference), reference: reference)
+            let target = Self.linkedFileTarget(file, reference: reference)
+            await showLinkedFile(target, generation: generation) { [weak self] in
+                self?.openLinkedFile(target, reference: reference)
             }
             return .finished
         }
@@ -687,6 +689,26 @@ extension AppOpener {
         )
     }
 
+    /// Shows a linked file above a question that is open in front (`LinksOpenAbove`), so its
+    /// answer stays as it is; else `navigate` puts it in the window once nothing covers that.
+    private func showLinkedFile(
+        _ target: WorkspaceLinkedFileNavTarget,
+        generation: UInt64,
+        navigate: @escaping @MainActor () -> Void
+    ) async {
+        guard let front = FullScreenViewerPresentationPolicy.screenForLinksAbove(from: navigation.window?.rootViewController),
+              let root = AppRootEnvironment.near(front) else {
+            await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation, navigate: navigate)
+            return
+        }
+        let screen = WorkspaceLinkedFileViewController(target: target, root: root)
+        screen.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak screen] _ in
+            guard let screen else { return }
+            Router.finish(screen)
+        })
+        Router.present(screen, presentation: .largeViewer(over: front.view).inNavigation(), from: front)
+    }
+
     // MARK: - File links
 
     func handleFileLink(
@@ -707,7 +729,7 @@ extension AppOpener {
             return .unreachable
         }
 
-        await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation) { [weak self] in
+        await showLinkedFile(target, generation: generation) { [weak self] in
             self?.openSideContent(PaneOpenContent(file: target), kind: .file)
         }
         return .finished

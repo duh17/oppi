@@ -660,9 +660,19 @@
             {
               "value": "yes",
               "label": "Yes",
-              "detail": "Runs `migrate`.\n\n[Diff](plan.diff)"
+              "description": "Recommended · Runs in a minute · plan.diff",
+              "detail": "Runs `migrate`.\n\n[Diff](plan.diff)",
+              "recommended": true,
+              "why": "Runs in a minute",
+              "file": {
+                "kind": "diff",
+                "name": "plan.diff",
+                "size": 2048,
+                "path": "plan.diff"
+              }
             }
-          ]
+          ],
+          "at": 1791650040000
         }
       ],
       "allowCustom": false,

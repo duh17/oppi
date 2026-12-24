@@ -140,7 +140,7 @@ struct AskSubmissionRecoveryTests {
                 #expect(composer.phase == .inFlight("ask"))
             },
             isPending: { events.append("pending"); return true },
-            showFailure: { _ in events.append("failure") }
+            showFailure: { _, _ in events.append("failure") }
         )
         done?(failure)
         #expect(events == ["send", "pending", "reconcile", "pending", "failure"])
@@ -151,7 +151,7 @@ struct AskSubmissionRecoveryTests {
             send: { events.append("retry") },
             reconcile: { Issue.record("Success must not hydrate dialogs") },
             isPending: { true },
-            showFailure: { _ in Issue.record("Success must not show a failure") }
+            showFailure: { _, _ in Issue.record("Success must not show a failure") }
         )
         done?(success)
         #expect(card.phase == .completed("ask"))
@@ -168,7 +168,7 @@ struct AskSubmissionRecoveryTests {
             send: { throw DeliveryFailure.offline },
             reconcile: { pending = false },
             isPending: { pending },
-            showFailure: { _ in Issue.record("Settled requests are not retryable failures") }
+            showFailure: { _, _ in Issue.record("Settled requests are not retryable failures") }
         )
         done?(result)
         #expect(submission.phase == .completed("ask"))
@@ -180,9 +180,40 @@ struct AskSubmissionRecoveryTests {
             send: { throw DeliveryFailure.offline },
             reconcile: { /* Existing hydration leaves the pending projection unchanged on failure. */ },
             isPending: { true },
-            showFailure: { _ in }
+            showFailure: { _, _ in }
         )
         #expect(result == .retryableFailure)
+    }
+
+    /// Asked where the answer would go, the person said Not Now: the question is open as it was.
+    @Test func answerNotAllowedToGoLeavesTheQuestionOpen() async {
+        let moved = AISharingRequired(
+            provider: "lab", feature: nil, target: nil, host: "b.example.com", destination: .init(kind: "cloud", name: "Lab")
+        )
+        let result = await ChatViewController.deliverAskResponse(
+            send: { throw AISharingRequiredError(required: moved) },
+            reconcile: { Issue.record("Nothing was sent, so there is nothing to ask the server") },
+            isPending: { true },
+            showFailure: { _, _ in Issue.record("Not Now is no failure") }
+        )
+        #expect(result == .notSent)
+    }
+
+    /// The server names why it did not take an answer: said on the card while the question is
+    /// open, and otherwise, as it was not this answer that settled it.
+    @Test(arguments: [true, false])
+    func refusedAnswerSaysTheServersWords(staysOpen: Bool) async {
+        var pending = true
+        var shown: [(words: String, isPending: Bool)] = []
+        let result = await ChatViewController.deliverAskResponse(
+            send: { throw AskAnswerRefused(words: "This question no longer waits for you.") },
+            reconcile: { pending = staysOpen },
+            isPending: { pending },
+            showFailure: { shown.append(($0.localizedDescription, $1)) }
+        )
+        #expect(result == (staysOpen ? .refused("This question no longer waits for you.") : .completed))
+        #expect(shown.map(\.words) == ["This question no longer waits for you."])
+        #expect(shown.map(\.isPending) == [staysOpen])
     }
 
     @Test(arguments: [true, false])
@@ -208,7 +239,7 @@ struct AskSubmissionRecoveryTests {
                 send: { throw DeliveryFailure.offline },
                 reconcile: { await connection.hydrateSessionDialogs(sessionId: "s") },
                 isPending: { connection.askRequestStore.pending(for: "s")?.id == "A" },
-                showFailure: { _ in Issue.record("A settled while hydration was pending") }
+                showFailure: { _, _ in Issue.record("A settled while hydration was pending") }
             )
             complete?(result)
             return result
@@ -235,7 +266,7 @@ struct AskSubmissionRecoveryTests {
             send: { throw DeliveryFailure.offline },
             reconcile: { Issue.record("An obsolete response must not start snapshot repair") },
             isPending: { false },
-            showFailure: { _ in Issue.record("Settled requests must stay closed") }
+            showFailure: { _, _ in Issue.record("Settled requests must stay closed") }
         )
         #expect(result == .completed)
     }
@@ -296,7 +327,7 @@ struct AskSubmissionRecoveryTests {
     }
 
     @Test func failureRestoresCustomDraftAndPreservesPage() {
-        var state = AskComposerClearingState(currentPage: 1, draftAnswers: ["q": .custom("keep this")])
+        let state = AskComposerClearingState(currentPage: 1, draftAnswers: ["q": .custom("keep this")])
         let request = AskRequest(id: "ask", sessionId: "s", questions: [
             AskQuestion(id: "first", question: "First", options: [], multiSelect: false),
             AskQuestion(id: "q", question: "Last", options: [], multiSelect: false),

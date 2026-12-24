@@ -157,6 +157,32 @@ struct AskCardExpandedTests {
         #expect(reported?["approach"] == .custom("snapshot test only, please"))
     }
 
+    @Test("Words that come only when dictation stops are the answer too")
+    func lastDictatedWordsCount() async throws {
+        let savedEngine = AppPreferences.Voice.engineSelection
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice))
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        let session = MockVoiceSession()
+        session.stopHandler = { @MainActor [weak session] in
+            session?.yieldEvent(.replaceFinalTranscript("snapshot tests only", snap: true, committedText: "snapshot tests only", activeText: ""))
+            session?.finishEvents()
+        }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: MockVoiceInputSystemAccess()
+        )
+        let (sheet, window) = Self.host(Self.singleSelectRequest(), voiceInputManager: manager)
+        defer { window.rootViewController = nil; window.isHidden = true }
+        var reported: [String: AskAnswer]?
+        sheet.onAnswersChange = { reported = $0 }
+        let mic = try #require(Self.subview(identifier: "ask.voiceInput", in: sheet.view) as? UIControl)
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { reported?["approach"] == .custom("snapshot tests only") })
+    }
+
     @Test("A typed answer survives the sheet closing without Send")
     func typedAnswerSurvivesDismissal() async throws {
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -421,38 +447,26 @@ struct AskCardExpandedTests {
 
     // MARK: - Answer State
 
-    @Test("Option selection stored as .single answer")
-    func optionSelectionStored() {
-        var answers: [String: AskAnswer] = [:]
-        answers["approach"] = .single("unit")
-        #expect(answers["approach"] == .single("unit"))
-    }
+    @Test("In the sheet too, a pick beside typed words waits for Send and keeps them")
+    func pickBesideTypedWordsWaits() throws {
+        let (sheet, window) = Self.host(Self.singleSelectRequest())
+        defer { window.rootViewController = nil; window.isHidden = true }
+        var reported: [String: AskAnswer]?
+        var submitted: [String: AskAnswer]?
+        sheet.onAnswersChange = { reported = $0 }
+        sheet.onSubmit = { submitted = $0 }
+        let input = try #require(Self.subview(identifier: "ask.input", in: sheet.view) as? UITextView)
+        input.text = "Only the fast ones"
+        sheet.textViewDidChange(input)
+        let option = try #require(Self.subview(identifier: "ask.option.unit", in: sheet.view) as? UIControl)
+        option.sendActions(for: .touchUpInside)
+        #expect(submitted == nil)
+        #expect(reported?["approach"] == .remarked(["unit"], remark: "Only the fast ones"))
+        #expect(input.text == "Only the fast ones")
 
-    @Test("Custom text stored as .custom answer")
-    func customTextStored() {
-        var answers: [String: AskAnswer] = [:]
-        answers["approach"] = .custom("property-based tests")
-        #expect(answers["approach"] == .custom("property-based tests"))
-    }
-
-    @Test("Option selection overwrites custom answer")
-    func optionOverwritesCustom() {
-        var answers: [String: AskAnswer] = [:]
-        answers["approach"] = .custom("my custom approach")
-
-        // User taps an option — overwrites custom
-        answers["approach"] = .single("unit")
-        #expect(answers["approach"] == .single("unit"))
-    }
-
-    @Test("Custom text overwrites option selection")
-    func customOverwritesOption() {
-        var answers: [String: AskAnswer] = [:]
-        answers["approach"] = .single("unit")
-
-        // User types custom text — overwrites option
-        answers["approach"] = .custom("snapshot tests")
-        #expect(answers["approach"] == .custom("snapshot tests"))
+        input.text = ""
+        sheet.textViewDidChange(input)
+        #expect(reported?["approach"] == .single("unit"), "Words deleted again leave the pick")
     }
 
     // MARK: - Navigation Bounds

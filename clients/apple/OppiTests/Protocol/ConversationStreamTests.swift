@@ -314,14 +314,19 @@ struct ConversationStreamTests {
         // A card with actions: the failure card offers Switch model, a model picker by kind;
         // the switch's own card offers none.
         try apply("update_card_actions")
-        let cards = ConversationTraceProjector.traceEvents(from: replica.entries).suffix(2)
+        let cards = Array(ConversationTraceProjector.traceEvents(from: replica.entries).suffix(3))
+        // An answered question says what was picked, its picture and the remark.
+        #expect(cards.last?.presentation?.answers == [.init(
+            picked: ["Glass house"], remark: "Darker",
+            file: ArtifactFile(kind: .picture, name: "house.png", size: 4_096, path: "art/house.png")
+        )])
         let failure = try #require(cards.first)
         #expect(failure.id == "27" && failure.presentation?.title == "Run failed")
         #expect(failure.presentation?.status == "429 RESOURCE_EXHAUSTED: quota exceeded")
         #expect(failure.presentation?.runnableActions == [
             .init(id: "switch-model", title: "Switch model\u{2026}", kind: TraceEventPresentation.Action.pickModel),
         ])
-        let switched = try #require(cards.last)
+        let switched = cards[1]
         #expect(switched.presentation?.title == "Switched to claude-haiku-4-5")
         #expect(switched.presentation?.status == nil)
         #expect(switched.presentation?.body?.hasPrefix("gemini-3-pro: 429") == true)

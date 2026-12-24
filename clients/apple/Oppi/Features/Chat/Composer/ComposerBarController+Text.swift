@@ -18,7 +18,8 @@ extension ComposerBarController {
         shownCallTranscript = transcript
         shownCallSentTurnID = sentTurnID
         let visible = transcript ?? ComposerShared.visibleComposerText(composerDisplayText)
-        let callStatus = content.askRequest == nil && content.placeholderOverride == nil
+        let ask = content.askRequest
+        let callStatus = ask == nil && content.placeholderOverride == nil
             ? content.liveVoiceCall?.status
             : nil
         let isListening = content.voiceInputManager.map {
@@ -26,15 +27,19 @@ extension ComposerBarController {
         } ?? false
         placeholderLabel.text = callStatus ?? (isListening ? nil : content.placeholderOverride)
             ?? ComposerPolicy.composerPlaceholder(
-                askRequest: content.askRequest,
+                askRequest: ask,
+                askQuestion: askFieldState?.question,
+                askPicks: askFieldState?.picks ?? [],
+                isAskFolded: isAskCollapsed,
                 pendingReviewCommentCount: content.pendingReviewCommentCount,
                 isBusy: content.isBusy,
                 busyStreamingBehavior: content.busyStreamingBehavior,
                 busyWords: content.busyWords,
                 isListening: isListening
             )
-        // A long status (an approval, the agent's progress) stays on the draft's line.
-        placeholderLabel.numberOfLines = callStatus == nil ? 0 : 1
+        applyRemarkTitle(ask: ask, visible: visible, colors: colors)
+        // A long status (an approval, the agent's progress) or pick stays on the draft's line.
+        placeholderLabel.numberOfLines = callStatus == nil && ask == nil ? 0 : 1
         placeholderLabel.lineBreakMode = .byTruncatingTail
         placeholderLabel.accessibilityIdentifier = content.liveVoiceCall == nil ? nil : ComposerLiveVoiceCall.stateIdentifier
         placeholderLabel.textColor = colors.comment
@@ -119,6 +124,19 @@ extension ComposerBarController {
             applyTextLayout(proposedWidth: view.bounds.width)
             finalPassOverlay.repositionChips()
         }
+    }
+
+    /// What typed words are, once the placeholder that said it is gone: "Remark to Glass house"
+    /// beside a pick, and "Your answer" where the folded card leaves that open.
+    private func applyRemarkTitle(ask: AskRequest?, visible: String, colors: ComposerThemeColors) {
+        let title = ask?.allowCustom == true && !visible.isEmpty
+            ? askFieldState.flatMap { ComposerPolicy.askRemarkTitle(question: $0.question, picks: $0.picks) }
+                .map { "Remark to \($0)" } ?? (isAskCollapsed ? "Your answer" : nil)
+            : nil
+        askRemarkLabel.font = AskStyle.contextCaption
+        askRemarkLabel.textColor = AskStyle.quiet(colors)
+        askRemarkLabel.text = title
+        askRemarkLabel.setHiddenIfChanged(title == nil)
     }
 
     func presentFinalPassChanges(from sourceView: UIView) {
@@ -216,8 +234,9 @@ extension ComposerBarController {
         let rowPad: CGFloat = composerHorizontalPadding * 2
         let showsMic = !micButton.isHidden
         let mic: CGFloat = showsMic ? ComposerInputMetrics.controlDiameter + 8 : 0
-        let trailingButtons = [primaryButton, endCallButton].filter { !$0.isHidden }.count
-        let send = CGFloat(trailingButtons) * (ComposerInputMetrics.controlDiameter + 8)
+        let send = [primaryButton, endCallButton].filter { !$0.isHidden }.reduce(0) { width, button in
+            width + max(button.intrinsicContentSize.width, ComposerInputMetrics.controlDiameter) + 8
+        }
         let textWidth = proposedWidth - outer - rowPad - mic - send
         // Before the first layout pass the bar has no width; SwiftUI measures
         // it again at a real width.

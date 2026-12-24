@@ -164,10 +164,10 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         Thread.sleep(forTimeInterval: 2)
         try saveLabScreenshot(name: "ask-previews-detail-grouped-\(device)")
 
-        // The mockup link opens the file over the chat, the detail gone.
+        // The mockup link opens the file above the option's page.
         try openMockupLink(route: "card", device: device)
 
-        // From a detail opened over the expanded sheet, the link closes the sheet too.
+        // From a detail opened over the expanded sheet it opens above both.
         openSessionDeepLink(id: sessionId)
         tap(app.descendants(matching: .any)["ask.expand"], named: "expand", timeout: 10)
         let sheetOption = app.scrollViews["ask.approval.scroll"].buttons["ask.option.cards"]
@@ -179,7 +179,7 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         try openMockupLink(route: "sheet", device: device)
 
         // Choose answers with the shown option, as a tap on its row would.
-        openSessionDeepLink(id: sessionId)
+        tap(app.buttons["ask.expanded.collapse"], named: "collapse", timeout: 5)
         let grouped = cardOption("grouped")
         XCTAssertTrue(grouped.waitForExistence(timeout: 10), "The grouped option is not on the card")
         tapViewDetails(of: grouped)
@@ -227,7 +227,7 @@ final class AskOptionDetailE2ETests: E2ETestCase {
     }
 
     /// Taps the open detail page's mockup link and requires the file to be the
-    /// screen in front: no detail page and no Ask sheet left over it.
+    /// screen in front, above the page, which is there again once the file closes.
     private func openMockupLink(route: String, device: String) throws {
         let link = app.links["Open the HTML mockup"]
         var swipes = 0
@@ -237,14 +237,6 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         }
         XCTAssertTrue(link.isHittable, "The mockup link is not reachable in the detail (\(route))")
         link.tap()
-        XCTAssertTrue(
-            app.buttons["ask.detail.choose"].waitForNonExistence(timeout: 10),
-            "The detail page still covers the mockup (\(route))"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["ask.expanded.collapse"].exists,
-            "The Ask sheet still covers the mockup (\(route))"
-        )
         let page = app.webViews.firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 15), "The mockup did not open (\(route))")
         XCTAssertTrue(
@@ -254,6 +246,12 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         XCTAssertTrue(page.isHittable, "The mockup opened behind another screen (\(route))")
         Thread.sleep(forTimeInterval: 1)
         try saveLabScreenshot(name: "ask-previews-mockup-from-\(route)-\(device)")
+
+        // Closed, it gives back the option it was opened from.
+        tap(app.navigationBars.buttons["Close"].firstMatch, named: "close mockup", timeout: 5)
+        let choose = app.buttons["ask.detail.choose"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10) && choose.isHittable, "The option's page did not come back (\(route))")
+        tap(app.buttons["fullScreen.code.close"].firstMatch, named: "close option", timeout: 5)
     }
 
     // MARK: Harness

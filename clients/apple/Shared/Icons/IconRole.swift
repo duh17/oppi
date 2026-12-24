@@ -95,6 +95,12 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionReload = "action.reload"
     /// A bar button that opens a menu of the screen's other actions.
     case actionMore = "action.more"
+    /// The mark in an answer that is picked.
+    case actionPicked = "action.picked"
+    /// Shows a picture or file large.
+    case actionViewLarge = "action.viewLarge"
+    /// Plays a clip, on its still picture.
+    case actionPlay = "action.play"
 
     // MARK: Navigation: places the app opens to
 

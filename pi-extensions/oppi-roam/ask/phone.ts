@@ -63,14 +63,14 @@ export function questionRows(text: string): JsonRecord[] {
 
 const idOf = (at: number) => `q${at}`;
 
-/** The card of Roam's own question. */
-export function questionCard({ question: text, choices = [] }: { readonly question: string; readonly choices?: readonly string[] }, why: string): JsonRecord {
+/** The card of Roam's own question, asked at `at`. */
+export function questionCard({ question: text, choices = [] }: { readonly question: string; readonly choices?: readonly string[] }, why: string, at?: number): JsonRecord {
   const { question, rest = "" } = split(text);
   const context = [rest, why.trim()].filter(Boolean).join("\n\n");
   return {
     method: "ask",
     allowCustom: choices.length === 0,
-    questions: [{ id: idOf(0), question, ...(context ? { context } : {}), options: choices.map((label) => ({ value: label, label })) }],
+    questions: [{ id: idOf(0), question, ...(context ? { context } : {}), options: choices.map((label) => ({ value: label, label })), ...(at === undefined ? {} : { at }) }],
   };
 }
 
@@ -82,12 +82,20 @@ function pageOf(label: string, file: AskFile, path: string): string {
 /** An address of `ASKED_FOLDER` in a Markdown link. */
 const addressOf = (...steps: (string | number)[]) => [ASKED_FOLDER, ...steps].map((step) => encodeURIComponent(step).replace(/[()]/g, (mark) => `%${mark.charCodeAt(0).toString(16)}`)).join("/");
 
-/** The card of request `request` of our kind; `trouble`: why the answer sent last wasn't taken. */
-export const askCard = (request: string, { questions }: AskInput, trouble?: string): JsonRecord => ({
+/** File `file` of option `option` as the app reads and names it. */
+export const cardFile = (request: string, question: number, option: number, file: AskFile): JsonRecord => ({
+  kind: kindOf(file).toLowerCase(),
+  name: nameOf(file),
+  size: file.size,
+  path: [ASKED_FOLDER, request, question, option, nameOf(file)].join("/"),
+});
+
+/** The card of request `request` of our kind, asked at `at`; `trouble`: why the answer sent last wasn't taken. */
+export const askCard = (request: string, { questions }: AskInput, { at, trouble }: { readonly at?: number; readonly trouble?: string } = {}): JsonRecord => ({
   method: "ask",
   allowCustom: true,
-  questions: questions.map(({ headline, context, options, several }, at) => ({
-    id: idOf(at),
+  questions: questions.map(({ headline, context, options, several }, place) => ({
+    id: idOf(place),
     // The app says it as it is in an alert and to VoiceOver, and draws it as Markdown on the card.
     question: isPlain(headline) && !OPENS_BLOCK.test(headline.trim()) ? headline : plain(headline),
     ...contextOf(trouble && options.some(({ file }) => file) ? `<strong>${plain(trouble)}</strong>` : "", context?.trim() ? contextMarkdown(context, true) : ""),
@@ -97,10 +105,15 @@ export const askCard = (request: string, { questions }: AskInput, trouble?: stri
       return {
         value: label,
         label,
+        // All in one line, and a page of its own for the file: for an app that reads none of the fields below.
         ...(description ? { description } : {}),
-        ...(file ? { detail: pageOf(label, file, addressOf(request, at, index, nameOf(file))) } : {}),
+        ...(file ? { detail: pageOf(label, file, addressOf(request, place, index, nameOf(file))) } : {}),
+        ...(recommended || file ? { why: why ?? "" } : {}),
+        ...(recommended ? { recommended } : {}),
+        ...(file ? { file: cardFile(request, place, index, file) } : {}),
       };
     }),
+    ...(at === undefined ? {} : { at }),
   })),
 });
 const contextOf = (...parts: readonly string[]) => {
@@ -112,7 +125,7 @@ export function optionWords({ why, recommended, file }: Pick<AskInput["questions
   return [recommended && "Recommended", why, file && kindOf(file) !== "Picture" && `${nameOf(file)} · ${aboutFile(file)}`].filter(Boolean).join(" · ");
 }
 
-/** What the card's `value` says for each question's id: an option's value, several, or words. */
+/** What the card's `value` says for each question's id: an option's value, several, words, or picks with a remark. */
 function said(value: string): JsonRecord {
   try {
     const answers: unknown = JSON.parse(value);
@@ -138,7 +151,14 @@ export function askAnswer({ questions }: AskInput, value: string): AskAnswer | u
       const answer = all[idOf(at)];
       const offered = options.map(({ label }) => label);
       // The app sends several in the order of the alphabet: here in that of the question.
-      if (Array.isArray(answer)) return { picked: [...answer].map(String).sort((a, b) => offered.indexOf(a) - offered.indexOf(b)) };
+      const inOrder = (picks: readonly unknown[]) => picks.map(String).sort((a, b) => offered.indexOf(a) - offered.indexOf(b));
+      if (Array.isArray(answer)) return { picked: inOrder(answer) };
+      // Picks with a remark (`capabilities.askAnswers`).
+      if (typeof answer === "object" && answer !== null) {
+        const { picked, remark } = answer as JsonRecord;
+        const words = String(remark ?? "").trim();
+        return { picked: inOrder(Array.isArray(picked) ? picked : []), ...(words ? { remark: words } : {}) };
+      }
       if (typeof answer !== "string" || answer.trim() === "") return { picked: [] };
       return offered.includes(answer) ? { picked: [answer] } : { picked: [], remark: answer.trim() };
     }),

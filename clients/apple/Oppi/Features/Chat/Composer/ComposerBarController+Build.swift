@@ -58,13 +58,18 @@ extension ComposerBarController {
         textHeightConstraint = textHeight
         textHeight.isActive = true
         textContainer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        askRemarkLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // A one-line call status truncates; it must not squeeze the mic or End.
         placeholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textView.setContentCompressionResistancePriority(.required, for: .vertical)
         textView.setContentHuggingPriority(.required, for: .vertical)
 
         textRow.addArrangedSubview(micButton)
-        textRow.addArrangedSubview(textContainer)
+        askRemarkLabel.accessibilityIdentifier = "ask.remark.title"
+        askRemarkLabel.isHidden = true
+        let field = UIStackView(arrangedSubviews: [askRemarkLabel, textContainer])
+        field.axis = .vertical
+        textRow.addArrangedSubview(field)
         textRow.addArrangedSubview(primaryButton)
         textRow.addArrangedSubview(endCallButton)
         micButton.setContentHuggingPriority(.required, for: .horizontal)

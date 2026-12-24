@@ -1507,16 +1507,37 @@ final class ServerConnection {
             return
         }
 
-        try await sender.dispatchSend(
-            .extensionUIResponse(
-                id: id,
-                value: payload.value,
-                confirmed: payload.confirmed,
-                cancelled: payload.cancelled,
-                requestId: UUID().uuidString
-            ),
-            sessionIdOverride: sessionId
-        )
+        if offersAskAnswers {
+            do {
+                // The host may read picked files again before it takes the answer.
+                _ = try await sender.sendCommandAwaitingResult(
+                    command: "extension_ui_response",
+                    timeout: .seconds(60),
+                    sessionIdOverride: sessionId
+                ) { requestId in
+                    .extensionUIResponse(
+                        id: id,
+                        value: payload.value,
+                        confirmed: payload.confirmed,
+                        cancelled: payload.cancelled,
+                        requestId: requestId
+                    )
+                }
+            } catch CommandRequestError.rejected(_, let reason?) {
+                throw AskAnswerRefused(words: reason)
+            }
+        } else {
+            try await sender.dispatchSend(
+                .extensionUIResponse(
+                    id: id,
+                    value: payload.value,
+                    confirmed: payload.confirmed,
+                    cancelled: payload.cancelled,
+                    requestId: UUID().uuidString
+                ),
+                sessionIdOverride: sessionId
+            )
+        }
         clearExtensionDialog(id: id)
         clearAskRequest(id: id)
     }

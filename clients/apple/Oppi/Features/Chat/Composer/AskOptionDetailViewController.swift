@@ -1,32 +1,31 @@
 import UIKit
 
-/// An Ask option's detail page in the full-screen reader, with the choice
-/// pinned below it.
+/// An option seen large, with the choice pinned below it: its picture or details page in the
+/// full-screen reader, or its file in the viewer every file opens in (a page in its sandbox).
 ///
 /// ```
 /// ┌──────────────────────────────────────┐
-/// │ ⌄                            …       │ the reader's own bar
-/// │ Markdown detail (images, links,      │ the chat's renderer, links, and
-/// │ diffs, video)                        │ resource access
+/// │ ⌄                            …       │ the reader's or viewer's own bar
+/// │ the picture, page, document or diff  │ a swipe turns a picture's page
 /// ├──────────────────────────────────────┤
-/// │ ‹  Tabs           ›       [Choose]  │ previous and next option
-/// │    Option 1 of 3                     │
+/// │ Glass house                          │
+/// │ Says what the app is about           │
+/// │ ‹  2 of 3  ›               [Choose]  │ previous and next option
 /// └──────────────────────────────────────┘
 /// ```
 ///
-/// It pages across the question's options that have a detail page, so the
-/// person can compare them before picking. Choose on a single-choice question
-/// closes the page and then answers as a tap on the row would
-/// (`onChoose`); on a multi-choice question it toggles the option and stays.
+/// It pages across the question's options that open, so the person can compare them before
+/// picking. Choose on a single-choice question closes the page and then picks as a tap on the
+/// row would (`onChoose`); on a multi-choice question it toggles the option and stays.
 @MainActor
-final class AskOptionDetailViewController: UIViewController, RouterModalContainer {
+final class AskOptionDetailViewController: UIViewController, RouterModalContainer, LinksOpenAbove {
     var onDismissed: (() -> Void)?
 
     private let question: AskQuestion
-    /// The question's options that have a detail page, in order.
+    /// The question's options that open, in order.
     private let pages: [AskOption]
     private var index: Int
-    private let colors: ComposerThemeColors
+    private var colors: ComposerThemeColors
     private let resourceAccess: MarkdownResourceAccess
     private let isSelected: (AskOption) -> Bool
     private let onChoose: (AskOption) -> Void
@@ -34,12 +33,19 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
     /// may send the Ask and close the sheet under it) runs on a settled stack.
     private var pendingChoice: AskOption?
 
-    private var reader: FullScreenCodeViewController?
+    private var page: UIViewController?
+    private var themeObserver: NSObjectProtocol?
     private let readerSlot = UIView()
     private let bar = UIView()
     private let divider = UIView()
     private let titleLabel = UILabel()
+    private let reasonLabel = UILabel()
     private let positionLabel = UILabel()
+    private lazy var swipes = [UISwipeGestureRecognizer.Direction.left, .right].map { direction in
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        swipe.direction = direction
+        return swipe
+    }
     private let chooseButton = UIButton(type: .system)
     private lazy var previousButton = makePageButton(step: -1)
     private lazy var nextButton = makePageButton(step: 1)
@@ -67,7 +73,7 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
     required init?(coder: NSCoder) { nil }
 
     /// Opens `option`'s page over `presenter`, as a large viewer like the
-    /// chat's own readers. Nil when the option has no detail page.
+    /// chat's own readers. Nil when the option has nothing to open.
     @discardableResult
     static func present(
         option: AskOption,
@@ -78,7 +84,7 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
         from presenter: UIViewController,
         onChoose: @escaping (AskOption) -> Void
     ) -> AskOptionDetailViewController? {
-        let pages = question.options.filter { $0.detailMarkdown != nil }
+        let pages = question.options.filter(\.opensLarge)
         guard let index = pages.firstIndex(where: { $0.value == option.value }) else { return nil }
         let detail = AskOptionDetailViewController(
             question: question,
@@ -89,9 +95,6 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             isSelected: isSelected,
             onChoose: onChoose
         )
-        detail.overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light
-            ? .light
-            : .dark
         AppHaptics.toolbarExpansion()
         Router.present(detail, presentation: .largeViewer(over: presenter.view), from: presenter)
         return detail
@@ -102,8 +105,8 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "ask.detail"
-        view.backgroundColor = colors.bgDark
         buildBar()
+        for swipe in swipes { readerSlot.addGestureRecognizer(swipe) }
         readerSlot.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(readerSlot)
         NSLayoutConstraint.activate([
@@ -112,7 +115,31 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             readerSlot.topAnchor.constraint(equalTo: view.topAnchor),
             readerSlot.bottomAnchor.constraint(equalTo: bar.topAnchor),
         ])
+        applyTheme()
         showPage()
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+                self?.applyTheme()
+                self?.applyBar()
+            }
+        }
+    }
+
+    isolated deinit {
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+    }
+
+    private func applyTheme() {
+        overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light ? .light : .dark
+        view.backgroundColor = AskStyle.largePage(colors)
+        bar.backgroundColor = AskStyle.largePage(colors)
+        divider.backgroundColor = AskStyle.hairline(colors)
+        titleLabel.textColor = AskStyle.text(colors)
+        positionLabel.textColor = AskStyle.quiet(colors)
+        for button in [previousButton, nextButton] { button.configuration?.baseForegroundColor = AskStyle.accent(colors) }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -135,31 +162,25 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             view.translatesAutoresizingMaskIntoConstraints = false
             self.view.addSubview(view)
         }
-        bar.backgroundColor = colors.bgDark
-        divider.backgroundColor = colors.comment.withAlphaComponent(0.2)
-
-        titleLabel.font = UIFont.scaled(.headline)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.numberOfLines = 2
-        titleLabel.textColor = colors.fg
-        positionLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
-        positionLabel.adjustsFontForContentSizeCategory = true
-        positionLabel.textColor = colors.comment
-        let labels = UIStackView(arrangedSubviews: [titleLabel, positionLabel])
-        labels.axis = .vertical
-        labels.spacing = 2
-        labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
+        titleLabel.font = AskStyle.largeTitle
+        for label in [titleLabel, reasonLabel] { label.numberOfLines = 0 }
+        positionLabel.font = AskStyle.largePosition
+        for view in [positionLabel, chooseButton] {
+            view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
         chooseButton.accessibilityIdentifier = "ask.detail.choose"
-        chooseButton.setContentHuggingPriority(.required, for: .horizontal)
-        chooseButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         chooseButton.addAction(UIAction { [weak self] _ in self?.choose() }, for: .touchUpInside)
 
-        let row = UIStackView(arrangedSubviews: [previousButton, labels, nextButton, chooseButton])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = 12
+        let controls = UIStackView(arrangedSubviews: [previousButton, positionLabel, nextButton, UIView(), chooseButton])
+        controls.alignment = .center
+        controls.spacing = 4
+        // The arrows' glyphs, not their touch squares, stand on the words' edge.
+        controls.isLayoutMarginsRelativeArrangement = true
+        controls.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: -14, bottom: 0, trailing: 0)
+        let row = UIStackView(arrangedSubviews: [titleLabel, reasonLabel, controls])
+        row.axis = .vertical
+        row.setCustomSpacing(8, after: titleLabel)
+        row.setCustomSpacing(8, after: reasonLabel)
         row.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(row)
 
@@ -173,15 +194,15 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             divider.topAnchor.constraint(equalTo: bar.topAnchor),
             divider.heightAnchor.constraint(equalToConstant: hairline),
-            row.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -20),
-            row.topAnchor.constraint(equalTo: bar.topAnchor, constant: 12),
+            row.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: AskStyle.pageEdge),
+            row.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -AskStyle.pageEdge),
+            row.topAnchor.constraint(equalTo: bar.topAnchor, constant: AskStyle.pageBarTop),
             row.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
             chooseButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
-    /// Previous and next option sit beside the option's name, always in reach;
+    /// Previous and next option sit under the option's name, always in reach;
     /// the reader's own bar is full on a phone and would fold them into its menu.
     private func makePageButton(step: Int) -> UIButton {
         var config = UIButton.Configuration.plain()
@@ -189,7 +210,6 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             systemName: step < 0 ? "chevron.left" : "chevron.right",
             withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
         )
-        config.baseForegroundColor = colors.blue
         let button = UIButton(configuration: config)
         button.accessibilityLabel = step < 0 ? "Previous option" : "Next option"
         button.accessibilityIdentifier = step < 0 ? "ask.detail.previous" : "ask.detail.next"
@@ -204,6 +224,10 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
 
     // MARK: Pages
 
+    @objc private func swiped(_ swipe: UISwipeGestureRecognizer) {
+        turnPage(swipe.direction == .left ? 1 : -1)
+    }
+
     private func turnPage(_ step: Int) {
         let next = index + step
         guard pages.indices.contains(next) else { return }
@@ -213,37 +237,68 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
         UIAccessibility.post(notification: .screenChanged, argument: titleLabel)
     }
 
-    /// The reader shows one body of text, so a new page is a new reader.
+    /// A reader shows one body, so a new page is a new one.
     private func showPage() {
-        if let reader {
-            reader.willMove(toParent: nil)
-            reader.view.removeFromSuperview()
-            reader.removeFromParent()
+        if let page {
+            page.willMove(toParent: nil)
+            page.view.removeFromSuperview()
+            page.removeFromParent()
         }
-        let reader = FullScreenCodeViewController(
-            content: .markdown(
-                content: option.detailMarkdown ?? "",
-                filePath: nil,
-                resourceAccess: resourceAccess
-            )
+        let file = option.file.flatMap { $0.isImage ? nil : fileScreen($0) }
+        // Inside a document a sideways drag is the document's.
+        for swipe in swipes { swipe.isEnabled = file == nil && pages.count > 1 }
+        let page = file ?? FullScreenCodeViewController(
+            content: .markdown(content: Self.markdown(of: option), filePath: nil, resourceAccess: resourceAccess)
         )
-        self.reader = reader
-        addChild(reader)
-        reader.view.translatesAutoresizingMaskIntoConstraints = false
-        readerSlot.addSubview(reader.view)
+        self.page = page
+        addChild(page)
+        page.view.translatesAutoresizingMaskIntoConstraints = false
+        readerSlot.addSubview(page.view)
         NSLayoutConstraint.activate([
-            reader.view.leadingAnchor.constraint(equalTo: readerSlot.leadingAnchor),
-            reader.view.trailingAnchor.constraint(equalTo: readerSlot.trailingAnchor),
-            reader.view.topAnchor.constraint(equalTo: readerSlot.topAnchor),
-            reader.view.bottomAnchor.constraint(equalTo: readerSlot.bottomAnchor),
+            page.view.leadingAnchor.constraint(equalTo: readerSlot.leadingAnchor),
+            page.view.trailingAnchor.constraint(equalTo: readerSlot.trailingAnchor),
+            page.view.topAnchor.constraint(equalTo: readerSlot.topAnchor),
+            page.view.bottomAnchor.constraint(equalTo: readerSlot.bottomAnchor),
         ])
-        reader.didMove(toParent: self)
+        page.didMove(toParent: self)
         applyBar()
+    }
+
+    /// The viewer a link to the file opens; nil where the app can't tell whose file it is.
+    private func fileScreen(_ file: ArtifactFile) -> UIViewController? {
+        let identity = resourceAccess.identity
+        guard let root = AppRootEnvironment.near(presentingViewController ?? self),
+              let serverID = identity.serverID, let workspaceID = identity.workspaceID else { return nil }
+        let screen = WorkspaceLinkedFileViewController(
+            target: file.isHostFile
+                ? .hostFile(serverId: serverID, workspaceId: workspaceID, path: file.path, sourceSessionId: identity.sessionID)
+                : .workspaceFile(
+                    serverId: serverID, workspaceId: workspaceID, worktreeId: identity.worktreeId,
+                    path: file.path, sourceSessionId: identity.sessionID
+                ),
+            root: root
+        )
+        screen.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            Router.finish(self)
+        })
+        return RouterNavigationController(rootViewController: screen)
+    }
+
+    /// The option's picture or clip, or its own page. An option with a file has a page too, for an
+    /// app that knows no files; it only links to a clip.
+    static func markdown(of option: AskOption) -> String {
+        guard let file = option.file, file.isImage else { return option.detailMarkdown ?? "" }
+        let path = file.path.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "/._-~"))) ?? file.path
+        return "![](\(path))"
     }
 
     private func applyBar() {
         titleLabel.text = option.label
-        positionLabel.text = pages.count > 1 ? "Option \(index + 1) of \(pages.count)" : nil
+        reasonLabel.attributedText = option.reasonLine(font: AskStyle.reason(.expanded), colors: colors, isPicked: false)
+        reasonLabel.isHidden = reasonLabel.attributedText == nil
+        positionLabel.text = "\(index + 1) of \(pages.count)"
+        positionLabel.accessibilityLabel = "Option \(index + 1) of \(pages.count)"
         positionLabel.isHidden = pages.count <= 1
         // One page has nowhere to go; at an end, the control stays put but dims.
         for button in [previousButton, nextButton] { button.isHidden = pages.count <= 1 }
@@ -257,22 +312,9 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
         } else {
             title = selected ? "Chosen" : "Choose"
         }
-        let onBlue = ComposerColorContrast.foreground(for: colors.blue, fg: colors.fg, bg: colors.bg)
-        var config = UIButton.Configuration.plain()
-        config.title = title
-        config.image = selected ? UIImage(systemName: "checkmark") : nil
-        config.imagePadding = 6
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .small)
-        config.baseForegroundColor = selected ? colors.blue : onBlue
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UIFont.scaled(.body, .semibold)
-            return outgoing
-        }
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
-        config.background.backgroundColor = selected ? colors.blue.withAlphaComponent(0.16) : colors.blue
-        config.background.cornerRadius = 12
-        chooseButton.configuration = config
+        chooseButton.configuration = AskStyle.button(
+            selected ? .normal : .main, title: title, symbol: selected ? "checkmark" : nil, colors
+        )
         chooseButton.accessibilityLabel = question.multiSelect ? "Select \(option.label)" : "Choose \(option.label)"
         chooseButton.accessibilityValue = selected ? "Selected" : "Not selected"
     }

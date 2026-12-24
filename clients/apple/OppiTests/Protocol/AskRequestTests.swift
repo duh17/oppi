@@ -85,6 +85,25 @@ struct AskRequestTests {
         #expect(q.options[2].detail == nil)
     }
 
+    @Test func decodesFilesRecommendationAndTime() throws {
+        let json = """
+        {"id":"q","question":"Which?","at":1791650100000,"options":[
+          {"value":"a","label":"Leaf","description":"Recommended \\u00b7 Reads best","recommended":true,"why":"Reads best",
+           "file":{"kind":"picture","name":"leaf.png","size":2048,"path":".oppi-asked/r/0/0/leaf.png"}},
+          {"value":"b","label":"Hologram","description":"Spins","file":{"kind":"hologram","name":"b.holo","size":1,"path":"b.holo"}},
+          {"value":"c","label":"Neither","why":""}
+        ]}
+        """
+        let question = try JSONDecoder().decode(AskQuestion.self, from: Data(json.utf8))
+        #expect(question.askedAt == Date(timeIntervalSince1970: 1_791_650_100))
+        let options = question.options
+        #expect(options[0].recommended && options[0].reason == "Reads best", "the reason alone, not the line for older apps")
+        #expect(options[0].file == ArtifactFile(kind: .picture, name: "leaf.png", size: 2_048, path: ".oppi-asked/r/0/0/leaf.png"))
+        #expect(!options[1].recommended && options[1].reason == "Spins")
+        #expect(options[1].file?.kind == .file, "a kind from a newer server is a file that opens")
+        #expect(options[2].reason == nil)
+    }
+
     @Test func decodesMultiQuestionMixedSelect() throws {
         let json = """
         {

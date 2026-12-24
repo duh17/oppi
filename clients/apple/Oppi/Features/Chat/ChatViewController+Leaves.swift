@@ -494,6 +494,21 @@ extension ChatViewController: ChatComposerSource {
         footerAbove?.setNeedsUpdateProperties()
     }
 
+    func composerAskDraftDidChange(_ draft: AskDraft?, for requestID: String) {
+        connection.askRequestStore.setDraft(draft, for: requestID)
+    }
+
+    func composerAskDraft(for requestID: String) -> AskDraft? {
+        connection.askRequestStore.draft(for: requestID)
+    }
+
+    /// From under the bar to the keyboard or the screen's bottom. The strip over the composer
+    /// steps aside for a tall question (`showsChatViewsWithActiveAsk`), so it takes nothing.
+    var composerRoom: CGFloat? {
+        guard isViewLoaded, contentBottomGuide.layoutFrame.height > 1 else { return nil }
+        return contentBottomGuide.layoutFrame.maxY - view.safeAreaInsets.top - 8
+    }
+
     func composerSend() { sendComposerAction(draftClearance: .afterSuccess) }
     func composerStop() { stopTurn() }
     func composerExpand() { presentComposer() }

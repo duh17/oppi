@@ -146,7 +146,8 @@ enum ConversationTraceProjector {
             fields: card.fields,
             accent: card.accent,
             output: output,
-            actions: card.actions
+            actions: card.actions,
+            answers: card.answers
         )
         var lines = [card.title]
         if let subtitle = card.subtitle, !subtitle.isEmpty { lines.append(subtitle) }

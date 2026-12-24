@@ -242,6 +242,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Nil from Oppi servers, which run every command.
         var sessionCommands: SessionCommandsCapability? = nil
 
+        /// What the host does with an `ask`'s answer (`AskAnswersCapability` in
+        /// `server/src/shared/types/protocol.ts`). Nil from Oppi servers.
+        var askAnswers: CapabilityVersion? = nil
+        /// Whether the host takes a remark beside picks and says how an answer went.
+        var offersAskAnswers: Bool { askAnswers?.version ?? 0 >= 1 }
+
         /// The host's sessions live in a tree of places (`PlacesCapability` in
         /// `server/src/shared/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil

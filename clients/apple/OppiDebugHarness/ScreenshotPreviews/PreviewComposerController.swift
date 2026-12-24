@@ -20,6 +20,9 @@ final class PreviewComposerController: UIViewController, ChatComposerSource {
     }
     /// Paces the Ask card's auto-advance (a fixture that parks it).
     var autoAdvance: AskInlineAutoAdvanceController?
+    /// The height the screen can give the composer; nil measures up to the window's top.
+    var room: CGFloat?
+    var composerRoom: CGFloat? { room }
     var onAskSubmit: ((AskRequest, [String: AskAnswer]) -> Void)?
     var onAskIgnore: ((AskRequest) -> Void)?
 

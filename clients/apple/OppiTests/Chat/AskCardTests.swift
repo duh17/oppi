@@ -80,24 +80,6 @@ struct AskCardTests {
         )
     }
 
-    // MARK: - Inline Preview
-
-    @Test("Short inline questions do not use compact preview")
-    func shortInlineQuestionDoesNotUsePreview() {
-        #expect(AskCard.usesInlineQuestionPreview("Pick an option", contentSizeCategory: .large) == false)
-    }
-
-    @Test("Long inline questions use compact preview")
-    func longInlineQuestionUsesPreview() {
-        let question = (1...9).map { "Detail line \($0)" }.joined(separator: "\n")
-        #expect(AskCard.usesInlineQuestionPreview(question, contentSizeCategory: .large) == true)
-    }
-
-    @Test("Accessibility sizes keep a larger inline question preview")
-    func accessibilityInlineQuestionPreviewLimit() {
-        #expect(AskCard.inlineQuestionLineLimit(for: .accessibilityMedium) > AskCard.inlineQuestionLineLimit(for: .large))
-    }
-
     @Test("Inline question display extracts fenced command preview")
     func inlineQuestionDisplayExtractsFencedCommandPreview() {
         let question = """
@@ -248,15 +230,13 @@ struct AskCardTests {
         return testUnwrap(request.askRequest)
     }
 
-    private static func foldedCard(_ request: AskRequest, maxHeight: CGFloat, width: CGFloat = 342) -> (AskCardView, height: CGFloat) {
+    private static func openCard(_ request: AskRequest, width: CGFloat = 370) -> (AskCardView, height: CGFloat) {
         let card = AskCardView()
-        card.maxHeight = maxHeight
         card.apply(AskCardViewState(
             request: request,
             page: 0,
             answers: [:],
             isSubmitted: false,
-            responseFailed: false,
             colors: .placeholder,
             reduceMotion: true
         ))
@@ -266,20 +246,24 @@ struct AskCardTests {
         return (card, height)
     }
 
-    @Test("A long message gives way so every option stays inside the folded card")
-    func longMessageKeepsEveryOptionVisible() {
+    @Test("The card shows a long message whole, above every option")
+    func longMessageIsShownWhole() throws {
         let long = (1...40).map { "Field \($0): a value that adds a line to the message" }.joined(separator: "\n\n")
-        let cap: CGFloat = ComposerInputMetrics.inlineAskCardMaxHeight
-        let (card, height) = Self.foldedCard(Self.controlReviewRequest(extraMessage: long), maxHeight: cap)
+        let (card, height) = Self.openCard(Self.controlReviewRequest(extraMessage: long))
+        let (_, short) = Self.openCard(Self.controlReviewRequest())
 
-        #expect(height <= cap + 0.5, "card \(height) exceeds its cap \(cap)")
-        #expect(card.scrollView.contentSize.height <= card.scrollView.bounds.height + 0.5, "content scrolls: \(card.scrollView.contentSize.height) > \(card.scrollView.bounds.height)")
+        #expect(height > short + 600, "the whole message has its height")
+        #expect(card.scrollView.contentSize.height <= card.scrollView.bounds.height + 0.5, "nothing is left out")
         let options = Self.views(in: card, identifierPrefix: "ask.option.")
         #expect(options.count == 2)
+        let last = try #require(Self.texts(in: card).last { ($0.text ?? "").contains("Field 40") })
         for option in options {
-            let frame = option.convert(option.bounds, to: card.scrollView)
-            #expect(frame.maxY <= card.scrollView.bounds.height + 0.5, "\(option.accessibilityIdentifier ?? "") sits below the visible area")
+            #expect(option.convert(option.bounds, to: card).minY >= last.convert(last.bounds, to: card).maxY)
         }
+    }
+
+    private static func texts(in view: UIView) -> [UITextView] {
+        view.subviews.flatMap { subview in (subview as? UITextView).map { [$0] } ?? texts(in: subview) }
     }
 
     @Test("An extension title with a blank line and Markdown stays the title, verbatim")
@@ -296,20 +280,9 @@ struct AskCardTests {
         #expect(parts.titleIsVerbatim)
         #expect(parts.body == "**Body** line\n\n- one\n- two")
 
-        let (card, _) = Self.foldedCard(request, maxHeight: 380)
+        let (card, _) = Self.openCard(request)
         let labels = Self.labels(in: card).map { $0.attributedText?.string ?? $0.text ?? "" }
         #expect(labels.contains(title), "title text must render as plain text, Markdown characters intact")
-    }
-
-    @Test("A short message keeps its natural height")
-    func shortMessageIsNotPadded() {
-        let request = testUnwrap(ExtensionUIRequest(
-            id: "short", sessionId: "session-1", method: "confirm", title: "Delete the draft?", message: "This cannot be undone."
-        ).askRequest)
-        let (_, capped) = Self.foldedCard(request, maxHeight: ComposerInputMetrics.inlineAskCardMaxHeight)
-        let (_, uncapped) = Self.foldedCard(request, maxHeight: .greatestFiniteMagnitude)
-
-        #expect(capped == uncapped)
     }
 
     @Test("Diff blocks color added and removed lines with the theme's diff colors")
@@ -361,10 +334,10 @@ struct AskCardTests {
             label: "Space bar trackpad \u{2192} arrow keys (Recommended) for moving the shell cursor",
             description: "Long-press the space bar and slide: sends \u{2190}/\u{2192} (and \u{2191}/\u{2193}) to the shell, like moving the cursor in a text field, without lifting the finger."
         )
-        for density in [AskOptionChoiceRowView.Density.inline, .expanded] {
+        for density in [AskOptionDensity.inline, .expanded] {
             for isMultiSelect in [false, true] {
                 let row = AskOptionChoiceRowView(density: density)
-                row.apply(option: option, isSelected: true, isMultiSelect: isMultiSelect, colors: .placeholder)
+                row.apply(option: option, state: AskOptionState(isPicked: true, isMultiSelect: isMultiSelect, colors: .placeholder))
                 let width: CGFloat = 300
                 let height = row.systemLayoutSizeFitting(
                     CGSize(width: width, height: 0),
@@ -397,7 +370,7 @@ struct AskCardTests {
     func multiSelectQuestionsExposeSelectionHint() {
         let request = Self.multiSelectOnlyRequest()
         let question = request.questions[0]
-        #expect(AskCardShared.selectionModeHint(for: question) == "Select multiple")
+        #expect(AskCardShared.selectionModeHint(for: question) == "Pick any number")
     }
 
     @Test("Single-select questions do not expose multi-select hint")
@@ -405,6 +378,200 @@ struct AskCardTests {
         let request = Self.singleSelectRequest()
         let question = request.questions[0]
         #expect(AskCardShared.selectionModeHint(for: question) == nil)
+    }
+
+    // MARK: - Tap or pick
+
+    private static func file(_ kind: ArtifactFile.Kind, _ name: String = "a.png") -> ArtifactFile {
+        ArtifactFile(kind: kind, name: name, size: 1_000, path: "art/\(name)")
+    }
+
+    private static func ask(_ questions: [AskQuestion]) -> AskRequest {
+        AskRequest(id: "ask", sessionId: "s", questions: questions, allowCustom: true, timeout: nil)
+    }
+
+    private static func question(
+        _ id: String = "q", files: Bool = false, multiSelect: Bool = false
+    ) -> AskQuestion {
+        AskQuestion(
+            id: id, question: "Which?",
+            options: ["Leaf", "House"].map { AskOption(value: $0, label: $0, file: files ? file(.picture) : nil) },
+            multiSelect: multiSelect
+        )
+    }
+
+    @Test("A tap answers only a lone question with one plain pick and nothing typed")
+    func tapAnswersOnlyAPlainLoneQuestion() {
+        let plain = Self.question()
+        #expect(AskAnswerStyle.of(plain, in: Self.ask([plain]), answer: nil) == .tap)
+        #expect(AskAnswerStyle.of(plain, in: Self.ask([plain]), answer: .single("Leaf")) == .tap)
+        #expect(AskAnswerStyle.of(plain, in: Self.ask([plain]), answer: .custom("Neither")) == .pick)
+        let pictures = Self.question(files: true)
+        #expect(AskAnswerStyle.of(pictures, in: Self.ask([pictures]), answer: nil) == .pick)
+        let several = Self.question(multiSelect: true)
+        #expect(AskAnswerStyle.of(several, in: Self.ask([several]), answer: nil) == .pick)
+        #expect(AskAnswerStyle.of(plain, in: Self.ask([plain, Self.question("r")]), answer: nil) == .pick)
+    }
+
+    @Test("A tap keeps typed words as the pick's remark, and a second tap clears only the pick")
+    func tapNeverDropsWords() {
+        let question = Self.question()
+        let request = Self.ask([question])
+        var answers: [String: AskAnswer] = ["q": .custom("darker")]
+        #expect(AskCardShared.handleOptionTap(question.options[1], question: question, in: request, answers: &answers) == .marked)
+        #expect(answers["q"] == .remarked(["House"], remark: "darker"))
+        #expect(AskCardShared.handleOptionTap(question.options[0], question: question, in: request, answers: &answers) == .marked)
+        #expect(answers["q"] == .remarked(["Leaf"], remark: "darker"))
+        #expect(AskCardShared.handleOptionTap(question.options[0], question: question, in: request, answers: &answers) == .marked)
+        #expect(answers["q"] == .custom("darker"))
+        answers["q"] = .remarked(["Leaf"], remark: "darker")
+        _ = AskCardShared.handleOptionTap(question.options[0], question: question, in: request, clears: false, answers: &answers)
+        #expect(answers["q"] == .remarked(["Leaf"], remark: "darker"), "Choose in the large view never takes a pick away")
+    }
+
+    @Test("A plain pick sends a lone question or goes on to the next; pictures and several picks wait")
+    func tapOutcomes() {
+        func outcome(_ question: AskQuestion, others: [AskQuestion] = []) -> AskCardShared.TapOutcome {
+            var answers: [String: AskAnswer] = [:]
+            return AskCardShared.handleOptionTap(
+                question.options[0], question: question, in: Self.ask([question] + others), answers: &answers
+            )
+        }
+        #expect(outcome(Self.question()) == .answered)
+        #expect(outcome(Self.question(), others: [Self.question("r")]) == .answered)
+        // Back on its page, the same answer goes on again instead of being taken away.
+        var again: [String: AskAnswer] = ["q": .single("Leaf")]
+        let plain = Self.question()
+        #expect(AskCardShared.handleOptionTap(
+            plain.options[0], question: plain, in: Self.ask([plain, Self.question("r")]), answers: &again
+        ) == .answered)
+        #expect(again["q"] == .single("Leaf"))
+        #expect(outcome(Self.question(files: true)) == .marked)
+        #expect(outcome(Self.question(files: true), others: [Self.question("r")]) == .marked)
+        #expect(outcome(Self.question(multiSelect: true)) == .marked)
+    }
+
+    // MARK: - Tiles or rows
+
+    @Test("Two or three pictures with short words are tiles; anything else is rows")
+    func tilesOrRows() {
+        func options(_ labels: [String], kind: ArtifactFile.Kind = .picture, why: String? = nil) -> [AskOption] {
+            labels.map { AskOption(value: $0, label: $0, recommended: true, file: Self.file(kind), why: why) }
+        }
+        func arrangement(_ options: [AskOption], width: CGFloat = 338, category: UIContentSizeCategory = .large) -> AskOptionListView.Arrangement {
+            AskOptionListView.arrangement(of: options, width: width, category: category)
+        }
+        let three = options(["Leaf", "Glass house", "Drop"], why: "Warmest, stands out on a dark Home Screen")
+        #expect(arrangement(three) == .tiles)
+        #expect(arrangement(three, width: 329) == .tiles, "a 393 pt phone")
+        #expect(arrangement(three, width: 311) == .rows, "a 375 pt phone")
+        #expect(arrangement(options(["Leaf", "Drop"], kind: .clip)) == .tiles)
+        #expect(arrangement(three, category: .accessibilityMedium) == .rows)
+        #expect(arrangement(three, width: 240) == .rows, "a word would not fit its tile")
+        #expect(arrangement(options(["Leaf"])) == .rows)
+        #expect(arrangement(options(["A", "B", "C", "D"])) == .rows)
+        #expect(arrangement(options(["Leaf", "Plan"], kind: .document)) == .rows)
+        #expect(arrangement(options(["Leaf", "A house of glass with a sun over it and plants inside", "Drop"])) == .rows)
+    }
+
+    @Test("A file row shows its whole link to the file")
+    func fileRowLink() throws {
+        let row = AskOptionChoiceRowView(density: .inline)
+        row.apply(option: AskOption(value: "a", label: "Written plan", file: Self.file(.document, "plan.md")), state: AskOptionState(colors: .placeholder))
+        row.frame = CGRect(origin: .zero, size: row.systemLayoutSizeFitting(
+            CGSize(width: 338, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ))
+        row.layoutIfNeeded()
+        func labels(_ view: UIView) -> [UILabel] { (view as? UILabel).map { [$0] } ?? view.subviews.flatMap(labels) }
+        let link = try #require(labels(row).first { $0.text?.hasPrefix("View details") == true })
+        #expect(link.bounds.width >= link.intrinsicContentSize.width - 0.5)
+        #expect(link.bounds.height < link.font.lineHeight * 1.5)
+    }
+
+    @Test("A row without a file is as high as its words")
+    func plainRowHeight() {
+        let row = AskOptionChoiceRowView(density: .inline)
+        row.apply(option: AskOption(value: "a", label: "Now", why: "It is warm"), state: AskOptionState(style: .tap, colors: .placeholder))
+        let height = row.systemLayoutSizeFitting(
+            CGSize(width: 338, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let insets = AskStyle.rowInsets(.inline)
+        #expect(height <= AskStyle.label(.tap).lineHeight + AskStyle.reason(.inline).lineHeight + insets.top + insets.bottom + 2)
+    }
+
+    @Test("A clip seen large is the clip, not the page about it")
+    func clipLarge() {
+        func option(_ kind: ArtifactFile.Kind) -> AskOption {
+            AskOption(value: "a", label: "Sunrise", detail: "[Open it](art/a b.mp4)", file: Self.file(kind, "a b.mp4"))
+        }
+        #expect(AskOptionDetailViewController.markdown(of: option(.clip)) == "![](art/a%20b.mp4)")
+        #expect(AskOptionDetailViewController.markdown(of: option(.document)) == "[Open it](art/a b.mp4)")
+    }
+
+    @Test("Words that grow after they were measured push the card, and are shown whole")
+    func contextGrowsLater() async throws {
+        let gate = AsyncGate()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 300), format: format).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 300))
+        }
+        let access = MarkdownResourceAccess(
+            identity: .init(serverID: "s", workspaceID: "w", sessionID: "c", serverBaseURL: URL(string: "https://pi.test")),
+            fetchWorkspaceFile: { _, _, _ in
+                await gate.wait()
+                return .modified(png, version: nil)
+            }
+        )
+        let view = AskContextView(density: .inline)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let root = UIViewController()
+        window.rootViewController = root
+        view.translatesAutoresizingMaskIntoConstraints = false
+        root.view.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: root.view.topAnchor),
+            view.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            view.widthAnchor.constraint(equalToConstant: 338),
+        ])
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window); window.rootViewController = nil }
+        view.apply(markdown: "The bed:\n\n![](notes/\(UUID().uuidString).png)\n\nEnd.", isAgents: true, colors: .placeholder, resourceAccess: access)
+        view.fit(width: 338)
+        window.layoutIfNeeded()
+        let before = view.bounds.height
+        var told = 0
+        view.onHeightChange = { told += 1 }
+        await gate.open()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.layoutIfNeeded()
+            return view.bounds.height > before + 50
+        })
+        #expect(told > 0)
+        let whole = view.measure(atWidth: 338) {
+            view.systemLayoutSizeFitting(
+                CGSize(width: 338, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        #expect(abs(whole - view.bounds.height) < 1)
+    }
+
+    @Test("The caption says which question it is, how many to pick, and when it was asked")
+    func captions() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func asked(_ seconds: TimeInterval) -> AskQuestion {
+            AskQuestion(id: "q", question: "Which?", options: [], multiSelect: false, askedAt: now.addingTimeInterval(-seconds))
+        }
+        func caption(_ request: AskRequest, page: Int = 0) -> String {
+            AskCard.caption(of: request.questions[page], at: page, in: request, now: now)
+        }
+        #expect(caption(Self.ask([Self.question()])) == "Question")
+        #expect(caption(Self.ask([asked(125)])) == "Question \u{00B7} 2m ago")
+        #expect(caption(Self.ask([asked(125), Self.question(multiSelect: true)]), page: 1) == "Question 2 of 2 \u{00B7} Pick any number")
     }
 
     // MARK: - Page Count

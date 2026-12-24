@@ -1,5 +1,11 @@
 import Foundation
 
+/// The server did not take an answer, and says why in words for the person.
+struct AskAnswerRefused: LocalizedError {
+    let words: String
+    var errorDescription: String? { words }
+}
+
 // MARK: - Ask lifecycle helpers
 
 extension ServerConnection {

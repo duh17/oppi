@@ -296,6 +296,7 @@ extension ChatViewController {
             timelineWidth = width
             setNeedsUpdateProperties()
         }
+        composer.roomMayHaveChanged()
         if activeComposerAskRequest != nil, !chatViews.pills.isEmpty {
             let shows = showsChatViewsWithActiveAsk
             if shows != lastShowsChatViewsWithActiveAsk {

@@ -5,11 +5,11 @@
 import type { RequestView } from "@earendil-works/pi-roam/v1";
 import { drawnInput, inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type ChatData, ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
-import { type AskAnswer, answerWords } from "../ask/contract.ts";
-import { askOf } from "../ask/phone.ts";
+import { type AskAnswer, type AskInput, answerWords } from "../ask/contract.ts";
+import { askOf, cardFile } from "../ask/phone.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
 
-export type Card = { readonly title: string; readonly body?: string; readonly status?: string; readonly accent?: "error"; readonly at: number };
+export type Card = { readonly title: string; readonly body?: string; readonly status?: string; readonly accent?: "error"; readonly answers?: readonly JsonRecord[]; readonly at: number };
 /** What a request was about, by its id; undefined when it can't be read. */
 export type About = (request: string) => RequestView | undefined;
 
@@ -45,6 +45,15 @@ function byWhom({ outcome, youAnswered }: RequestView): string | undefined {
 export const requestOf = ({ kind, data }: Entry): string | undefined =>
   kind === "pi.things.reply" || kind === "pi.things.request-status" ? words(record(data).request) || undefined : undefined;
 
+/** What was answered to `ask`, for an app that draws an answered question; the card's `body` says the same. */
+const answersOf = (request: string, { questions }: AskInput, { answers }: AskAnswer): JsonRecord[] =>
+  questions.map(({ headline, options }, at) => {
+    const { picked, remark } = answers[at]!;
+    const option = picked.length === 1 ? options.findIndex(({ label }) => label === picked[0]) : -1;
+    const file = options[option]?.file;
+    return { ...(questions.length > 1 ? { question: headline } : {}), picked, ...(remark ? { remark } : {}), ...(file ? { file: cardFile(request, at, option, file) } : {}) };
+  });
+
 function settled(entry: Entry, about: About): Omit<Card, "at"> {
   const { request, status, answer } = record(entry.data);
   const view = about(String(request));
@@ -53,12 +62,13 @@ function settled(entry: Entry, about: About): Omit<Card, "at"> {
   if (view && ask) {
     // Its notice says only that it is settled: the answer is read with the question.
     const answer = view.outcome?.kind === "resolved" ? (view.outcome.result as AskAnswer | undefined) : undefined;
-    return { title: view.description, status: byWhom(view) ?? QUESTION[end], ...(answer ? { body: answerWords(ask, answer) } : {}) };
+    return { title: view.description, status: byWhom(view) ?? QUESTION[end], ...(answer ? { body: answerWords(ask, answer), answers: answersOf(view.request, ask, answer) } : {}) };
   }
   if (entry.kind === "pi.things.request-status") return view ? { title: view.description, status: REQUEST[end] } : { title: REQUEST[end] };
-  const question = words(record(view?.input).question);
+  const { question: asked, choices } = record(view?.input);
+  const question = words(asked);
   const said = end === "resolved" ? words(record(answer).text) : "";
-  return { title: question || QUESTION[end], ...(question ? { status: (view && byWhom(view)) ?? QUESTION[end] } : {}), ...(said ? { body: said } : {}) };
+  return { title: question || QUESTION[end], ...(question ? { status: (view && byWhom(view)) ?? QUESTION[end] } : {}), ...(said ? { body: said, ...(question ? { answers: [Array.isArray(choices) && choices.includes(said) ? { picked: [said] } : { picked: [], remark: said }] } : {}) } : {}) };
 }
 
 function elevationEnded(data: unknown): string {

@@ -34,7 +34,7 @@ struct AskCardLinkTests {
             currentPage: 0,
             answers: [:],
             submittedRequestID: nil,
-            responseFailed: false,
+            failure: nil,
             isCollapsed: false,
             colors: .placeholder,
             reduceMotion: true
@@ -134,7 +134,7 @@ struct AskCardLinkTests {
             currentPage: 0,
             answers: [:],
             submittedRequestID: nil,
-            responseFailed: false,
+            failure: nil,
             isCollapsed: false,
             colors: .placeholder,
             reduceMotion: true

@@ -923,7 +923,7 @@ struct ComposerBarTests {
             busyStreamingBehavior: .steer
         )
 
-        #expect(placeholder == "Type answer…")
+        #expect(placeholder == "Type an answer…")
     }
 
     @Test("Ask without custom input prompts a decision instead of steering")
@@ -946,12 +946,13 @@ struct ComposerBarTests {
         #expect(placeholder == "Choose an option…")
     }
 
-    @Test("Multi-select ask placeholder says to select options")
-    func multiSelectAskPlaceholderSaysToSelectOptions() {
+    @Test("The placeholder offers own words, and beside picks a remark to them")
+    func askPlaceholderNamesWhatWordsAreTo() {
+        let options = [AskOption(value: "a", label: "Leeks"), AskOption(value: "b", label: "Broad beans")]
         let request = AskRequest(
             id: "ask-1",
             sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Pick ready items", options: [], multiSelect: true)],
+            questions: [AskQuestion(id: "q1", question: "Pick ready items", options: options, multiSelect: true)],
             allowCustom: true,
             timeout: nil
         )
@@ -963,7 +964,17 @@ struct ComposerBarTests {
             busyStreamingBehavior: .steer
         )
 
-        #expect(placeholder == "Select options or type…")
+        #expect(placeholder == "Or type an answer…")
+
+        let question = request.questions[0]
+        func asked(picks: Set<String>) -> String {
+            ComposerPolicy.composerPlaceholder(
+                askRequest: request, askQuestion: question, askPicks: picks,
+                pendingReviewCommentCount: 0, isBusy: true, busyStreamingBehavior: .steer
+            )
+        }
+        #expect(asked(picks: ["a"]) == "Add a remark to Leeks…")
+        #expect(asked(picks: ["a", "b"]) == "Add a remark to these 2…")
     }
 
     @Test("Multi-select ask without custom input keeps option wording")
@@ -1101,65 +1112,6 @@ struct ComposerBarTests {
         #expect(!ComposerPolicy.showsBusyModeSelector(isBusy: false, hasAskRequest: false))
     }
 
-    @Test("Composer text answers ask instead of becoming steering or follow-up")
-    func composerTextBuildsCustomAskAnswer() throws {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "What context?", options: [], multiSelect: false)],
-            allowCustom: true,
-            timeout: nil
-        )
-
-        let answers = try #require(ComposerPolicy.customAskAnswers(request: request, text: "  we already got this from pi  "))
-        #expect(answers == ["q1": .custom("we already got this from pi")])
-    }
-
-    @Test("Composer text falls through to normal send when no ask is active")
-    func composerTextFallsThroughWithoutAsk() {
-        #expect(ComposerPolicy.customAskAnswers(request: nil, text: "steer the agent") == nil)
-    }
-
-    @Test("Composer text does not answer asks that disallow custom input")
-    func composerTextIgnoresAskWithoutCustomInput() {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Pick", options: [], multiSelect: false)],
-            allowCustom: false,
-            timeout: nil
-        )
-
-        #expect(ComposerPolicy.customAskAnswers(request: request, text: "custom") == nil)
-        #expect(ComposerPolicy.customAskAnswers(request: request, text: "   ") == nil)
-    }
-
-    @Test("Composer text answers the active page in a multi-question ask")
-    func composerTextAnswersActiveMultiQuestionPage() throws {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [
-                AskQuestion(id: "q1", question: "First?", options: [], multiSelect: false),
-                AskQuestion(id: "q2", question: "Second?", options: [], multiSelect: false)
-            ],
-            allowCustom: true,
-            timeout: nil
-        )
-
-        let answers = try #require(ComposerPolicy.customAskAnswers(
-            request: request,
-            activeQuestionID: "q2",
-            draftAnswers: ["q1": .single("a")],
-            text: "  answer the visible page  "
-        ))
-
-        #expect(answers == [
-            "q1": .single("a"),
-            "q2": .custom("answer the visible page")
-        ])
-    }
-
     @Test("Custom ask send advances instead of submitting on non-final page")
     func customAskSendAdvancesOnNonFinalPage() {
         let request = AskRequest(
@@ -1193,8 +1145,7 @@ struct ComposerBarTests {
         let transition = try #require(ComposerPolicy.askComposerSendTransition(
             request: request,
             currentPage: 0,
-            draftAnswers: ["q2": .custom("saved second")],
-            text: " first custom answer "
+            answers: ["q1": .custom("first custom answer"), "q2": .custom("saved second")]
         ))
 
         #expect(transition.nextPage == 1)
@@ -1222,8 +1173,7 @@ struct ComposerBarTests {
         let transition = try #require(ComposerPolicy.askComposerSendTransition(
             request: request,
             currentPage: 1,
-            draftAnswers: ["q1": .single("picked")],
-            text: " second custom answer "
+            answers: ["q1": .single("picked"), "q2": .custom("second custom answer")]
         ))
 
         #expect(transition.nextPage == 1)
@@ -1251,11 +1201,10 @@ struct ComposerBarTests {
         let transition = try #require(ComposerPolicy.askComposerSendTransition(
             request: request,
             currentPage: 1,
-            draftAnswers: [
+            answers: [
                 "q1": .single("a"),
                 "q2": .single("b")
-            ],
-            text: ""
+            ]
         ))
 
         #expect(transition.nextPage == 1)
@@ -1325,8 +1274,7 @@ struct ComposerBarTests {
         let transition = try #require(ComposerPolicy.askComposerSendTransition(
             request: request,
             currentPage: 0,
-            draftAnswers: [:],
-            text: submittedText
+            answers: ["q1": .custom(submittedText)]
         ))
 
         #expect(transition.shouldSubmit)
@@ -1419,7 +1367,7 @@ struct ComposerBarTests {
             timeout: nil
         )
         let submittedText = "because the larger tables should download"
-        var state = AskComposerClearingState(
+        let state = AskComposerClearingState(
             currentPage: 1,
             draftAnswers: ["q1": .custom(submittedText)]
         )
@@ -1780,23 +1728,30 @@ struct ComposerBarTests {
         }
     }
 
-    @Test("A long Ask scrolls its rows inside the capped slot, rows fit their text, and actions stay in view")
+    @Test("A long Ask fills the bar's room and scrolls there, rows fit their text, and actions stay in view")
     func longAskScrollsInsideCappedSlotWithActionsInView() throws {
         let host = ComposerBarTestHost()
+        host.barRoom = 420
         host.content.askRequest = Self.longMultiSelectAsk
         let (controller, window) = Self.mountComposer(host)
         defer { hideTestWindow(window); window.rootViewController = nil }
 
         let scroll = try #require(descendant(in: controller.view, identifier: "chat.ask.scroll") as? UIScrollView)
         let card = try #require(scroll.superview)
-        // The composer is not focused here, so the Ask slot uses its unfocused cap.
-        #expect(card.bounds.height <= ComposerInputMetrics.inlineAskCardMaxHeight + 0.5)
-        #expect(card.bounds.height > 120)
+        #expect(controller.sizeThatFits(width: 390).height <= 420.5)
+        let capped = try #require(controller.askHeightConstraint?.constant)
+        #expect(capped > 200, "The card takes the room there is, not less: \(capped)")
+        host.barRoom = 2_000
+        _ = controller.sizeThatFits(width: 390)
+        #expect(controller.askHeightConstraint?.constant == controller.askNaturalHeight, "With room nothing scrolls")
+        host.barRoom = 420
+        _ = controller.sizeThatFits(width: 390)
+        controller.view.layoutIfNeeded()
         #expect(scroll.isScrollEnabled)
         #expect(scroll.contentSize.height > scroll.bounds.height)
 
-        // Send and Ignore stay inside the visible card, not below the fold.
-        for id in ["ask.send", "ask.ignore"] {
+        // Decline stays inside the visible card, not below the fold.
+        for id in ["ask.decline"] {
             let button = try #require(descendant(in: controller.view, identifier: id))
             let frame = button.convert(button.bounds, to: card)
             #expect(card.bounds.contains(frame), "\(id) is outside the visible card: \(frame) in \(card.bounds)")
@@ -1914,14 +1869,14 @@ struct ComposerBarTests {
 
         let option = try #require(descendant(in: controller.view, identifier: "ask.option.trackpad") as? UIControl)
         option.sendActions(for: .touchUpInside)
-        let send = try #require(descendant(in: controller.view, identifier: "ask.send") as? UIButton)
+        let send = try #require(descendant(in: controller.view, identifier: "chat.send") as? UIButton)
         send.sendActions(for: .touchUpInside)
         send.sendActions(for: .touchUpInside)
         #expect(host.askDeliveries.count == 1)
         #expect(host.askDeliveries.first??["features"] == .multi(["trackpad"]))
         #expect(!send.isEnabled)
         #expect(!option.isEnabled)
-        #expect((descendant(in: controller.view, identifier: "ask.ignore") as? UIButton)?.isEnabled == false)
+        #expect((descendant(in: controller.view, identifier: "ask.decline") as? UIButton)?.isEnabled == false)
 
         // A failed delivery hands the card back for a retry.
         host.heldAskCompletions.removeFirst()(.retryableFailure)
@@ -1929,13 +1884,21 @@ struct ComposerBarTests {
         controller.view.layoutIfNeeded()
         #expect(send.isEnabled)
         #expect(option.isEnabled)
-        #expect(send.configuration?.title == "Retry")
+        let status = try #require(descendant(in: controller.view, identifier: "ask.status") as? UILabel)
+        #expect(!status.isHidden && status.text == "Couldn't confirm response. Try again.")
         send.sendActions(for: .touchUpInside)
         #expect(host.askDeliveries.count == 2)
+
+        // A server that says why is quoted, without a word of ours before it.
+        let words = "\u{201C}leaf.png\u{201D} was changed after the agent asked."
+        host.heldAskCompletions.removeFirst()(.refused(words))
+        controller.apply()
+        #expect(status.text == words)
+        #expect(controller.askDraftAnswers["features"] == .multi(["trackpad"]), "The pick waits for another try")
     }
 
     @Test("A failed Ask send keeps text typed while it was in flight")
-    func failedAskSendKeepsTextTypedInFlight() throws {
+    func failedAskSendKeepsTextTypedInFlight() async throws {
         let host = ComposerBarTestHost()
         host.holdsAskCompletions = true
         host.content.askRequest = AskRequest(
@@ -1947,7 +1910,7 @@ struct ComposerBarTests {
         )
         let (controller, window) = Self.mountComposer(host)
         defer { hideTestWindow(window); window.rootViewController = nil }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        #expect(await waitForMainActorCondition { controller.askClearing.fieldRequestID == "ask-1" })
 
         let input = try #require(descendant(in: controller.view, identifier: "chat.input") as? UITextView)
         input.text = "sent answer"
@@ -1971,7 +1934,7 @@ struct ComposerBarTests {
     }
 
     @Test("A failed Ask send leaves a type-then-delete edit alone")
-    func failedAskSendDoesNotRestoreAfterAnEditAndDelete() throws {
+    func failedAskSendDoesNotRestoreAfterAnEditAndDelete() async throws {
         let host = ComposerBarTestHost()
         host.holdsAskCompletions = true
         host.content.askRequest = AskRequest(
@@ -1983,7 +1946,7 @@ struct ComposerBarTests {
         )
         let (controller, window) = Self.mountComposer(host)
         defer { hideTestWindow(window); window.rootViewController = nil }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        #expect(await waitForMainActorCondition { controller.askClearing.fieldRequestID == "ask-1" })
 
         let input = try #require(descendant(in: controller.view, identifier: "chat.input") as? UITextView)
         input.text = "sent answer"
@@ -2294,7 +2257,7 @@ struct ComposerBarTests {
 @MainActor
 struct AskSubmissionWiringTests {
     @Test func repeatedSubmissionClaimsOnlyForwardOnceUntilADifferentRequestArrives() {
-        var state = AskComposerClearingState()
+        let state = AskComposerClearingState()
         let request = AskRequest(
             id: "ask-final", sessionId: "session", questions: [], allowCustom: true, timeout: nil
         )
@@ -2406,7 +2369,7 @@ struct AskCardCollapseTests {
         #expect(bar.askClearing.isCollapsed)
         #expect(Self.shown("ask.collapsedBar", in: mounted) != nil)
         #expect(Self.shown("ask.option.a", in: mounted) == nil, "the options hide behind the bar")
-        #expect(Self.shown(AskCard.ignoreAccessibilityIdentifier, in: mounted) == nil)
+        #expect(Self.shown(AskCard.declineAccessibilityIdentifier, in: mounted) == nil)
         #expect(bar.askNaturalHeight < 80, "the folded slot is one bar plus margins, got \(bar.askNaturalHeight)")
         #expect(bar.askHeightConstraint?.constant == bar.askNaturalHeight, "the slot gives the room back")
         #expect(bar.askDraftAnswers == selected)
@@ -2429,32 +2392,28 @@ struct AskCardCollapseTests {
         mounted.window.rootViewController = nil
     }
 
-    @Test("Typing while folded still answers the pending ask, and Ignore stays reachable after expanding")
-    func foldedAskStillTakesTypedAnswerAndIgnore() throws {
+    @Test("Typing while folded still answers the pending ask, the field says so, and Decline refuses it all")
+    func foldedAskStillTakesTypedAnswer() throws {
         let mounted = Self.mount(Self.request())
+        try Self.tap("ask.option.d", in: mounted)
+        try Self.tap("ask.option.d", in: mounted)
         try Self.tap("ask.collapse", in: mounted)
-        #expect(
-            ComposerPolicy.composerPlaceholder(
-                askRequest: mounted.host.content.askRequest,
-                pendingReviewCommentCount: 0,
-                isBusy: true,
-                busyStreamingBehavior: .steer
-            ) == "Select options or type…"
-        )
+        #expect(mounted.bar.placeholderLabel.text == "Answer…")
 
-        mounted.host.text = "A and C"
+        mounted.bar.textView.text = "A and C"
+        mounted.bar.textViewDidChange(mounted.bar.textView)
+        #expect(mounted.bar.askRemarkLabel.text == "Your answer" && !mounted.bar.askRemarkLabel.isHidden)
         #expect(mounted.bar.handleAskComposerSendIfNeeded())
-        #expect(mounted.host.askDeliveries.count == 1)
-        #expect(mounted.host.askDeliveries.first == ["q1": .custom("A and C")])
+        #expect(mounted.host.askDeliveries == [["q1": .custom("A and C")]])
         hideTestWindow(mounted.window)
         mounted.window.rootViewController = nil
 
-        let second = Self.mount(Self.request(id: "ask-ignore"))
+        let second = Self.mount(Self.request(id: "ask-decline"))
         try Self.tap("ask.collapse", in: second)
         try Self.tap("ask.collapsedBar", in: second)
-        try Self.tap(AskCard.ignoreAccessibilityIdentifier, in: second)
+        try Self.tap(AskCard.declineAccessibilityIdentifier, in: second)
         #expect(second.host.askDeliveries.count == 1)
-        #expect(second.host.askDeliveries == [[String: AskAnswer]()], "Ignore on the last page sends no answers")
+        #expect(second.host.askDeliveries.first == .some(nil), "Decline answers none of it")
         hideTestWindow(second.window)
         second.window.rootViewController = nil
     }
@@ -2511,14 +2470,15 @@ struct AskCardCollapseTests {
     }
 
     @Test("A typed answer that fails while folded opens the card on its Retry, and it folds again")
-    func failedAnswerWhileFoldedOpensTheCard() throws {
+    func failedAnswerWhileFoldedOpensTheCard() async throws {
         let mounted = Self.mount(Self.request())
         mounted.host.holdsAskCompletions = true
         let bar = mounted.bar
+        #expect(await waitForMainActorCondition { bar.askClearing.fieldRequestID != nil })
         try Self.tap("ask.collapse", in: mounted)
         mounted.host.text = "A and C"
         #expect(bar.handleAskComposerSendIfNeeded())
-        #expect(mounted.host.askDeliveries.count == 1)
+        try #require(mounted.host.askDeliveries.count == 1)
         bar.apply()
         Self.settle(mounted)
         #expect(bar.askClearing.isCollapsed, "an answer in flight leaves the fold alone")
@@ -2526,9 +2486,9 @@ struct AskCardCollapseTests {
         mounted.host.heldAskCompletions.removeFirst()(.retryableFailure)
         bar.apply()
         Self.settle(mounted)
-        #expect(!bar.askClearing.isCollapsed, "the failure and its Retry live in the open card")
-        let send = try #require(Self.shown("ask.send", in: mounted) as? UIButton)
-        #expect(send.configuration?.title == "Retry")
+        #expect(!bar.askClearing.isCollapsed, "the failure's words stand in the open card")
+        let status = try #require(Self.shown("ask.status", in: mounted) as? UILabel)
+        #expect(status.text == "Couldn't confirm response. Try again.")
 
         try Self.tap("ask.collapse", in: mounted)
         bar.apply()
@@ -2733,6 +2693,7 @@ private final class ComposerBarTestHost: ComposerBarHosting {
         get { content.suppressKeyboard }
         set { content.suppressKeyboard = newValue }
     }
+    var barRoom: CGFloat?
     var setTextCount = 0
     var setSuppressCount = 0
     var consumedFocus = 0
