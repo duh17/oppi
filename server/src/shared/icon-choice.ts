@@ -1,5 +1,5 @@
-import type { IconChoice, IconSymbolEffect } from "./shared/types/icon.js";
-import { isRecord } from "./shared/json-shape.js";
+import type { IconChoice, IconSymbolEffect } from "./types/icon.js";
+import { isRecord } from "./json-shape.js";
 
 export const DEFAULT_ICON_CHOICE: IconChoice = Object.freeze({ kind: "default" });
 export const ICON_ASSET_ID_PATTERN = /^ia_[A-Za-z0-9_-]{43}$/;

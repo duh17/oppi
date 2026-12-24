@@ -221,7 +221,7 @@ it("shows an archived project in the tree, and goes on to the Archive's end, how
   const field = await project("Field");
   const row = (workspace: string, kind: string, name: string, archivedAt: number) => ({ workspace, kind, name, parent: field, archivedAt });
   const rows = [...Array.from({ length: 1_549 }, (_, at) => row(`chat-${at}`, SessionWorkspace.name, `Row ${at}`, 9_000 - at)), row("mill", Project.name, "Old mill", 1)];
-  const { places } = await withArchived(rows, treePage);
+  const { places } = await withArchived(rows, treePage(pi.kinds, []));
   assert.deepEqual(places.filter(({ archived }: { archived?: true }) => archived), [{ id: "mill", parent: field, title: "Old mill", archived: true }]);
   const end: Shown = await withArchived(rows, archiveScreen(`${field}/archive/1500`));
   assert.deepEqual([end.sections![0]!.rows.length, end.sections![0]!.rows.at(-1)!.title, end.sections![0]!.more], [50, "Old mill", undefined]);

@@ -13,7 +13,7 @@ import { dirname } from "node:path";
 import { AgentDefinitionStore } from "./agent-definitions.js";
 import type { AgentMigrationCatalogs } from "./agent-definition-migration.js";
 import type { AgentCapabilityDefaults } from "./agent-capability-defaults-migration.js";
-import { iconAssetId } from "./icon-choice.js";
+import { iconAssetId } from "./shared/icon-choice.js";
 import { AgentScheduleStore } from "./agent-schedules.js";
 import { syncProgramStatus } from "./program-status.js";
 import { AuthStore, type PairingCodeClaim } from "./storage/auth-store.js";

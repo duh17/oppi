@@ -56,6 +56,7 @@ import { type Address, Devices, type Phone } from "./devices.ts";
 import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
 import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts";
+import { Chosen } from "../icons/chosen.ts";
 import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { approvalRoutes } from "./approvals.ts";
@@ -65,6 +66,7 @@ import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpl
 import { isGone, refused } from "./follow.ts";
 import { gitFor } from "./git.ts";
 import { Folders } from "./folders.ts";
+import { chooseIcon, pictureOf } from "./icons.ts";
 import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
@@ -73,7 +75,7 @@ import { outline } from "./outline.ts";
 import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
 import { PairDevice } from "./pair-request.ts";
 import { PinPlace, pinRoutes } from "./pins.ts";
-import { placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
+import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeStreams, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
@@ -318,6 +320,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
     const others = own.registry(PhoneRoutes);
+    const icons = own.registry(Chosen);
     let told = "";
     own.on(others, ({ value: { features } }) => {
       const now = [...features].join();
@@ -327,6 +330,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       tellApps({ type: "features_changed" });
     });
     const capabilities = own.registry(PhoneCapabilities);
+    let offered = "";
+    own.on(capabilities, ({ value }) => {
+      const now = JSON.stringify(value);
+      if (now === offered) return;
+      offered = now;
+      // What it can use, such as projects' icons, which can be switched off.
+      tellApps({ type: "features_changed" });
+    });
     const streams = own.registry(AppStreams);
     /** The sockets phones have open, for the other parts (`PairedPhones`). */
     const showing = new Map<OpenSocket, string>();
@@ -352,6 +363,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const screens: Screens = {
       kinds: own.registry(ThingKinds),
       displays: own.registry(Displays),
+      icons,
       settings: address,
       webPages: () => pagesOf(address.value) !== undefined,
       host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
@@ -844,7 +856,11 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
         ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route((request, ctx) => itemContent(request.params.item ?? "", screens, ctx)),
-        [at("GET", "/workspaces")]: route((_request, ctx) => workspacesNow(ctx, runtime.value.home)),
+        [at("GET", "/workspaces")]: route((request, ctx) => workspacesNow(ctx, runtime.value.home, request.query.get("draws")?.split(",").includes(DRAWS_ICONS) ? icons.value : undefined)),
+        // `capabilities.placeIcons`: a project's icon, as an `IconChoice` or a picture's bytes, and the picture it names.
+        [at("PUT", "/workspaces/:workspace/icon")]: route((request, ctx) => chooseIcon(request, ctx)),
+        [at("DELETE", "/workspaces/:workspace/icon")]: route((request, ctx) => chooseIcon(request, ctx)),
+        [at("GET", "/icon-assets/:asset")]: route((request, ctx) => pictureOf(request.params.asset ?? "", ctx)),
         [at("POST", "/workspaces")]: route(async (request, ctx) => {
           const { name, hostMount } = await bodyOf(request);
           return json({ workspace: await (await Folders.open(ctx, asServer(ctx))).project(String(name ?? ""), String(hostMount ?? "")) }, 201);

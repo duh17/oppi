@@ -48,7 +48,7 @@ import {
   readOlderConversationEntries,
 } from "../src/durable-conversation-stream.js";
 import { EventRing } from "../src/event-ring.js";
-import { DEFAULT_ICON_CHOICE } from "../src/icon-choice.js";
+import { DEFAULT_ICON_CHOICE } from "../src/shared/icon-choice.js";
 import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { PiTuiMirrorRuntime } from "../src/pi-tui-mirror-runtime.js";
 import { ProviderAuthManager } from "../src/provider-auth/provider-auth-manager.js";

@@ -1,0 +1,137 @@
+/* A project's icon in the box Roam gives a row's icon (20 px, or a sheet's head), and the picker. Elanor's tokens only. */
+
+/* Set large and drawn small: at small sizes Apple's emoji font leaves a gap beside each glyph, which would sit off centre. */
+.emoji {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1em;
+  block-size: 1em;
+  margin: calc(var(--semantic-dimension-size-icon) * -0.3);
+  color: var(--semantic-color-text-primary);
+  font: 400 calc(var(--semantic-dimension-size-icon) * 1.6) / 1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  white-space: nowrap;
+  scale: 0.5625;
+  /* Forced colours lay a plate under text, which would cover the edge of the button around it. */
+  forced-color-adjust: none;
+}
+
+.picture {
+  flex: none;
+  /* As large as an emoji. */
+  inline-size: calc(var(--semantic-dimension-size-icon) * 0.9);
+  block-size: calc(var(--semantic-dimension-size-icon) * 0.9);
+  border-radius: calc(var(--semantic-dimension-size-icon) / 5);
+  object-fit: cover;
+}
+
+/* A dark picture on a dark page, or a light one on a light one, keeps an edge for whoever asks for contrast. */
+@media (prefers-contrast: more) {
+  img.picture {
+    outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+  }
+}
+
+@media (forced-colors: active) {
+  img.picture {
+    outline: var(--semantic-dimension-border-width-default) solid CanvasText;
+  }
+}
+
+.open,
+[aria-expanded="true"] > * > .closed {
+  display: none;
+}
+
+[aria-expanded="true"] > * > .open {
+  display: revert;
+}
+
+/* Whether a row with an icon of its own is open: the chevron Roam shows in the icon's place on a hover, small and in the
+ * empty space before the icon, so that no name moves. It goes with the icon on a hover. Only in a row's button. */
+.cue {
+  display: none;
+}
+
+[aria-expanded] > * > .cue {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--semantic-dimension-size-icon) * -0.5);
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.cue > svg {
+  inline-size: calc(var(--semantic-dimension-size-icon) * 0.6);
+  block-size: calc(var(--semantic-dimension-size-icon) * 0.6);
+}
+
+[aria-expanded="false"] > * > .cue > svg {
+  rotate: -90deg;
+}
+
+/* The button reaches over the chevron, also while the pointer hides it, and no further: what is before it stays the row's.
+ * Below 48rem Roam's own touch area covers it. Not `::before`, which is the button's fill. */
+@media (width >= 48rem) {
+  [aria-expanded]:has(> * > .cue)::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: calc(var(--semantic-dimension-size-icon) * -0.5) 0;
+  }
+}
+
+.off {
+  margin: 0;
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-primary);
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.label {
+  padding: 0;
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.hint {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-tertiary);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.field {
+  inline-size: 100%;
+}
+
+/* The one in use: a fill and an edge, neither the colour of the keyboard's focus. */
+.choices > [aria-pressed="true"]:not(:focus-visible) {
+  outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-icon-primary);
+  background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.file {
+  display: none;
+}

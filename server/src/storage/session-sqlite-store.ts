@@ -2,7 +2,11 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { mintSessionId } from "../shared/id.js";
-import { ICON_ASSET_ID_PATTERN, migrateIconChoice, validateIconChoice } from "../icon-choice.js";
+import {
+  ICON_ASSET_ID_PATTERN,
+  migrateIconChoice,
+  validateIconChoice,
+} from "../shared/icon-choice.js";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
 import type { ChatAttachmentRef, PromptContextItem, Session } from "../types.js";

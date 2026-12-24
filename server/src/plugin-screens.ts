@@ -1,5 +1,5 @@
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
-import { validateIconChoice } from "./icon-choice.js";
+import { validateIconChoice } from "./shared/icon-choice.js";
 import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
 import type {
   ScreenMenuEntry,

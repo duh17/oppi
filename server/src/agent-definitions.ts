@@ -8,7 +8,7 @@ import {
   migrateIconChoice,
   validateIconChoice,
   type IconAssetKind,
-} from "./icon-choice.js";
+} from "./shared/icon-choice.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
 import { isThinkingLevel } from "./shared/thinking-levels.js";

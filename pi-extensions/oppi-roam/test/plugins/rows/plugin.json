@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "zeta.rows",
+  "version": "0.1.0",
+  "title": "Rows",
+  "description": "A test plugin that draws the rows of projects, and comes after the Oppi plugin by name."
+}

@@ -1,5 +1,7 @@
 // What this plugin takes from the Oppi server, bundled into `oppi.js` by `scripts/build-core.mjs`: a Pi Roam plugin is
 // built only from its own package's files. One source, so the app gets the frames and the sign-in it gets from Oppi.
+import { isSingleEmojiSequence } from "../../../server/src/shared/icon-choice.ts";
+
 export { diffRevisions } from "@earendil-works/chord/delta";
 export { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 export { canonicalJson } from "../../../server/src/shared/canonical-json.ts";
@@ -49,6 +51,9 @@ export {
   parseDevicePublicKey,
   verifyDeviceSignature,
 } from "../../../server/src/shared/storage/device-auth.ts";
+
+/** Whether `text` is one emoji, as Oppi's server takes one for an icon. */
+export const isOneEmoji = (text: string): boolean => isSingleEmojiSequence(Array.from(text));
 
 declare const OPPI_SERVER_VERSION: string;
 /** The Oppi server release this bundle speaks for: the app asks for at least a certain one. */

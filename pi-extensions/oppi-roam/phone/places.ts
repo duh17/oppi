@@ -17,6 +17,9 @@ import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/p
 import type { JsonRecord } from "../core/oppi.js";
 import { archivedRow } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
+import type { ChosenIcons } from "../icons/chosen.ts";
+import type { Icon } from "../icons/contract.ts";
+import { SURE_SYMBOLS } from "../icons/symbols.ts";
 import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
@@ -72,6 +75,16 @@ export function placesOf(rows: readonly Row[]): ReadonlyMap<string, Place> {
   );
   return new Map(order.map((place) => [place.id, place]));
 }
+/**
+ * What an app says it draws to be told of projects' icons (`draws` of a page, or `?draws=` of `/workspaces`). One from
+ * before that draws an icon in a page's row as an agent's, in the folder's place: it gets a symbol's name as the place's
+ * `symbol`, which it has always drawn.
+ */
+export const DRAWS_ICONS = "icon";
+/** The icon somebody chose for `place`; none of one a person only passes through. */
+const iconOf = ({ id, here }: Place, icons: ChosenIcons): Icon | undefined => (here ? icons.of.get(id) : undefined);
+/** `icon` for an app that draws icons, else a symbol's name: never both. */
+const asIcon = (icon: Icon | undefined, drawn: boolean): JsonRecord => (icon && drawn ? { icon } : icon?.kind === "symbol" ? { symbol: icon.name } : {});
 const named = ({ id, title }: Place) => ({ workspace: id as WorkspaceId, name: title });
 
 /**
@@ -295,8 +308,8 @@ async function folderOf(ctx: Ctx, id: string, device: string | undefined, home: 
   return folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
 }
 
-/** The app's workspaces: every place is one, under its own name. `home`: this computer's home folder. */
-export async function workspacesNow(ctx: Ctx, home: string): Promise<JsonRecord> {
+/** The app's workspaces: every place is one, under its own name. `home`: this computer's home folder. `icons`: for an app that draws them. */
+export async function workspacesNow(ctx: Ctx, home: string, icons?: ChosenIcons): Promise<JsonRecord> {
   const [places, sessions, devices] = await Promise.all([placesNow(ctx), sessionsNow(ctx), ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: ThisDevice.name, from: "" })]);
   const device = (await until(devices.list, () => true, ctx)).rows.at(-1)?.thing;
   const { person } = ctx.principal as { readonly person?: string };
@@ -311,10 +324,11 @@ export async function workspacesNow(ctx: Ctx, home: string): Promise<JsonRecord>
       folders.set(key, folder);
     }),
   );
-  const workspaces = [...places.values()].map(({ id, title, here }) => {
+  const workspaces = [...places.values()].map((place) => {
+    const { id, title, here } = place;
     const hostMount = here ? folders.get(keyOf(id)) : undefined;
-    const row = { id, name: title, ...(hostMount ? { hostMount } : {}), createdAt: madeAt(id) };
-    return { ...row, updatedAt: shownSince(keyOf(id), row) };
+    const row = { id, name: title, ...(hostMount ? { hostMount } : {}), ...(icons ? asIcon(iconOf(place, icons), true) : {}), createdAt: madeAt(id) };
+    return { ...row, updatedAt: shownSince(`${keyOf(id)}${icons ? " icon" : ""}`, row) };
   });
   return {
     serverNow: Date.now(),
@@ -334,11 +348,12 @@ export async function workspacesNow(ctx: Ctx, home: string): Promise<JsonRecord>
 }
 
 /** Entry `oppi.places`: every place a person sees, then the archived ones, the newest first. */
-export const treePage: Page = async (ctx, tell) => {
+export const treePage = ({ icons }: Pick<Roam, "icons">, draws: readonly unknown[]): Page => async (ctx, tell) => {
+  const drawn = draws.includes(DRAWS_ICONS);
   // First, for its refusal: someone without any role is refused the others too.
   const places = await openPlaces(ctx);
   const [archive, inbox] = await Promise.all([archivedIn(ctx, PI_WORKSPACE), openInbox(ctx)]);
-  await keep([places, archive, inbox.revision], ctx, async () => {
+  await keep([places, archive, inbox.revision, icons], ctx, async () => {
     const { rows } = places.value;
     const live = placesOf(rows);
     const [global] = live.keys();
@@ -351,12 +366,13 @@ export const treePage: Page = async (ctx, tell) => {
     }
     return {
       places: [
-        ...[...live.values()].map(({ id, parent, title }) => ({
-          id,
-          ...(parent ? { parent } : {}),
-          title,
-          ...(id === global ? { symbol: "globe" } : {}),
-          ...(waiting.has(id) ? { waiting: waiting.get(id) } : {}),
+        ...[...live.values()].map((place) => ({
+          id: place.id,
+          ...(place.parent ? { parent: place.parent } : {}),
+          title: place.title,
+          ...(place.id === global ? { symbol: "globe" } : {}),
+          ...asIcon(iconOf(place, icons.value), drawn),
+          ...(waiting.has(place.id) ? { waiting: waiting.get(place.id) } : {}),
         })),
         ...archive.value.rows
           .filter(({ kind }) => kind !== SessionWorkspace.name)
@@ -394,15 +410,18 @@ type Held = {
   readonly needing: ReadonlySet<string>;
   /** The places such a session is in, right or further down. */
   readonly waiting: ReadonlySet<string>;
+  readonly icons: ChosenIcons;
+  /** The app draws icons. */
+  readonly drawn: boolean;
   /** The sessions that work now, here and in the places inside; none told to someone only on their way. */
   readonly working: readonly SelectionRow[];
   /** The page's last rows: its Archive, its name. */
   readonly foot: readonly JsonRecord[];
 };
 
-/** Place `id`, kept as what is right in it changes; `draw` makes the page of it, with sessions from `pages` of Roam's. */
+/** Place `id`, kept as what is right in it changes; `draw` makes the page of it, with sessions from `pages` of Roam's. `drawn`: for an app that draws icons. */
 const holding =
-  (id: string, kinds: Roam, pages: number, draw: (held: Held, ctx: Ctx) => JsonRecord): Page =>
+  (id: string, kinds: Roam, pages: number, draw: (held: Held, ctx: Ctx) => JsonRecord, drawn = false): Page =>
   async (ctx, tell) => {
     const list = await openPlaces(ctx);
     const held = placesOf((await until(list, () => true, ctx)).rows).get(id);
@@ -415,14 +434,14 @@ const holding =
         ])
       : [];
     const [inbox, foot] = await Promise.all([openInbox(ctx), draw === pageOf ? openFoot(ctx, id) : undefined]);
-    await keep([list, inbox.revision, ...(foot ? [foot.list] : []), kinds.kinds, kinds.displays, kinds.settings, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
+    await keep([list, inbox.revision, ...(foot ? [foot.list] : []), kinds.kinds, kinds.displays, kinds.settings, kinds.icons, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
       const needing = await sessionsAsking(inbox, ctx);
       const places = placesOf(list.value.rows);
       const place = places.get(id);
       if (place?.here !== held.here) return undefined;
       const items = [...(things?.value.rows ?? [])].sort(compareNames).flatMap((row) => itemOf(row, kinds) ?? []);
       const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
-      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
+      return draw({ place, places, items, sessions: sessions?.value.rows ?? [], older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
     }, tell);
   };
 
@@ -454,9 +473,9 @@ const MAX_SESSIONS = MAX_SESSION_PAGES * ROAM_PAGE;
  * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/types/screens.ts`). `page` is the place's id, or
  * `<id>/things/<from>` or `<id>/sessions/<from>`: the part of that list from there on.
  */
-export function placeRows(page: string, kinds: Roam): Page | undefined {
+export function placeRows(page: string, kinds: Roam, draws: readonly unknown[] = []): Page | undefined {
   const [id = "", list, from] = page.split("/");
-  if (list === undefined) return holding(id, kinds, Math.ceil(FIRST_PART / ROAM_PAGE), pageOf);
+  if (list === undefined) return holding(id, kinds, Math.ceil(FIRST_PART / ROAM_PAGE), pageOf, draws.includes(DRAWS_ICONS));
   const at = Number(from);
   if (!Object.hasOwn(LISTS, list) || !Number.isInteger(at) || at < 0) return undefined;
   if (list === "sessions" && at >= MAX_SESSIONS) return undefined;
@@ -502,7 +521,9 @@ function pageOf(held: Held): JsonRecord {
   const sessions = partOf(held, "sessions", 0, FIRST_PART);
   const more = (after: number, title: string, page?: string) => ({ after, title, ...(page ? { page } : {}) });
   const none = { kind: "text", id: "none", text: things.all.length ? "None yet. Start one below: it can use the things here." : "None yet. Start one below.", tone: "secondary" };
-  const projects = inside(held).map(({ id, title }) => {
+  const projects = inside(held).map((place) => {
+    const { id, title } = place;
+    const icon = iconOf(place, held.icons);
     const count = [...held.places.values()].filter(({ parent }) => parent === id).length;
     const working = held.working.filter(({ row, parent }) => parent === id && !held.needing.has(row)).length;
     const about = [...(working ? [`${working} working`] : []), ...(count ? [count === 1 ? "1 project inside" : `${count} projects inside`] : [])];
@@ -512,6 +533,7 @@ function pageOf(held: Held): JsonRecord {
       title,
       ...(about.length ? { subtitle: about.join(" · ") } : {}),
       symbol: "folder",
+      ...(held.drawn || (icon?.kind === "symbol" && SURE_SYMBOLS.has(icon.name)) ? asIcon(icon, held.drawn) : {}),
       ...(held.waiting.has(id) ? { status: { text: "Needs you", tone: "warning" } } : {}),
       place: id,
     };

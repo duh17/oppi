@@ -32,9 +32,9 @@ const until = async <T>(what: string, is: () => T | Promise<T>): Promise<NonNull
 
 type Answer = { status: number | undefined; headers: IncomingHttpHeaders; text: string; json: any };
 /** Asks with `path` as it is: `fetch` would clean it first. `at`: the gate's port, or Pi Roam's own. */
-const ask = (method: string, path: string, { body, bearer = token, at = gate, signal }: { body?: string; bearer?: string; at?: number; signal?: AbortSignal } = {}) =>
+const ask = (method: string, path: string, { body, type = "application/json", bearer = token, at = gate, signal }: { body?: string | Buffer; type?: string; bearer?: string; at?: number; signal?: AbortSignal } = {}) =>
   new Promise<Answer>((resolve, reject) => {
-    const headers = { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }) };
+    const headers = { "content-type": type, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }) };
     request({ host: "127.0.0.1", port: at, method, path, headers, agent: false, ...(signal ? { signal } : {}) }, (answer) => {
       let text = "";
       answer.setEncoding("utf8").on("data", (part) => (text += part));
@@ -312,6 +312,74 @@ it("serves pins to a phone alone, with the answers the app knows", async () => {
   assert.deepEqual([stale.status, stale.json.current.pins[0].id], [409, id]);
   assert.deepEqual((await put(stale.json.current.revision)).json.pins, []);
   assert.deepEqual((await get("/pins")).json.pins, []);
+});
+
+it("tells an open app when icons are switched off and on, once each", async () => {
+  const app = new WebSocket(`ws://127.0.0.1:${gate}/app/events/stream`, { headers: { authorization: `Bearer ${token}` } } as never);
+  let changes = 0;
+  app.addEventListener("message", ({ data }) => {
+    if (JSON.parse(String(data)).type === "features_changed") changes += 1;
+  });
+  await new Promise((resolve, reject) => {
+    app.addEventListener("open", resolve);
+    app.addEventListener("error", reject);
+  });
+  const offered = async () => (await get("/server/info")).json.capabilities.placeIcons;
+  const turn = async (on: boolean) => {
+    changes = 0;
+    writeFileSync(join(pi.server.dataDir, "oppi.mobile.icons.json"), JSON.stringify(on ? {} : { off: true }), { mode: 0o600 });
+    await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+    await until(`icons ${on}`, async () => ((await offered()) !== undefined) === on);
+    await wait(500);
+    return changes;
+  };
+  try {
+    assert.equal(await turn(false), 1);
+    assert.equal(await turn(true), 1);
+  } finally {
+    app.close();
+  }
+});
+
+it("lets the phone choose a project's icon, and gives it the picture", async () => {
+  const { workspace } = await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: "pi.coding.project", name: "Orchard", input: { folder: pi.server.home } }, ctx));
+  const iconNow = async () => (await get("/workspaces?draws=icon")).json.workspaces.find(({ id }: { id: string }) => id === workspace).icon;
+  const at = `/workspaces/${workspace}/icon`;
+  const put = (icon: object) => ask("PUT", at, { body: JSON.stringify(icon) });
+  assert.deepEqual((await get("/server/info")).json.capabilities.placeIcons, { version: 1 });
+  assert.equal(await iconNow(), undefined);
+  assert.deepEqual((await put({ kind: "emoji", value: "🍎" })).json, { icon: { kind: "emoji", value: "🍎" } });
+  assert.deepEqual(await iconNow(), { kind: "emoji", value: "🍎" });
+  // An app that doesn't say it draws them is told of none, nor that something changed.
+  const rowOf = async (query: string) => (await get(`/workspaces${query}`)).json.workspaces.find(({ id }: { id: string }) => id === workspace);
+  const [plain, drawnRow] = [await rowOf(""), await rowOf("?draws=icon")];
+  assert.ok((await get("/workspaces?includeGitSummary=true")).json.workspaces.every((each: object) => !("icon" in each)));
+  // The app's own symbols can move by themselves; these don't.
+  assert.deepEqual((await put({ kind: "symbol", name: "leaf", effect: "wiggle" })).json, { icon: { kind: "symbol", name: "leaf" } });
+  assert.deepEqual(await rowOf(""), plain);
+  // The app keeps a row until a newer one comes.
+  assert.ok((await rowOf("?draws=icon")).updatedAt > drawnRow.updatedAt);
+
+  const pixel = Buffer.from("R0lGODlhAQABAIAAAP8AAAAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==", "base64");
+  const { icon } = (await ask("PUT", at, { body: pixel, type: "image/gif" })).json;
+  assert.deepEqual(await iconNow(), icon);
+  const drawn = await get(`/icon-assets/${icon.assetId}`);
+  assert.deepEqual([drawn.status, drawn.headers["content-type"], drawn.text.slice(1, 4)], [200, "image/png", "PNG"]);
+
+  for (const [wrong, words] of [[{ kind: "emoji", value: "🍎🍎" }, /one emoji/], [{ kind: "genmoji", assetId: icon.assetId, contentDescription: "x" }, /as a picture/], [{ kind: "image", assetId: icon.assetId }, /a picture/], [{}, /An icon is/]] as const) {
+    const answer = await put(wrong);
+    assert.equal(answer.status, 400);
+    assert.match(answer.json.error, words);
+  }
+  const page = await ask("PUT", at, { body: "<svg xmlns='http://www.w3.org/2000/svg'/>", type: "image/svg+xml" });
+  assert.deepEqual([page.status, /PNG, JPEG, WebP or GIF/.test(page.json.error)], [400, true]);
+  assert.deepEqual(await iconNow(), icon);
+  assert.equal((await ask("PUT", `/workspaces/01900000-0000-7000-8000-000000000000/icon`, { body: '{"kind":"symbol","name":"leaf"}' })).status, 404);
+  assert.equal((await get(`/icon-assets/ia_${"a".repeat(43)}`)).status, 404);
+  assert.equal((await ask("DELETE", at, { bearer: "" })).status, 401);
+  assert.deepEqual((await ask("DELETE", at)).json, { icon: { kind: "default" } });
+  assert.equal(await iconNow(), undefined);
+  assert.equal((await get(`/icon-assets/${icon.assetId}`)).status, 404);
 });
 
 it("refuses a phone's token once it is unpaired", async () => {

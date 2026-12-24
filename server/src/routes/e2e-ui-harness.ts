@@ -16,7 +16,7 @@ import {
   normalizeExtensionUIWidgetNativeSurface,
 } from "../extension-ui-contract.js";
 import { discoverLocalSessions, getPiSessionsRoot } from "../local-sessions.js";
-import { validateIconChoice } from "../icon-choice.js";
+import { validateIconChoice } from "../shared/icon-choice.js";
 import { asRecord } from "../shared/json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { hasToolMediaDetails } from "../session-agent-event-media.js";

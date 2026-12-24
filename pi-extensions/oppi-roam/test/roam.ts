@@ -8,7 +8,8 @@ import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, ty
 import { ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
-import { type Display, Displays, type Kinds } from "../phone/items.ts";
+import { Chosen } from "../icons/chosen.ts";
+import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
 
@@ -49,7 +50,7 @@ async function start(plugins: readonly string[], shared: boolean) {
   cpSync(ROOT, join(dir, shared ? "shared/oppi" : "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
   for (const name of plugins) if (!isAbsolute(name)) cpSync(join(ROOT, "test/plugins", name), join(dir, name), { recursive: true });
   let server = await testServer({ plugins: [...(shared ? [] : ["oppi"]), ...plugins].map((name) => resolve(dir, name)), ...(shared ? { sharedRoot: join(dir, "shared") } : {}) }, context);
-  const kinds = { kinds: server.host.usableRegistry(ThingKinds), displays: server.host.usableRegistry(Displays) } as Kinds;
+  const kinds = { kinds: server.host.usableRegistry(ThingKinds), displays: server.host.usableRegistry(Displays), icons: server.host.usableRegistry(Chosen) } as Kinds & Pick<Items, "icons">;
   const as = <T>(principal: PiRoamPrincipal, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, { principal });
   const phones: Awaited<ReturnType<typeof phone>>[] = [];
   return {
@@ -126,7 +127,7 @@ export type Place = {
 };
 
 /** One phone's screens socket: `watch` answers the newest frame of a page once `is` holds for it. */
-async function phone(server: TestServer, kinds: Kinds, principal: PiRoamPrincipal, { webPages = changing(false) }) {
+async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, principal: PiRoamPrincipal, { webPages = changing(false) }) {
   const frames: JsonRecord[] = [];
   const told = new EventEmitter();
   const socket = Object.assign(new EventEmitter(), {

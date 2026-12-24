@@ -364,10 +364,10 @@ const serverOf =
     host.root((root) => work(root as Ctx), ctx) as never;
 
 /** Entry `oppi.place.page`: a place with its Session defaults, and their own pages under `<id>/defaults`. */
-export function placeScreen(name: string, screens: Screens): Page | undefined {
+export function placeScreen(name: string, screens: Screens, draws: readonly unknown[]): Page | undefined {
   const [id = "", part, which, more] = name.split("/");
   const asServer = serverOf(screens);
-  const place = placeRows(name, screens);
+  const place = placeRows(name, screens, draws);
   if (part !== "defaults") return place && part === undefined ? withDefaults(id, place, asServer) : place;
   if (more !== undefined) return undefined;
   if (which === undefined) return page(id, asServer, computers, defaultsPage);

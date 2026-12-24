@@ -19,7 +19,7 @@ import {
   migrateIconChoice,
   validateIconChoice,
   type IconAssetKind,
-} from "../icon-choice.js";
+} from "../shared/icon-choice.js";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { hostFolderClaimsHome, resolveHostPath } from "../host.js";

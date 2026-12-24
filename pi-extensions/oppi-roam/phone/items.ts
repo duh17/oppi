@@ -26,6 +26,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { fileType, type JsonRecord } from "../core/oppi.js";
+import type { ChosenIcons } from "../icons/chosen.ts";
 import { bytesAnswer } from "./files.ts";
 import { Gone, keep, type Pace, type Page } from "./follow.ts";
 import { cut } from "./text.ts";
@@ -81,12 +82,12 @@ export const ROAM_DISPLAYS: readonly Display[] = [
 type KindTable = ReturnType<NonNullable<(typeof ThingKinds)["~types"]>>;
 type Kind = KindTable extends ReadonlyMap<unknown, TableItem<infer K>> ? K : never;
 
-/** The registries items are read by; `Roam` also has whether their web pages may show, which `settings` decide. */
+/** The registries items are read by; `Roam` also has the projects' icons, and whether their web pages may show, which `settings` decide. */
 export type Kinds = {
   readonly kinds: NativeWatchable<KindTable>;
   readonly displays: NativeWatchable<ReadonlyMap<string, TableItem<Display>>>;
 };
-export type Roam = Kinds & { readonly settings: NativeWatchable<unknown>; readonly webPages: () => boolean };
+export type Roam = Kinds & { readonly icons: NativeWatchable<ChosenIcons>; readonly settings: NativeWatchable<unknown>; readonly webPages: () => boolean };
 
 /**
  * Whether things of `kind` set up a place (models, tools, instructions, defaults, machines) and are no content of it.

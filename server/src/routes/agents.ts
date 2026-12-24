@@ -23,7 +23,7 @@ import {
   type AgentDefinitionStore,
   type StoredAgentDefinition,
 } from "../agent-definitions.js";
-import { iconAssetId } from "../icon-choice.js";
+import { iconAssetId } from "../shared/icon-choice.js";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
 import type { ChatAttachmentRef, Session } from "../types.js";

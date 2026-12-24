@@ -7,7 +7,7 @@
  * An entry exists only for a setting that exists. Add the entry and the fixture row together.
  */
 import { hostMountValidationError } from "../host.js";
-import { DEFAULT_ICON_CHOICE, validateIconChoice } from "../icon-choice.js";
+import { DEFAULT_ICON_CHOICE, validateIconChoice } from "../shared/icon-choice.js";
 import {
   validatePushEvents,
   validatePushLiveActivity,

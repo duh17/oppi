@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 
 import { HttpStatusError } from "../shared/http-status-error.js";
-import { ICON_ASSET_ID_PATTERN, type IconAssetKind } from "../icon-choice.js";
+import { ICON_ASSET_ID_PATTERN, type IconAssetKind } from "../shared/icon-choice.js";
 import { syncDirectory, writeFileAtomic } from "./atomic-file.js";
 import {
   detectIconImageFormat,

@@ -5,7 +5,7 @@ import {
   iconAssetId,
   migrateIconChoice,
   validateIconChoice,
-} from "../src/icon-choice.js";
+} from "../src/shared/icon-choice.js";
 
 describe("IconChoice", () => {
   it.each([

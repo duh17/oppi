@@ -4,6 +4,7 @@ import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { ConfigFiles, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
 import { Ask } from "./ask/contract.ts";
 import { questions } from "./ask/server.ts";
+import { icons } from "./icons/server.ts";
 import { inbox } from "./inbox/server.ts";
 import { FileReadLimiter } from "./phone/browse.ts";
 import { PairDevice } from "./phone/pair-request.ts";
@@ -19,4 +20,5 @@ export default defineFacet((host, self) => {
   inbox(host);
   phoneTool(host);
   questions(host, fileReads);
+  icons(host);
 });

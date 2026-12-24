@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-import { migrateIconChoice } from "../icon-choice.js";
+import { migrateIconChoice } from "../shared/icon-choice.js";
 import { iconAssetKind, type IconAssetRecord } from "../storage/icon-asset-store.js";
 import { ICON_IMAGE_MAX_BYTES } from "../storage/icon-image-formats.js";
 import type { IconChoice } from "../shared/types/icon.js";

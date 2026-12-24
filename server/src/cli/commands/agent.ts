@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import * as c from "../../ansi.js";
-import { formatIconChoice } from "../../icon-choice.js";
+import { formatIconChoice } from "../../shared/icon-choice.js";
 import type { IconChoice } from "../../types.js";
 import type { LocalApiConnection } from "../local-api-client.js";
 import { createLocalApiCommandContext } from "../command-support.js";

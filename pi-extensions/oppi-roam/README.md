@@ -30,6 +30,7 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
+- An icon for each project, on Pi Roam's own page and for the app: see [Project icons](#project-icons).
 
 Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
@@ -142,6 +143,45 @@ On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server'
 - **It answers at once when no phone is open.** A scheduled session, or one another agent started, asks the same phones, so it gets an answer only while you have Oppi open. Once others use this Pi, such a session must be made Private by you first: an agent may make a Private one only where it is Admin.
 - **Always Allow** on the sheet says "from Local Clients": the app has no name of its own for Pi Roam yet. It covers every session of this Pi where the tool is on, and `oppi mcp phone` on your Oppi servers. One you gave to servers doesn't cover Pi Roam; one you gave to local clients does. Take it back on the app's Phone page.
 
+## Project icons
+
+A project can have an icon in place of the folder in Pi Roam's sidebar: an emoji, a drawing or a picture. Choose it with **Icon…** in the menu of the project's row; **None** brings the folder back. This works without a paired phone.
+
+- **Who:** whoever may rename the project in Pi Roam. Everybody who is let in to the project sees its icon, nobody else. Agents can't change it.
+- **It goes with the project:** through a rename, a move, an archive and a restore. It goes when the project is deleted. It is kept in Pi Roam's database under the project's id, so a backup has it too.
+- **Pictures:** PNG, JPEG, WebP or GIF, up to 2 MB. One at a time for each person, two at a time for everybody, and four may wait; one more is refused and can be tried again. What is kept is a new PNG of at most 128 pixels on a side that this Pi drew from it, never the file: of a moving picture its first frame, and no SVG. This uses the image library inside Pi Roam 1.11.0, which its docs don't promise to plugins: if an update takes it away, pictures are refused and everything else goes on.
+- **Drawings** are SF Symbols by name, so the app shows Apple's. Pi Roam's page shows a drawing of our own for `quote.bubble`, `checkmark.seal` and `gamecontroller.fill`, Pi Roam's own icon for `terminal`, and the folder for any other.
+- **Open or folded:** the folder shows it by its own form, so an icon in its place has a small chevron before it that does. It is part of the same button.
+- **On a touch screen** Pi Roam's sidebar shows a chevron where a project's icon would be, so there you see it only at the head of the row's menu.
+- **Another plugin** that draws the rows of projects keeps them, also one that is installed while the page is open: then neither the icons nor **Icon…** show in the sidebar. While the icons aren't known yet, or are off, the rows are Pi Roam's own.
+
+`{ "off": true }` in `oppi.mobile.icons.json`, beside `oppi.mobile.json`, turns it off and keeps what was chosen.
+
+For the app, `capabilities.placeIcons` (`{ "version": 1 }`) says that this Pi has them. An app that draws them says so with the word `icon`: among the `draws` of its watch of `oppi.places` and `oppi.place.page`, and as `GET /workspaces?draws=icon`. A place then carries its icon as `icon`, in the shape of Oppi's `IconChoice`, and draws it instead of its `symbol`; without one there is no `icon`. Any other app never gets an `icon`: it would draw one in a page's row as an agent's. It gets the name of an SF Symbol as the place's `symbol`, and for an emoji or a picture what it got before there were icons. Its pages draw nothing for a name its iOS doesn't know, so there it gets only the symbols of its own picker and those with a drawing of ours (`icons/symbols.ts`), and the folder for others; `oppi.places` has every name, for its side menu falls back to the folder by itself. An open app hears `features_changed` when icons are switched on or off.
+
+| Request | Does |
+| --- | --- |
+| `PUT /workspaces/<id>/icon` with `{ "kind": "emoji", "value": "🌱" }` or `{ "kind": "symbol", "name": "leaf" }` | Sets it. `{ "kind": "default" }` is as `DELETE` |
+| `PUT /workspaces/<id>/icon` with a picture's bytes and `Content-Type: image/…` | Draws it anew and sets it |
+| `DELETE /workspaces/<id>/icon` | Back to the folder |
+| `GET /icon-assets/<assetId>` | The PNG of a picture, for who is let in to a project that has it |
+
+The first three answer `{ "icon": … }`, a picture as `{ "kind": "image", "assetId": "ia_…" }`. A Genmoji goes as a picture; a symbol's `effect` is not kept. Turn a photo upright before you send it: its EXIF rotation is not read, and is gone from what is kept. A wrong icon is 400 with the reason in words, and so is a project the person sees but may not change; one they don't see is 404, as if it weren't there.
+
+### Icons from an Oppi server
+
+Whoever moved from an Oppi server to Pi Roam can give the projects the icons their workspaces have there:
+
+```sh
+bun scripts/take-over-icons.ts --pi default --map map.jsonl          # what it would set; changes nothing
+bun scripts/take-over-icons.ts --pi default --map map.jsonl --yes    # sets them
+bun scripts/take-over-icons.ts --pi default --undo --yes             # takes back those nobody changed since
+```
+
+The map has a line of JSON for each moved chat, with its `workspace` in Oppi and its `project` here. A workspace whose chats went into two projects, or of which none was moved, gives no icon until `--pair "<workspace>=<project>"` names its project. The same holds when chats of two workspaces went into one project, even if only one of them has an icon. An icon chosen in Pi Roam always stays, and so does a folder chosen after an earlier run. The script changes only what the owner may change, and only reads Oppi's files. A Genmoji becomes a picture, a moving picture its first image, and a symbol stands still. Pictures need a Mac.
+
+It signs in by the owner's link and out again, also when it fails or is ended with Ctrl-C: then it finishes the icon under way and writes it down. If Pi Roam doesn't confirm the sign-out, it says so and where to end that sign-in. Only a script that is killed outright leaves its sign-in there: end it in Pi Roam under **Your settings**, **Sign-ins**. Run the script again to go on after any of these. An icon that a killed run may have set without writing it down is named for you to look at, and neither the script nor `--undo` touches it.
+
 ## What the app shows, and how
 
 `WS /screens/stream` answers these pages, whole at each change: `oppi.places` (the tree), `oppi.place.page` (one place, as rows of Oppi's page vocabulary; `oppi.place` is the same for an app from before it) and `oppi.item` (one thing). The app says what it can draw, and a thing is shown at the first of these that fits:
@@ -195,6 +235,8 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
+
+For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 
 And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 

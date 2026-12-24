@@ -87,15 +87,16 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
   const scope = typeof frame.scope === "string" ? frame.scope : "";
   const entryId = String(frame.entry ?? "");
   const page = String(frame.page ?? "");
+  const draws: readonly unknown[] = Array.isArray(frame.draws) ? frame.draws : [];
   const entries = screens.entries();
   if (scope === "server") {
-    if (entryId === "oppi.places") return page === "tree" ? { page: treePage } : { ended: "gone" };
+    if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = archiveScreen(page) ?? placeScreen(page, screens);
+      const found = archiveScreen(page) ?? placeScreen(page, screens, draws);
       return found ? { page: found } : { ended: "gone" };
     }
-    if (entryId === "oppi.item") return { page: itemPage(page, Array.isArray(frame.draws) ? frame.draws : [], screens) };
+    if (entryId === "oppi.item") return { page: itemPage(page, draws, screens) };
     if (entryId === CHAT_INDEX_ID) return { ended: "unsupported" };
     const entry = entries.find(({ id }) => id === entryId);
     if (entry === undefined) return { ended: "gone" };

@@ -347,6 +347,7 @@ export declare function parseWorktreePorcelain(raw: string): { path: string; hea
 export declare class HttpStatusError extends Error {
   readonly status: number;
 }
+export declare function isOneEmoji(text: string): boolean;
 
 export declare const oppiVersion: string;
 export declare function fileType(name: string): string;
