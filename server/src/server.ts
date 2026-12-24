@@ -1468,7 +1468,10 @@ export class Server {
   private createDictationManager(): DictationManager | undefined {
     const config = this.dictationConfig();
     if (!config) return undefined;
-    return new DictationManager(createSttProvider(config, this.voiceProviders), this.opsMetrics);
+    return new DictationManager(
+      createSttProvider(config, { ...this.voiceProviders, voice: this.storage.getConfig() }),
+      this.opsMetrics,
+    );
   }
 
   /** Built per call from the voice settings on disk, so a call picks up changes without a restart. */
@@ -1495,6 +1498,7 @@ export class Server {
           ? new ReadAloudLiveVoiceTts(tts, {
               ...this.voiceProviders,
               observer: this.voiceBackendHealth,
+              asr,
             })
           : undefined,
       // Same xAI credential path as Grok dictation and read aloud: sign-in first, then API key.

@@ -211,7 +211,7 @@ oppi config validate
 }
 ```
 
-Set the whole object: with `asr.provider` alone, a Yuwp address left in `asr.sttEndpoint` would get your xAI credential. Optional `asr.sttEndpoint` overrides the default `https://api.x.ai`. Proxies must support the WebSocket STT API to keep live partials.
+Set the whole object: `asr.provider xai` alone is refused while another service's address is in `asr.sttEndpoint`. Optional `asr.sttEndpoint` overrides the default `https://api.x.ai` with your own proxy, on the internet, your network, or this machine. Proxies must support the WebSocket STT API to keep live partials. The server asks a proxy address, without a credential, for Yuwp's `GET /v1/info`, at the start and again as it is used. An address that turns out to be Yuwp gets no xAI credential, and dictation reads **Not set up** with the command to run ([Voice](../../docs/server-admin.md#voice)). It stays refused until another service answers there, or the server restarts. A take waits for the answer, at most 1.5 seconds, only when the server has had none in the last 10 minutes or the last one was an error.
 
 ### OpenAI-compatible
 

@@ -1,6 +1,7 @@
 import * as c from "../../ansi.js";
 import { redactCredentialString, redactCredentialValue } from "../../credential-redaction.js";
 import type { ServerConfig } from "../../types.js";
+import { providerChangeRefusal } from "../../xai-address.js";
 import type { CliConfigCommandStorage } from "../connection-config.js";
 import {
   captureHumanCliOutput,
@@ -309,7 +310,17 @@ export function cmdConfig(
       }
 
       const coerced = coerceValue(value, meta.type);
-      storage.mutateConfig((current) => setConfigPath(current, key, coerced));
+      storage.mutateConfig((current) => {
+        if (key === "asr.provider" || key === "tts.provider") {
+          const refusal = providerChangeRefusal(
+            key === "asr.provider" ? "asr" : "tts",
+            current,
+            coerced,
+          );
+          if (refusal) throw new Error(refusal);
+        }
+        return setConfigPath(current, key, coerced);
+      });
       // The user chose TLS for this server; a later start must not replace it
       // with the mode its first run picked for itself.
       if (key === "tls" || key.startsWith("tls.")) {

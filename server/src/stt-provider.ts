@@ -132,8 +132,13 @@ export class SttSessionCreateError extends Error {
   readonly status: number | undefined;
   readonly category: SttSessionCreateErrorCategory;
 
-  constructor(opts: { category: SttSessionCreateErrorCategory; status?: number }) {
-    super(sttSessionCreateMessage(opts.category, opts.status));
+  /** `message` replaces the category's own copy when the cause has a more exact fix. */
+  constructor(opts: {
+    category: SttSessionCreateErrorCategory;
+    status?: number;
+    message?: string;
+  }) {
+    super(opts.message ?? sttSessionCreateMessage(opts.category, opts.status));
     this.name = "SttSessionCreateError";
     this.category = opts.category;
     this.status = opts.status;
@@ -245,7 +250,7 @@ function delay(ms: number): Promise<void> {
 }
 
 /** Settle with `work`, or reject with the abort reason once `signal` aborts, whichever is first. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     // Still observe `work` so a later rejection is not reported as unhandled.
     work.catch(() => undefined);

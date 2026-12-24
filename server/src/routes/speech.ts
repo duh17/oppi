@@ -41,7 +41,9 @@ export function createSpeechRoutes(ctx: RouteContext, helpers: RouteHelpers): Ro
           : undefined;
       if (typeof text !== "string") throw new SpeechError(400, "Expected text");
 
-      const speech = await startSpeech(ctx.storage.getConfig().tts, text, abort.signal, {
+      const { asr, tts } = ctx.storage.getConfig();
+      const speech = await startSpeech(tts, text, abort.signal, {
+        asr,
         getAuth: ctx.getProviderAuth,
         providerBaseUrl: ctx.getProviderBaseUrl,
         observer: ctx.voiceBackendHealth,

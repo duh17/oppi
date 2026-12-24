@@ -19,6 +19,7 @@ import { resolveSttBearerToken, type SttGetAuth } from "./create-stt-provider.js
 import { httpOrigin } from "./http-origin.js";
 import { HttpStatusError } from "./shared/http-status-error.js";
 import type { ServerConfig } from "./types.js";
+import { xaiAddressRefusal } from "./xai-address.js";
 
 export type TtsConfig = NonNullable<ServerConfig["tts"]>;
 export type TtsProviderId = NonNullable<TtsConfig["provider"]>;
@@ -288,6 +289,8 @@ export interface SpeechDeps {
   /** A Pi model provider's base URL, as the runtime resolves it. */
   providerBaseUrl?: (providerId: string) => string | undefined;
   observer?: SpeechBackendObserver;
+  /** Speech to Text's settings, to recognize an address set for Yuwp. */
+  asr?: ServerConfig["asr"];
 }
 
 /** One passage's audio, in order, as the backend produces it. */
@@ -308,6 +311,8 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
   if (provider === "xai") {
     const endpoint = (tts.endpoint?.trim() || DEFAULT_XAI_TTS_ENDPOINT).replace(/\/+$/, "");
     return async function* (text, signal) {
+      const refusal = await xaiAddressRefusal("tts", { asr: deps.asr, tts }, fetchFn, signal);
+      if (refusal) throw new SpeechError(503, refusal);
       const apiKey = await resolveApiKey("xai");
       if (!apiKey) throw new SpeechError(503, "No xAI credentials for read aloud");
       const response = await fetchFn(`${endpoint}/v1/tts`, {

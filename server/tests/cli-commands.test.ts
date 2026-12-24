@@ -126,8 +126,8 @@ describe("oppi config", () => {
     expect(run(["config", "get", "port"]).stdout.trim()).toContain("9999");
     run(["config", "set", "asr.sttEndpoint", "http://127.0.0.1:7936"]);
     expect(run(["config", "get", "asr.sttEndpoint"]).stdout.trim()).toBe("http://127.0.0.1:7936");
-    run(["config", "set", "asr.provider", "xai"]);
-    expect(run(["config", "get", "asr.provider"]).stdout.trim()).toBe("xai");
+    run(["config", "set", "asr.provider", "http"]);
+    expect(run(["config", "get", "asr.provider"]).stdout.trim()).toBe("http");
     run(["config", "set", "asr.sttModel", "yuwp-model"]);
     expect(run(["config", "get", "asr.sttModel"]).stdout.trim()).toBe("yuwp-model");
     run(["config", "set", "tts.responseFormat", "wav"]);

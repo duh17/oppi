@@ -5,7 +5,9 @@
  * `ready`) and lists every feature in `voiceBackends` for About This Server → Voice.
  *
  * - xAI and OpenRouter backends are cloud services: a credential (xAI sign-in, stored key,
- *   `XAI_API_KEY` or `OPENROUTER_API_KEY`) is `ready`, with no network probe.
+ *   `XAI_API_KEY` or `OPENROUTER_API_KEY`) is `ready`, with no network probe. xAI at another
+ *   address (a proxy) reads `not_configured` when that address is known to be Yuwp, because
+ *   its credential is never sent there (`xai-address.ts` asks and remembers).
  * - HTTP backends are probed with one request to the endpoint origin. Any HTTP response is
  *   reachable (a 404 from a wrong path still answers); a network error or timeout is
  *   `unreachable`. Results are cached per probed URL and stay fresh for `ttlMs`.
@@ -42,7 +44,14 @@ import {
   resolveTtsProvider,
   type SpeechBackendObserver,
 } from "./speech-synthesis.js";
-import type { ServerConfig } from "./types.js";
+import {
+  isSetForYuwp,
+  xaiProxyAddress,
+  yuwpAddressRefusal,
+  yuwpAnswer,
+  type VoiceConfig,
+  type VoiceJob,
+} from "./xai-address.js";
 
 export type VoiceFeature = "dictation" | "speech" | "liveVoice";
 
@@ -66,8 +75,6 @@ export interface VoiceBackendHealthEntry {
   /** Epoch ms of the last reachability result for an HTTP backend. */
   checkedAt?: number;
 }
-
-type VoiceConfig = Pick<ServerConfig, "asr" | "tts">;
 
 export interface VoiceBackendHealthDeps {
   /** Config the server loaded: dictation and read aloud use it. */
@@ -140,8 +147,8 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     const loaded = this.deps.loadedConfig();
     const voice = this.deps.voiceConfig();
     const [dictation, speech, liveVoice] = await Promise.all([
-      this.dictationHealth(loaded.asr),
-      this.speechHealth(loaded.tts),
+      this.dictationHealth(loaded),
+      this.speechHealth(loaded),
       this.liveVoiceHealth(voice),
     ]);
     return [entry("dictation", dictation), entry("speech", speech), entry("liveVoice", liveVoice)];
@@ -153,13 +160,22 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
    */
   async refresh(): Promise<void> {
     const loaded = this.deps.loadedConfig();
+    const voice = this.deps.voiceConfig();
     const probes = [
       rootProbeUrl(httpAsrEndpoint(loaded.asr)),
       rootProbeUrl(httpTtsEndpoint(loaded.tts)),
-      ...liveVoiceProbeUrls(this.deps.voiceConfig()),
+      ...liveVoiceProbeUrls(voice),
     ];
     const urls = new Set(probes.flatMap((url) => url ?? []));
-    await Promise.all([...urls].map((url) => this.ensureFresh(url)));
+    const xaiAddresses = [
+      xaiProxyAddress("asr", loaded),
+      xaiProxyAddress("tts", loaded),
+      xaiProxyAddress("tts", voice),
+    ];
+    await Promise.all([
+      ...[...urls].map((url) => this.ensureFresh(url)),
+      ...xaiAddresses.map((address) => address && yuwpAnswer(address, this.fetchFn).asking),
+    ]);
   }
 
   // ─── SpeechBackendObserver: real read-aloud and Live Voice TTS requests ───
@@ -191,20 +207,22 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
 
   // ─── Features ───
 
-  private async dictationHealth(asr: VoiceConfig["asr"]): Promise<BackendHealth> {
+  private async dictationHealth(voice: VoiceConfig): Promise<BackendHealth> {
+    const { asr } = voice;
     const provider = resolveAsrProvider(asr);
     if (!provider || !isDictationStreamEnabled(asr)) return { state: "not_configured" };
-    if (provider === "xai") return this.xaiHealth();
+    if (provider === "xai") return this.xaiJobHealth("asr", voice);
     if (provider === "openai") {
       return this.openAiHealth({ modelProvider: asr?.modelProvider, endpoint: asr?.sttEndpoint });
     }
     return this.httpHealth(asr?.sttEndpoint ?? "");
   }
 
-  private async speechHealth(tts: VoiceConfig["tts"]): Promise<BackendHealth> {
+  private async speechHealth(voice: VoiceConfig): Promise<BackendHealth> {
+    const { tts } = voice;
     const provider = resolveTtsProvider(tts);
     if (!provider || !isSpeechEnabled(tts)) return { state: "not_configured" };
-    if (provider === "xai") return this.xaiHealth();
+    if (provider === "xai") return this.xaiJobHealth("tts", voice);
     if (provider === "openai") {
       const modelProvider = tts?.modelProvider?.trim();
       // A cloud host rejects every request without a model; a keyless local server may
@@ -271,7 +289,8 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
    * is configured, the voice reachable too; without `tts` a call runs silent, so the voice is
    * not required.
    */
-  private async liveVoiceHealth({ asr, tts }: VoiceConfig): Promise<BackendHealth> {
+  private async liveVoiceHealth(config: VoiceConfig): Promise<BackendHealth> {
+    const { asr, tts } = config;
     const backend = asr?.liveVoiceBackend ?? "yuwp";
     if (backend === "grok-voice") return this.xaiHealth();
     if (backend === "fish-realtime") return this.fishRealtimeHealth(asr);
@@ -283,7 +302,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     if (!endpoint) return { state: "not_configured" };
     const listening = this.realtimeHealth(endpoint);
     if (listening.state !== "ready" || !isSpeechEnabled(tts)) return listening;
-    const voice = await this.speechHealth(tts);
+    const voice = await this.speechHealth(config);
     if (voice.state === "ready") {
       return { ...listening, detail: voice.detail ? `Voice: ${voice.detail}` : listening.detail };
     }
@@ -294,6 +313,24 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
       detail: `Voice${voiceTarget}: ${voice.detail ?? stateReason(voice.state)}`,
       checkedAt: voice.checkedAt,
     };
+  }
+
+  /** A voice job on xAI, at xAI's own address or at one set for it. */
+  private async xaiJobHealth(job: VoiceJob, voice: VoiceConfig): Promise<BackendHealth> {
+    const address = xaiProxyAddress(job, voice);
+    if (address) {
+      if (!isSetForYuwp(address, voice)) {
+        const { answer } = yuwpAnswer(address, this.fetchFn);
+        if (!answer) return { state: "checking", target: XAI_TARGET };
+        if (answer !== "yuwp") return this.xaiHealth();
+      }
+      return {
+        state: "not_configured",
+        target: XAI_TARGET,
+        detail: yuwpAddressRefusal(job, voice, address),
+      };
+    }
+    return this.xaiHealth();
   }
 
   private async xaiHealth(): Promise<BackendHealth> {

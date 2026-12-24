@@ -512,7 +512,7 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       'JSON-valued keys must receive valid JSON, for example \'{"mode":"self-signed"}\'.',
       "Run 'oppi config set' without enough arguments to print the complete supported-key list with current values.",
-      "To move dictation or read aloud to another service, set the whole asr or tts object. Setting asr.provider, asr.sttEndpoint, tts.provider, or tts.endpoint alone keeps the old service's other keys, so a credential can go to the old address.",
+      "To move dictation or read aloud to another service, set the whole asr or tts object. Setting one key keeps the old service's other keys; asr.provider or tts.provider alone is refused when it would pair xAI with another service's address.",
     ],
     examples: [
       { command: "oppi config set port 8080" },

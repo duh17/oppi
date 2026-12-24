@@ -795,6 +795,7 @@ describe("Storage config validation", () => {
     let opened: string | undefined;
     const stt = createSttProvider(asr!, {
       resolveApiKey: () => "key",
+      fetchFn: () => Promise.reject(new TypeError("fetch failed")),
       createWebSocket: (url) => {
         opened = url;
         throw new Error("not connecting in a test");

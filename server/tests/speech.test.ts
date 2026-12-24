@@ -40,6 +40,17 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
 }
 
+/** A proxy to xAI: it has no page at the address a Yuwp server describes itself at. */
+function listenAsXaiProxy(
+  speak: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<string> {
+  return listen((req, res) => {
+    if (req.method === "POST") return speak(req, res);
+    res.writeHead(404);
+    res.end();
+  });
+}
+
 /** 16-bit mono PCM. */
 function pcm16(values: number[]): Buffer {
   const out = Buffer.alloc(values.length * 2);
@@ -415,7 +426,7 @@ describe("POST /speech", () => {
 
   it("reads with Grok voice using provider credentials", async () => {
     let seen: { auth?: string; body?: Record<string, unknown> } = {};
-    const xai = await listen(async (req, res) => {
+    const xai = await listenAsXaiProxy(async (req, res) => {
       seen = { auth: req.headers.authorization, body: await readJson(req) };
       res.writeHead(200, { "Content-Type": "audio/pcm" });
       res.end(pcm16([1, -2, 3]));
@@ -441,7 +452,7 @@ describe("POST /speech", () => {
 
   it("reads a reply whose code blocks alone exceed the length cap", async () => {
     const spoken: string[] = [];
-    const xai = await listen(async (req, res) => {
+    const xai = await listenAsXaiProxy(async (req, res) => {
       spoken.push(String((await readJson(req)).text));
       res.writeHead(200, { "Content-Type": "audio/pcm" });
       res.end(pcm16([7]));

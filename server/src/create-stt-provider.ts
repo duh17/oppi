@@ -11,7 +11,8 @@
 import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { resolveAsrProvider, type DictationConfig } from "./dictation-types.js";
 import { OpenAiSttProvider } from "./openai-stt-provider.js";
-import { StreamingSttProvider, type SttProvider } from "./stt-provider.js";
+import { StreamingSttProvider, SttSessionCreateError, type SttProvider } from "./stt-provider.js";
+import { xaiAddressRefusal, type VoiceConfig } from "./xai-address.js";
 import {
   DEFAULT_XAI_STT_ENDPOINT,
   DEFAULT_XAI_STT_MODEL,
@@ -47,6 +48,8 @@ export interface CreateSttProviderDeps {
   getAuth?: SttGetAuth;
   providerBaseUrl?: SttGetProviderBaseUrl;
   createWebSocket?: SttWebSocketFactory;
+  /** Every voice job's settings, to recognize an address set for Yuwp; defaults to dictation's. */
+  voice?: VoiceConfig;
 }
 
 function storedBearer(providerId: string): string | undefined {
@@ -120,7 +123,15 @@ export function createSttProvider(
     return new XaiSttProvider({
       endpoint: config.sttEndpoint || DEFAULT_XAI_STT_ENDPOINT,
       model: config.sttModel || DEFAULT_XAI_STT_MODEL,
-      resolveApiKey: () => resolveApiKey("xai"),
+      resolveApiKey: async () => {
+        const refusal = await xaiAddressRefusal(
+          "asr",
+          deps.voice ?? { asr: config },
+          deps.fetchFn ?? globalThis.fetch,
+        );
+        if (refusal) throw new SttSessionCreateError({ category: "config", message: refusal });
+        return resolveApiKey("xai");
+      },
       createWebSocket: deps.createWebSocket,
     });
   }
