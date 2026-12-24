@@ -11,7 +11,8 @@ struct ConversationStreamTests {
         "snapshot", "update_append", "update_landing", "update_running_tool", "update_output_window",
         "update_queue", "update_partial", "update_hidden", "update_resume", "snapshot_after_compaction",
         "update_input_card", "update_script_running", "update_script_landing", "older",
-        "update_fresh_start", "update_view_message", "update_card_actions", "update_ask_suggestions",
+        "update_fresh_start", "update_view_message", "update_card_actions", "update_plugin_message",
+        "update_plugin_sender", "update_ask_suggestions",
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
