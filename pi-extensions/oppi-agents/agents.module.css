@@ -1,0 +1,283 @@
+/* The plugin's pages, on Elanor's tokens only. The page is the container its rows and facts go by: the sidebar may take
+ * what the window has. */
+
+.page {
+  container: agents-page / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-large);
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+  padding: var(--semantic-dimension-space-padding-x-large) var(--semantic-dimension-space-padding-large);
+  box-sizing: border-box;
+}
+
+.one {
+  max-inline-size: 48rem;
+}
+
+.lines,
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-inline-size: 0;
+}
+
+.section {
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.muted {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.quiet {
+  color: var(--semantic-color-text-secondary);
+}
+
+.start {
+  align-self: flex-start;
+}
+
+/* For a screen reader, where a sign says it to the eye. */
+.unseen {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The list: its words begin on the heading's edge, its rows' fill a little before it. */
+.list {
+  margin: 0;
+  margin-inline: calc(-1 * var(--semantic-dimension-space-padding-small));
+  padding: 0;
+  list-style: none;
+}
+
+.list > li {
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.list > li:first-child {
+  border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 16rem);
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-xx-small) var(--semantic-dimension-space-gap-medium);
+  padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+  border-radius: var(--semantic-dimension-radius-small);
+  color: var(--semantic-color-text-primary);
+  font: var(--semantic-typography-ui-primary);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background: var(--semantic-color-background-fill-ghost-neutral-hover);
+  }
+}
+
+.row:active {
+  background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.row:focus-visible {
+  outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+  outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.what {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-xx-small);
+  min-inline-size: 0;
+}
+
+.name {
+  font-weight: var(--semantic-font-weight-ui-selected);
+  overflow-wrap: anywhere;
+}
+
+/* One line in the list; the agent's page has it whole. */
+.purpose {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.where,
+.cant {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-inline-size: 0;
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cant {
+  grid-column: 2 / -1;
+  color: var(--semantic-color-text-warning);
+}
+
+.where svg,
+.cant svg {
+  flex: none;
+  inline-size: var(--semantic-dimension-size-icon-small);
+  block-size: 1lh;
+}
+
+.picture {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--semantic-color-background-fill-secondary);
+  color: var(--semantic-color-icon-secondary);
+}
+
+.picture > :is(img, canvas) {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.picture > svg {
+  inline-size: 60%;
+  block-size: 60%;
+}
+
+.small {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: var(--semantic-dimension-radius-small);
+}
+
+.medium {
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.large {
+  inline-size: 4rem;
+  block-size: 4rem;
+  border-radius: var(--semantic-dimension-radius-large);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+/* The project and what became of the start, below the box. */
+.below {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.again {
+  margin-inline-start: auto;
+}
+
+/* Only beside the reason, and only with something to send. */
+.section:not(:has([data-notice="negative"])) .again,
+.section:has([data-composer-send]:disabled) .again {
+  display: none;
+}
+
+.others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
+}
+
+.other {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  border-radius: var(--semantic-dimension-radius-small);
+  color: inherit;
+  text-decoration: none;
+}
+
+.other:hover {
+  text-decoration: underline;
+}
+
+.fold {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding: 0;
+  border: 0;
+  border-radius: var(--semantic-dimension-radius-small);
+  background: none;
+  color: inherit;
+  font: var(--semantic-typography-ui-primary);
+  font-weight: var(--semantic-font-weight-ui-selected);
+  cursor: pointer;
+}
+
+.fold svg {
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+}
+
+.fold[data-panel-open] svg {
+  rotate: 90deg;
+}
+
+.other:focus-visible,
+.fold:focus-visible {
+  outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+  outline-offset: var(--semantic-dimension-border-width-focus-halo);
+}
+
+.instructions {
+  margin: 0;
+  -webkit-user-select: text;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file {
+  font: var(--semantic-typography-code-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* No room beside the words: where it works goes below them, and the purpose takes a second line. */
+@container agents-page (width < 48rem) {
+  .row {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .where {
+    grid-column: 2;
+  }
+
+  .purpose {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
