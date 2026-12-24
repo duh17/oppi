@@ -72,8 +72,8 @@ struct AISharingConsent {
         /// What the sheet and Settings call it: "Anthropic", "xAI", "a speech service on your
         /// server's computer".
         let name: String
-        /// A voice backend or model provider on the host's own machine (`authKind == "local"`),
-        /// not a third party. Never derived from `destination.kind`.
+        /// A voice backend or model provider on the host's own machine (`CatalogModel.isLocal`, or
+        /// the host a refusal names), not a third party. Never derived from `destination.kind`.
         var isOnServerComputer: Bool = false
         /// Host-supplied destination parts from `ModelInfo.destination` or
         /// `ProviderAuthProviderStatus.destination`, when the host provides them.
@@ -95,8 +95,7 @@ struct AISharingConsent {
         private enum CodingKeys: String, CodingKey { case kind, id, name, isOnServerComputer, destination }
 
         /// The model provider `providerKey` names (`anthropic`, `openrouter`), or nil for none.
-        /// `isOnServerComputer` marks one whose models run on the host's own machine
-        /// (`authKind == "local"`).
+        /// `isOnServerComputer` marks one whose models run on the host's own machine.
         static func modelProvider(
             _ providerKey: String?,
             isOnServerComputer: Bool = false,
@@ -146,9 +145,11 @@ struct AISharingConsent {
             guard let slash = requested.firstIndex(of: "/"), slash != requested.startIndex else { return nil }
             let key = String(requested[..<slash])
             // A model the server does not list (`enabledModels`): its provider's other models say
-            // where it goes when they share one host.
-            if let listed = servingProvider(catalog.filter { $0.provider == key }, catalog: catalog).flatMap({ $0 }),
+            // where it goes when they share one host. That is a guess, so the sheet does not
+            // promise the server's own computer.
+            if var listed = servingProvider(catalog.filter { $0.provider == key }, catalog: catalog).flatMap({ $0 }),
                listed.hosts.count == 1 {
+                listed.isOnServerComputer = false
                 return listed
             }
             return modelProvider(key)
@@ -253,8 +254,9 @@ struct AISharingConsent {
         let id: String
         let provider: String
         var isDefault: Bool = false
-        /// The host reports the model runs on its own machine (`authKind: "local"`), not at a
-        /// third party. Never inferred from `destination.kind`.
+        /// The model runs on the server's own machine, not at a third party: `endpointHost` says
+        /// so, or `authKind: "local"` from a server that sends no host. Never inferred from
+        /// `destination.kind`.
         var isLocal: Bool = false
         /// Host-supplied destination metadata from `GET /models`, when present.
         var destination: Destination? = nil
@@ -273,7 +275,7 @@ struct AISharingConsent {
             self.id = id
             self.provider = provider
             self.isDefault = isDefault
-            self.isLocal = isLocal
+            self.isLocal = endpointHost.map { $0 == Recipient.serverComputer } ?? isLocal
             self.destination = destination
             host = endpointHost
                 ?? (isLocal || destination?.kind == "host" ? Recipient.serverComputer : nil)

@@ -395,6 +395,38 @@ struct AISharingConsentTests {
         #expect(!AISharingConsentSheetViewController.Copy.message(for: try lab([Self.here])).contains("localhost"))
     }
 
+    @Test func aKnownLocalAddressReadsTheSameBeforeASendAndInARefusal() throws {
+        // Pi Roam lists the host alone; its refusal of a model switch names the same one.
+        let listed = try lab([#""endpointHost":"localhost""#])
+        let refused = try #require(AISharingConsent.Recipient.modelProvider(
+            "lab", host: "localhost", destination: .init(kind: "host", name: "This server")
+        ))
+        let message = AISharingConsentSheetViewController.Copy.message(for: listed)
+        #expect(message.contains("Lab runs on the same computer as your server, not at a third party."))
+        #expect(message == AISharingConsentSheetViewController.Copy.message(for: refused))
+    }
+
+    @Test(arguments: [
+        (rows: [silent], modelId: "lab/m0"),
+        (rows: [#""endpointHost":"a.example.com""#], modelId: "lab/m0"),
+        // The address counts, not how the model is signed in to.
+        (rows: [#""authKind":"local","endpointHost":"a.example.com""#], modelId: "lab/m0"),
+        // Its provider's other model is here; nobody said where this one is.
+        (rows: [here], modelId: "lab/hidden"),
+        // Either could answer, and only one says where it is.
+        (rows: [here, silent], modelId: nil),
+    ] as [(rows: [String], modelId: String?)])
+    func anAddressNotKnownToBeLocalIsNeverCalledTheSameComputer(rows: [String], modelId: String?) throws {
+        consent.grant(try lab([Self.cloudB]), serverId: "s1")
+        let recipient = try #require(
+            AISharingConsent.Recipient.modelProvider(modelId: modelId, catalog: try labCatalog(rows))
+        )
+        let message = AISharingConsentSheetViewController.Copy.message(for: consent.asked(recipient, serverId: "s1"))
+        #expect(message.contains("a third-party AI model provider"))
+        #expect(!message.contains("same computer"))
+        #expect(!message.contains("your server's computer"))
+    }
+
     /// A grant as the app stored it before grants named hosts.
     struct OldGrant: CustomTestStringConvertible {
         let testDescription: String

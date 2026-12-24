@@ -168,8 +168,10 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
 
         /// What changed since the person allowed this provider; the title alone names one they know.
         private static func movedMessage(_ recipient: AISharingConsent.Recipient) -> String? {
-            guard !recipient.movedFrom.isEmpty else { return nil }
             let own = AISharingConsent.Recipient.serverComputer
+            // Only a known address may be called the server's own computer.
+            guard !recipient.movedFrom.isEmpty,
+                  recipient.isOnServerComputer || !recipient.hosts.contains(own) else { return nil }
             let now = recipient.hosts == [own]
                 ? String(localized: "\(recipient.name) now runs on your server's computer.")
                 : String(localized: "\(recipient.name) now uses a new address, \(recipient.hosts.formatted(.list(type: .and))).")
