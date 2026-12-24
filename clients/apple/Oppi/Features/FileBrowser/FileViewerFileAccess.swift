@@ -18,7 +18,10 @@ struct FileViewerFileAccess {
     /// The file at `path` through this viewer's origin, for a reader that keeps no copy.
     func browseFile(api: APIClient, path: String) async throws -> Data {
         if let revision {
-            return try await api.getGitBlob(workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId)
+            return try await api.getGitBlob(
+                workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId,
+                selectedSessionId: revisionSessionId
+            )
         }
         if case .sessionTouched(let origin) = source { return try await origin.data(api: api, path: path) }
         return try await api.currentFileData(currentFileOrigin, path: path)
@@ -30,6 +33,11 @@ struct FileViewerFileAccess {
         if revision != nil { return .modified(try await browseFile(api: api, path: path), version: nil) }
         if case .sessionTouched(let origin) = source { return try await origin.read(api: api, path: path, holding: held) }
         return try await api.currentFileRead(currentFileOrigin, path: path, holding: held)
+    }
+
+    /// The session whose folder holds the revision, where the file is that session's own.
+    private var revisionSessionId: String? {
+        if case .sessionFile(let sessionId) = source { sessionId } else { nil }
     }
 
     /// The current-file origin of every source but a touched file, which routes per path.
@@ -54,6 +62,7 @@ struct FileViewerFileAccess {
                 revision: revision,
                 path: path,
                 worktreeId: worktreeId,
+                selectedSessionId: revisionSessionId,
                 contentTypeHint: contentTypeHint,
                 sourceFileExtension: sourceFileExtension
             )
@@ -208,8 +217,12 @@ struct FileViewerFileAccess {
         if let revision {
             let wsID = workspaceId
             let wtID = worktreeId
+            let sessionID = revisionSessionId
             pageSource = ServerFolderPageSource(baseDirectory: directory, fetchBytes: Self.pageFolderRead(offered: offered) { path, pageRoot in
-                try await api.getGitBlob(workspaceId: wsID, revision: revision, path: path, worktreeId: wtID, pageRoot: pageRoot)
+                try await api.getGitBlob(
+                    workspaceId: wsID, revision: revision, path: path, worktreeId: wtID,
+                    selectedSessionId: sessionID, pageRoot: pageRoot
+                )
             })
         } else {
             switch source {

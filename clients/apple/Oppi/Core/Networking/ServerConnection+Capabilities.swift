@@ -94,6 +94,11 @@ extension ServerConnection {
     var offersPairingApprovals: Bool { serverCapabilities?.offersPairingApprovals ?? true }
     /// Whether this server shows Git status (`capabilities.surfaces.git`).
     var offersGit: Bool { serverCapabilities?.offersGit ?? !hasPlaces }
+    /// The session a chat's Git requests name, on a server where each chat works in a folder of its own
+    /// (`capabilities.sessionGit`); nil on every other server, whose Git goes by workspace and worktree.
+    func gitSession(_ sessionId: String?) -> String? {
+        serverCapabilities?.sessionGit?.version ?? 0 >= 1 ? sessionId : nil
+    }
     /// Whether this server serves files, its own and a workspace's (`capabilities.surfaces.files`).
     /// One with places serves none until it says so.
     var offersFiles: Bool { serverCapabilities?.offersFiles ?? !hasPlaces }

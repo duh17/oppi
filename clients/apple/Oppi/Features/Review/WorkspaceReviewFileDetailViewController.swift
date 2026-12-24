@@ -561,6 +561,11 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         stack.addArrangedSubview(content)
     }
 
+    /// Where the file's own bytes are read: the checkout, or the session's folder where Git goes by session.
+    private var contentSource: FileBrowserContentSource {
+        connection.gitSession(configuration.selectedSessionId).map { .sessionFile(sessionId: $0) } ?? .workspaceFile
+    }
+
     /// Current bytes of the file in this checkout, read through the workspace
     /// origin, so an eligible text file offers Edit. Deleted files never get
     /// here: they stay diff-only and are never recreated.
@@ -574,6 +579,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             serverId: configuration.serverId,
             filePath: currentFile.path,
             fileName: currentFile.path.lastPathComponentForDisplay,
+            source: contentSource,
             sessionId: configuration.selectedSessionId,
             chromeMode: .treePane,
             allowsHorizontalBackSwipe: configuration.allowsHorizontalBackSwipe,
@@ -613,6 +619,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
                 workspaceId: configuration.workspaceId,
                 path: currentFile.path,
                 sides: sides,
+                source: contentSource,
                 worktreeId: configuration.worktreeId,
                 serverId: configuration.serverId,
                 sessionId: configuration.selectedSessionId,

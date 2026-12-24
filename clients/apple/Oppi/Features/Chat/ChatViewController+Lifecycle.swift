@@ -375,6 +375,7 @@ extension ChatViewController {
             liveVoiceHoldsComposer: liveVoiceCall?.holdsComposer == true,
             draftKey: ChatDraftAttachmentKey(key: composerDraftKey, isEphemeral: composerDraftIsMemoryOnly),
             reviewCommentLoadKey: ReviewCommentLoadKey(localScopeId: reviewCommentLocalScopeId, sessionId: sessionId),
+            sessionGitWork: sessionGitWork,
             scenePhaseIsActive: AppScenePhase.shared.isActive,
             scenePhasePausesTimeline: AppScenePhase.shared.pausesTimelinePresentation
         )
@@ -411,6 +412,7 @@ extension ChatViewController {
             handleSessionStatusChange(next.sessionStatus)
         }
         announceStatusMoment(previous.sessionStatus, next.sessionStatus)
+        followSessionGit(from: previous.sessionGitWork, to: next.sessionGitWork)
         if previous.sessionWarnings != next.sessionWarnings {
             applySessionWarnings()
         }
@@ -564,13 +566,7 @@ extension ChatViewController {
         attachComposerDraftIfPossible()
         applySessionWarnings()
         if let wsId = session?.workspaceId, let api = connection.apiClient {
-            let ws = connection.workspaceStore.workspaces.first { $0.id == wsId }
-            connection.gitStatusStore.loadInitial(
-                workspaceId: wsId,
-                worktreeId: session?.worktreeId,
-                apiClient: api,
-                gitStatusEnabled: ws?.gitStatusEnabled ?? true
-            )
+            loadGitStatus()
             // Pre-load file index for @file fuzzy search
             connection.fileIndexStore.ensureLoaded(workspaceId: wsId, apiClient: api)
         }
@@ -657,6 +653,9 @@ extension ChatViewController {
         sessionEntryTask?.cancel()
         sessionEntryTask = nil
         cancelSessionTouchedListLoad()
+        if let workspaceId = session?.workspaceId, let gitSession = connection.gitSession(sessionId) {
+            connection.gitStatusStore.pause(workspaceId: workspaceId, worktreeId: session?.worktreeId, sessionId: gitSession)
+        }
         logMountTelemetry(
             "Chat disappeared",
             metadata: ChatMountTelemetry.disappearMetadata(
@@ -878,6 +877,12 @@ extension ChatViewController {
 
 /// The values the chat reacts to when they change; the first pass records them.
 struct ChatObservedValues: Equatable {
+    /// The session's work that can change its folder's Git status.
+    struct SessionGitWork: Equatable {
+        let edits: Int
+        let isRunning: Bool
+    }
+
     var isInitialized = false
     var sessionTitle: String?
     var sessionModel: String?
@@ -893,6 +898,7 @@ struct ChatObservedValues: Equatable {
     var liveVoiceHoldsComposer = false
     var draftKey: ChatDraftAttachmentKey?
     var reviewCommentLoadKey: ReviewCommentLoadKey?
+    var sessionGitWork: SessionGitWork?
     var scenePhaseIsActive = false
     var scenePhasePausesTimeline = false
 
@@ -913,6 +919,7 @@ struct ChatObservedValues: Equatable {
         liveVoiceHoldsComposer: Bool,
         draftKey: ChatDraftAttachmentKey,
         reviewCommentLoadKey: ReviewCommentLoadKey,
+        sessionGitWork: SessionGitWork?,
         scenePhaseIsActive: Bool,
         scenePhasePausesTimeline: Bool
     ) {
@@ -931,6 +938,7 @@ struct ChatObservedValues: Equatable {
         self.liveVoiceHoldsComposer = liveVoiceHoldsComposer
         self.draftKey = draftKey
         self.reviewCommentLoadKey = reviewCommentLoadKey
+        self.sessionGitWork = sessionGitWork
         self.scenePhaseIsActive = scenePhaseIsActive
         self.scenePhasePausesTimeline = scenePhasePausesTimeline
     }

@@ -24,6 +24,7 @@ struct ChatTimelineDestinationPresenter {
         let viewer = Self.commitViewer(
             workspaceId: request.workspaceId,
             sha: sha,
+            sessionId: request.sessionId,
             reviewCommentSelectionScope: request.reviewCommentSelectionScope,
             connection: connection
         )
@@ -41,6 +42,7 @@ struct ChatTimelineDestinationPresenter {
     static func commitViewer(
         workspaceId: String,
         sha: String,
+        sessionId: String? = nil,
         reviewCommentSelectionScope: ReviewCommentSelectionScope?,
         connection: ServerConnection
     ) -> CommitDetailViewController {
@@ -48,6 +50,7 @@ struct ChatTimelineDestinationPresenter {
             configuration: .init(
                 workspaceId: workspaceId,
                 sha: sha,
+                gitSessionId: connection.gitSession(sessionId),
                 reviewCommentSelectionScope: reviewCommentSelectionScope,
                 closeAccessibilityIdentifier: "chat.commit-detail.dismiss"
             ),
@@ -91,6 +94,7 @@ struct ChatTimelineDestinationPresenter {
                 configuration: .init(
                     workspaceId: target.workspaceId,
                     sha: sha,
+                    gitSessionId: connection.gitSession(target.sessionId),
                     reviewCommentSelectionScope: target.reviewCommentSelectionScope,
                     closeAccessibilityIdentifier: "chat.commit-detail.dismiss"
                 ),

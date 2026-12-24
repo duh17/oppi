@@ -34,6 +34,8 @@ final class CommitDetailViewController: UIViewController {
         /// timeline's pill carries only the SHA).
         let sha: String
         var message = ""
+        /// The chat whose folder has the commit, where Git goes by session (`ServerConnection.gitSession`).
+        var gitSessionId: String?
         var reviewCommentSelectionScope: ReviewCommentSelectionScope?
         /// The close control's identifier, for a commit that is the root of a
         /// modal or of a side pane.
@@ -358,6 +360,7 @@ final class CommitDetailViewController: UIViewController {
             workspaceId: configuration.workspaceId,
             sha: self.configuration.sha,
             file: file,
+            gitSessionId: self.configuration.gitSessionId,
             reviewCommentSelectionScope: self.configuration.reviewCommentSelectionScope
         )
         let apiClient = apiClient
@@ -443,7 +446,9 @@ final class CommitDetailViewController: UIViewController {
             return
         }
         do {
-            let loaded = try await api.getCommitDetail(workspaceId: configuration.workspaceId, sha: configuration.sha)
+            let loaded = try await api.getCommitDetail(
+                workspaceId: configuration.workspaceId, sha: configuration.sha, selectedSessionId: configuration.gitSessionId
+            )
             guard !Task.isCancelled else { return }
             detail = loaded
         } catch {
@@ -652,6 +657,7 @@ final class CommitFileDiffViewController: UIViewController {
         let workspaceId: String
         let sha: String
         let file: GitCommitFileInfo
+        var gitSessionId: String?
         var reviewCommentSelectionScope: ReviewCommentSelectionScope?
     }
 
@@ -828,6 +834,7 @@ final class CommitFileDiffViewController: UIViewController {
                 sides: diff.nonText.map {
                     NonTextDiffSides.resolve($0, beforeRevision: "\(sha)^", afterRevision: sha)
                 } ?? [],
+                source: configuration.gitSessionId.map { .sessionFile(sessionId: $0) } ?? .workspaceFile,
                 reviewCommentSelectionScope: configuration.reviewCommentSelectionScope
             ),
             services: .init(apiClient: apiClient, audioPlayer: audioPlayer)
@@ -843,7 +850,8 @@ final class CommitFileDiffViewController: UIViewController {
             let loaded = try await api.getCommitFileDiff(
                 workspaceId: configuration.workspaceId,
                 sha: configuration.sha,
-                path: configuration.file.path
+                path: configuration.file.path,
+                selectedSessionId: configuration.gitSessionId
             )
             guard !Task.isCancelled else { return }
             diff = loaded

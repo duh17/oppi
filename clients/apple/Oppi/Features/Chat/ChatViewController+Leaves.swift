@@ -98,7 +98,9 @@ extension ChatViewController {
             // No session or workspace yet reads as loading, as it always has;
             // the Git button is not offered without a workspace (`mayHaveGit`).
             isLoading: session?.workspaceId.map {
-                store.isAwaitingStatus(workspaceId: $0, worktreeId: session?.worktreeId)
+                store.isAwaitingStatus(
+                    workspaceId: $0, worktreeId: session?.worktreeId, sessionId: connection.gitSession(sessionId)
+                )
             } ?? true,
             workspaceId: session?.workspaceId,
             sessionId: sessionId,
@@ -182,7 +184,7 @@ extension ChatViewController {
     /// Git (`ChatBarItems.mayOfferGit`), from the status loaded for this
     /// workspace only.
     var mayHaveGit: Bool {
-        guard connection.offersGit, let workspaceId = session?.workspaceId else { return false }
+        guard connection.offersGit || connection.gitSession(sessionId) != nil, let workspaceId = session?.workspaceId else { return false }
         let workspace = connection.workspaceStore.workspaces.first { $0.id == workspaceId }
         return ChatBarItems.mayOfferGit(gitStatusEnabled: workspace?.gitStatusEnabled, loadedStatus: loadedGitStatus)
     }
@@ -193,7 +195,43 @@ extension ChatViewController {
     /// Git panel all read this one.
     var loadedGitStatus: GitStatus? {
         guard let workspaceId = session?.workspaceId else { return nil }
-        return connection.gitStatusStore.status(workspaceId: workspaceId, worktreeId: session?.worktreeId)
+        return connection.gitStatusStore.status(
+            workspaceId: workspaceId, worktreeId: session?.worktreeId, sessionId: connection.gitSession(sessionId)
+        )
+    }
+
+    /// Asks for this chat's Git status, and tracks it from here on.
+    func loadGitStatus() {
+        guard let workspaceId = session?.workspaceId, let api = connection.apiClient else { return }
+        let workspace = connection.workspaceStore.workspaces.first { $0.id == workspaceId }
+        connection.gitStatusStore.loadInitial(
+            workspaceId: workspaceId,
+            worktreeId: session?.worktreeId,
+            sessionId: connection.gitSession(sessionId),
+            apiClient: api,
+            gitStatusEnabled: workspace?.gitStatusEnabled ?? true
+        )
+    }
+
+    /// What makes this chat ask for its Git status again on a server that goes by session, which
+    /// pushes none; nil on every other server.
+    var sessionGitWork: ChatObservedValues.SessionGitWork? {
+        guard connection.gitSession(sessionId) != nil, let session else { return nil }
+        return .init(
+            edits: session.changeStats?.mutatingToolCalls ?? 0,
+            isRunning: session.status == .busy || session.status == .stopping
+        )
+    }
+
+    /// The server said that Git goes by session, or the chat edited files or ended a run, whose
+    /// shell commands may have changed some.
+    func followSessionGit(from previous: ChatObservedValues.SessionGitWork?, to next: ChatObservedValues.SessionGitWork?) {
+        guard previous != next, let next, let workspaceId = session?.workspaceId else { return }
+        guard let previous else { return loadGitStatus() }
+        guard previous.edits != next.edits || !next.isRunning else { return }
+        connection.gitStatusStore.invalidate(
+            workspaceId: workspaceId, worktreeId: session?.worktreeId, sessionId: sessionId, apiClient: apiClient
+        )
     }
 
     /// What the Git button says at a glance: the branch, and how many changed

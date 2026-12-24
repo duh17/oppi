@@ -109,19 +109,22 @@ extension APIClient {
 
 // MARK: - Git
 
+/// Every read takes `selectedSessionId`: the chat whose folder it is about, on a server that
+/// goes by it (`ServerConnection.gitSession`).
 extension APIClient {
     /// Fetch a page of a checkout's commit graph: HEAD and every local branch,
     /// with the repository's worktrees on the first page.
     func getGitGraph(
         workspaceId: String,
         worktreeId: String?,
+        selectedSessionId: String? = nil,
         offset: Int = 0,
         limit: Int = 50
     ) async throws -> CommitGraphResponse {
         var queryItems = [
             URLQueryItem(name: "offset", value: String(offset)),
             URLQueryItem(name: "limit", value: String(limit)),
-        ]
+        ] + Self.selectedSessionItems(selectedSessionId)
         if let worktreeId, !worktreeId.isEmpty {
             queryItems.append(URLQueryItem(name: "worktreeId", value: worktreeId))
         }
@@ -130,15 +133,23 @@ extension APIClient {
     }
 
     /// Fetch detailed info for a single commit (metadata + changed files).
-    func getCommitDetail(workspaceId: String, sha: String) async throws -> GitCommitDetail {
-        try await get("/workspaces/\(workspaceId)/git/commits/\(sha)", as: GitCommitDetail.self)
+    func getCommitDetail(workspaceId: String, sha: String, selectedSessionId: String? = nil) async throws -> GitCommitDetail {
+        let query = try makePercentEncodedQuery(Self.selectedSessionItems(selectedSessionId)).map { "?\($0)" } ?? ""
+        return try await get("/workspaces/\(workspaceId)/git/commits/\(sha)\(query)", as: GitCommitDetail.self)
     }
 
     /// Fetch diff for a specific file in a commit.
-    func getCommitFileDiff(workspaceId: String, sha: String, path: String) async throws -> WorkspaceReviewDiffResponse {
-        let encodedPath = try encodeQueryPath(path)
+    func getCommitFileDiff(
+        workspaceId: String,
+        sha: String,
+        path: String,
+        selectedSessionId: String? = nil
+    ) async throws -> WorkspaceReviewDiffResponse {
+        let query = try makePercentEncodedQuery(
+            [URLQueryItem(name: "path", value: path)] + Self.selectedSessionItems(selectedSessionId)
+        ) ?? ""
         return try await get(
-            "/workspaces/\(workspaceId)/git/commits/\(sha)/diff?path=\(encodedPath)",
+            "/workspaces/\(workspaceId)/git/commits/\(sha)/diff?\(query)",
             as: WorkspaceReviewDiffResponse.self
         )
     }
@@ -149,8 +160,12 @@ extension APIClient {
     }
 
     /// Fetch git status for a workspace checkout.
-    func getGitStatus(workspaceId: String, worktreeId: String? = nil) async throws -> GitStatus {
-        var queryItems: [URLQueryItem] = []
+    func getGitStatus(
+        workspaceId: String,
+        worktreeId: String? = nil,
+        selectedSessionId: String? = nil
+    ) async throws -> GitStatus {
+        var queryItems = Self.selectedSessionItems(selectedSessionId)
         if let worktreeId, !worktreeId.isEmpty {
             queryItems.append(URLQueryItem(name: "worktreeId", value: worktreeId))
         }
@@ -165,10 +180,7 @@ extension APIClient {
         selectedSessionId: String? = nil,
         worktreeId: String? = nil
     ) async throws -> WorkspaceReviewDiffResponse {
-        var queryItems = [URLQueryItem(name: "path", value: path)]
-        if let selectedSessionId, !selectedSessionId.isEmpty {
-            queryItems.append(URLQueryItem(name: "selectedSessionId", value: selectedSessionId))
-        }
+        var queryItems = [URLQueryItem(name: "path", value: path)] + Self.selectedSessionItems(selectedSessionId)
         if let worktreeId, !worktreeId.isEmpty {
             queryItems.append(URLQueryItem(name: "worktreeId", value: worktreeId))
         }
@@ -176,15 +188,17 @@ extension APIClient {
         return try await get("/workspaces/\(workspaceId)/git/diff?\(query)", as: WorkspaceReviewDiffResponse.self)
     }
 
+    static func selectedSessionItems(_ sessionId: String?) -> [URLQueryItem] {
+        guard let sessionId, !sessionId.isEmpty else { return [] }
+        return [URLQueryItem(name: "selectedSessionId", value: sessionId)]
+    }
+
     func getWorkspaceQuickActions(
         workspaceId: String,
         selectedSessionId: String? = nil,
         worktreeId: String? = nil
     ) async throws -> WorkspaceQuickActionsResponse {
-        var queryItems: [URLQueryItem] = []
-        if let selectedSessionId, !selectedSessionId.isEmpty {
-            queryItems.append(URLQueryItem(name: "selectedSessionId", value: selectedSessionId))
-        }
+        var queryItems = Self.selectedSessionItems(selectedSessionId)
         if let worktreeId, !worktreeId.isEmpty {
             queryItems.append(URLQueryItem(name: "worktreeId", value: worktreeId))
         }

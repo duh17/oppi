@@ -250,6 +250,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// draws them, and `PUT|DELETE /workspaces/{id}/icon`. It goes while the server has them turned off.
         var placeIcons: CapabilityVersion? = nil
 
+        /// Git by the folder each session works in: a chat names itself in every Git request it makes
+        /// (`ServerConnection.gitSession`). Such a host pushes no `git_status`.
+        var sessionGit: CapabilityVersion? = nil
         /// Each workspace keeps what its new sessions start with, answered by `GET /models?place=`. v2:
         /// it names what they really get, and a thinking level only where one is set.
         var sessionDefaults: CapabilityVersion? = nil

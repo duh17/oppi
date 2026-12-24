@@ -123,6 +123,7 @@ final class GitPanelViewController: UIViewController {
         connection.gitStatusStore.loadInitial(
             workspaceId: workspaceId,
             worktreeId: context.worktreeId,
+            sessionId: connection.gitSession(context.sessionId),
             apiClient: connection.apiClient,
             gitStatusEnabled: workspace?.gitStatusEnabled ?? true
         )
@@ -177,7 +178,9 @@ final class GitPanelViewController: UIViewController {
             ))
         }
         let error = context.workspaceId.flatMap {
-            connection.gitStatusStore.loadError(workspaceId: $0, worktreeId: context.worktreeId)
+            connection.gitStatusStore.loadError(
+                workspaceId: $0, worktreeId: context.worktreeId, sessionId: connection.gitSession(context.sessionId)
+            )
         }
         if let error {
             return ShownState(kind: "failed", loadState: .failed(

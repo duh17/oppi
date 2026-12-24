@@ -175,6 +175,31 @@ struct GitStatusStoreTests {
         #expect(mainAsks == 2)
     }
 
+    /// Two chats of one project, each in a folder of its own: apart, and a reconnect
+    /// asks only for the one still on screen.
+    @Test func eachSessionsFolderIsApartAndAPausedOneIsNotRefreshed() async {
+        let store = GitStatusStore()
+        let fetcher = CountingFetcher(missing: [])
+        for session in ["s-1", "s-2"] { store.loadInitial(workspaceId: "ws-1", sessionId: session, apiClient: fetcher) }
+        await waitForFetches(fetcher, [("ws-1", "s-1"), ("ws-1", "s-2")], count: 1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            ["s-1", "s-2"].allSatisfy { store.status(workspaceId: "ws-1", worktreeId: nil, sessionId: $0)?.branch == "ws-1/\($0)" }
+        })
+        #expect(!store.tracks(workspaceId: "ws-1", worktreeId: nil), "Neither is the project's own checkout")
+
+        store.pause(workspaceId: "ws-1", worktreeId: nil, sessionId: "s-1")
+        store.refreshTracked(apiClient: fetcher)
+        await waitForFetches(fetcher, [("ws-1", "s-2")], count: 2)
+        let pausedAsks = await fetcher.count("ws-1", "s-1")
+        #expect(pausedAsks == 1)
+        #expect(store.status(workspaceId: "ws-1", worktreeId: nil, sessionId: "s-1") != nil, "Its status waits for the way back")
+
+        store.loadInitial(workspaceId: "ws-1", sessionId: "s-1", apiClient: fetcher)
+        await waitForFetches(fetcher, [("ws-1", "s-1")], count: 2)
+        store.refreshTracked(apiClient: fetcher)
+        await waitForFetches(fetcher, [("ws-1", "s-1")], count: 3)
+    }
+
     // MARK: - Disabled and invalidation
 
     @Test func disabledGitIsTrackedWithNoStatusAndNotAwaiting() {
@@ -257,8 +282,8 @@ struct GitStatusStoreTests {
 
         func restore(_ worktreeId: String) { missing.remove(worktreeId) }
 
-        func getGitStatus(workspaceId: String, worktreeId: String?) async throws -> GitStatus {
-            let worktreeId = worktreeId ?? WorkspaceWorktree.mainId
+        func getGitStatus(workspaceId: String, worktreeId: String?, selectedSessionId: String?) async throws -> GitStatus {
+            let worktreeId = selectedSessionId ?? worktreeId ?? WorkspaceWorktree.mainId
             asks["\(workspaceId)/\(worktreeId)", default: 0] += 1
             if missing.contains(worktreeId) { throw APIError.server(status: 404, message: "Worktree not found") }
             return GitStatus(
@@ -275,7 +300,7 @@ struct GitStatusStoreTests {
 
         struct Failure: Error {}
 
-        func getGitStatus(workspaceId: String, worktreeId: String?) async throws -> GitStatus {
+        func getGitStatus(workspaceId: String, worktreeId: String?, selectedSessionId: String?) async throws -> GitStatus {
             if fails { throw Failure() }
             return GitStatus(
                 isGitRepo: true, branch: "\(workspaceId)/\(worktreeId ?? "nil")", headSha: "abc1234",

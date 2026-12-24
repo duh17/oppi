@@ -1,7 +1,8 @@
 import Foundation
 
 protocol WorkspaceGitStatusFetching: Sendable {
-    func getGitStatus(workspaceId: String, worktreeId: String?) async throws -> GitStatus
+    /// `selectedSessionId`: the chat whose folder it is, where Git goes by session.
+    func getGitStatus(workspaceId: String, worktreeId: String?, selectedSessionId: String?) async throws -> GitStatus
 }
 
 struct GitStatusStoreEnvironment: Sendable {
@@ -28,16 +29,23 @@ struct GitStatusStoreEnvironment: Sendable {
 ///
 /// A removed worktree stays tracked: a screen still on it keeps reading its
 /// error, and an untracked checkout would read as still on its way.
+///
+/// On a server where each chat works in a folder of its own, a chat's checkout
+/// is its session's (`sessionId`, `ServerConnection.gitSession`). That server
+/// pushes nothing: the chat invalidates it after its own edits and runs, and
+/// `pause`s it when it leaves, so a reconnect asks only for chats on screen.
 @MainActor @Observable
 final class GitStatusStore {
     private struct Checkout: Hashable {
         let workspaceId: String
         /// The main checkout is always `WorkspaceWorktree.mainId`, never nil.
         let worktreeId: String
+        let sessionId: String?
 
-        init(_ workspaceId: String, _ worktreeId: String?) {
+        init(_ workspaceId: String, _ worktreeId: String?, _ sessionId: String? = nil) {
             self.workspaceId = workspaceId
             self.worktreeId = worktreeId ?? WorkspaceWorktree.mainId
+            self.sessionId = sessionId
         }
     }
 
@@ -51,6 +59,8 @@ final class GitStatusStore {
         /// reconnect stops asking for it (each foreground asked again, forever);
         /// opening it (`loadInitial`) or a status for it clears this.
         var isRemoved = false
+        /// No screen shows it (`pause`): a reconnect does not ask for it.
+        var isPaused = false
     }
 
     private let environment: GitStatusStoreEnvironment
@@ -65,8 +75,8 @@ final class GitStatusStore {
 
     /// That checkout's status (nil and the main worktree's id are the main
     /// checkout), or nil before one arrived.
-    func status(workspaceId: String, worktreeId: String?) -> GitStatus? {
-        entries[Checkout(workspaceId, worktreeId)]?.gitStatus
+    func status(workspaceId: String, worktreeId: String?, sessionId: String? = nil) -> GitStatus? {
+        entries[Checkout(workspaceId, worktreeId, sessionId)]?.gitStatus
     }
 
     /// Whether the store is tracking that checkout, loaded yet or not.
@@ -77,15 +87,15 @@ final class GitStatusStore {
     /// Whether that checkout's status is still on its way: not yet asked for
     /// (its host loads it when it appears), or its first fetch in flight.
     /// False once loaded, or once a fetch ended without one.
-    func isAwaitingStatus(workspaceId: String, worktreeId: String?) -> Bool {
-        guard let entry = entries[Checkout(workspaceId, worktreeId)] else { return true }
+    func isAwaitingStatus(workspaceId: String, worktreeId: String?, sessionId: String? = nil) -> Bool {
+        guard let entry = entries[Checkout(workspaceId, worktreeId, sessionId)] else { return true }
         return entry.gitStatus == nil && entry.isLoading
     }
 
     /// Why that checkout has no status: its last fetch failed. Nil while it
     /// has a status or one is on its way.
-    func loadError(workspaceId: String, worktreeId: String?) -> String? {
-        guard let entry = entries[Checkout(workspaceId, worktreeId)], entry.gitStatus == nil, !entry.isLoading else { return nil }
+    func loadError(workspaceId: String, worktreeId: String?, sessionId: String? = nil) -> String? {
+        guard let entry = entries[Checkout(workspaceId, worktreeId, sessionId)], entry.gitStatus == nil, !entry.isLoading else { return nil }
         return entry.error
     }
 
@@ -114,11 +124,12 @@ final class GitStatusStore {
     func invalidate(
         workspaceId: String,
         worktreeId: String? = nil,
+        sessionId: String? = nil,
         apiClient: (any WorkspaceGitStatusFetching)? = nil,
         gitStatusEnabled: Bool = true,
         debounce: Duration = .seconds(2)
     ) {
-        let key = Checkout(workspaceId, worktreeId)
+        let key = Checkout(workspaceId, worktreeId, sessionId)
         guard entries[key] != nil else { return }
         guard gitStatusEnabled else {
             fetchTasks.removeValue(forKey: key)?.cancel()
@@ -136,10 +147,11 @@ final class GitStatusStore {
     func loadInitial(
         workspaceId: String,
         worktreeId: String? = nil,
+        sessionId: String? = nil,
         apiClient: (any WorkspaceGitStatusFetching)?,
         gitStatusEnabled: Bool = true
     ) {
-        let key = Checkout(workspaceId, worktreeId)
+        let key = Checkout(workspaceId, worktreeId, sessionId)
         guard gitStatusEnabled else {
             fetchTasks.removeValue(forKey: key)?.cancel()
             entries[key] = Entry(gitStatusEnabled: false)
@@ -148,6 +160,7 @@ final class GitStatusStore {
         var entry = entries[key] ?? Entry()
         entry.gitStatusEnabled = true
         entry.isRemoved = false
+        entry.isPaused = false
         guard let apiClient else {
             // No connection yet (a cold launch restoring a Git pane): tracked
             // and on its way; the event stream's connect fetches it.
@@ -159,10 +172,16 @@ final class GitStatusStore {
         fetch(key, apiClient: apiClient, debounce: nil)
     }
 
+    /// The session's chat left the screen: its status stays, and no reconnect
+    /// asks for it until the chat loads it again (`loadInitial`).
+    func pause(workspaceId: String, worktreeId: String?, sessionId: String) {
+        entries[Checkout(workspaceId, worktreeId, sessionId)]?.isPaused = true
+    }
+
     /// Fetches every tracked checkout again: the event stream (re)connected,
     /// so pushes may have been missed, or a checkout was waiting for a client.
     func refreshTracked(apiClient: any WorkspaceGitStatusFetching) {
-        for (key, entry) in entries where entry.gitStatusEnabled && !entry.isRemoved {
+        for (key, entry) in entries where entry.gitStatusEnabled && !entry.isRemoved && !entry.isPaused {
             fetch(key, apiClient: apiClient, debounce: nil)
         }
     }
@@ -174,7 +193,9 @@ final class GitStatusStore {
         fetchTasks[key] = Task { [weak self] in
             do {
                 if let debounce { try await Task.sleep(for: debounce) }
-                let status = try await apiClient.getGitStatus(workspaceId: key.workspaceId, worktreeId: key.worktreeId)
+                let status = try await apiClient.getGitStatus(
+                    workspaceId: key.workspaceId, worktreeId: key.worktreeId, selectedSessionId: key.sessionId
+                )
                 try Task.checkCancellation()
                 self?.finish(key, status: status, error: nil, isRemoved: false)
             } catch is CancellationError {

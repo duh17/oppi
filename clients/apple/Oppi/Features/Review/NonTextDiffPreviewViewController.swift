@@ -35,6 +35,8 @@ final class NonTextDiffPreviewViewController: UIViewController {
         let workspaceId: String
         let path: String
         let sides: [NonTextDiffSides.Side]
+        /// `.sessionFile` where the file is in the session's own folder (`ServerConnection.gitSession`).
+        var source: FileBrowserContentSource = .workspaceFile
         var worktreeId: String? = nil
         var serverId: String? = nil
         var sessionId: String? = nil
@@ -110,6 +112,7 @@ final class NonTextDiffPreviewViewController: UIViewController {
                 serverId: configuration.serverId,
                 filePath: configuration.path,
                 fileName: configuration.path.lastPathComponentForDisplay,
+                source: configuration.source,
                 sessionId: configuration.sessionId,
                 chromeMode: .treePane,
                 allowsHorizontalBackSwipe: false,

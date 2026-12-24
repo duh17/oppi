@@ -659,9 +659,16 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     /// browser's checkout (a chat or workspace screen on it loaded it); the
     /// browser never moves the store to another checkout itself.
     private func currentChangeMarks(_ services: FileBrowserServices) -> FileBrowserChangeMarks {
-        guard case .workspace(let workspaceId, let worktreeId) = scope,
-              let status = services.connection.gitStatusStore.status(workspaceId: workspaceId, worktreeId: worktreeId),
-              status.isGitRepo else { return .none }
+        let store = services.connection.gitStatusStore
+        let held: GitStatus? = switch scope {
+        case .hostHome: nil
+        case .workspace(let workspaceId, let worktreeId): store.status(workspaceId: workspaceId, worktreeId: worktreeId)
+        case .session(let workspaceId, let sessionId):
+            services.connection.gitSession(sessionId).flatMap {
+                store.status(workspaceId: workspaceId, worktreeId: nil, sessionId: $0)
+            }
+        }
+        guard let status = held, status.isGitRepo else { return .none }
         if let cached = cachedChangeMarks, cached.files == status.files, cached.total == status.totalFiles {
             return cached.marks
         }

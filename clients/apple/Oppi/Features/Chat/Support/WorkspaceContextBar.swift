@@ -271,6 +271,8 @@ final class WorkspaceContextBarView: UIView {
         let key: String
         let workspaceId: String
         let worktreeId: String?
+        /// The chat whose folder it is (`ServerConnection.gitSession`).
+        let sessionId: String?
         var commits: [CommitGraphCommit]
         /// Commits the server has returned, the next page's offset.
         var fetched: Int
@@ -1227,9 +1229,11 @@ final class WorkspaceContextBarView: UIView {
         row.accessibilityLabel = content.labelParts.joined(separator: ", ")
         if !isSelecting, canTap, file.gitFile != nil, let serverId = context.serverId, let workspaceId = context.workspaceId {
             // Open Here is the review; a pane shows the file in its checkout.
-            let target = WorkspaceLinkedFileNavTarget.workspaceFile(
-                serverId: serverId, workspaceId: workspaceId, worktreeId: context.worktreeId, path: file.path
-            )
+            let target: WorkspaceLinkedFileNavTarget = if let sessionId = connection.gitSession(context.sessionId) {
+                .sessionFile(serverId: serverId, workspaceId: workspaceId, sessionId: sessionId, path: file.path)
+            } else {
+                .workspaceFile(serverId: serverId, workspaceId: workspaceId, worktreeId: context.worktreeId, path: file.path)
+            }
             PaneOpenMenu.attach(to: row, here: { [weak self] in self?.open(file) }, content: { PaneOpenContent(file: target) })
         }
         // While selecting, a row Select cannot pick reads as dimmed text.
@@ -1619,6 +1623,7 @@ final class WorkspaceContextBarView: UIView {
                 workspaceId: workspaceId,
                 sha: commit.sha,
                 message: commit.message,
+                gitSessionId: connection.gitSession(context.sessionId),
                 reviewCommentSelectionScope: reviewScopeClosingTheReview()
             ),
             connection: connection,
@@ -1824,12 +1829,13 @@ final class WorkspaceContextBarView: UIView {
         guard canLoadGraph, let workspaceId = context.workspaceId, let api = apiClient else { return }
         guard let gitStatus = context.gitStatus, gitStatus.isGitRepo else { return }
         let worktreeId = context.worktreeId
-        let checkout = [workspaceId, worktreeId ?? ""]
+        let sessionId = connection.gitSession(context.sessionId)
+        let checkout = [workspaceId, worktreeId ?? "", sessionId ?? ""]
         let key = (checkout + [gitStatus.branch ?? "", gitStatus.headSha ?? ""]).joined(separator: "|")
         guard key != graphLoadKey else { return }
         graphLoadKey = key
         graphFailed = false
-        if let graph, graph.workspaceId != workspaceId || graph.worktreeId != worktreeId {
+        if let graph, graph.workspaceId != workspaceId || graph.worktreeId != worktreeId || graph.sessionId != sessionId {
             self.graph = nil
         }
         // A reload keeps the pages already shown (up to the server's 500), so a
@@ -1837,12 +1843,15 @@ final class WorkspaceContextBarView: UIView {
         let limit = min(500, max(50, graph?.fetched ?? 0))
         Task { [weak self] in
             do {
-                let page = try await api.getGitGraph(workspaceId: workspaceId, worktreeId: worktreeId, limit: limit)
+                let page = try await api.getGitGraph(
+                    workspaceId: workspaceId, worktreeId: worktreeId, selectedSessionId: sessionId, limit: limit
+                )
                 guard let self, graphLoadKey == key else { return }
                 graph = GraphState(
                     key: key,
                     workspaceId: workspaceId,
                     worktreeId: worktreeId,
+                    sessionId: sessionId,
                     commits: page.commits,
                     fetched: page.commits.count,
                     hasMore: page.hasMore,
@@ -1870,6 +1879,7 @@ final class WorkspaceContextBarView: UIView {
                 let page = try await api.getGitGraph(
                     workspaceId: current.workspaceId,
                     worktreeId: current.worktreeId,
+                    selectedSessionId: current.sessionId,
                     offset: current.fetched
                 )
                 guard let self else { return }
