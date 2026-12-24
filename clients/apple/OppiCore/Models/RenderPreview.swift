@@ -37,7 +37,6 @@ struct RenderPreviewDeviceReport: Codable, Equatable, Sendable {
     enum Idiom: String, Codable, Sendable {
         case phone
         case pad
-        case mac
     }
 
     enum Surface: String, Codable, Sendable {

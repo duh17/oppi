@@ -1,4 +1,4 @@
-/** Invite generation — reusable by CLI (QR rendering, --json) and future Mac app. */
+/** Invite generation — reusable by CLI (QR rendering, --json). */
 
 import { sign } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";

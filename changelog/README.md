@@ -24,7 +24,7 @@ An entry tells someone who runs Oppi what is different after they update. Write 
 
 Start each bullet with a scope:
 
-- **Client:** the iOS and Mac app, its UI, onboarding, settings, and TestFlight behavior.
+- **Client:** the iPhone and iPad app, its UI, onboarding, settings, and TestFlight behavior.
 - **Server:** the CLI, pairing, sessions, policy, storage, telemetry, extensions, and the npm package.
 - **Protocol:** wire changes that need both a server and an app update.
 - **Docs:** README, setup, security, release, and troubleshooting docs.

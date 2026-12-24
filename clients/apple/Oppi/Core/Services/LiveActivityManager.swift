@@ -1,6 +1,3 @@
-// ActivityKit's `Activity` is unavailable to Mac Catalyst in the SDK the app builds
-// with; the Mac build gets the type at the end of this file instead.
-#if !targetEnvironment(macCatalyst)
 import ActivityKit
 import Foundation
 import OSLog
@@ -414,21 +411,3 @@ final class LiveActivityManager {
         }
     }
 }
-#else
-/// The Mac build has no Live Activities (`PlatformCapabilities.liveActivities`),
-/// so Settings shows no card switch and the inputs every platform sends here
-/// start and end nothing.
-@MainActor
-final class LiveActivityManager {
-    static let shared = LiveActivityManager()
-    static var systemAllowsActivities: Bool { false }
-
-    func sync(connectionId serverId: String, sessions: [Session]) {}
-    func removeConnection(_ serverId: String) {}
-    func settingsChanged(serverId: String) {}
-    func allSettingsChanged() {}
-    func startObservingSystem() {}
-    func recoverIfNeeded() {}
-    func enterBackground() {}
-}
-#endif

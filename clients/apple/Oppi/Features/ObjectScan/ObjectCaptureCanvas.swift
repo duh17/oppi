@@ -1,4 +1,3 @@
-#if !targetEnvironment(macCatalyst)
 import RealityKit
 import SwiftUI
 import UIKit
@@ -350,4 +349,3 @@ private final class ObjectCaptureCanvasHost: UIHostingController<ObjectCaptureVi
         return nil
     }
 }
-#endif

@@ -80,7 +80,7 @@ None of these send to a model provider until you have allowed that provider in t
 
 Tap **+** in the composer for **Photo Library**, **Camera**, **Scan Object**, **Choose File**, or **Canvas**. Attachments upload on send (cancel before sending to upload nothing). Images go to the model; videos and other files save into the workspace. Tap a failed-upload badge to retry. Size caps are optional ([Attachment uploads](server-admin.md#attachment-uploads)).
 
-**Scan Object** (iPhone and iPad models with LiDAR, such as the Pro models; not on Mac) walks you around an object with Apple's Object Capture: tap **Continue** to find the object, **Start Capture**, and move slowly around it. When a pass completes, tap **Scan Another Side** (flip the object or keep it as it is) or **Finish**. The device then builds a USDZ model at real-world scale, which attaches like a chosen file (`scan-2026-12-17-142305.usdz`) and adds a line with its size in millimetres to your message, which you can edit before sending. Once sent, the scan opens in the [3D viewer](viewers.md#3d-models). Keep Oppi open while the model builds; **Cancel** stops at any step.
+**Scan Object** (iPhone and iPad models with LiDAR, such as the Pro models) walks you around an object with Apple's Object Capture: tap **Continue** to find the object, **Start Capture**, and move slowly around it. When a pass completes, tap **Scan Another Side** (flip the object or keep it as it is) or **Finish**. The device then builds a USDZ model at real-world scale, which attaches like a chosen file (`scan-2026-12-17-142305.usdz`) and adds a line with its size in millimetres to your message, which you can edit before sending. Once sent, the scan opens in the [3D viewer](viewers.md#3d-models). Keep Oppi open while the model builds; **Cancel** stops at any step.
 
 ## Review what changed
 
@@ -97,13 +97,13 @@ The chat top bar and **…** menu open four panels (sheet on iPhone, side column
 
 Pin sessions, folders, files, web pages, [live streams](live-streams.md), and pinnable [chat views](extensions/views.md#chat-views) from row menus, chat/viewer **…** menus, iPad pane menus, or by holding a link.
 
-**Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin for **Open** (on a wide iPad or Mac window, **Open in New Pane** and **Open in Pane**), **Move to Group**, **Rename…** or **Unpin**; on iPad and Mac, drag it into a pane. A web page's tile shows the page's own title unless you renamed the pin. A pin whose file, folder, session or workspace is gone draws dimmed, and tapping it offers **Remove Pin**. Pins sync across paired devices via the server.
+**Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin for **Open** (on a wide iPad window, **Open in New Pane** and **Open in Pane**), **Move to Group**, **Rename…** or **Unpin**; on iPad, drag it into a pane. A web page's tile shows the page's own title unless you renamed the pin. A pin whose file, folder, session or workspace is gone draws dimmed, and tapping it offers **Remove Pin**. Pins sync across paired devices via the server.
 
 Pinned can sort pins into groups:
 
-- **Groups:** Hold a pin and choose **Move to Group ▸ New Group…** to start one. Pins in no group come first, without a heading. A group's **⋯** (right-click its heading on a Mac) renames it, switches its **Layout** between **Tiles** and **Rows**, moves it up or down, or deletes it; deleting a group keeps its pins, in no group. Tap a heading to fold the group; each device keeps its own folds.
+- **Groups:** Hold a pin and choose **Move to Group ▸ New Group…** to start one. Pins in no group come first, without a heading. A group's **⋯** (or right-click its heading with a pointer) renames it, switches its **Layout** between **Tiles** and **Rows**, moves it up or down, or deletes it; deleting a group keeps its pins, in no group. Tap a heading to fold the group; each device keeps its own folds.
 - **Edit:** Drag pins within a group and between groups, then tap **Done**.
-- **Segments:** A segment is a set of groups. A group's **⋯** has **Edit Segments…**, which adds segments and, from a segment's menu or swipe, moves or deletes one; tap a segment to rename it or choose its groups. With one or more, a switcher above the list (in the toolbar on a Mac) shows **All** or one segment's groups; each device remembers its choice.
+- **Segments:** A segment is a set of groups. A group's **⋯** has **Edit Segments…**, which adds segments and, from a segment's menu or swipe, moves or deletes one; tap a segment to rename it or choose its groups. With one or more, a switcher above the list shows **All** or one segment's groups; each device remembers its choice.
 
 A group has a name of 1 to 40 characters, unlike any other group's. Pinned keeps at most 20 groups and 10 segments.
 

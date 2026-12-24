@@ -89,7 +89,6 @@ function isPrintService(cmd: string, domain: string, label = "dev.chaosdonkey.op
   return cmd.includes(`launchctl print ${domain}/${label}`);
 }
 
-const APP_LABEL = "dev.chaosdonkey.oppi.server";
 const NPM_CLI = "/opt/homebrew/lib/node_modules/oppi-server/dist/src/cli.js";
 
 function isPrintAnyService(cmd: string): boolean {
@@ -584,21 +583,6 @@ describe("restartService", () => {
     );
   });
 
-  it("restarts the Mac app's agent when the app owns the server", () => {
-    mockExistsSync.mockReturnValue(false);
-    mockExecSync.mockImplementation((cmd: string) => {
-      if (isPrintService(cmd, "gui/501", APP_LABEL)) return `${APP_LABEL} = {\n}`;
-      return defaultLaunchctlOutput(cmd);
-    });
-
-    const result = restartService();
-
-    expect(result).toEqual({ ok: true, message: "Service restarted (managed by the Oppi app)" });
-    expect(mockExecSync).toHaveBeenCalledWith(`launchctl kickstart -k gui/501/${APP_LABEL}`, {
-      stdio: "pipe",
-    });
-  });
-
   it("returns error on kickstart failure", () => {
     mockExistsSync.mockReturnValue(true);
     mockExecSync.mockImplementation(() => {
@@ -823,39 +807,6 @@ describe("getServiceStatus", () => {
     expect(status.installed).toBe(true);
     expect(status.running).toBe(false);
     expect(status.pid).toBeNull();
-  });
-
-  it("reports the Mac app's agent when no CLI agent exists", () => {
-    mockExistsSync.mockReturnValue(false);
-    const appPlist = `/Applications/Oppi.app/Contents/Library/LaunchAgents/${APP_LABEL}.plist`;
-    mockExecSync.mockImplementation((cmd: string) => {
-      if (isPrintService(cmd, "gui/501", APP_LABEL)) {
-        return [`gui/501/${APP_LABEL} = {`, `  path = ${appPlist}`, "  pid = 4242", "}"].join("\n");
-      }
-      return defaultLaunchctlOutput(cmd);
-    });
-
-    expect(getServiceStatus()).toEqual({
-      installed: true,
-      running: true,
-      pid: 4242,
-      plistPath: appPlist,
-      label: APP_LABEL,
-      owner: "app",
-    });
-  });
-
-  it("keeps the CLI agent as owner while its plist is installed, even with the app agent loaded", () => {
-    mockExistsSync.mockReturnValue(true);
-    mockExecSync.mockImplementation((cmd: string) => {
-      if (isPrintService(cmd, "gui/501", APP_LABEL)) return "pid = 4242";
-      return defaultLaunchctlOutput(cmd);
-    });
-
-    const status = getServiceStatus();
-    expect(status.owner).toBe("cli");
-    expect(status.label).toBe("dev.chaosdonkey.oppi");
-    expect(status.running).toBe(false);
   });
 
   it("always includes label and plist path", () => {

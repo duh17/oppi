@@ -18,7 +18,7 @@ private let serviceLogger = Logger(subsystem: AppIdentifiers.subsystem, category
 @MainActor
 final class PhoneToolsService {
     struct Environment {
-        /// Phone tools are on and this device offers them (`PlatformCapabilities.phoneTools`).
+        /// The Phone page's switch is on (`SettingsCatalog.phoneTools`, off by default).
         var isEnabled: @MainActor () -> Bool
         /// Oppi is in front and active.
         var isActive: @MainActor () -> Bool
@@ -287,9 +287,9 @@ final class PhoneToolsService {
 extension PhoneToolsService.Environment {
     @MainActor static var live: Self {
         Self(
-            isEnabled: { PlatformCapabilities.phoneTools },
+            isEnabled: { AppPreferenceStore.PhoneTools.isEnabled },
             isActive: { UIApplication.shared.applicationState == .active },
-            deviceKind: PlatformCapabilities.deviceKind
+            deviceKind: ThisDevice.kind
         )
     }
 }

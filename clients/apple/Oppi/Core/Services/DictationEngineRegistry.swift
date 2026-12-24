@@ -68,16 +68,13 @@ struct VoiceProviderRegistry {
         enginesByID = byID
     }
 
-    static func makeDefault(includeCohere: Bool = PlatformCapabilities.cohereDictation) -> Self {
-        var engines: [any DictationEngine] = [
+    static func makeDefault() -> Self {
+        Self(providers: [
             AppleOnDeviceVoiceProvider(engine: .modernSpeech),
             AppleOnDeviceVoiceProvider(engine: .classicDictation),
             OppiDictationProvider(),
-        ]
-        if includeCohere {
-            engines.append(CohereVoiceProvider.shared)
-        }
-        return Self(providers: engines)
+            CohereVoiceProvider.shared,
+        ])
     }
 
     func engine(for id: DictationEngineID) -> (any DictationEngine)? {

@@ -68,7 +68,7 @@ Oppi asks iOS for calendar access the first time you allow a calendar tool, not 
 
 ## Several phones
 
-When more than one device has Phone Tools on, a server uses the one where Oppi is open and most recently came to the foreground. The Mac app does not offer phone tools.
+When more than one device has Phone Tools on, a server uses the one where Oppi is open and most recently came to the foreground.
 
 ## Privacy
 

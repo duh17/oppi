@@ -92,7 +92,7 @@ beforeEach(() => {
       '  prev="$arg"\n' +
       'done\n' +
       'wt="$(cd ../.. && pwd)"\n' +
-      'if [[ "$*" == *"Mac Catalyst"* ]]; then fail="${FAKE_CATALYST_EXIT:-0}"; else fail="${FAKE_RELEASE_EXIT:-0}"; fi\n' +
+      'fail="${FAKE_RELEASE_EXIT:-0}"\n' +
       'if [[ "$fail" != 0 ]]; then\n' +
       '  echo "$wt/clients/apple/Oppi/Broken.swift:12:3: error: cannot find \'Missing\' in scope"\n' +
       '  echo "$wt/clients/apple/Oppi/Broken.swift:12:3: error: cannot find \'Missing\' in scope"\n' +
@@ -164,18 +164,16 @@ describe("extended-suite run.sh", () => {
 
   test("the default lanes run everything in order, with build reuse and compile DerivedData cleaned", () => {
     const run = runOnce({ OPPI_EXTENDED_SUITE_LANES: "", FAKE_E2E_FAIL_TESTS: "" });
-    expect(Object.keys(run.lanes)).toEqual(["harness", "server-bun", "server-coverage", "ios-release", "catalyst", "ios-unit", "e2e"]);
+    expect(Object.keys(run.lanes)).toEqual(["harness", "server-bun", "server-coverage", "ios-release", "ios-unit", "e2e"]);
     expect(run.status).toBe("pass");
     expect(lines("pre-push-calls")).toEqual(["--self-test"]);
     expect(lines("plugins-ran").sort()).toEqual(["background-jobs", "subagents"]);
     expect(lines("unit-shards-calls")).toEqual(["--scheme Oppi"]);
     expect(lines("xcodebuild-calls")).toEqual([
       expect.stringContaining("-configuration Release -sdk iphoneos -destination generic/platform=iOS -derivedDataPath .build/extended-release CODE_SIGNING_ALLOWED=NO build"),
-      expect.stringContaining("-configuration Debug -destination generic/platform=macOS,variant=Mac Catalyst -derivedDataPath .build/extended-catalyst CODE_SIGNING_ALLOWED=NO build"),
     ]);
-    expect(lines("derived-created")).toEqual(["exists:.build/extended-release", "exists:.build/extended-catalyst"]);
+    expect(lines("derived-created")).toEqual(["exists:.build/extended-release"]);
     expect(existsSync(join(dir, "repo/clients/apple/.build/extended-release"))).toBe(false);
-    expect(existsSync(join(dir, "repo/clients/apple/.build/extended-catalyst"))).toBe(false);
   });
 
   test("a skipped lane next to passing ones makes the run partial and names it", () => {
@@ -209,8 +207,8 @@ describe("extended-suite run.sh", () => {
     expect(lines("plugins-ran").sort()).toEqual(["background-jobs", "subagents"]);
   });
 
-  test("compile lanes name unique stripped error lines, first five, and failed lane with none gets []", () => {
-    const run = runOnce({ OPPI_EXTENDED_SUITE_LANES: "ios-release catalyst", FAKE_RELEASE_EXIT: "65", FAKE_CATALYST_EXIT: "65" });
+  test("the compile lane names unique stripped error lines, first five, and failed lane with none gets []", () => {
+    const run = runOnce({ OPPI_EXTENDED_SUITE_LANES: "ios-release", FAKE_RELEASE_EXIT: "65" });
     const expected = [
       "clients/apple/Oppi/Broken.swift:12:3: error: cannot find 'Missing' in scope",
       "error: unique error 2",
@@ -219,11 +217,9 @@ describe("extended-suite run.sh", () => {
       "error: unique error 5",
     ];
     expect(run.lanes["ios-release"]).toMatchObject({ status: "fail", failed: expected });
-    expect(run.lanes.catalyst).toMatchObject({ status: "fail", failed: expected });
     expect(JSON.stringify(run.lanes)).not.toContain(join(dir, "repo"));
     expect(JSON.stringify(run.lanes)).not.toContain(join(dir, "state"));
     expect(existsSync(join(dir, "repo/clients/apple/.build/extended-release"))).toBe(false);
-    expect(existsSync(join(dir, "repo/clients/apple/.build/extended-catalyst"))).toBe(false);
 
     const plain = runOnce({ OPPI_EXTENDED_SUITE_LANES: "server-coverage", FAKE_COVERAGE_EXIT: "1" });
     expect(plain.lanes["server-coverage"]).toMatchObject({ status: "fail", failed: [] });

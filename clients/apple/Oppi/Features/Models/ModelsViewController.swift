@@ -165,7 +165,7 @@ final class ModelsViewController: ListScreenController<ModelsViewController.Sect
         let deviceFolded = folds.isFolded(Self.deviceSectionID)
         sections.append(ListSection(
             .device,
-            header: String(localized: "This \(PlatformCapabilities.deviceName)"),
+            header: String(localized: "This \(ThisDevice.kind)"),
             items: deviceFolded ? [] : [.dictation],
             fold: fold(Self.deviceSectionID, folded: deviceFolded)
         ))
@@ -216,7 +216,7 @@ final class ModelsViewController: ListScreenController<ModelsViewController.Sect
             let route = AppPreferences.Voice.engineSelection.route(serverDictationAvailable: serverDictation != false)
             detail = route == .server
                 ? root.windowServerName
-                : String(localized: "On this \(PlatformCapabilities.deviceName)")
+                : String(localized: "On this \(ThisDevice.kind)")
             value = SettingsVoiceViewController.dictatingEngineName(
                 serverDictation: serverDictation,
                 appleName: String(localized: "Apple on-device")

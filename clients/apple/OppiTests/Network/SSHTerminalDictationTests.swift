@@ -577,7 +577,7 @@ struct SSHTerminalDictationTests {
     }
 
     /// Two terminal controllers sharing one `VoiceInputManager` and one
-    /// `SSHTerminalDictationDraftStore` (iPad split view / Mac Catalyst):
+    /// `SSHTerminalDictationDraftStore` (iPad split view):
     /// - A live take renders only in the terminal that started it (never in B).
     /// - Tapping Stop on B still files the finished text under A's pane.
     /// - Pressing Back on A while `.processing` ends `composerGeneration` once

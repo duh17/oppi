@@ -248,15 +248,9 @@ export class HttpRequestGate {
       return undefined;
     }
 
-    // Same-Mac enrollment is socket-only: network listeners refuse it regardless of token.
-    if (path === "/auth/local-enroll" && method === "POST" && !isLocalRequest(req)) {
-      writeJsonError(res, 403, "Local socket only");
-      return undefined;
-    }
-
     // Pairing bootstrap stays on the secure network listener (`/pair*` is refused on the socket).
     // Device-key challenge and refresh are admitted on both the secure network listener and the
-    // owner Unix socket so a same-Mac local device refreshes its short-lived `at_` over the socket.
+    // owner Unix socket so a device enrolled as `local` refreshes its short-lived `at_` over the socket.
     const isTailscalePairInvite = path === "/pair/tailscale" && method === "POST";
     if (isTailscalePairInvite && (isLocalRequest(req) || this.isOwnerBearer(req))) {
       writeJsonError(res, 404, "Not found");

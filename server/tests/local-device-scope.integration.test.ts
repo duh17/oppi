@@ -6,10 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
-import { DevicePairing } from "../src/shared/device-pairing.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
 import { REFRESH_AUDIENCE } from "../src/shared/storage/device-auth.js";
@@ -125,18 +124,17 @@ function plainHttpRequest(
   });
 }
 
-describe("Mac local pairing (/auth/local-enroll and local-only device scope)", () => {
+describe("devices enrolled as local stay on the owner Unix socket", () => {
   let dataDir = "";
   let storage: Storage;
   let server: Server;
   let socketPath = "";
   let httpsBaseUrl = "";
   let ownerToken = "";
-  let networkKey: DeviceKeyPair;
   let networkDeviceToken = "";
 
   beforeAll(async () => {
-    dataDir = mkdtempSync(join(tmpdir(), "oppi-local-enroll-"));
+    dataDir = mkdtempSync(join(tmpdir(), "oppi-local-device-"));
     storage = new Storage(dataDir);
     storage.mutateConfig(() => ({
       port: 0,
@@ -145,7 +143,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     }));
     ownerToken = storage.ensurePaired();
 
-    networkKey = makeDeviceKey();
+    const networkKey = makeDeviceKey();
     const enrolled = storage.enrollViaPairing(storage.issuePairingToken(), {
       publicKey: networkKey.publicKey,
       name: "iPhone",
@@ -248,89 +246,31 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     });
   }
 
-  it("refuses /auth/local-enroll on the network listener and without owner credentials", async () => {
+  /** A device an earlier server enrolled over its Unix socket: socket-only, by its stored method. */
+  function seedLocalDevice(name: string, into = storage) {
     const key = makeDeviceKey();
-    const payload = { devicePublicKey: key.publicKey, deviceName: "Mac Studio" };
+    const enrolled = into.enrollDevice({
+      publicKey: key.publicKey,
+      name,
+      pairing: { method: "local" },
+    });
+    return { key, ...enrolled };
+  }
 
-    // Network listener: refused regardless of credentials.
-    expect((await httpsReq("/auth/local-enroll", { method: "POST", body: payload })).status).toBe(
-      403,
-    );
-    expect(
-      (await httpsReq("/auth/local-enroll", { method: "POST", token: ownerToken, body: payload }))
-        .status,
-    ).toBe(403);
-    expect(
-      (
-        await httpsReq("/auth/local-enroll", {
-          method: "POST",
-          token: networkDeviceToken,
-          body: payload,
-        })
-      ).status,
-    ).toBe(403);
-
-    // Local socket without token -> 401; with device token -> 403.
-    expect((await localReq("/auth/local-enroll", { method: "POST", body: payload })).status).toBe(
-      401,
-    );
-    expect(
-      (
-        await localReq("/auth/local-enroll", {
-          method: "POST",
-          token: networkDeviceToken,
-          body: payload,
-        })
-      ).status,
-    ).toBe(403);
-
-    // Invalid / missing key -> 400.
-    expect(
-      (await localReq("/auth/local-enroll", { method: "POST", token: ownerToken, body: {} }))
-        .status,
-    ).toBe(400);
-    expect(
-      (
-        await localReq("/auth/local-enroll", {
-          method: "POST",
-          token: ownerToken,
-          body: { devicePublicKey: { kty: "RSA" } },
-        })
-      ).status,
-    ).toBe(400);
+  it("enrolls no device over the socket, whoever asks", async () => {
+    const before = storage.listDevices().length;
+    const body = { devicePublicKey: makeDeviceKey().publicKey, deviceName: "Laptop" };
+    const enroll = (token?: string) => ({ method: "POST", token, body });
+    expect((await localReq("/auth/local-enroll", enroll(ownerToken))).status).toBe(404);
+    expect((await localReq("/auth/local-enroll", enroll(networkDeviceToken))).status).toBe(404);
+    expect((await localReq("/auth/local-enroll", enroll())).status).toBe(401);
+    expect((await httpsReq("/auth/local-enroll", enroll(networkDeviceToken))).status).toBe(404);
+    expect((await httpsReq("/auth/local-enroll", enroll(ownerToken))).status).toBe(401);
+    expect(storage.listDevices()).toHaveLength(before);
   });
 
-  it("enrolls over socket with server-derived '(this Mac)' label, refuses at_ and challenge/refresh on network, and refuses /auth/rotate for device tokens", async () => {
-    const key = makeDeviceKey();
-    const enrollRes = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "Mac Studio" },
-    });
-    expect(enrollRes.status).toBe(200);
-    const enrolled = enrollRes.body as {
-      deviceId: string;
-      accessToken: string;
-      expiresAt: number;
-      refreshChallenge: { nonce: string; audience: string; expiresAt: number };
-      serverFingerprint: string;
-      serverName: string;
-    };
-    expect(enrolled.deviceId).toMatch(/^dev_/);
-    expect(enrolled.accessToken).toMatch(/^at_/);
-    expect(enrolled.refreshChallenge.nonce).toBeTruthy();
-    expect(enrolled.serverFingerprint).toMatch(/^sha256:/);
-    expect(enrolled.serverName.length).toBeGreaterThan(0);
-
-    // Device appears in device list with method "local" and server-derived "(this Mac)" label.
-    const devicesRes = await localReq("/auth/devices", { token: ownerToken });
-    expect(devicesRes.status).toBe(200);
-    const devices = (
-      devicesRes.body as { devices: Array<{ id: string; name: string; pairingMethod?: string }> }
-    ).devices;
-    const localDevice = devices.find((d) => d.id === enrolled.deviceId);
-    expect(localDevice?.pairingMethod).toBe("local");
-    expect(localDevice?.name).toBe("Mac Studio (this Mac)");
+  it("keeps a local device on the socket: its at_, challenge and refresh are refused on the network", async () => {
+    const { key, ...enrolled } = seedLocalDevice("Studio");
 
     // Local device at_ works on Unix socket (HTTP + WS), keeping device scope (not owner).
     expect((await localReq("/me", { token: enrolled.accessToken })).status).toBe(200);
@@ -339,15 +279,6 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     expect((infoAsDevice.body as { process?: unknown }).process).toBeUndefined();
     expect(
       (await localReq("/auth/rotate", { method: "POST", token: enrolled.accessToken })).status,
-    ).toBe(403);
-    expect(
-      (
-        await localReq("/auth/local-enroll", {
-          method: "POST",
-          token: enrolled.accessToken,
-          body: { devicePublicKey: key.publicKey, deviceName: "Retry" },
-        })
-      ).status,
     ).toBe(403);
     expect(await wsUpgradeOverSocket("/app/events/stream", enrolled.accessToken)).toBe(101);
 
@@ -433,93 +364,8 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     expect((await localReq("/pair/tailscale", { method: "POST", body: {} })).status).toBe(404);
   });
 
-  it("refuses other-method keys with 409, returns no accessToken on re-enroll without key proof, and refuses revoked local keys", async () => {
-    // Key already enrolled by another pairing method -> 409 Conflict.
-    const conflict = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: networkKey.publicKey, deviceName: "Spoofed iPhone" },
-    });
-    expect(conflict.status).toBe(409);
-    expect(conflict.body).toEqual({ error: "key_enrolled_other_method" });
-
-    const key = makeDeviceKey();
-    const first = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "MacBook Pro" },
-    });
-    expect(first.status).toBe(200);
-    const firstBody = first.body as { deviceId: string; accessToken?: string };
-    expect(firstBody.accessToken).toMatch(/^at_/);
-
-    // Re-enrolling the same active local key returns ONLY deviceId + refreshChallenge (NO accessToken).
-    const second = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "MacBook Pro" },
-    });
-    expect(second.status).toBe(200);
-    const secondBody = second.body as {
-      deviceId: string;
-      accessToken?: string;
-      expiresAt?: number;
-      refreshChallenge: { nonce: string };
-      serverFingerprint: string;
-      serverName: string;
-    };
-    expect(secondBody.deviceId).toBe(firstBody.deviceId);
-    expect(secondBody.accessToken).toBeUndefined();
-    expect(secondBody.expiresAt).toBeUndefined();
-    expect(secondBody.refreshChallenge.nonce).toBeTruthy();
-
-    // Signing that refreshChallenge over the socket proves possession and mints an access token.
-    const proven = await localReq("/auth/refresh", {
-      method: "POST",
-      body: {
-        deviceId: secondBody.deviceId,
-        nonce: secondBody.refreshChallenge.nonce,
-        signature: signChallenge(key.privateKey, secondBody.refreshChallenge.nonce),
-      },
-    });
-    expect(proven.status).toBe(200);
-    expect((proven.body as { accessToken: string }).accessToken).toMatch(/^at_/);
-
-    // Revoke the device, then try to re-enroll the same key -> 403 revoked.
-    const revokeRes = await localReq(`/auth/devices/${encodeURIComponent(firstBody.deviceId)}`, {
-      method: "DELETE",
-      token: ownerToken,
-    });
-    expect(revokeRes.status).toBe(200);
-
-    const revokedRetry = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "MacBook Pro" },
-    });
-    expect(revokedRetry.status).toBe(403);
-    expect(revokedRetry.body).toEqual({ error: "revoked" });
-
-    // A fresh key enrolls cleanly as a new device.
-    const replacementKey = makeDeviceKey();
-    const replacement = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: replacementKey.publicKey, deviceName: "MacBook Pro" },
-    });
-    expect(replacement.status).toBe(200);
-    expect((replacement.body as { deviceId: string }).deviceId).not.toBe(firstBody.deviceId);
-  });
-
   it("closes open local WebSockets immediately when the local device is revoked", async () => {
-    const key = makeDeviceKey();
-    const enrollRes = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "Mac Mini" },
-    });
-    expect(enrollRes.status).toBe(200);
-    const enrolled = enrollRes.body as { deviceId: string; accessToken: string };
+    const enrolled = seedLocalDevice("Mini");
 
     const ws = new WebSocket("ws://localhost/app/events/stream", {
       headers: { Authorization: `Bearer ${enrolled.accessToken}` },
@@ -546,14 +392,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
   });
 
   it("preserves pairing.method === 'local' across config reload and validation", async () => {
-    const key = makeDeviceKey();
-    const enrollRes = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "Mac Reload Test" },
-    });
-    expect(enrollRes.status).toBe(200);
-    const enrolled = enrollRes.body as { deviceId: string; accessToken: string };
+    const enrolled = seedLocalDevice("Reload Test");
 
     // Strict config validation accepts pairing.method === "local".
     const validation = Storage.validateConfigFile(storage.getConfigPath(), dataDir, true);
@@ -572,7 +411,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
   });
 
   it("refuses local devices over Tailscale / trusted-proxy forwarded requests (HTTP + WS + challenge/refresh)", async () => {
-    const proxyDir = mkdtempSync(join(tmpdir(), "oppi-local-enroll-proxy-"));
+    const proxyDir = mkdtempSync(join(tmpdir(), "oppi-local-device-proxy-"));
     const proxyStorage = new Storage(proxyDir);
     proxyStorage.mutateConfig(() => ({
       port: 0,
@@ -581,7 +420,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
       publicUrl: "https://mac.tailnet.ts.net",
       proxy: { trustedPeers: ["127.0.0.1/32"] },
     }));
-    const proxyOwnerToken = proxyStorage.ensurePaired();
+    proxyStorage.ensurePaired();
 
     const phoneKey = makeDeviceKey();
     const phone = proxyStorage.enrollViaPairing(proxyStorage.issuePairingToken(), {
@@ -601,14 +440,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
         "Tailscale-User-Login": "owner@example.com",
       };
 
-      const macKey = makeDeviceKey();
-      const enrolledRes = await socketRequest(proxyServer.socketPath, "/auth/local-enroll", {
-        method: "POST",
-        token: proxyOwnerToken,
-        body: { devicePublicKey: macKey.publicKey, deviceName: "Mac Studio" },
-      });
-      expect(enrolledRes.status).toBe(200);
-      const mac = enrolledRes.body as { deviceId: string; accessToken: string };
+      const { key: macKey, ...mac } = seedLocalDevice("Studio", proxyStorage);
 
       // Sanity: normal phone works through the trusted proxy.
       expect(
@@ -620,7 +452,7 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
         ).status,
       ).toBe(200);
 
-      // Local device is refused through the trusted proxy on HTTP, WS, challenge, refresh, and local-enroll.
+      // Local device is refused through the trusted proxy on HTTP, WS, challenge, and refresh.
       expect(
         (
           await plainHttpRequest(baseUrl, "/me", {
@@ -659,17 +491,6 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
           })
         ).status,
       ).toBe(403);
-      expect(
-        (
-          await plainHttpRequest(baseUrl, "/auth/local-enroll", {
-            method: "POST",
-            token: proxyOwnerToken,
-            body: { devicePublicKey: macKey.publicKey, deviceName: "Mac Studio" },
-            headers: forwardedHeaders,
-          })
-        ).status,
-      ).toBe(403);
-
       const wsStatus = await new Promise<number>((resolve) => {
         const ws = new WebSocket(`ws://127.0.0.1:${proxyServer.port}/app/events/stream`, {
           headers: {
@@ -694,59 +515,8 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     }
   });
 
-  it("alerts other paired devices via DevicePairing with '(this Mac)' and 'enrolled on this Mac, no approval' on first local enrollment only", () => {
-    const sent: Array<{ deviceId: string; title: string; body: string }> = [];
-    const pairing = new DevicePairing({
-      storage,
-      push: {
-        registrations: () =>
-          storage
-            .listDevices()
-            .filter((d) => d.revokedAt === undefined)
-            .map((d) => ({
-              deviceId: d.id,
-              keyId: "k1",
-              publicKey: "pk",
-              sendToken: "st",
-              events: ["device_enrolled"],
-              suites: ["x25519"],
-              registeredAt: Date.now(),
-            })),
-        send: vi.fn(async (registration, notification) => {
-          sent.push({
-            deviceId: registration.deviceId,
-            title: notification.title,
-            body: notification.body,
-          });
-        }),
-      },
-    });
-
-    const key = makeDeviceKey();
-    const first = pairing.enrollLocal({ publicKey: key.publicKey, name: "Studio" });
-    expect(first.kind).toBe("enrolled");
-    if (first.kind !== "enrolled") return;
-    expect(sent.length).toBeGreaterThan(0);
-    expect(sent.every((item) => item.deviceId !== first.result.deviceId)).toBe(true);
-    expect(sent[0]?.title).toBe("New Device Paired");
-    expect(sent[0]?.body).toContain("Studio (this Mac)");
-    expect(sent[0]?.body).toContain("enrolled on this Mac, no approval");
-
-    const countBeforeReuse = sent.length;
-    const second = pairing.enrollLocal({ publicKey: key.publicKey, name: "Studio" });
-    expect(second.kind).toBe("reused");
-    expect(sent.length).toBe(countBeforeReuse);
-  });
-
   it("refuses a local device token in auth_renew over a network WebSocket", async () => {
-    const key = makeDeviceKey();
-    const enrollRes = await localReq("/auth/local-enroll", {
-      method: "POST",
-      token: ownerToken,
-      body: { devicePublicKey: key.publicKey, deviceName: "Mac Auth Renew" },
-    });
-    expect(enrollRes.status).toBe(200);
-    const localDevice = enrollRes.body as { deviceId: string; accessToken: string };
+    const localDevice = seedLocalDevice("Auth Renew");
 
     // Connect a legitimate network WebSocket using the network device token.
     const ws = new WebSocket(`${httpsBaseUrl.replace(/^https:/, "wss:")}/app/events/stream`, {
@@ -784,30 +554,5 @@ describe("Mac local pairing (/auth/local-enroll and local-only device scope)", (
     } finally {
       ws.terminate();
     }
-  });
-
-  it("returns conflict before reuse when a public key appears on both a local and non-local device record", () => {
-    const key = makeDeviceKey();
-    const first = storage.enrollLocalDevice({ publicKey: key.publicKey, name: "Mac Conflict" });
-    expect(first.kind).toBe("enrolled");
-
-    // Simulate a legacy or tampered config where the same public key also exists as a non-local device.
-    storage.mutateConfig((config) => ({
-      authDevices: [
-        ...(config.authDevices ?? []),
-        {
-          id: "dev_other_method",
-          name: "Legacy Phone",
-          publicKey: key.publicKey,
-          scope: "device",
-          createdAt: Date.now(),
-          lastUsedAt: Date.now(),
-          pairing: { method: "invite" },
-        },
-      ],
-    }));
-
-    const outcome = storage.enrollLocalDevice({ publicKey: key.publicKey, name: "Mac Conflict" });
-    expect(outcome).toEqual({ kind: "conflict" });
   });
 });

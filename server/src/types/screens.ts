@@ -357,8 +357,8 @@ export interface ScreenSection {
 }
 
 /**
- * Pages of the view to choose between at the top of the page: a segmented control under the bar
- * (in the toolbar on a Mac), a pull-down menu past five. Choosing an option watches its `page` in
+ * Pages of the view to choose between at the top of the page: a segmented control under the bar,
+ * a pull-down menu past five. Choosing an option watches its `page` in
  * place, so `load` and `page` read the choice from `at.page`. Every option's page carries the
  * switcher, `selected` naming itself.
  */

@@ -1,7 +1,5 @@
 @preconcurrency import AVFoundation
-// `UnsafeMutableAudioBufferListPointer`: AVFoundation re-exports it on iOS but not to Mac Catalyst.
 import DictationCore
-import CoreAudio
 import Foundation
 import Speech
 import DictationAudio

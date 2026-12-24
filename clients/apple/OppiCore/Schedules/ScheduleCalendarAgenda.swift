@@ -96,7 +96,7 @@ enum ScheduleCalendarOutcome: Hashable, Sendable {
 }
 
 /// One day of the calendar: the night band, the day's rows, and the "now" line, built
-/// from the server's answer for a range. Pure, so every width and the Mac share it.
+/// from the server's answer for a range. Pure, so every width shares it.
 struct ScheduleCalendarAgenda: Sendable {
     /// What a session says now. The server's answer, or the app's live copy of it.
     struct SessionFacts: Equatable, Sendable {

@@ -23,14 +23,14 @@
 - Hooks: `scripts/install-git-hooks.sh`. Pre-commit and commit-msg are maintainer-only; contributors skip them. `.githooks/pre-commit`: fast checks only (private paths and patterns, gitleaks, `tsc` per touched package, changelog). Pre-push gate: `.githooks/pre-push` (`--self-test`; fixtures only `--self-test --lanes-only`).
 - Before landing: `scripts/worker-gate.sh [--tests <filter>]... [--profiles <list>]` runs the land queue's gate on HEAD.
 - Full non-coverage server gate: `cd server && npm run check && npm run test:bun`. Coverage thresholds (no CI runs them): `cd server && npm run test:gate:ci-coverage` (`check` plus `test:coverage`; thresholds in `server/vitest.config.ts`) and `clients/apple/scripts/check-coverage.sh`. Release cuts: [`scripts/release/README.md`](../../scripts/release/README.md).
-- Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, Release and Catalyst compiles, full E2E) on a spare machine; usage in its header.
+- Extended suite: `scripts/extended-suite/run.sh` runs lanes no gate runs (coverage, a Release compile, full E2E) on a spare machine; usage in its header.
 - Weekly dependency check: `bun scripts/deps-check.ts [--out report.md]` prints one Markdown report (npm audit and OSV for every lockfile and Swift pin, outdated npm/Swift/Actions/toolchain pins, a ranked "Do this week" list, and a Gaps section). Read-only, needs network and signed-in `gh`, exits 0 on findings. Pin reasons live in comments next to `project.yml` packages; keep them.
 - Test-health scoreboard: `bun scripts/test-health-audit.ts [--days N]` (header). Read-only, offline, exits 0.
 - `.github/workflows/hygiene.yml` runs secret, file-size, and tracked-private-path checks on every push.
 
 ## The pre-push gate
 
-- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server, full iOS units and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release`/`catalyst` are nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
+- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server, full iOS units and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release` is nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
 
 | Changed | Runs |
 | --- | --- |

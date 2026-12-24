@@ -27,7 +27,7 @@ struct PaneSideContentTests: PaneFixtureBuilding {
             PanePresentation.resolve(
                 layout, size: size, sidebarWidth: 0, topInset: 0, bottomInset: 0, keyboardHeight: 0, firstResponderLeaf: nil,
                 minimumSize: { PaneMinimumSize.standard(for: $0.stack.last?.route ?? .sessions(workspace: nil)) ?? PaneMinimumSize.list },
-                liveCap: 8
+                liveCap: 4
             )
         }
     }

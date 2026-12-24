@@ -399,7 +399,6 @@ private func makeTinySpec(configData: Data, weightsData: Data) -> CohereModelSpe
 @MainActor
 struct CohereRoutingTests {
     private func makeGates(
-        platformEnabled: Bool = true,
         deviceSupported: Bool = true,
         modelReady: Bool = true,
         modelLoaded: Bool = false,
@@ -407,7 +406,6 @@ struct CohereRoutingTests {
         thermalState: ProcessInfo.ThermalState = .nominal
     ) -> CohereRoutingGates {
         CohereRoutingGates(
-            isPlatformEnabled: { platformEnabled },
             isDeviceSupported: { deviceSupported },
             isModelReady: { modelReady },
             isModelLoaded: { modelLoaded },
@@ -467,21 +465,6 @@ struct CohereRoutingTests {
         )
         #expect(route.engine == .modernSpeech)
         #expect(route.cohereFallbackReason == .deviceUnsupported)
-    }
-
-    @Test("Mac Catalyst (platform disabled) falls back to Apple (never server)")
-    func disabledPlatformFallsBackToApple() async {
-        let resolver = VoiceInputRouteResolver(cohereGates: makeGates(platformEnabled: false)) { engine, _ in
-            engine == .classicDictation
-        }
-        let route = await resolver.resolveRoute(
-            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
-            serverDictationAvailable: true,
-            locale: Locale(identifier: "en-US"),
-            fallback: .classicDictation
-        )
-        #expect(route.engine == .classicDictation)
-        #expect(route.cohereFallbackReason == .platformDisabled)
     }
 
     @Test("Model not ready falls back to Apple (never server)")
@@ -645,8 +628,7 @@ struct CohereRoutingTests {
                 load: { _ in FakeCohereEngine() },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: supportedDir,
-            isPlatformEnabled: true
+            storageDirectory: supportedDir
         )
         #expect(supportedStore.deviceSupport == .unknown)
         #expect(supportedStore.isNanoReady)
@@ -691,8 +673,7 @@ struct CohereRoutingTests {
                 load: { _ in FakeCohereEngine() },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: unsupportedDir,
-            isPlatformEnabled: true
+            storageDirectory: unsupportedDir
         )
         #expect(unsupportedStore.deviceSupport == .unknown)
 
@@ -743,7 +724,6 @@ struct CohereSettingsVoiceTests {
     private func makePage(
         modelStore: CohereModelStore,
         selection: Selection = cohere,
-        showsCohere: Bool = true,
         serverDictation: Bool = true
     ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
         let savedEngine = AppPreferences.Voice.engineSelection
@@ -761,7 +741,7 @@ struct CohereSettingsVoiceTests {
             dictationStream: serverDictation, pluginSidebar: []
         )
         let root = makeTestAppRoot(coordinator: coordinator)
-        let page = SettingsVoiceViewController(root: root, modelStore: modelStore, showsCohere: showsCohere)
+        let page = SettingsVoiceViewController(root: root, modelStore: modelStore)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
@@ -778,13 +758,11 @@ struct CohereSettingsVoiceTests {
     private func makePage(
         state: CohereModelStore.State,
         selection: Selection = cohere,
-        showsCohere: Bool = true,
         serverDictation: Bool = true
     ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
         try makePage(
             modelStore: CohereModelStore.preview(state: state),
             selection: selection,
-            showsCohere: showsCohere,
             serverDictation: serverDictation
         )
     }
@@ -1060,8 +1038,8 @@ struct CohereSettingsVoiceTests {
         alert.dismiss(animated: false)
     }
 
-    @Test("A device that cannot run Cohere dims its row with the reason once and checks Apple; Catalyst hides the list")
-    func unsupportedAndCatalystHiding() async throws {
+    @Test("A device that cannot run Cohere dims its row with the reason once and checks Apple")
+    func unsupportedDeviceDimsItsRow() async throws {
         // A stored Cohere choice on a device that cannot run it: Apple is checked, as it dictates.
         let unsupported = try makePage(state: .unsupported(reason: CohereModelStore.unsupportedReasonText))
         defer { unsupported.cleanup() }
@@ -1076,16 +1054,6 @@ struct CohereSettingsVoiceTests {
         #expect(labels.first { $0.text?.hasPrefix("Needs a newer") == true }?.alpha == 1)
         #expect(labels.first { $0.text == Self.spec.displayName }.map { $0.alpha < 1 } == true)
         #expect(!footers(in: unsupported.page).contains { $0.contains("Cohere") }, "the row says the reason once")
-
-        // Catalyst (`showsCohere: false`): no model list; the engine menu keeps On-device and Server.
-        let catalyst = try makePage(state: .notDownloaded, showsCohere: false)
-        defer { catalyst.cleanup() }
-        #expect(await waitForMainActorCondition { engineButton(in: catalyst.page) != nil })
-        let macBtn = try #require(engineButton(in: catalyst.page))
-        #expect(KitMenuRow.actions(of: macBtn).map(\.title) == ["Server", "On-device"])
-        #expect(macBtn.accessibilityValue == "On-device")
-        #expect(catalyst.page.indexPath(for: .model(.apple)) == nil)
-        #expect(catalyst.page.indexPath(for: .model(.cohereNano)) == nil)
     }
 
     @Test("Settings never flashes unsupported copy while the background device probe is still running")
@@ -1106,8 +1074,7 @@ struct CohereSettingsVoiceTests {
                 load: { _ in FakeCohereEngine() },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
         #expect(store.deviceSupport == .unknown)
 
@@ -1178,8 +1145,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
         #expect(store.state == .notDownloaded)
 
@@ -1248,8 +1214,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { foreground },
-            isPlatformEnabled: true
+            isAppForeground: { foreground }
         )
 
         store.startDownload()
@@ -1316,8 +1281,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         store.startDownload()
@@ -1394,8 +1358,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         // Attempt 1 drops with savedToken and 512 kept bytes.
@@ -1491,8 +1454,7 @@ struct CohereModelStoreTests {
                 storageDirectory: dir,
                 availableDiskSpace: { 4_000_000_000 },
                 isExpensiveNetwork: { false },
-                isAppForeground: { true },
-                isPlatformEnabled: true
+                isAppForeground: { true }
             )
 
             store.startDownload()
@@ -1538,8 +1500,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         store.startDownload()
@@ -1569,8 +1530,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 1_500_000_000 }, // < 1.6 GB
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         store.startDownload()
@@ -1609,8 +1569,7 @@ struct CohereModelStoreTests {
             storageDirectory: convDir,
             availableDiskSpace: { freeSpace.withLock { $0 } },
             isExpensiveNetwork: { false },
-            isAppForeground: { foreground },
-            isPlatformEnabled: true
+            isAppForeground: { foreground }
         )
 
         convStore.startDownload()
@@ -1689,8 +1648,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         store.startDownload()
@@ -1751,7 +1709,6 @@ struct CohereModelStoreTests {
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
             isAppForeground: { true },
-            isPlatformEnabled: true,
             beginBackgroundTask: { _, onExpire in
                 expirationHandlerBox.withLock { $0 = onExpire }
                 return expectedTaskID
@@ -1827,7 +1784,6 @@ struct CohereModelStoreTests {
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
             isAppForeground: { true },
-            isPlatformEnabled: true,
             beginBackgroundTask: { _, onExpire in
                 expirationHandlerBox.withLock { $0 = onExpire }
                 return UIBackgroundTaskIdentifier(rawValue: 99)
@@ -1847,33 +1803,13 @@ struct CohereModelStoreTests {
                 load: { _ in FakeCohereEngine() },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
         #expect(restored.state.isReady)
     }
 
-    @Test("Catalyst never probes factory.support(), and iOS probes support off the main thread")
-    func platformCheckBeforeSupportAndOffMainThreadProbe() async throws {
-        let catDir = try makeTempDir(prefix: "cohere-cat")
-        defer { try? FileManager.default.removeItem(at: catDir) }
-        let catalystProbeCount = Mutex(0)
-        let catalystStore = CohereModelStore(
-            factory: CohereEngineFactory(
-                support: {
-                    catalystProbeCount.withLock { $0 += 1 }
-                    return (metal4: true, physicalMemory: 16 * 1024 * 1024 * 1024)
-                },
-                load: { _ in FakeCohereEngine() },
-                convert: { _, _, _ in }
-            ),
-            storageDirectory: catDir,
-            isPlatformEnabled: false
-        )
-        #expect(catalystStore.state.isUnsupported)
-        #expect(catalystStore.deviceSupport == .unsupported)
-        #expect(catalystProbeCount.withLock { $0 } == 0)
-
+    @Test("Device support is probed off the main thread")
+    func deviceSupportIsProbedOffTheMainThread() async throws {
         let iosDir = try makeTempDir(prefix: "cohere-ios-probe")
         defer { try? FileManager.default.removeItem(at: iosDir) }
         let probedOnMainThread = Mutex<Bool?>(nil)
@@ -1886,8 +1822,7 @@ struct CohereModelStoreTests {
                 load: { _ in FakeCohereEngine() },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: iosDir,
-            isPlatformEnabled: true
+            storageDirectory: iosDir
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             probedOnMainThread.withLock { $0 != nil } && iosStore.deviceSupport == .supported
@@ -1959,8 +1894,7 @@ struct CohereModelStoreTests {
             storageDirectory: dir,
             availableDiskSpace: { 4_000_000_000 },
             isExpensiveNetwork: { false },
-            isAppForeground: { true },
-            isPlatformEnabled: true
+            isAppForeground: { true }
         )
 
         store.startDownload()
@@ -2029,8 +1963,7 @@ struct CohereModelStoreTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = CohereModelStore(
             factory: .live,
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { store.state.isUnsupported })
         #expect(store.deviceSupport == .unsupported)
@@ -2061,8 +1994,7 @@ struct CohereModelStoreTests {
         )
         let store = CohereModelStore(
             factory: factory,
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
 
         #expect(store.state == .notDownloaded)
@@ -2087,8 +2019,7 @@ struct CohereModelStoreTests {
         )
         let store = CohereModelStore(
             factory: factory,
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
 
         #expect(store.state.isReady)
@@ -2111,8 +2042,7 @@ struct CohereSessionTests {
         )
         return CohereModelStore(
             factory: factory,
-            storageDirectory: dir,
-            isPlatformEnabled: true
+            storageDirectory: dir
         )
     }
 
@@ -2266,7 +2196,6 @@ struct CohereSessionTests {
             ]),
             routeResolver: VoiceInputRouteResolver(
                 cohereGates: CohereRoutingGates(
-                    isPlatformEnabled: { true },
                     isDeviceSupported: { true },
                     isModelReady: { true },
                     isModelLoaded: { false },
@@ -3329,7 +3258,6 @@ struct CohereSessionTests {
         )
 
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4362,7 +4290,6 @@ struct CohereSessionTests {
         )
 
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4471,7 +4398,6 @@ struct CohereSessionTests {
             }
         )
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4564,7 +4490,6 @@ struct CohereSessionTests {
         )
 
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4605,7 +4530,6 @@ struct CohereSessionTests {
             apple: { _ in Issue.record("Apple's pass should not run while the app stays active") }
         ) { activeCapture = $0 }
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4697,7 +4621,6 @@ extension CohereSessionTests {
             }
         )
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -4960,7 +4883,6 @@ extension CohereSessionTests {
             capture: { activeCapture = $0 }
         )
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -5013,7 +4935,6 @@ extension CohereSessionTests {
         appleProvider.makeSessionHandler = { _, _ in appleSession }
         let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -5066,7 +4987,6 @@ extension CohereSessionTests {
         appleProvider.makeSessionHandler = { _, _ in appleSession }
         let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 0 },

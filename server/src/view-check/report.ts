@@ -57,8 +57,8 @@ export type ReportPicture =
 export type ReportRenderer = RenderDeviceReport["renderer"] & {
   /** The device's name. */
   device: string;
-  /** The devices whose text metrics the picture matches; null for the Mac drawing another width. */
-  exactFor: "iPhone and iPad" | "Mac" | null;
+  /** The devices whose text metrics the picture matches. */
+  exactFor: "iPhone and iPad";
 };
 
 export interface RenderReport {
@@ -189,9 +189,6 @@ export interface DrawnPicture {
   paths: ReadonlyMap<number, string>;
 }
 
-/** The window `--width mac` asks for: a Mac drawing it is exact. */
-export const MAC_WINDOW = 1024;
-
 /**
  * The report with a device's drawing merged in. Blocks are matched by kind in document order: the
  * device's nth chart is the checker's nth chart. A device block past the checker's of its kind
@@ -221,12 +218,7 @@ export function withDrawing(report: RenderReport, drawn: DrawnPicture): RenderRe
     renderer: {
       ...renderer,
       device: drawn.device,
-      exactFor:
-        renderer.idiom !== "mac"
-          ? "iPhone and iPad"
-          : renderer.window === MAC_WINDOW
-            ? "Mac"
-            : null,
+      exactFor: "iPhone and iPad",
     },
     pages: pages.map((page) => ({ ...page, path: drawn.paths.get(page.n) ?? "" })),
     blocks,
@@ -279,7 +271,7 @@ function pictureLine(report: RenderReport): string {
     `${renderer.surface} ${renderer.contentWidth} pt`,
     renderer.theme,
     `text size ${renderer.textSize}`,
-    renderer.exactFor ? `exact for ${renderer.exactFor}` : "Mac text metrics",
+    `exact for ${renderer.exactFor}`,
   ].join(" · ");
 }
 

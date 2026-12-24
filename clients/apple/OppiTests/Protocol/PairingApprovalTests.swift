@@ -487,6 +487,12 @@ struct PairingApprovalControllerTests {
 @Suite("PairingApprovalList")
 @MainActor
 struct PairingApprovalListTests {
+    /// A server still lists `local` for a device that was paired over its own socket.
+    @Test func pairingMethodNames() {
+        #expect(PairingApprovalPromptFormatting.method("code") == "code")
+        #expect(PairingApprovalPromptFormatting.method("local") == "Local")
+    }
+
     private func sample(_ id: String, requestedAt: Int64 = 1) -> PendingPairingApproval {
         PendingPairingApproval(
             id: id,

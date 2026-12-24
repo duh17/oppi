@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Oppi
 
-/// The fit rule on the real window sizes: iPhone, iPad mini, and Mac windows.
+/// The fit rule on the real window sizes: iPhone, iPad mini, and other iPad windows.
 @Suite("PanePresentation")
 struct PanePresentationTests: PaneFixtureBuilding {
     static let miniPortrait = CGSize(width: 744, height: 1133)
@@ -152,44 +152,14 @@ struct PanePresentationTests: PaneFixtureBuilding {
         #expect(twoChats.overflow.isEmpty)
     }
 
-    // MARK: Mac
+    // MARK: Narrow windows
 
-    @Test func macWindowAtItsMinimumShowsOnePane() {
+    @Test func aNarrowWindowBesideTheSidebarShowsOnePane() {
         // CT7: 700 pt less a 320 pt sidebar leaves 380 pt, one pane.
         let layout = row([(chat("chat"), 0.5), (list("git"), 0.5)])
-        let presentation = resolve(layout, size: CGSize(width: 700, height: 500), sidebar: Self.sidebar, liveCap: 8)
+        let presentation = resolve(layout, size: CGSize(width: 700, height: 500), sidebar: Self.sidebar)
         #expect(presentation.frames == [id("chat"): CGRect(x: 0, y: 0, width: 380, height: 500)])
         #expect(presentation.overflow == ids("git"))
-    }
-
-    /// CT8: the pane counts of the Mac table, for eight chats and for a chat
-    /// with seven lists.
-    struct MacWindow: Sendable {
-        let width: CGFloat
-        let sidebarShown: Bool
-        let chats: Int
-        let withLists: Int
-    }
-
-    @Test(arguments: [
-        MacWindow(width: 1470, sidebarShown: true, chats: 3, withLists: 3),
-        MacWindow(width: 1470, sidebarShown: false, chats: 3, withLists: 4),
-        MacWindow(width: 1512, sidebarShown: true, chats: 3, withLists: 3),
-        MacWindow(width: 1512, sidebarShown: false, chats: 4, withLists: 4),
-        MacWindow(width: 1728, sidebarShown: true, chats: 3, withLists: 4),
-        MacWindow(width: 1728, sidebarShown: false, chats: 4, withLists: 5),
-        MacWindow(width: 2560, sidebarShown: true, chats: 5, withLists: 6),
-        MacWindow(width: 2560, sidebarShown: false, chats: 6, withLists: 7),
-        // The 8-live cap binds only from about 2,620 pt: all eight fit here.
-        MacWindow(width: 2622, sidebarShown: false, chats: 6, withLists: 8),
-    ])
-    func macWindowsHoldTheTablesPaneCounts(window: MacWindow) {
-        let size = CGSize(width: window.width, height: 900)
-        let sidebar = window.sidebarShown ? Self.sidebar : 0
-        let allChats = row((1...8).map { (chat("c\($0)"), 1.0) })
-        let chatAndLists = row([(chat("c1"), 1.0)] + (2...8).map { (list("l\($0)"), 1.0) })
-        #expect(resolve(allChats, size: size, sidebar: sidebar, liveCap: 8).frames.count == window.chats)
-        #expect(resolve(chatAndLists, size: size, sidebar: sidebar, liveCap: 8).frames.count == window.withLists)
     }
 
     // MARK: Overflow, focus, caps

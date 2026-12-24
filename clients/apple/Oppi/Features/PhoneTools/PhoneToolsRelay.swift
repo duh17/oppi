@@ -14,7 +14,7 @@ protocol PhoneToolsServer: AnyObject {
 ///
 /// - **Offer.** On every socket that comes up (`app_events_connected`) of a server offering phone tools v1, and on
 ///   every change of the Phone Tools switch or the scene's phase, it sends `phone_tools_provider`
-///   (`enabled`, `phase`). Off on this device (the switch, or a Mac), it says `enabled: false`.
+///   (`enabled`, `phase`). Off on this device, it says `enabled: false`.
 /// - **Session.** While enabled, each such socket has one MCP session (`PhoneToolsMCPSession`), made before the
 ///   frame that invites the server to open it, and replaced when the socket comes up again or closed when the
 ///   switch goes off. The server's `phone_mcp` app events reach it through `received`; its answers leave as

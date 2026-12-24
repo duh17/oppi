@@ -17,7 +17,6 @@ extension AppPreferences.Voice.DictationEngineSelection {
 
 /// Why a take routed to Cohere fell back to Apple on-device dictation.
 enum CohereFallbackReason: String, Sendable, Equatable {
-    case platformDisabled = "platform_disabled"
     case deviceUnsupported = "device_unsupported"
     case modelNotReady = "model_not_ready"
     case localeUnsupported = "locale_unsupported"
@@ -65,7 +64,6 @@ struct VoiceRouteResolution: Sendable, Equatable {
 /// Runtime hardware, model, memory, and thermal gates for on-device Cohere dictation.
 @MainActor
 struct CohereRoutingGates {
-    var isPlatformEnabled: () -> Bool
     var isDeviceSupported: () async -> Bool
     var isModelReady: () -> Bool
     var isModelLoaded: () -> Bool
@@ -73,14 +71,12 @@ struct CohereRoutingGates {
     var thermalState: () -> ProcessInfo.ThermalState
 
     init(
-        isPlatformEnabled: @escaping () -> Bool,
         isDeviceSupported: @escaping () async -> Bool,
         isModelReady: @escaping () -> Bool,
         isModelLoaded: @escaping () -> Bool = { false },
         availableMemoryBytes: @escaping () -> Int,
         thermalState: @escaping () -> ProcessInfo.ThermalState
     ) {
-        self.isPlatformEnabled = isPlatformEnabled
         self.isDeviceSupported = isDeviceSupported
         self.isModelReady = isModelReady
         self.isModelLoaded = isModelLoaded
@@ -93,13 +89,9 @@ struct CohereRoutingGates {
         isModelLoaded: (() -> Bool)? = nil
     ) -> Self {
         Self(
-            isPlatformEnabled: { PlatformCapabilities.cohereDictation },
             isDeviceSupported: { await (modelStore ?? .shared).resolveDeviceSupportIfNeeded() },
             isModelReady: { (modelStore ?? .shared).isNanoReady },
-            isModelLoaded: isModelLoaded ?? {
-                guard PlatformCapabilities.cohereDictation else { return false }
-                return CohereVoiceProvider.shared.isEngineLoaded
-            },
+            isModelLoaded: isModelLoaded ?? { CohereVoiceProvider.shared.isEngineLoaded },
             availableMemoryBytes: { Int(clamping: os_proc_available_memory()) },
             thermalState: { ProcessInfo.processInfo.thermalState }
         )
@@ -113,7 +105,6 @@ struct CohereRoutingGates {
     /// the model in memory so a loaded model is never counted against itself; the load-time
     /// gate in `CohereVoiceProvider.ensureEngineLoaded` still guards cold loads.
     func fallbackReason(for locale: Locale, spec: CohereModelSpec = .nano) async -> CohereFallbackReason? {
-        guard isPlatformEnabled() else { return .platformDisabled }
         guard await isDeviceSupported() else { return .deviceUnsupported }
         guard isModelReady() else { return .modelNotReady }
         guard CohereModelCatalog.supports(keyboard: locale) else { return .localeUnsupported }

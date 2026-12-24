@@ -1,6 +1,6 @@
 import Foundation
 
-/// Each event narrows `transport` to its own enum with the same three cases.
+/// Each event narrows `transport` to its own enum with these cases.
 /// These mappings are exhaustive switches: a new `ConnectionTransportPath`
 /// case fails to compile here instead of being recorded as `paired`.
 extension ConnectionTransportPath {
@@ -8,7 +8,6 @@ extension ConnectionTransportPath {
         switch self {
         case .paired: .paired
         case .lan: .lan
-        case .unix: .unix
         }
     }
 
@@ -16,7 +15,6 @@ extension ConnectionTransportPath {
         switch self {
         case .paired: .paired
         case .lan: .lan
-        case .unix: .unix
         }
     }
 
@@ -24,7 +22,6 @@ extension ConnectionTransportPath {
         switch self {
         case .paired: .paired
         case .lan: .lan
-        case .unix: .unix
         }
     }
 
@@ -32,7 +29,6 @@ extension ConnectionTransportPath {
         switch self {
         case .paired: .paired
         case .lan: .lan
-        case .unix: .unix
         }
     }
 }

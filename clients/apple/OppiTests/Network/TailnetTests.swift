@@ -1,9 +1,7 @@
 import Foundation
 import Network
 import Testing
-#if !targetEnvironment(macCatalyst)
 import TailscaleKit
-#endif
 @testable import Oppi
 
 // MARK: - Node state
@@ -251,7 +249,6 @@ struct TailnetControlURLTests {
     }
 }
 
-#if !targetEnvironment(macCatalyst)
 @Suite("Tailnet node configuration")
 struct TailnetNodeConfigurationTests {
     @Test func noControlURLRegistersWithTailscale() {
@@ -417,7 +414,6 @@ private final class HeldNodeStart {
         held = nil
     }
 }
-#endif
 
 // MARK: - LocalAPI peer projection
 

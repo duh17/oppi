@@ -1270,13 +1270,7 @@ async function cmdServer(action: string | undefined, flags: Record<string, strin
       `  Running:   ${status.running ? c.green(`yes (PID ${status.pid})`) : c.dim("no")}`,
     );
 
-    if (status.owner === "app") {
-      console.log("");
-      console.log(
-        c.dim("  The Oppi app manages this server (System Settings → General → Login Items)."),
-      );
-      console.log(c.dim("  'oppi server restart' restarts it."));
-    } else if (status.installed) {
+    if (status.installed) {
       const paths = readInstalledPlist();
       if (paths) {
         console.log("");

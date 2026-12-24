@@ -35,7 +35,7 @@ final class McpServersRouteViewController: PinnedServerRouteViewController<UIVie
         }
         return PluginScreenViewController(
             entry: entry.id, page: "list", title: entry.title, root: root, connection: connection,
-            leadRow: PhoneToolsEntry.shows ? PhoneToolsEntry.leadRow : nil
+            leadRow: PhoneToolsEntry.leadRow
         )
     }
 
@@ -77,8 +77,7 @@ final class McpServersRouteViewController: PinnedServerRouteViewController<UIVie
 
 /// A server's MCP Servers page while the server lists no MCP Servers view: the Phone row (`PhoneToolsEntry`), then
 /// why there is no list (`LoadStatePageViewController.serverView`): loading, switched off, or a server too old. A
-/// refused pairing, whose two actions a state row cannot carry, takes the whole page, as every state does on the Mac,
-/// which has no Phone row. The state is read on each pass, so what it reads changing redraws it. The bar holds the
+/// refused pairing, whose two actions a state row cannot carry, takes the whole page. The state is read on each pass, so what it reads changing redraws it. The bar holds the
 /// route's host switcher.
 final class McpServersStatePageViewController: ListScreenController<McpServersStatePageViewController.Section, McpServersStatePageViewController.Item> {
     enum Section: Hashable, Sendable { case phone, state }
@@ -100,7 +99,6 @@ final class McpServersStatePageViewController: ListScreenController<McpServersSt
     override func sections() -> [ListSection<Section, Item>] {
         let state = state()
         if case .unpaired = state { return [] }
-        guard PhoneToolsEntry.shows else { return [] }
         return [
             ListSection(.phone, footer: PhoneToolsEntry.footer, items: [.phone]),
             ListSection(.state, items: [], state: ListStateRow(state: state, identifier: "mcpServers.state")),

@@ -681,7 +681,6 @@ final class DictationFinalPassNoticeRowView: UIView {
         accessibilityLabel: String,
         action: @escaping () -> Void
     ) {
-        button.drawsComposerChrome()
         var config = UIButton.Configuration.plain()
         config.title = title
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)

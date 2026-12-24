@@ -37,7 +37,7 @@ struct ToolContentMediaAttachment: Equatable, Sendable {
 
 /// Platform-neutral expanded tool content.
 ///
-/// Built once from tool args, details, and output. iOS and Mac paint this
+/// Built once from tool args, details, and output. Renderers paint this
 /// value; they must not re-infer language, file type, or content kind.
 enum ToolContentDescriptor: Equatable, Sendable {
     /// Bash command/output, generic plaintext, JSON pretty-print, or

@@ -1,9 +1,7 @@
 import Foundation
-#if !targetEnvironment(macCatalyst)
 // ObjectCaptureSession lives in RealityKit's SwiftUI cross-import overlay.
 import RealityKit
 import SwiftUI
-#endif
 import Testing
 @testable import Oppi
 
@@ -114,7 +112,6 @@ struct ObjectScanTests {
         #expect(!FileManager.default.fileExists(atPath: scan.folder.root.path))
     }
 
-    #if !targetEnvironment(macCatalyst)
     @Test func cancelledScanRemovesItsFolderAndReportsCancel() throws {
         let parent = try makeParent()
         defer { try? FileManager.default.removeItem(at: parent) }
@@ -168,7 +165,6 @@ struct ObjectScanTests {
         #expect(FileManager.default.fileExists(atPath: scan.modelURL.path))
         if case .scanned? = outcomes.first {} else { Issue.record("expected scanned, got \(outcomes)") }
     }
-    #endif
 
     // MARK: - Fixtures
 

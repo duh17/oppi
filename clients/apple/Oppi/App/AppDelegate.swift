@@ -49,9 +49,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // same file picks them up instead of starting over.
         _ = AttachmentUploadTransport.background
         // Reconnect any Cohere model download that outlived the last run.
-        if PlatformCapabilities.cohereDictation {
-            _ = BackgroundCohereModelDownloader.shared
-        }
+        _ = BackgroundCohereModelDownloader.shared
         app = OppiApp()
         // Before `didFinishLaunching` returns: a notification response
         // delivered during launch must already have its destination.
@@ -107,12 +105,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// `session.configuration` is a copy, and `requestSceneSessionDestruction`
     /// fails without multiple-scene support.
     ///
-    /// Only application-role scenes are the app's windows. Mac Catalyst also
-    /// connects system scenes into the process (the menu bar, and one per
-    /// transient AppKit window such as an open menu), with no delegate.
-    /// Adopting one built a second app root inside it, whose chat took the
-    /// focused stream from the visible one, and its phase changes ran the
-    /// app's background path while the window was in front.
+    /// Only application-role scenes are the app's windows. Adopting a system
+    /// scene with no delegate would build a second app root inside it, whose
+    /// chat takes the focused stream from the visible one, and its phase
+    /// changes would run the app's background path while the window is in front.
     private func adoptScenesSavedBySwiftUI() {
         sceneAdoption = NotificationCenter.default.addObserver(
             forName: UIScene.willConnectNotification,
@@ -197,9 +193,6 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate, @preconcurrency AppI
     /// for a scene adopted from SwiftUI, which UIKit already connected.
     func connect(_ scene: UIScene, urlContexts: Set<UIOpenURLContext>) {
         guard window == nil, let windowScene = scene as? UIWindowScene, let app else { return }
-        if let minimum = PlatformCapabilities.minimumWindowSize {
-            windowScene.sizeRestrictions?.minimumSize = minimum
-        }
         let window = AppWindow(windowScene: windowScene)
         // UIKit code anywhere in the window, presented controllers included,
         // finds the app root here (`AppRootEnvironment.near()`).

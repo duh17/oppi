@@ -1,5 +1,3 @@
-// TailscaleKit has no Mac Catalyst build, so neither does the bridge.
-#if !targetEnvironment(macCatalyst)
 import Darwin
 import Foundation
 import TailscaleKit
@@ -173,13 +171,3 @@ extension WireGuardTunnelController.Bridge {
         }
     )
 }
-#else
-extension WireGuardTunnelController.Bridge {
-    /// The Mac has no TailscaleKit, so no tunnel: a bound server fails closed.
-    static let live = Self(
-        start: { _ in throw WireGuardRouteError.unsupported },
-        stop: { _ in },
-        isListening: { _ in false }
-    )
-}
-#endif

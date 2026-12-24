@@ -1,6 +1,6 @@
 # Oppi client architecture
 
-The Apple clients render and control server-owned and terminal-owned Pi sessions: they send commands and render the server's projection, never execute Pi sessions or mutate server read models. Workspace navigation is HTTP-first; WebSockets carry only live streams. The app paints with UIKit over HTTPS/WSS; the Mac gets the same app as a Mac Catalyst build (in progress), not a separate client. Server: [Server architecture](architecture-server.md); routes: [Networking](networking.md).
+The Apple clients render and control server-owned and terminal-owned Pi sessions: they send commands and render the server's projection, never execute Pi sessions or mutate server read models. Workspace navigation is HTTP-first; WebSockets carry only live streams. The app paints with UIKit over HTTPS/WSS. Server: [Server architecture](architecture-server.md); routes: [Networking](networking.md).
 
 ## Where this is going
 
@@ -117,8 +117,6 @@ SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents ima
 ### Structure guard
 
 `scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` (comments/strings stripped). It forbids SwiftUI navigation/presentation, unallowed `UIHostingController`, and stack writes outside `SceneNavigation`, and ratchets settings theming/writes, alerts, load states, entity artwork, page loads, raw idiom/size-class checks, and stray pushes against `scripts/uikit-structure-baseline.json` (new files start at 0; lower with `--update`).
-
-**Mac:** Mac Catalyst build of `Oppi` (in progress); no separate Mac app or AppKit code. `PlatformCapabilities` owns Catalyst feature differences; the guard forbids `targetEnvironment(macCatalyst)` / `isMacCatalystApp` outside `platformCheckOwners`. Unsandboxed storage roots come from `AppLibrary`; never delete shared Application Support, Caches, or `$TMPDIR`. Checked by the nightly Catalyst compile ([testing](testing/README.md)).
 
 ## The shell
 

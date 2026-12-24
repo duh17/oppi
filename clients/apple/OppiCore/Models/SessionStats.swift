@@ -1,6 +1,6 @@
 import Foundation
 
-/// Token totals from `get_session_stats`. UIKit-free so iOS and Mac share one parse.
+/// Token totals from `get_session_stats`.
 struct SessionTokenStats: Equatable, Sendable {
     let input: Int
     let output: Int

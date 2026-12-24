@@ -2,7 +2,6 @@ import Foundation
 
 enum AppleClientKind: String, Codable, Sendable {
     case ios
-    case mac
 }
 
 enum ClientLogUploadLevel: String, Codable, Sendable {

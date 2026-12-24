@@ -755,7 +755,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             message: "Choose where the sign-in page opens. On server opens a browser on the server's own desktop.",
             preferredStyle: .actionSheet
         )
-        let phone = UIAlertAction(title: "On this \(PlatformCapabilities.deviceName)", style: .default) { [weak self] _ in
+        let phone = UIAlertAction(title: "On this \(ThisDevice.kind)", style: .default) { [weak self] _ in
             self?.startFlow(provider, launchMode: .phoneBrowser)
         }
         sheet.addAction(phone)

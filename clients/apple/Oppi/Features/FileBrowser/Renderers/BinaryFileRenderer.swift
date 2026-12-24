@@ -166,7 +166,7 @@ final class BinaryFileRenderer: FileRenderer {
         let url = existingLocalCopy ?? downloadFolder.appendingPathComponent(
             FileShareService.fileName(fromPath: file.fileName) ?? "file"
         )
-        return PlatformCapabilities.quickLookPreviews(url)
+        return QLPreviewController.canPreview(url as NSURL)
     }
 }
 

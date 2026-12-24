@@ -1,6 +1,6 @@
 import Foundation
 
-/// Shared active-session sectioning used by iOS and Mac session lists.
+/// Active-session sectioning of the session lists.
 enum SessionListActiveSectionKind: Equatable {
     case yourTurn
     case working

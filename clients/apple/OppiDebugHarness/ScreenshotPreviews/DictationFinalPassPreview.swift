@@ -82,7 +82,6 @@ final class DictationFinalPassPreviewController: UIViewController {
             let session = ScriptedTakeSession()
             let provider = ScriptedTakeProvider(session: session, id: .cohere)
             let gates = CohereRoutingGates(
-                isPlatformEnabled: { true },
                 isDeviceSupported: { true },
                 isModelReady: { true },
                 isModelLoaded: { true },

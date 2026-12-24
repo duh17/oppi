@@ -14,7 +14,6 @@ import type {
 } from "../../types.js";
 import {
   checkDocument,
-  MAC_WINDOW,
   NO_RENDERER_REASON,
   NOT_ASKED_REASON,
   reportExitCode,
@@ -38,16 +37,16 @@ import {
 } from "../output.js";
 
 const USAGE =
-  "Usage: oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]";
+  "Usage: oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]";
 
 /** A flag that takes no value swallows the word after it (`--json note.md`): that word is the file. */
 const VALUELESS_FLAGS = ["json", "no-image"] as const;
 
-/** `--width`: the window each names, and the idiom asked first. */
-const WIDTHS: Record<string, { window: number; prefer: RenderIdiom }> = {
+/** `--width`: the window each names, and the idiom asked first, if any. */
+const WIDTHS: Record<string, { window: number; prefer?: RenderIdiom }> = {
   phone: { window: 393, prefer: "phone" },
   ipad: { window: 744, prefer: "pad" },
-  mac: { window: MAC_WINDOW, prefer: "mac" },
+  mac: { window: 1024 },
 };
 const WINDOW_POINTS = { min: 320, max: 2048 } as const;
 const FINAL_STATES = new Set<RenderRequestState>(["done", "failed", "cancelled", "no_renderer"]);
@@ -135,7 +134,7 @@ function pictureAsk(
   if (surface !== "chat" && surface !== "page") return "--surface is chat or page";
   const device = flags.device;
   if (device === "true" || device?.trim() === "") {
-    return "--device names a device, or phone, ipad or mac";
+    return "--device names a device, or phone or ipad";
   }
   const pages = integerFlag(flags.pages, 4, 1, 8);
   if (pages === undefined) return "--pages is 1 to 8";
@@ -146,7 +145,7 @@ function pictureAsk(
   return {
     create: {
       window: named?.window ?? points,
-      ...(named ? { prefer: named.prefer } : {}),
+      ...(named?.prefer ? { prefer: named.prefer } : {}),
       surface,
       ...(device !== undefined ? { device: device.trim() } : {}),
       pages,

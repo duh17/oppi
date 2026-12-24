@@ -1,6 +1,6 @@
 import Foundation
 
-/// UIKit-free attention-notification policy shared by iOS and Mac painters.
+/// UIKit-free attention-notification policy.
 ///
 /// Local banners exist only for agent asks. Every other session alert is a server push
 /// (`SESSION_BLOCKED`, `SESSION_FAILED`, `AGENT_MESSAGE`, `LIVE_STREAM_STARTED`), and these

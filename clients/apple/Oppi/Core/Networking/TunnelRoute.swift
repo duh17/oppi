@@ -214,13 +214,8 @@ enum TunnelRoute {
     }
 
     /// Adds `route`'s SOCKS5 proxy, scoped to its match domains; LAN IPs and
-    /// public hosts stay direct. On Mac Catalyst, also registers
-    /// `UnixSocketURLProtocol` so same-Mac owner-socket URLs route over
-    /// `NWConnection(.unix)`.
+    /// public hosts stay direct.
     static func apply(to configuration: URLSessionConfiguration, route: Snapshot) {
-        if PlatformCapabilities.localUnixSocketPairing {
-            UnixSocketURLProtocol.register(on: configuration)
-        }
         guard let socks = socksConfiguration(route) else { return }
         configuration.proxyConfigurations = [socks]
     }

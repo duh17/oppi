@@ -3242,7 +3242,6 @@ struct VoiceInputManagerTests {
         let provider = MockVoiceProvider(id: engine == .cohere ? .cohere : .oppiServer, engine: engine)
         provider.makeSessionHandler = { _, _ in session }
         let gates = CohereRoutingGates(
-            isPlatformEnabled: { true },
             isDeviceSupported: { true },
             isModelReady: { true },
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },

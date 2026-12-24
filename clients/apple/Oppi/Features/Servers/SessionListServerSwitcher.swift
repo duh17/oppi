@@ -10,7 +10,7 @@ import UIKit
 /// While any stream on the server is live, the server's badge wears a static red
 /// dot (on the rail, the item's badge dot), and the menu opens with Live Now: each
 /// live stream, who started it, and a one-tap Stop, so the owner always knows what
-/// the Mac streams. The dot takes no width, so the pill never overflows the bar
+/// the server's computer streams. The dot takes no width, so the pill never overflows the bar
 /// for it, and nothing animates. VoiceOver reads "Live: <streams>" in the value.
 @MainActor
 final class SessionListServerSwitcher {

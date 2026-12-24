@@ -16,11 +16,8 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Data
 /// default, Class C, which stays readable from first unlock until reboot, so a
 /// one-time pass upgrades what is already on disk. It never weakens a class.
 ///
-/// The pass walks only Oppi's own folders (`storageRoots`). On iOS those are
-/// the app's container. The Mac build is not sandboxed, so its Application
-/// Support, Caches and temporary folder are the user's, shared with every other
-/// app: there the pass walks Oppi's folders inside them (`AppLibrary`) and the
-/// app group, and never the shared folders themselves.
+/// The pass walks only Oppi's own folders (`storageRoots`): the app's container
+/// and the app group.
 enum LocalDataProtection {
     static let fileProtection = FileProtectionType.completeUnlessOpen
 
@@ -57,39 +54,27 @@ enum LocalDataProtection {
         }
     }
 
-    /// The system folders the app was given, and whether they are its own.
+    /// The system folders the app was given.
     struct StorageLayout {
-        /// The system's Application Support, Caches and temporary folders: the
-        /// app's container on iOS, the user's on the unsandboxed Mac build.
+        /// The container's Application Support, Caches and temporary folders.
         var applicationSupport: URL
         var caches: URL
         var temporary: URL
         var appGroup: URL?
-        var bundleIdentifier: String
-        /// `PlatformCapabilities.sharesUserLibrary`.
-        var sharesUserLibrary: Bool
 
         static func current(fileManager: FileManager) -> Self {
             Self(
                 applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
                 caches: fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0],
                 temporary: fileManager.temporaryDirectory,
-                appGroup: fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupIdentifier),
-                bundleIdentifier: AppIdentifiers.subsystem,
-                sharesUserLibrary: PlatformCapabilities.sharesUserLibrary
+                appGroup: fileManager.containerURL(forSecurityApplicationGroupIdentifier: SharedConstants.appGroupIdentifier)
             )
         }
     }
 
-    /// The folders the pass walks. In a shared Library only Oppi's own folders
-    /// count, and the temporary folder (`$TMPDIR`, every app's) not at all.
+    /// The folders the pass walks.
     static func storageRoots(_ layout: StorageLayout) -> [URL] {
-        var roots = [layout.applicationSupport, layout.caches].map {
-            AppLibrary.folder(in: $0, sharesUserLibrary: layout.sharesUserLibrary, bundleIdentifier: layout.bundleIdentifier)
-        }
-        if !layout.sharesUserLibrary {
-            roots.append(layout.temporary)
-        }
+        var roots = [layout.applicationSupport, layout.caches, layout.temporary]
         if let group = layout.appGroup {
             roots.append(group)
         }

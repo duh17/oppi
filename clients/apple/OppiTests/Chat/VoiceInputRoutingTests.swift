@@ -117,12 +117,11 @@ struct DictationRouteSelectionTests {
     private typealias Selection = AppPreferences.Voice.DictationEngineSelection
 
     private enum Gate: CaseIterable {
-        case pass, platform, device, notReady, locale, memory, thermal
+        case pass, device, notReady, locale, memory, thermal
 
         var reason: CohereFallbackReason? {
             switch self {
             case .pass: nil
-            case .platform: .platformDisabled
             case .device: .deviceUnsupported
             case .notReady: .modelNotReady
             case .locale: .localeUnsupported
@@ -135,7 +134,6 @@ struct DictationRouteSelectionTests {
 
         @MainActor var gates: CohereRoutingGates {
             CohereRoutingGates(
-                isPlatformEnabled: { self != .platform },
                 isDeviceSupported: { self != .device },
                 isModelReady: { self != .notReady },
                 availableMemoryBytes: { self == .memory ? 0 : 4_000_000_000 },
@@ -255,33 +253,6 @@ struct VoiceEngineSelectionPreferenceTests {
         withStored(engine: "remote", model: "cohere2B") {
             #expect(AppPreferences.Voice.engineSelection == Selection(mode: .remote, onDeviceModel: .apple))
         }
-    }
-
-    /// `cohere` copied onto a Mac reads the same, but the Mac cannot run Cohere: the take
-    /// routes to Apple and Settings names Apple.
-    @Test func storedCohereOnAMacDictatesWithApple() async {
-        var selection: Selection?
-        var shown: String?
-        withStored(engine: "cohere") {
-            selection = AppPreferences.Voice.engineSelection
-            shown = SettingsVoiceViewController.dictatingEngineName(
-                serverDictation: false,
-                modelStore: .preview(state: .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes)),
-                showsCohere: false
-            )
-        }
-        #expect(selection == Selection(mode: .onDevice, onDeviceModel: .cohereNano))
-        #expect(shown == "Apple")
-        let mac = CohereRoutingGates(
-            isPlatformEnabled: { false },
-            isDeviceSupported: { false },
-            isModelReady: { false },
-            availableMemoryBytes: { 0 },
-            thermalState: { .nominal }
-        )
-        let resolved = await VoiceInputRouteResolver(cohereGates: mac) { engine, _ in engine == .classicDictation }
-            .resolveRoute(selection: Selection(mode: .onDevice, onDeviceModel: .cohereNano), fallback: .classicDictation)
-        #expect(resolved == VoiceRouteResolution(engine: .classicDictation, cohereFallbackReason: .platformDisabled))
     }
 
     /// Writing a selection writes both keys, replacing any legacy value.

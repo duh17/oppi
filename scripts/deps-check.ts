@@ -583,8 +583,7 @@ async function vendorScan(): Promise<void> {
 
 async function toolchainScan(): Promise<void> {
   const notes: string[] = [];
-  const bunSrc = readFileSync(join(root, "clients/apple/scripts/bundle-mac-server-bun.ts"), "utf8");
-  const pinnedBun = /PINNED_BUN_VERSION = "([\d.]+)"/.exec(bunSrc)?.[1];
+  const pinnedBun = readFileSync(join(root, "server/.bun-version"), "utf8").trim();
   const goVer = /go(\d+\.\d+\.\d+)\.darwin/.exec(readFileSync(join(root, "clients/apple/ci_scripts/ci_post_clone.sh"), "utf8"))?.[1];
   if (!goVer) gaps.push("Xcode Cloud Go toolchain: no `go<version>.darwin` tarball found in ci_post_clone.sh; Xcode Cloud TailscaleKit builds not checked");
   // On a cache miss, the Go on PATH builds TailscaleKit for local and TestFlight builds (build-tailscalekit.sh sets GOTOOLCHAIN=local).
@@ -600,7 +599,7 @@ async function toolchainScan(): Promise<void> {
   const installNode = /OPPI_NODE_DIST=\S*latest-(v\d+)\.x/.exec(readFileSync(join(root, "install.sh"), "utf8"))?.[1];
 
   inventory.push(
-    ["`clients/apple/scripts/bundle-mac-server-bun.ts` + `server/.bun-version`", "Bun (bundled in Mac app, zip SHA-256 pinned)", `v${pinnedBun}`, "downloaded from GitHub releases at build time"],
+    ["`server/.bun-version`", "Bun (server test lane)", `v${pinnedBun}`, "installed by hand; `check-bun-version.mjs` fails on another version"],
     ["`clients/apple/ci_scripts/ci_post_clone.sh`", "Go toolchain (Xcode Cloud, downloads go.dev tarball)", goVer ? `go${goVer}` : "not found", ""],
     ["`go` on PATH (`clients/apple/scripts/build-tailscalekit.sh`)", "Go toolchain (local TailscaleKit build, incl. local TestFlight)", localGoVer ? `go${localGoVer}` : "not found", "this machine only; not pinned; used only when no cached build matches"],
     ["`clients/apple/scripts/build-ghostty-vt.sh`", "Zig (downloaded from ziglang.org, SHA-256 checked)", zig ?? "", ""],
@@ -614,8 +613,8 @@ async function toolchainScan(): Promise<void> {
   await guarded("bun releases", async () => {
     const release: { tag_name: string } = await http("https://api.github.com/repos/oven-sh/bun/releases/latest");
     const latest = release.tag_name.replace(/^bun-v/, "");
-    if (pinnedBun && bump(pinnedBun, latest) !== "current" && bump(pinnedBun, latest) !== "ahead") {
-      outdated.push({ source: "toolchain", name: "Bun (bundled in Mac app)", current: pinnedBun, latest, bump: bump(pinnedBun, latest), scope: "runtime (Mac app)", note: "update server/.bun-version, PINNED_BUN_VERSION, and PINNED_BUN_SHA256 together", stale: "" });
+    if (bump(pinnedBun, latest) !== "current" && bump(pinnedBun, latest) !== "ahead") {
+      outdated.push({ source: "toolchain", name: "Bun (server test lane)", current: pinnedBun, latest, bump: bump(pinnedBun, latest), scope: "dev", note: "update server/.bun-version", stale: "" });
     }
   });
   await guarded("endoflife node", async () => {

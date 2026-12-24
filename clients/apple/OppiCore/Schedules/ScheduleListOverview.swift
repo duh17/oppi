@@ -2,7 +2,7 @@ import Foundation
 
 /// What the Schedules list says of each schedule beyond its definition, from the calendar's
 /// answer: when it runs next, and how its latest run went and what it cost (its subagents'
-/// included, as the calendar counts it). Pure, so the Mac shares it.
+/// included, as the calendar counts it).
 struct ScheduleListOverview: Sendable {
     struct Facts: Hashable, Sendable {
         /// The next occurrence still to come in the range.

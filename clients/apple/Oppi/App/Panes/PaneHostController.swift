@@ -88,8 +88,8 @@ final class PaneHostController: UIViewController {
     private var dragZone: PaneSnapZone?
     private var settleAnimator: UIViewPropertyAnimator?
 
-    /// The window is being resized live (a Stage Manager corner, a Mac
-    /// window edge): frames follow, and what a leaf hears about itself (its
+    /// The window is being resized live (a Stage Manager
+    /// corner): frames follow, and what a leaf hears about itself (its
     /// visibility, a parked companion's release) waits for the resize to end.
     private(set) var isLiveResizing = false
     private var geometryObservation: NSKeyValueObservation?
@@ -393,8 +393,8 @@ final class PaneHostController: UIViewController {
         updateVisibility()
     }
 
-    /// A window resize (rotation, Split View, Stage Manager, a Mac window
-    /// edge) is held and settled like a divider: the leaves hold at their
+    /// A window resize (rotation, Split View, Stage Manager)
+    /// is held and settled like a divider: the leaves hold at their
     /// widths from the first change, and reflow once, keeping their reading
     /// position, when the width has rested (`PaneResizeHold`). A rotation is one
     /// change and one settle; a live resize reflows nothing while it moves.

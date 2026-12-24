@@ -35,8 +35,6 @@ import UIKit
 /// `agents-pi` serve them too. `SCREENSHOT_SWEEP_SHOWS_WRITES=1` shows the
 /// last write the fixture server received (`settingsSweep.lastWrite`);
 /// `SCREENSHOT_SWEEP_WRITE_DELAY=<seconds>` holds each write's answer that long.
-/// `mac-server-off`, `mac-server-on`, `mac-server-approval`, `mac-server-cli`:
-/// Settings › Server on This Mac in each state.
 /// WireGuard (`WireGuardPreviewFixture`, in memory): `wireguard` (Settings ›
 /// WireGuard, Home used by the server), `wireguard-empty`,
 /// `wireguard-add` and `wireguard-add-error` (Add Configuration over a pasted
@@ -765,18 +763,6 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 prepare: { _ = try? await client.serverInfo() },
                 content: { skillFilePage() }
             )
-        case "mac-server-off", "mac-server-on", "mac-server-approval", "mac-server-cli":
-            // Settings › Server on This Mac over a login item in each state macOS reports.
-            let status: LoginAgentStatus = switch page {
-            case "mac-server-on", "mac-server-cli": .enabled
-            case "mac-server-approval": .requiresApproval
-            default: .notRegistered
-            }
-            let agent = BundledServerAgent(
-                registration: PreviewLoginAgent(status: status),
-                cliInstalled: { page == "mac-server-cli" }
-            )
-            return stack { MacServerSettingsViewController(agent: agent) }
         case "voice-cohere-none",
              "voice-cohere-downloading",
              "voice-cohere-preparing",
@@ -847,14 +833,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         if page == "voice-cohere-root" {
             return SettingsRootViewController(root: root, cohereModels: store)
         }
-        return SettingsVoiceViewController(root: root, modelStore: store, showsCohere: true)
-    }
-
-    /// A login item that stays in the state the page asked for.
-    private struct PreviewLoginAgent: LoginAgentRegistration {
-        let status: LoginAgentStatus
-        func register() throws {}
-        func unregister() throws {}
+        return SettingsVoiceViewController(root: root, modelStore: store)
     }
 
     // MARK: - Fixtures

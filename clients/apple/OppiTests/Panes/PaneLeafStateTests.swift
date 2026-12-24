@@ -40,11 +40,10 @@ struct PaneLeafStateTests {
         #expect(resolve(session, .unreachable(.retry), .unknown) == .unreachable(.retry))
     }
 
-    /// X9: the Mac's own server stopped or turned off offers the remedy its
+    /// X9: a server that refused this device's pairing offers the remedy its
     /// connection reports, never "Server removed".
-    @Test func theMacsOwnServerOffersItsConnectionsRemedy() {
-        #expect(resolve(session, .unreachable(.restart), .unknown) == .unreachable(.restart))
-        #expect(resolve(session, .unreachable(.openLoginItems), .unknown) == .unreachable(.openLoginItems))
+    @Test func aRefusedPairingOffersItsConnectionsRemedy() {
+        #expect(resolve(session, .unreachable(.pairAgain), .unknown) == .unreachable(.pairAgain))
     }
 
     /// B2 and the locked state: a scoped lock holds even known content, and a

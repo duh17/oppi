@@ -2,8 +2,8 @@ import CohereKit
 import UIKit
 
 /// Settings > Voice & Dictation: how voice replies play, where dictation runs
-/// (Engine: On-device or Server), which model dictates on this device (iOS and
-/// iPadOS only: Apple or the catalog's Cohere model, with its download), and the dictation
+/// (Engine: On-device or Server), which model dictates on this device
+/// (Apple or the catalog's Cohere model, with its download), and the dictation
 /// animation (with a live preview of the composer's mic), all saved on this
 /// device. Below them, for the window's server: the plugin pages the server
 /// lists on this topic (its Dictation Dictionary), and, while that server
@@ -23,7 +23,6 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     private let root: AppRootEnvironment
     private let modelStore: CohereModelStore
-    private let showsCohere: Bool
 
     /// The speech provider the window's server dictates through, once read; nil while it
     /// has none (server dictation off) or before the read.
@@ -31,12 +30,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     init(
         root: AppRootEnvironment,
-        modelStore: CohereModelStore = .shared,
-        showsCohere: Bool = PlatformCapabilities.cohereDictation
+        modelStore: CohereModelStore = .shared
     ) {
         self.root = root
         self.modelStore = modelStore
-        self.showsCohere = showsCohere
         super.init(
             title: String(localized: "Voice & Dictation"),
             listIdentifier: "settings.voice.list",
@@ -56,11 +53,8 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         root.windowConnection?.settingsEntries(topic: "voice") ?? []
     }
 
-    /// The device the copy names ("this iPhone"). Where Cohere is hidden (Mac Catalyst) the
-    /// copy says "this device" rather than the iPad model name UIKit reports there.
-    private var deviceName: String {
-        showsCohere ? UIDevice.current.model : String(localized: "device")
-    }
+    /// The device the copy names ("this iPhone").
+    private var deviceName: String { UIDevice.current.model }
 
     /// Whether the window's server can take a recording: `capabilities.dictationStream`, the
     /// same signal a take routes on. Nil until that server's capabilities are loaded, and with
@@ -88,15 +82,9 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         selection.route(serverDictationAvailable: serverTakesDictation != false)
     }
 
-    /// Whether this device can run Cohere at all: not on Mac Catalyst, nor on a device the
-    /// probe found too small (an unknown device counts as able until the probe answers).
-    private static func canRunCohere(modelStore: CohereModelStore, showsCohere: Bool) -> Bool {
-        showsCohere && modelStore.deviceSupport != .unsupported
-    }
-
-    private var canRunCohere: Bool {
-        Self.canRunCohere(modelStore: modelStore, showsCohere: showsCohere)
-    }
+    /// Whether this device can run Cohere at all: not on a device the probe found too small
+    /// (an unknown device counts as able until the probe answers).
+    private var canRunCohere: Bool { modelStore.deviceSupport != .unsupported }
 
     /// The engine the menu shows: Server only while a take would go there, so a stored Server
     /// choice on a server without dictation shows On-device, which is what runs.
@@ -124,8 +112,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     static func dictatingEngineName(
         serverDictation: Bool?,
         appleName: String = String(localized: "Apple"),
-        modelStore: CohereModelStore = .shared,
-        showsCohere: Bool = PlatformCapabilities.cohereDictation
+        modelStore: CohereModelStore = .shared
     ) -> String {
         switch AppPreferences.Voice.engineSelection.route(serverDictationAvailable: serverDictation != false) {
         case .server:
@@ -133,7 +120,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .onDevice(.apple):
             return appleName
         case .onDevice(.cohereNano):
-            guard canRunCohere(modelStore: modelStore, showsCohere: showsCohere), modelStore.isNanoReady else {
+            guard modelStore.deviceSupport != .unsupported, modelStore.isNanoReady else {
                 return appleName
             }
             return modelStore.spec.displayName
@@ -185,15 +172,12 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 footer: Self.engineFooter(
                     selection: selection,
                     serverDictation: serverTakesDictation,
-                    showsModels: showsCohere,
                     deviceName: deviceName
                 ),
                 items: [.engine]
             ))
         }
-        if showsCohere {
-            sections.append(modelsSection())
-        }
+        sections.append(modelsSection())
         sections.append(ListSection(
             .dictation,
             footer: String(localized: "Show Final-Pass Changes marks words the final pass changed, with Undo. The preview shows the animation only; it does not use the microphone."),
@@ -244,18 +228,13 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     static func engineFooter(
         selection: AppPreferences.Voice.DictationEngineSelection,
         serverDictation: Bool?,
-        showsModels: Bool,
         deviceName: String
     ) -> String {
         if selection.route(serverDictationAvailable: serverDictation != false) == .server {
-            let server = String(localized: "Server dictation sends audio to the speech-to-text service on your paired server.")
-            guard showsModels else { return server }
-            return server + " " + String(localized: "The model below is used when Engine is On-device or the server has no dictation.")
+            return String(localized: "Server dictation sends audio to the speech-to-text service on your paired server.") + " " + String(localized: "The model below is used when Engine is On-device or the server has no dictation.")
         }
         if selection.mode == .remote {
-            return showsModels
-                ? String(localized: "This server has no dictation, so the model below dictates on this \(deviceName); audio never leaves it.")
-                : String(localized: "This server has no dictation, so dictation runs on this \(deviceName); audio never leaves it.")
+            return String(localized: "This server has no dictation, so the model below dictates on this \(deviceName); audio never leaves it.")
         }
         return String(localized: "On-device dictation runs on this \(deviceName); audio never leaves it.")
     }

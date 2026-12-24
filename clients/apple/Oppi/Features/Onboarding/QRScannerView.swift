@@ -1,8 +1,5 @@
 import AVFoundation
 import UIKit
-// VisionKit's live scanner is unavailable to Mac Catalyst; the Mac build gets
-// the type at the end of this file instead.
-#if !targetEnvironment(macCatalyst)
 import VisionKit
 
 /// Scans a QR code with VisionKit and hands its text payload to the caller:
@@ -347,44 +344,3 @@ final class QRScannerViewController: UIViewController, DataScannerViewController
         handleScannedPayload(payload)
     }
 }
-#else
-/// The Mac has no live scanner: `isAvailable` is false, so onboarding never
-/// offers Scan, and the Mac pairs by `oppi://` link or by hand.
-@MainActor
-final class QRScannerViewController: UIViewController {
-    enum ScanOutcome: Equatable {
-        case accept
-        case ignore
-        case reject(String)
-    }
-
-    enum Availability: Equatable {
-        case available
-        case needsPermission
-        case cameraDenied(canOpenSettings: Bool)
-        case unsupported
-    }
-
-    static var isAvailable: Bool { false }
-    static var isSupported: Bool { false }
-
-    convenience init(onScan: @escaping (QRScannerViewController, ServerCredentials) -> Void) {
-        self.init { _, _ in .ignore }
-    }
-
-    init(
-        identifierPrefix: String = "onboarding.qrScanner",
-        availabilityOverride: Availability? = nil,
-        unsupportedMessage: String? = nil,
-        onPayload: @escaping (QRScannerViewController, String) -> ScanOutcome
-    ) {
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    @discardableResult
-    func handleScannedPayload(_ payload: String) -> ScanOutcome { .ignore }
-}
-#endif

@@ -16,11 +16,6 @@
  *   `~/.oppi/bin/oppi` launcher that install.sh writes) names the Node the
  *   installer chose.
  *
- * The Mac app runs its bundled server under its own agent, registered with
- * SMAppService as `dev.chaosdonkey.oppi.server`, never through this plist. One
- * server runs per Mac: the app does not register its agent while this one is
- * installed. `status` and `restart` act on whichever of the two owns the server.
- *
  * Runtime and CLI resolution here is shared with the Linux systemd user service
  * (systemd.ts) through `resolveServiceProgram`.
  */
@@ -40,8 +35,6 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { clearServerStopRequest, requestServerStop } from "./server-stop-marker.js";
 
 const LABEL = "dev.chaosdonkey.oppi";
-/** The Mac app's SMAppService agent; its plist lives in the app bundle. */
-export const APP_AGENT_LABEL = "dev.chaosdonkey.oppi.server";
 
 const SYSTEM_NODE_CANDIDATES = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
 
@@ -165,8 +158,6 @@ export interface LaunchdStatus {
   pid: number | null;
   plistPath: string;
   label: string;
-  /** Who manages the agent: `oppi server install`, or the Mac app (Login Items). */
-  owner: "cli" | "app";
 }
 
 type SemanticVersion = {
@@ -588,16 +579,6 @@ export function uninstallService(): { ok: boolean; message: string } {
 export function restartService(): { ok: boolean; message: string } {
   const plist = plistPath();
   if (!existsSync(plist)) {
-    // Without the CLI's plist, the Mac app's agent may own the server.
-    try {
-      const appDomain = findLoadedDomain(APP_AGENT_LABEL);
-      if (appDomain) {
-        execSync(`launchctl kickstart -k ${appDomain}/${APP_AGENT_LABEL}`, { stdio: "pipe" });
-        return { ok: true, message: "Service restarted (managed by the Oppi app)" };
-      }
-    } catch (err: unknown) {
-      return { ok: false, message: `Restart failed: ${launchctlMessage(err)}` };
-    }
     return { ok: false, message: "LaunchAgent not installed. Run 'oppi server install' first." };
   }
 
@@ -679,26 +660,16 @@ function jobState(output: string | null): { running: boolean; pid: number | null
 }
 
 /**
- * Check whether the server's LaunchAgent is installed and running. The CLI's agent owns
- * the server when its plist exists or it is loaded; otherwise a loaded Mac app agent does.
+ * Check whether the server's LaunchAgent is installed and running.
  */
 export function getServiceStatus(): LaunchdStatus {
   const plist = plistPath();
-  const installed = existsSync(plist);
-  const cliJob = printLoadedJob(LABEL);
-  if (!installed && cliJob === null) {
-    const appJob = printLoadedJob(APP_AGENT_LABEL);
-    if (appJob !== null) {
-      return {
-        installed: true,
-        ...jobState(appJob),
-        plistPath: appJob.match(/^\s*path = (.+)$/m)?.[1]?.trim() ?? "",
-        label: APP_AGENT_LABEL,
-        owner: "app",
-      };
-    }
-  }
-  return { installed, ...jobState(cliJob), plistPath: plist, label: LABEL, owner: "cli" };
+  return {
+    installed: existsSync(plist),
+    ...jobState(printLoadedJob(LABEL)),
+    plistPath: plist,
+    label: LABEL,
+  };
 }
 
 /**

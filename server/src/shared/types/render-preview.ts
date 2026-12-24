@@ -5,7 +5,7 @@
 // device's app declares itself with `render_provider` on its app-event stream; `oppi render`
 // creates a request and waits for its picture.
 
-export type RenderIdiom = "phone" | "pad" | "mac";
+export type RenderIdiom = "phone" | "pad";
 export type RenderPhase = "active" | "inactive" | "background";
 /** What the document is drawn as: a reply in the chat column, or a plugin page's Markdown row. */
 export type RenderSurface = "chat" | "page";
@@ -139,10 +139,10 @@ export interface RenderCreateRequest {
   folder: string;
   /** Window width in points. */
   window: number;
-  /** The idiom the width names first (`--width phone`); none for a width in points. */
+  /** The idiom the width names first (`--width phone`); none for `mac` or a width in points. */
   prefer?: RenderIdiom;
   surface: RenderSurface;
-  /** `--device`: a device's name or id, or `phone`, `ipad` or `mac`. */
+  /** `--device`: a device's name or id, or `phone` or `ipad`. */
   device?: string;
   pages: number;
   /** The drawing limit, 5 to 30 s. */

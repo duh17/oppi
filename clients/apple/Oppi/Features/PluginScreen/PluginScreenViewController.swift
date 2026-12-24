@@ -38,8 +38,8 @@ import UIKit
 /// Collections (`+Collections`): a section with a `layout` draws its items under a heading of
 /// its own (`PluginScreenSectionHeader`, with the section's menu) as rows, or as tiles drawn as
 /// the Pinned screen draws pins (a chat as its session card), rows again where two tiles do not
-/// fit. A page's `switcher` chooses among its pages in place: a control under the bar, in the
-/// toolbar on a Mac, the person's last choice kept on the device. A page's `edit` adds Edit: its
+/// fit. A page's `switcher` chooses among its pages in place: a control under the bar, the
+/// person's last choice kept on the device. A page's `edit` adds Edit: its
 /// reorderable sections' items move by dragging, within them and between them, and Done sends the
 /// new order once (`PluginScreenEditOrder`); an empty section shows a slot to drop in
 /// (`PluginScreenDropSlotCell`).
@@ -1452,10 +1452,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private func reservesAction(in section: String) -> Bool {
         rowPlaces.withActions.contains(section)
     }
-
-    /// The switcher in the toolbar on a Mac, where the page has a bar; under the bar (or at the
-    /// page's top, in a drawer) everywhere else.
-    lazy var toolbarSwitcher = PluginScreenSwitcherControl()
 
     /// The list starts under the switcher's band, which the bar's scroll edge effect covers.
     override func viewDidLayoutSubviews() {

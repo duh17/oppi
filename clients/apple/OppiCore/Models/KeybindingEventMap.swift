@@ -2,7 +2,7 @@ import Foundation
 
 /// UI-framework-free hardware event → `KeybindingChord` mapping.
 ///
-/// Mac and iOS adapters translate AppKit / UIKit / `UIKeyCommand` fields into
+/// Adapters translate UIKit / `UIKeyCommand` fields into
 /// these booleans, then share this mapper. The catalog still owns mode × focus.
 enum KeybindingEventMap {
     static func chord(

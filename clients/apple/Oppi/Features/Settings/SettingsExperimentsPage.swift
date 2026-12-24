@@ -103,7 +103,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         [
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
-            PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
+            AppPreferenceStore.Experiments.liveActivityEnabled,
         ].count { $0 }
     }
 
@@ -137,9 +137,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         )]
     }
 
-    /// The Mac has no Live Activities (`PlatformCapabilities.liveActivities`).
     private var liveActivitySection: [ListSection<Section, Item>] {
-        guard PlatformCapabilities.liveActivities else { return [] }
         let liveActivity = SettingsCatalog.experimentLiveActivity
         return [ListSection(
             .liveActivity,

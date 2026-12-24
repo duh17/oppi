@@ -48,10 +48,6 @@ enum LANEndpointSelection {
         discoveredEndpoint: LANDiscoveredEndpoint?,
         hostMatch: TailnetHostMatch = .current
     ) -> EndpointSelection? {
-        if PlatformCapabilities.localUnixSocketPairing, credentials.resolvedScheme == .unix {
-            guard let baseURL = credentials.baseURL else { return nil }
-            return EndpointSelection(baseURL: baseURL, transportPath: .unix)
-        }
         // Remote authentication is HTTPS/WSS-only. The same rule applies to
         // discovered LAN endpoints so a plaintext invite cannot downgrade auth.
         guard credentials.resolvedScheme == .https,
@@ -281,12 +277,6 @@ enum ServerTransportPlanResolver {
         excluding: Set<ServerRouteCandidateKind> = [],
         pathType: String = NetworkPathTelemetry.pathType
     ) throws -> [EndpointSelection] {
-        if PlatformCapabilities.localUnixSocketPairing, credentials.resolvedScheme == .unix {
-            guard let baseURL = credentials.baseURL else {
-                throw APIError.server(status: 400, message: "Unsupported Unix socket server endpoint")
-            }
-            return [EndpointSelection(baseURL: baseURL, transportPath: .unix)]
-        }
         guard credentials.resolvedScheme == .https else {
             throw APIError.server(status: 403, message: "HTTPS required")
         }

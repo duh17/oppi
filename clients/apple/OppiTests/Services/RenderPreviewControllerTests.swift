@@ -209,16 +209,6 @@ struct RenderPreviewControllerTests {
         })
     }
 
-    @Test func theMacDrawsWhileNotInFront() async throws {
-        let harness = Harness(worksInBackground: true)
-        harness.controller.scenePhaseChanged(.background)
-        harness.controller.requested(serverId: "s1", requestId: "rr1")
-        #expect(await waitForMainActorCondition { harness.server.states == ["drawing", "done"] })
-        // Its background window never closes a draw.
-        harness.controller.backgroundWindowClosing()
-        #expect(harness.server.states == ["drawing", "done"])
-    }
-
     // MARK: Width
 
     @Test func contentWidthIsTheWindowLessTheSurfacesInsets() {
@@ -252,12 +242,11 @@ private final class Harness {
     var holdsDraw = false
     private(set) var controller: RenderPreviewController!
 
-    init(active: Bool = false, worksInBackground: Bool = false) {
+    init(active: Bool = false) {
         server = FakeRenderServer(request: Self.request("rr1"))
         servers["s1"] = server
         controller = RenderPreviewController(environment: RenderPreviewController.Environment(
             idiom: .phone,
-            worksInBackground: worksInBackground,
             isEnabled: { [weak self] in self?.enabled ?? true },
             isLocked: { [weak self] in self?.locked ?? false },
             window: { [393, 852] },

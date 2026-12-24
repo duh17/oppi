@@ -183,7 +183,7 @@ describe("render preview on a real server", { timeout: 60_000 }, () => {
     await declare(phone, { ...PROVIDER_FRAME });
     await declare(pad, { ...PROVIDER_FRAME, idiom: "pad" });
     // The owner token, which agents on this Mac hold, cannot offer to draw.
-    await declare(ownerSocket, { ...PROVIDER_FRAME, idiom: "mac" });
+    await declare(ownerSocket, { ...PROVIDER_FRAME, idiom: "pad" });
 
     const notes = makeTempDir("oppi-render-preview-note-");
     writeFileSync(join(notes, "note.md"), "# A note\n\n```csv\nweek,km\nW1,3\n```\n");

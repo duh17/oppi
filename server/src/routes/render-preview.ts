@@ -35,7 +35,7 @@ const MAX_STATE_BODY_BYTES = 256 * 1024;
 const MAX_WAIT_S = 25;
 /** A window narrower than any phone, or wider than any screen, is a mistake. */
 const WINDOW_POINTS = { min: 320, max: 2048 } as const;
-const IDIOMS = new Set<string>(["phone", "pad", "mac"]);
+const IDIOMS = new Set<string>(["phone", "pad"]);
 const SURFACES = new Set<string>(["chat", "page"]);
 
 /**
@@ -210,11 +210,11 @@ function createInput(ctx: RouteContext, body: unknown): RenderRequestInput {
     refuse(`window is a width of ${WINDOW_POINTS.min} to ${WINDOW_POINTS.max} points.`);
   }
   if (prefer !== undefined && (typeof prefer !== "string" || !IDIOMS.has(prefer))) {
-    refuse("prefer is phone, pad or mac.");
+    refuse("prefer is phone or pad.");
   }
   if (typeof surface !== "string" || !SURFACES.has(surface)) refuse("surface is chat or page.");
   if (device !== undefined && (typeof device !== "string" || device.trim() === "")) {
-    refuse("device is a device's name or id, or phone, ipad or mac.");
+    refuse("device is a device's name or id, or phone or ipad.");
   }
   if (!Number.isInteger(pages) || (pages as number) < 1 || (pages as number) > RENDER_PAGES.max) {
     refuse(`pages is 1 to ${RENDER_PAGES.max}.`);

@@ -111,7 +111,7 @@ On iPhone and iPad, Oppi can connect to a paired server through an in-app WireGu
 Current limits:
 
 - **What works:** authenticated HTTPS and WebSocket connections to an IP-literal server address.
-- **Not carried in v1:** DNS names inside the tunnel, SSH Terminal, Rex direct connections, the Share extension (servers bound to WireGuard are hidden there), and the Mac app (use the system WireGuard client on macOS).
+- **Not carried in v1:** DNS names inside the tunnel, SSH Terminal, Rex direct connections, and the Share extension (servers bound to WireGuard are hidden there).
 - **Foreground only:** iOS stops the in-app tunnel when Oppi is suspended, so live chats disconnect in the background and reconnect when you return to the app.
 - **Fail-closed:** a bound server never connects directly if its tunnel cannot start or its configuration cannot be read. Deleting a configuration in **Settings → WireGuard** unbinds the servers that used it, and they connect directly after that.
 
@@ -165,7 +165,6 @@ oppi server uninstall  # the service only
 ```
 
 - **macOS:** the LaunchAgent `dev.chaosdonkey.oppi` starts Oppi at login and restarts it after a crash. Logs go to `~/.config/oppi/server.log`; finished days are kept beside it for 14 days.
-- **Oppi on the Mac *(Mac Catalyst build, in progress — not yet shipped publicly)*:** the Mac app bundles its own server. **Settings → Server on This Mac → Turn On** registers it under **System Settings → General → Login Items** using the same `~/.config/oppi` data and logs (if macOS shows **Needs Approval**, enable Oppi in Login Items). Only one server runs per Mac: if `oppi server install` is already installed, run `oppi server uninstall` first to switch. Grant **Full Disk Access** to `Oppi.app/Contents/Helpers/bun` once if sessions need protected folders such as Photos.
 - **Linux:** the systemd user service restarts Oppi after a crash. Logs: `journalctl --user -u oppi`. The installer turns on lingering (`loginctl enable-linger`) so Oppi starts at boot and keeps running after you log out. If that needs an admin, an SSH install with no other local session stops with the exact command; any other install warns, and Oppi stops when your last session ends until someone runs `sudo loginctl enable-linger <user>`.
 - **No systemd** (most containers): the installer starts `oppi serve` in the background and logs to `~/.oppi/serve.log`. Run `oppi serve` under your own supervisor to keep it running.
 

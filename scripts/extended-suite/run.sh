@@ -14,7 +14,7 @@
 #
 # The commit is checked out detached in a worktree of its own ($STATE/worktree), never in the
 # repo's main checkout. Lanes run one after another in the order named by OPPI_EXTENDED_SUITE_LANES
-# (default "harness server-bun server-coverage ios-release catalyst ios-unit e2e"), where one
+# (default "harness server-bun server-coverage ios-release ios-unit e2e"), where one
 # applies through scripts/heavy.sh's slot class (sim-pool takes its own slots for the Apple lanes),
 # so a run never competes with itself: the full server suites boot VMs that time out under load.
 #   harness         .githooks/pre-push --self-test: every script test and the hook's own fixtures.
@@ -22,7 +22,6 @@
 #                   built-in plugins' bun test suites (background-jobs, subagents).
 #   server-coverage the full Node suite (npm run test:gate:ci-coverage) in the server-full slot.
 #   ios-release     unsigned Release device-SDK compile, then its DerivedData is deleted.
-#   catalyst        unsigned Mac Catalyst Debug compile, then its DerivedData is deleted.
 #   ios-unit        the full OppiTests suite via unit-shards --scheme Oppi, so e2e reuses its build.
 #   e2e             e2e.sh --native --group full-regression, last; when it fails with 1-5 tests the
 #                   runner retries just those tests once with --native --only-testing each, and
@@ -54,7 +53,7 @@
 #
 # Env: OPPI_EXTENDED_SUITE_REPO (default ~/workspace/oppi), OPPI_EXTENDED_SUITE_STATE (default
 # <repo>/.pi/extended-suite), OPPI_EXTENDED_SUITE_MARGIN_GB, OPPI_EXTENDED_SUITE_LANES (default
-# "harness server-bun server-coverage ios-release catalyst ios-unit e2e"),
+# "harness server-bun server-coverage ios-release ios-unit e2e"),
 # OPPI_EXTENDED_SUITE_E2E_MODEL.
 set -uo pipefail
 # The pinned Bun lives in ~/.bun/bin; /opt/homebrew/bin's bun can be older, so keep it after.
@@ -68,7 +67,7 @@ REPO="${OPPI_EXTENDED_SUITE_REPO:-$HOME/workspace/oppi}"
 STATE="${OPPI_EXTENDED_SUITE_STATE:-$REPO/.pi/extended-suite}"
 WT="$STATE/worktree"
 MARGIN_GB="${OPPI_EXTENDED_SUITE_MARGIN_GB:-20}"
-LANES="${OPPI_EXTENDED_SUITE_LANES:-harness server-bun server-coverage ios-release catalyst ios-unit e2e}"
+LANES="${OPPI_EXTENDED_SUITE_LANES:-harness server-bun server-coverage ios-release ios-unit e2e}"
 E2E_MODEL_REF="${OPPI_EXTENDED_SUITE_E2E_MODEL:-}"
 # e2e.sh's default lane model is OpenCode Go's.
 LANE_IS_OPENCODE_GO=0
@@ -189,7 +188,7 @@ compile_failed_json() { # log
 # A lane that failed before naming a test (e2e.sh's model check) names its error lines instead.
 lane_failed_json() { # lane log
   local out="[]"
-  case "$1" in ios-release | catalyst) ;; *) out="$(test_failed_json "$2")" ;; esac
+  case "$1" in ios-release) ;; *) out="$(test_failed_json "$2")" ;; esac
   [[ "$out" != "[]" ]] || out="$(compile_failed_json "$2")"
   printf '%s' "$out"
 }
@@ -277,10 +276,6 @@ ios_release() {
   compile_lane extended-release -scheme Oppi -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
 }
 
-catalyst() {
-  compile_lane extended-catalyst -scheme Oppi -configuration Debug -destination 'generic/platform=macOS,variant=Mac Catalyst'
-}
-
 # Runs in run_lane's subshell, so the unset credentials stay set for the rest of the run. The
 # names are the provider credentials Pi reads; only OpenCode Go's key, for its lane model, reaches
 # the test server.
@@ -342,13 +337,6 @@ for lane in $LANES; do
       else
         run_lane ios-release 6 ios_release
         rm -rf "$WT/clients/apple/.build/extended-release"
-      fi
-      ;;
-    catalyst)
-      if [[ ! -d "$xcode_app" ]]; then skip_lane catalyst "no $xcode_app on this machine"
-      else
-        run_lane catalyst 6 catalyst
-        rm -rf "$WT/clients/apple/.build/extended-catalyst"
       fi
       ;;
     ios-unit)

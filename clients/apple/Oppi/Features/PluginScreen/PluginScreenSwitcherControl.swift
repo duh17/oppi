@@ -2,7 +2,7 @@ import UIKit
 
 /// A page's switcher (`PluginScreenPage.Switcher`): a segmented control for up to five options,
 /// a pull-down button naming the chosen option past five (HIG: Segmented controls). The page
-/// puts it under its bar, or in the toolbar on a Mac.
+/// puts it under its bar.
 final class PluginScreenSwitcherControl: UIView {
     /// The most options a segmented control shows before the pull-down takes over.
     static let maxSegments = 5

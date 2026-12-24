@@ -1,6 +1,6 @@
 /**
  * The device family of a client upload, for the telemetry review scripts'
- * `--device` filter. The Mac is the Catalyst build of the app: it sends
+ * `--device` filter. `Mac` is only in records of old builds, which sent
  * `kind: "mac"` and a `Mac…` model.
  */
 

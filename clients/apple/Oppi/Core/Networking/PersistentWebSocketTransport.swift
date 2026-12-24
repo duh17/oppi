@@ -23,21 +23,12 @@ struct PersistentWebSocketTransport {
     let response: () -> URLResponse?
     let closeCode: () -> CloseCode
 
-    /// Select the WebSocket transport for `request`: `UnixSocketWebSocketTransport`
-    /// for same-Mac owner-socket URLs, or `URLSessionWebSocketTask` otherwise.
+    /// The `URLSessionWebSocketTask` transport for `request`.
     static func make(
         request: URLRequest,
         urlSession: URLSession,
         maximumMessageSize: Int? = nil
     ) -> Self {
-        if PlatformCapabilities.localUnixSocketPairing,
-           let socketPath = UnixSocketURL.socketPath(from: request.url) {
-            return UnixSocketWebSocketTransport.makeTransport(
-                socketPath: socketPath,
-                request: request,
-                maximumMessageSize: maximumMessageSize
-            )
-        }
         let task = urlSession.webSocketTask(with: request)
         if let maximumMessageSize {
             task.maximumMessageSize = maximumMessageSize

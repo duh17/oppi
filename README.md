@@ -40,8 +40,6 @@ Other ways to install:
 - **With npm,** when you manage Node.js 22.19+ yourself: `npm install -g oppi-server`, then `oppi server install` for the background service. `oppi serve` runs the server in the foreground instead and prints the QR code when the phone can reach the server; keep it running while you pair.
 - **From source or with Docker:** [server/README.md](server/README.md).
 
-The Mac app, which bundles its own server as a login item, is in progress and not shipped yet. On a Mac, use the installer.
-
 ## Commands
 
 Run `oppi` on the server's machine. It uses the owner credentials that setup created, so it works before you pair a phone.

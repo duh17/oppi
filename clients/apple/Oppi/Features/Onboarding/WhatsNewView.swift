@@ -116,17 +116,14 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 65 · Changes since Build 63. The dictation row names Cohere Nano
-    /// only where it can dictate.
+    /// Build 65 · Changes since Build 63.
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
             id: "dictation",
             icon: .symbol("waveform.circle"),
             iconColor: \.purple,
             title: String(localized: "Dictation"),
-            description: PlatformCapabilities.cohereDictation
-                ? String(localized: "Cohere Nano re-reads each phrase when you pause, keeps live text soft grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise. The mic is ready sooner after you tap it.")
-                : String(localized: "The mic is ready sooner after you tap it, and server dictation keeps more of a long take.")
+            description: String(localized: "Cohere Nano re-reads each phrase when you pause, keeps live text soft grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise. The mic is ready sooner after you tap it.")
         ),
         WhatsNewFeature(
             id: "chats",

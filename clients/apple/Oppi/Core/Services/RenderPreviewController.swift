@@ -45,7 +45,6 @@ protocol RenderPreviewServer: AnyObject {
 ///   (`BackgroundKeepAlive`), or is abandoned with `not_active` when that window closes
 ///   (`backgroundWindowClosing`); switching previews off or App Lock locking abandons it with
 ///   `switched_off` or `locked`. A stopped draw still holds the app until its export returns.
-///   The Mac app draws while hidden or minimized, without coming forward.
 @MainActor
 final class RenderPreviewController {
     static let shared = RenderPreviewController(environment: .live)
@@ -64,11 +63,9 @@ final class RenderPreviewController {
     /// Where this app runs and what it reads of itself; `.live` in the app, a fake in tests.
     struct Environment {
         var idiom: RenderPreviewDeviceReport.Idiom
-        /// The Mac app draws while it is not in front; iOS only while active.
-        var worksInBackground: Bool
         /// Draw Previews for Agents is on.
         var isEnabled: @MainActor () -> Bool
-        /// App Lock covers the app, or would as it comes forward (a hidden Mac app past its timeout).
+        /// App Lock covers the app, or would as it comes forward.
         var isLocked: @MainActor () -> Bool
         /// The app's window, `[width, height]` in points.
         var window: @MainActor () -> [Double]
@@ -144,7 +141,6 @@ final class RenderPreviewController {
     /// The short background window the app borrowed is closing its sockets: a draw still under
     /// way is abandoned with `not_active` rather than left for the server's clock.
     func backgroundWindowClosing() {
-        guard !environment.worksInBackground else { return }
         abandon(.notActive)
     }
 
@@ -226,7 +222,7 @@ final class RenderPreviewController {
         guard case .document = request.subject else { return .unsupportedSubject }
         if !environment.isEnabled() { return .switchedOff }
         if environment.isLocked() { return .locked }
-        if !environment.worksInBackground, phase != .active { return .notActive }
+        if phase != .active { return .notActive }
         if held != nil { return .busy }
         return nil
     }
@@ -357,10 +353,7 @@ enum RenderPreviewWidth {
 extension RenderPreviewController.Environment {
     static var live: Self {
         Self(
-            idiom: PlatformCapabilities.reportsAsMac
-                ? .mac
-                : UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone,
-            worksInBackground: !PlatformCapabilities.suspendsInBackground,
+            idiom: UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone,
             isEnabled: { AppPreferenceStore.RenderPreview.isEnabled },
             isLocked: { AppLockService.shared.requiresUnlock() },
             window: {

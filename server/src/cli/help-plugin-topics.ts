@@ -125,7 +125,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     summary:
       "Check how the app draws a Markdown document: a verdict per chart, table and map, with the app's own reasons, and PNG pages when a connected Oppi app draws it.",
     usage:
-      "oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]",
+      "oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]",
     flags: [
       {
         name: "--root",
@@ -145,7 +145,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       {
         name: "--device",
         summary:
-          "ask this device only: its name or id, or phone, ipad or mac (default: an iPhone or iPad with Oppi in the foreground, the width's idiom first, else the Mac app; a device whose Draw Previews for Agents is off is never asked)",
+          "ask this device only: its name or id, or phone or ipad (default: an iPhone or iPad with Oppi in the foreground, the width's idiom first; a device whose Draw Previews for Agents is off is never asked)",
       },
       { name: "--pages", summary: "at most this many pages, 1 to 8 (default 4)" },
       {
@@ -163,7 +163,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     notes: [
       "The first line says what became of the picture: its pages, the device and how it drew them, or 'picture: none.' and why, naming each device that was passed over. Without a picture the report is the check.",
       "The app draws without asking anyone, off screen; nothing shows on the device.",
-      "The device draws in its own theme and text size. An iPhone or iPad picture is exact for both; the Mac app's is labelled Mac text metrics unless --width mac.",
+      "The device draws in its own theme and text size. An iPhone or iPad picture is exact for both.",
       "Where the app drew a block differently from the checker's verdict, the block says 'checker says <x>, the app drew <y>', and what the app drew counts.",
       "Verdicts: ok draws natively; draws via Vega is valid Vega-Lite outside the native subset, drawn by the app's Vega engine; card shows the app's card (data off the device, over a cap); invalid is broken for every renderer.",
       "A datasource: path is read from the running server, with the document's control defaults; a server that is not reached leaves those paths unchecked, with a warning.",

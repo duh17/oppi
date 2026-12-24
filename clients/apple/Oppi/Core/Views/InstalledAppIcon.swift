@@ -10,12 +10,6 @@ enum InstalledAppIcon {
         ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName")) as? String ?? ""
 
     @MainActor static let image: UIImage? = {
-        // The Mac build ships its icon as AppIcon.icns. Its asset catalog's
-        // AppIcon is a Mac icon that `UIImage(named:)` raises on, so the
-        // catalog lookup below is for iOS only (an iOS bundle has no .icns).
-        if let icns = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") {
-            return UIImage(contentsOfFile: icns.path)
-        }
         let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
         let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
         let files = primary?["CFBundleIconFiles"] as? [String]

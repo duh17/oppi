@@ -45,7 +45,7 @@ enum AppOpenRequest: Equatable, Sendable {
     case webLink(URL)
     /// A page the person consented to open in an Ask card (an MCP server's URL-mode question).
     /// It must be a browser Oppi cannot read, so it never takes Oppi's browser pane: Safari's
-    /// sheet on iOS, the Mac's default browser, whatever the Browser setting says.
+    /// sheet, whatever the Browser setting says.
     case consentLink(URL)
     /// `[[target]]`: a session, a workspace file, or a host file; may ask which.
     case resourceReference(ResourceReference)
@@ -1469,15 +1469,9 @@ final class AppOpener {
         logWebLink(replaced ? .modalReplaced : .modal, fields)
     }
 
-    /// A page an Ask card's person consented to open: Safari's sheet on iOS, which cannot read
-    /// it, and the Mac's default browser. It never takes a pane, whose web view Oppi reads, and
-    /// the Browser setting does not apply.
+    /// A page an Ask card's person consented to open: Safari's sheet, which Oppi cannot read. It
+    /// never takes a pane, whose web view Oppi reads, and the Browser setting does not apply.
     func presentConsentLink(_ url: URL) {
-        guard PlatformCapabilities.consentLinksOpenInApp else {
-            Self.logWebLink(.external)
-            systemOpen(url)
-            return
-        }
         guard let window = navigation.window,
               let screen = Router.focusedScreen(in: window) ?? window.rootViewController else {
             Self.logWebLink(.noWindow)

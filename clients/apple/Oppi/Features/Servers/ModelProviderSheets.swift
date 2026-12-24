@@ -305,7 +305,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
                 ControlRowViews.valueRow(title, value, palette: palette, style: .body)
             }
         case .openLink:
-            let title = "Open sign-in page on \(PlatformCapabilities.deviceName)"
+            let title = "Open sign-in page on \(ThisDevice.kind)"
             ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.open", label: title) { [weak self] in
                 self?.openSignInPage()
             }
@@ -316,7 +316,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         case .linkUnavailable:
             ListScreen.staticRow(cell)
             cell.contentConfiguration = ControlViewContent {
-                ControlRowViews.label("This sign-in link cannot be opened on \(PlatformCapabilities.deviceName).", style: .footnote, color: palette.ui.comment)
+                ControlRowViews.label("This sign-in link cannot be opened on \(ThisDevice.kind).", style: .footnote, color: palette.ui.comment)
             }
         case .instructions:
             ListScreen.staticRow(cell)

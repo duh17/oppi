@@ -316,13 +316,6 @@ struct ServerConnectionLifecycleTests {
         #expect(!conn.route.isTransportDemoting)
     }
 
-    @Test func unixTransportPathIsNotARouteCandidate() {
-        let conn = ServerConnection()
-        #expect(ServerRouteController.routeCandidateKind(for: .unix) == nil)
-        #expect(ServerRouteController.routeCandidateKind(for: .lan) == .lan)
-        #expect(ServerRouteController.routeCandidateKind(for: .paired) == .paired)
-    }
-
     @Test func transportGenerationPreventsTurnRetryAcrossReplacement() async {
         let conn = ServerConnection()
         conn._setActiveSessionIdForTesting("session-1")

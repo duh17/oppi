@@ -1,6 +1,5 @@
-/// How a leaf's server connection stands, as the connection reports it. A
-/// remote server, the Mac's own server and an on-device one all report
-/// through this one value; what each can do about being unreachable is its
+/// How a leaf's server connection stands, as the connection reports it. What
+/// the person can do about an unreachable server is its
 /// `PaneConnectionRemedy`, so "server removed" is never a guess about an
 /// offline server.
 enum PaneConnectionStatus: Hashable, Sendable {
@@ -14,12 +13,8 @@ enum PaneConnectionStatus: Hashable, Sendable {
 
 /// What the person can do about an unreachable server.
 enum PaneConnectionRemedy: Hashable, Sendable {
-    /// A remote server: try to connect again.
+    /// Try to connect again.
     case retry
-    /// The Mac's own server stopped: start it again.
-    case restart
-    /// The Mac's server agent is turned off in Login Items.
-    case openLoginItems
     /// The server refused this device's pairing: no retry connects it, only
     /// pairing again with a new code from that server.
     case pairAgain

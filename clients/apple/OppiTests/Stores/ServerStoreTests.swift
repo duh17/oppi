@@ -293,6 +293,60 @@ struct ServerStoreTests {
         #expect(UserDefaults.standard.stringArray(forKey: SharedConstants.pairedServerIdsKey) == expected)
     }
 
+    /// A record this build cannot decode hides that server only. The unreleased
+    /// Mac app saved its own Mac's server as `scheme: "unix"`, a socket path with
+    /// no network address, in the Keychain group and index the iPad app on that Mac
+    /// shares. The other servers stay listed and stored through later writes, and
+    /// pairing that server again brings it back.
+    @Test func aRecordWithAnUnknownSchemeHidesOnlyItself() throws {
+        func server(_ name: String) throws -> PairedServer {
+            try #require(PairedServer(from: makeTestCredentials(host: name, name: name, fingerprint: "sha256:mixed-\(name)")))
+        }
+        let first = try server("first"), second = try server("second"), added = try server("added")
+        let local = try server("local")
+        let localAccount = "\(SharedConstants.serverAccountPrefix)\(local.id)"
+        let scope = KeychainService.GenericPasswordScope(
+            service: SharedConstants.keychainService,
+            accessGroup: SharedConstants.keychainAccessGroup,
+            accessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        )
+        let restoreIndex = replacePairedServerIndex(with: [first.id, local.id, second.id])
+        defer {
+            for id in [first.id, second.id, added.id, local.id] { KeychainService.deleteServer(id: id) }
+            restoreIndex()
+        }
+        for (order, var saved) in [first, second].enumerated() {
+            saved.sortOrder = order
+            try KeychainService.saveServer(saved)
+        }
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(local)) as? [String: Any])
+        json["scheme"] = "unix"
+        json["host"] = "/Users/sam/.config/oppi/run/oppi.sock"
+        json["port"] = 0
+        try KeychainService.upsertGenericPassword(
+            JSONSerialization.data(withJSONObject: json), account: localAccount, in: scope
+        )
+
+        let store = ServerStore()
+        store.load()
+        #expect(store.loadState == .loaded)
+        #expect(store.servers.map(\.id) == [first.id, second.id])
+
+        try store.persistServer(added)
+        try store.setBadgeIcon(id: first.id, to: .cloud)
+        let relaunched = ServerStore()
+        relaunched.load()
+        #expect(relaunched.servers.map(\.id) == [first.id, second.id, added.id])
+        #expect(relaunched.server(for: first.id)?.badgeIcon == .cloud)
+        #expect(try KeychainService.readGenericPassword(account: localAccount, in: scope) != nil, "a skipped record is not deleted")
+
+        try relaunched.persistServer(local)
+        let repaired = ServerStore()
+        repaired.load()
+        #expect(Set(repaired.servers.map(\.id)) == [first.id, second.id, added.id, local.id])
+        #expect(repaired.server(for: local.id)?.host == "local")
+    }
+
     // MARK: - Helpers
 
     /// Sets both paired-server indexes; the returned closure restores them.

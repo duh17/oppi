@@ -95,32 +95,16 @@ extension PluginScreenViewController {
         !isScopedChatLocked && content?.state == nil && !isForm ? content?.switcher : nil
     }
 
-    /// The switcher goes in the window's toolbar, on a Mac page whose own item (or its pinned
-    /// route's) the bar shows; a chat view in its chat's drawer is under the chat's bar, not its own.
-    var switcherInToolbar: Bool {
-        guard PlatformCapabilities.switchersInToolbar, let bar = navigationController, !bar.isNavigationBarHidden else { return false }
-        let owner = parent is any PinnedServerRouting ? parent : self
-        return owner?.parent === bar
-    }
-
     /// The switcher shows in its band under the bar (at a drawer's top), which then holds the
     /// surface's controls at its trailing end, and the host row moves under the page's sections.
-    var switcherInBand: Bool { shownSwitcher != nil && !switcherInToolbar }
+    var switcherInBand: Bool { shownSwitcher != nil }
 
     func updateSwitcher() {
-        let switcher = shownSwitcher
-        let identifier = "screen.\(entry).\(page).switcher"
-        for control in [switcherControl, toolbarSwitcher] {
-            guard let switcher else { continue }
-            control.show(switcher, selected: choosing ?? switcher.selected, identifier: identifier) { [weak self] option in
+        if let switcher = shownSwitcher {
+            let identifier = "screen.\(entry).\(page).switcher"
+            switcherControl.show(switcher, selected: choosing ?? switcher.selected, identifier: identifier) { [weak self] option in
                 self?.choose(option, in: switcher.id)
             }
-        }
-        let item = pinnedRouteNavigationItem
-        if switcherInToolbar, switcher != nil {
-            if item.titleView !== toolbarSwitcher { item.titleView = toolbarSwitcher }
-        } else if item.titleView === toolbarSwitcher {
-            item.titleView = nil
         }
         let band = switcherInBand
         if let controls = topTrailingControls {

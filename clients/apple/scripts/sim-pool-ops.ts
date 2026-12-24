@@ -287,8 +287,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
     claimSlotStart: 30,
     claimCount: 8,
   },
-  // Large iPads ship with the Mac (Catalyst) build: the 13-inch iPad Pro (1032x1376 pt)
-  // checks the widest iPad window. iPad work otherwise targets the mini (`ipad`).
+  // The 13-inch iPad Pro (1032x1376 pt) checks the widest iPad window. iPad work otherwise targets the mini (`ipad`).
   "ipad-large": {
     deviceType: "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB",
     runtime: "",

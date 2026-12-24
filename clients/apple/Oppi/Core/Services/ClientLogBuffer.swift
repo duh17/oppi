@@ -114,14 +114,6 @@ enum ClientLog {
             ]
         }
 
-        if UnixSocketURL.isUnixURL(url) {
-            return [
-                "\(prefix)Scheme": "unix",
-                "\(prefix)HostKind": "local",
-                "\(prefix)Port": "none",
-            ]
-        }
-
         return [
             "\(prefix)Scheme": url.scheme ?? "unknown",
             "\(prefix)HostKind": hostKind(url.host),

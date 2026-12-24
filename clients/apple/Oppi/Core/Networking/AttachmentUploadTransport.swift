@@ -67,10 +67,6 @@ final class AttachmentUploadTransport: NSObject, URLSessionDataDelegate, @unchec
         finishBackgroundEvents.withLock { $0 = completion }
     }
 
-    private var usesUnixSocketTransport: Bool {
-        configuration.protocolClasses?.contains(where: { $0 == UnixSocketURLProtocol.self }) == true
-    }
-
     /// Uploads a file. When a task for the same file and session survives from
     /// before a relaunch, still running or already finished, this waits for that
     /// one instead of sending the file again.
@@ -80,18 +76,6 @@ final class AttachmentUploadTransport: NSObject, URLSessionDataDelegate, @unchec
         trust: PinnedServerTrustDelegate,
         progress: Progress?
     ) async throws -> (Data, URLResponse) {
-        if usesUnixSocketTransport,
-           let socketPath = UnixSocketURL.socketPath(from: request.url) {
-            return try await UnixSocketFileUploader.upload(
-                request,
-                fromFile: fileURL,
-                socketPath: socketPath,
-                idleTimeout: configuration.timeoutIntervalForRequest > 0
-                    ? configuration.timeoutIntervalForRequest
-                    : Self.idleTimeout,
-                progress: progress
-            )
-        }
         let key = Self.reattachKey(request: request, fileURL: fileURL)
         if let key {
             if let finished = orphanResults.withLock({ $0.removeValue(forKey: key) }) {
@@ -151,19 +135,7 @@ final class AttachmentUploadTransport: NSObject, URLSessionDataDelegate, @unchec
         trust: PinnedServerTrustDelegate,
         progress: Progress?
     ) async throws -> (Data, URLResponse) {
-        if usesUnixSocketTransport,
-           let socketPath = UnixSocketURL.socketPath(from: request.url) {
-            return try await UnixSocketFileUploader.upload(
-                request,
-                from: data,
-                socketPath: socketPath,
-                idleTimeout: configuration.timeoutIntervalForRequest > 0
-                    ? configuration.timeoutIntervalForRequest
-                    : Self.idleTimeout,
-                progress: progress
-            )
-        }
-        return try await run(session.uploadTask(with: request, from: data), trust: trust, progress: progress)
+        try await run(session.uploadTask(with: request, from: data), trust: trust, progress: progress)
     }
 
     private func run(

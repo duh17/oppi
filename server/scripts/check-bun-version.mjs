@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fail unless the installed Bun is the version server/.bun-version pins: the Bun test lane
-// (`npm run test:bun`, the pre-push `server-bun` lane) runs on exactly the runtime the Mac app
-// bundles, so a different Bun would prove nothing about it. Runs under Node because a missing
+// (`npm run test:bun`, the pre-push `server-bun` lane) runs on one Bun everywhere, so a
+// result does not depend on whose machine ran it. Runs under Node because a missing
 // Bun must produce this message, not a shell "command not found".
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -25,7 +25,7 @@ if (installed !== pinned) {
     `The Bun test lane expects bun ${pinned} (pinned in server/.bun-version); found ${installed}.`,
   );
   console.error(
-    `Install the pinned version (curl -fsSL https://bun.sh/install | bash -s "bun-v${pinned}"), or update server/.bun-version with the Bun the Mac app bundles.`,
+    `Install the pinned version (curl -fsSL https://bun.sh/install | bash -s "bun-v${pinned}"), or update server/.bun-version.`,
   );
   process.exit(1);
 }

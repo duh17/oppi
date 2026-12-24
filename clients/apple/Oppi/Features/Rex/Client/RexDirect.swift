@@ -45,7 +45,7 @@ enum RexTailnetPath {
     }
 
     private static var inAppNodeOn: Bool {
-        PlatformCapabilities.inAppTailnet && AppPreferences.Tailnet.isEnabled
+        AppPreferences.Tailnet.isEnabled
     }
 
     /// True once a route is up, within `limit`: at once with one, else, while

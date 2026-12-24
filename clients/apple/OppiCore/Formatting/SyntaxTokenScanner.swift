@@ -30,7 +30,7 @@ struct SyntaxTokenRange: Sendable, Equatable {
 
 // MARK: - SyntaxTokenScanner
 
-/// Platform-neutral syntax token scanner shared by iOS and Mac renderers.
+/// Platform-neutral syntax token scanner.
 ///
 /// This scanner produces UTF-16 token ranges only. Platform targets decide how
 /// those ranges map to `UIColor`, `NSColor`, fonts, attributed strings, or SwiftUI

@@ -1,8 +1,8 @@
 import Foundation
 
-/// Builds a UIKit/AppKit/SwiftUI-free `ToolContentDescriptor` from tool args,
+/// Builds a UIKit/SwiftUI-free `ToolContentDescriptor` from tool args,
 /// details, and output. Language, file type, presentationFormat, attachment
-/// identity, and copy text are resolved here so Mac cannot infer them again.
+/// identity, and copy text are resolved here so no view infers them again.
 enum ToolContentDescriptorBuilder {
     struct Context: Sendable {
         var args: [String: JSONValue]?
@@ -89,7 +89,7 @@ enum ToolContentDescriptorBuilder {
               includeFileContent: includeFileContent).inspection
     }
 
-    /// The legacy presentation is a Mac adapter; all translated facts and copy
+    /// The descriptor beside its inspection; all translated facts and copy
     /// payloads live in its single inspection value.
     static func build(tool: String, argsSummary: String, outputPreview: String,
                       isError: Bool, isDone: Bool, context: Context,

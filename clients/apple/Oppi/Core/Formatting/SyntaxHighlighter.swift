@@ -121,8 +121,7 @@ enum SyntaxHighlighter {
 
     /// Scan source code and return token ranges for non-default tokens.
     ///
-    /// Delegates to the shared OppiCore provider so iOS and Mac paint the same
-    /// `[SyntaxTokenRange]` values.
+    /// Delegates to the shared OppiCore provider.
     static func scanTokenRanges(
         _ code: String,
         language: SyntaxLanguage

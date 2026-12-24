@@ -19,11 +19,9 @@ enum OnboardingIdlePairingCTA: Equatable {
     case enterManually
 
     /// Scanning needs a camera, so without one the screen offers set-up and
-    /// manual entry only. Set-up finds the computer through Oppi's own
-    /// Tailscale node, which the Mac does not have (it pairs by link).
-    static func visible(canScan: Bool, canSetUpComputer: Bool = PlatformCapabilities.inAppTailnet) -> [Self] {
-        let all: [Self] = canScan ? [.setUpComputer, .scanQR, .enterManually] : [.setUpComputer, .enterManually]
-        return all.filter { $0 != .setUpComputer || canSetUpComputer }
+    /// manual entry only.
+    static func visible(canScan: Bool) -> [Self] {
+        canScan ? [.setUpComputer, .scanQR, .enterManually] : [.setUpComputer, .enterManually]
     }
 
     var title: String {

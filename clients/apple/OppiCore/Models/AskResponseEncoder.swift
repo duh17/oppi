@@ -9,7 +9,7 @@ enum AskAnswer: Equatable, Sendable {
 
 /// Encodes collected answers into the wire format for `extension_ui_response`.
 ///
-/// Shared by iOS and Mac. `AskResponseEncoding` still decides how that JSON
+/// `AskResponseEncoding` decides how that JSON
 /// (or a raw confirm/select/input value) is wrapped in `ClientMessage`.
 ///
 /// - Single-select: `{"questionId": "value"}`

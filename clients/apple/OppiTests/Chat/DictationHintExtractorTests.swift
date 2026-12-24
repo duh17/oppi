@@ -204,7 +204,6 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [cohereProvider]),
             routeResolver: VoiceInputRouteResolver(
                 cohereGates: CohereRoutingGates(
-                    isPlatformEnabled: { true },
                     isDeviceSupported: { true },
                     isModelReady: { true },
                     availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
@@ -330,7 +329,6 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [cohereProvider]),
             routeResolver: VoiceInputRouteResolver(
                 cohereGates: CohereRoutingGates(
-                    isPlatformEnabled: { true },
                     isDeviceSupported: { true },
                     isModelReady: { true },
                     availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },

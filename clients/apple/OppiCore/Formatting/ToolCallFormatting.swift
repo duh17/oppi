@@ -89,7 +89,7 @@ enum ToolCallFormatting {
         SessionFormatting.byteCount(bytes)
     }
 
-    /// Compact elapsed time shared by iOS and Mac tool-row chrome.
+    /// Compact elapsed time for tool-row chrome.
     static func formatElapsed(_ seconds: Int) -> String {
         if seconds < 1 { return "<1s" }
         if seconds < 60 { return "\(seconds)s" }

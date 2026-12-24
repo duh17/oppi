@@ -71,15 +71,12 @@ final class ClientLogUploadDispatcher: @unchecked Sendable {
 }
 
 /// Bridges app-facing `ClientLog` calls to the shared upload queue.
-///
-/// The queue and wire models live in `Shared` so the future Mac client can use
-/// the same server contract with a Mac-specific uploader.
 enum ClientLogUploadService {
     static let appInstanceId = loadAppInstanceId()
     static let bootId = UUID().uuidString
 
     static let shared = ClientLogUploadQueue(
-        clientKind: PlatformCapabilities.reportsAsMac ? .mac : .ios,
+        clientKind: .ios,
         appInstanceId: appInstanceId,
         bootId: bootId,
         isUploadAllowed: { TelemetrySettings.allowsRemoteDiagnosticsUpload }

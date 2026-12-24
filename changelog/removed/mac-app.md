@@ -1,0 +1,1 @@
+- **Client:** The Mac Catalyst version of Oppi announced earlier is no longer planned; it was never released. On a Mac with Apple silicon, the iPad app runs as it is. Run the server there with `oppi server install`.

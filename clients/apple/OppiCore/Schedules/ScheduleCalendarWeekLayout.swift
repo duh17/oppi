@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Where each run sits in the Week grid: hours down, one column per day. Pure, so every
-/// width and the Mac share it.
+/// width shares it.
 ///
 /// - The night (midnight to 6 AM) is compressed: `nightHourHeight` an hour against
 ///   `dayHourHeight` by day. Each night's clean runs (a future night's occurrences) fold into

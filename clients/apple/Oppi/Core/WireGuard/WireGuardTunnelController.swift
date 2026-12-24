@@ -23,7 +23,8 @@ enum WireGuardRouteError: LocalizedError, Equatable {
     /// The tunnel stopped before it was ready (the app left the foreground, or
     /// no server uses the profile any more).
     case stopped
-    /// This build has no WireGuard (the Mac).
+    /// Nothing here runs WireGuard tunnels: the route's default until the
+    /// coordinator hands it this controller.
     case unsupported
 
     var errorDescription: String? {

@@ -86,10 +86,7 @@ enum ServerTransportAPIClient {
         guard let credential = server.deviceCredential else { return client }
         let session = DeviceAuthSession(
             credential: credential,
-            key: try DeviceKeyProvider.shared.loadOrCreate(
-                serverId: server.id,
-                isLocalUnix: server.resolvedScheme == .unix
-            ),
+            key: try DeviceKeyProvider.shared.loadOrCreate(),
             transport: client,
             onRefresh: { result in
                 _ = try? KeychainDeviceCredentialMerger.mergeRefresh(

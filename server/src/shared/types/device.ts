@@ -13,8 +13,9 @@ export interface DevicePublicKey {
 
 /**
  * How a device got its pairing approved: a `pt_` invite, a same-user Tailscale invite, a typed
- * pairing code (`oppi pair --code`), `auth.module`, or same-Mac local enrollment over the owner
- * Unix socket.
+ * pairing code (`oppi pair --code`), or `auth.module`. Nothing enrolls a `local` device any more: one
+ * that an earlier server enrolled over its Unix socket keeps that record, and the network listeners
+ * keep refusing it.
  */
 export type PairingMethod = "invite" | "tailscale" | "code" | "custom" | "local";
 

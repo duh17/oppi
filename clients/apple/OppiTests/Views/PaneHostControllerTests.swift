@@ -195,8 +195,8 @@ struct PaneHostControllerTests {
         #expect(abs((host.scenePanes.companionShare ?? 0) - 0.4) < 1e-9)
     }
 
-    /// W2 and CT13: a live window resize (a Stage Manager corner, a Mac
-    /// window edge) holds the leaves from its start. Back and forth across
+    /// W2 and CT13: a live window resize (a Stage Manager
+    /// corner) holds the leaves from its start. Back and forth across
     /// the fit boundary the companion's frame follows the window, while the
     /// leaves hear no visibility; the end settles them once, at rest, and
     /// tells them what they can see.

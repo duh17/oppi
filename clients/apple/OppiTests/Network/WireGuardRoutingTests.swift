@@ -549,7 +549,6 @@ struct WireGuardRoutingTests {
         #expect(TunnelRoute.proxy(for: .wireGuard(profileId: profile.id)) == nil)
     }
 
-    #if !targetEnvironment(macCatalyst)
     /// `WireGuardBridge.isListening` reports a live loopback listener and
     /// rejects a closed port. Its poll timeout has no deterministic loopback
     /// trigger (a full backlog still admits a probe while fillers are
@@ -572,7 +571,6 @@ struct WireGuardRoutingTests {
         )
         #expect(!WireGuardBridge.isListening(closed))
     }
-    #endif
 
     @Test func aStartThatOutlivesItsDeadlineFailsThePreparation() async throws {
         let gate = WireGuardStartGate()

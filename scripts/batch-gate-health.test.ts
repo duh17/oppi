@@ -353,7 +353,6 @@ ${ending}
     const lines = cache.stdout.toString().trim().split("\n");
     const cachedPaths = lines.filter((line) => line.startsWith("batch-gate: build-cache "));
     expect(cachedPaths).toContain("batch-gate: build-cache clients/apple/.build/dd");
-    expect(cachedPaths).not.toContain("batch-gate: build-cache clients/apple/.build/pre-push-catalyst");
     expect(lines.filter((line) => line.startsWith("batch-gate: build-cache-key "))).toHaveLength(1);
   });
 });

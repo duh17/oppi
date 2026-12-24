@@ -104,6 +104,11 @@ extension PaneHostController {
         return presentation(of: cells, keyboardHeight: keyboardHeight, firstResponderCell: keyboardHeight > 0 ? firstResponderCell() : nil)
     }
 
+    /// The most pane leaves a window keeps live at once; more go to overflow
+    /// (`PanePresentation.resolve`). The iPad mini holds four within its
+    /// memory budget.
+    private static let livePaneLimit = 4
+
     /// Where `cells` would sit in the host now, by the fit rule. With the
     /// keyboard up, the cell holding the first responder is drawn over its
     /// column when the keyboard would leave it under its minimum height
@@ -125,7 +130,7 @@ extension PaneHostController {
             keyboardHeight: keyboardHeight,
             firstResponderLeaf: firstResponderCell,
             minimumSize: { [weak self] leaf in self?.minimumSize(of: leaf) ?? PaneMinimumSize.list },
-            liveCap: PlatformCapabilities.livePaneLimit
+            liveCap: Self.livePaneLimit
         )
         presentation.frames = presentation.frames.mapValues { $0.offsetBy(dx: sideInsets.leading, dy: 0) }
         return presentation

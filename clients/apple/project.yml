@@ -97,7 +97,6 @@ options:
   bundleIdPrefix: dev.chenda
   deploymentTarget:
     iOS: "26.0"
-    macOS: "26.0"
   xcodeVersion: "27.1"
   generateEmptyDirectories: true
   defaultLocalization: en
@@ -217,17 +216,6 @@ targets:
         # A Swift compiler warning fails the build, here and in each extension below. Test
         # targets and package dependencies keep theirs.
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
-        # The Mac app is this target's Mac Catalyst build: the same bundle ID,
-        # Apple silicon only, macOS 26 (from the iOS 26 deployment target), the
-        # Mac idiom (device family 6: Mac controls at 100%). Not sandboxed
-        # (Developer ID), with Hardened Runtime. PlatformCapabilities owns what
-        # differs at run time.
-        SUPPORTS_MACCATALYST: YES
-        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
-        "ARCHS[sdk=macosx*]": arm64
-        "TARGETED_DEVICE_FAMILY[sdk=macosx*]": "1,2,6"
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Oppi/Resources/Oppi-Catalyst.entitlements
-        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
         MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: 65
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -510,25 +498,6 @@ targets:
         basedOnDependencyAnalysis: false
         shell: /bin/bash
         showEnvVars: false
-    postBuildScripts:
-      # Signed Mac builds only: Bun and the launcher in Contents/Helpers, the server in
-      # Contents/Resources/server, and the login item's plist, signed before Xcode signs the
-      # app (BundledServerAgent runs them). The first build after a server change builds the
-      # server package (npm ci, about 30 s); later builds reuse it from
-      # clients/apple/.build/mac-server-helpers.
-      - script: |
-          [ "$IS_MACCATALYST" = YES ] || exit 0
-          BUN="$(command -v bun || true)"
-          for candidate in /opt/homebrew/bin/bun "$HOME/.bun/bin/bun"; do
-            [ -n "$BUN" ] || { [ -x "$candidate" ] && BUN="$candidate"; }
-          done
-          [ -n "$BUN" ] || { echo "error: Bun is required to bundle the Mac app's server"; exit 1; }
-          export PATH="$(dirname "$BUN"):/opt/homebrew/bin:$PATH"
-          "$BUN" "$SRCROOT/scripts/bundle-mac-server-bun.ts" build-phase
-        name: BundleMacServer
-        basedOnDependencyAnalysis: false
-        shell: /bin/bash
-        showEnvVars: false
     dependencies:
       - sdk: PaperKit.framework
       - sdk: PencilKit.framework
@@ -581,13 +550,10 @@ targets:
       - package: tree-sitter-toml
         product: TreeSitterTOML
       # Official userspace TailscaleKit (libtailscale swift/). Built unsigned by
-      # scripts/build-tailscalekit.sh; Xcode signs it when embedding. iOS only:
-      # it has no Catalyst build, and a Mac uses the Tailscale app.
-      # XcodeGen matches platformFilter case-sensitively: `ios` is ignored.
+      # scripts/build-tailscalekit.sh; Xcode signs it when embedding.
       - framework: Vendor/TailscaleKit/TailscaleKit.xcframework
         embed: true
         codeSign: true
-        platformFilter: iOS
       # VT state only; static archive, not an embedded Ghostty application.
       - framework: Vendor/GhosttyVt/ghostty-vt.xcframework
         embed: false
@@ -597,21 +563,14 @@ targets:
         product: NIOPosix
       - package: swift-nio-ssh
         product: NIOSSH
-      # Live Activities and the Control Center control: no Catalyst ActivityKit
-      # in this SDK (PlatformCapabilities.liveActivities).
       - target: OppiActivityExtension
         embed: true
-        platformFilter: iOS
       - target: OppiControlWidget
         embed: true
-        platformFilter: iOS
       - target: OppiShareExtension
         embed: true
-      # It opens relay pushes, which the Mac does not get: the relay requires
-      # App Attest, which no Mac supports. The Mac posts local notifications.
       - target: OppiNotificationService
         embed: true
-        platformFilter: iOS
 
   OppiActivityExtension:
     type: app-extension
@@ -713,8 +672,6 @@ targets:
         type: file
       - path: OppiCore/Client/PairedServer.swift
         type: file
-      - path: OppiCore/Client/UnixSocketURL.swift
-        type: file
       - path: OppiCore/Client/TLSPinning.swift
         type: file
       - path: OppiCore/Client/TailnetHostMatch.swift
@@ -758,11 +715,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ShareExtension
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
-        SUPPORTS_MACCATALYST: YES
-        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
-        "ARCHS[sdk=macosx*]": arm64
-        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": OppiShareExtension/OppiShareExtension-Catalyst.entitlements
-        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
         MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: 65
         CODE_SIGN_STYLE: Automatic

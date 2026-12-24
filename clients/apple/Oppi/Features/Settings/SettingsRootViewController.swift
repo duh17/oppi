@@ -29,22 +29,16 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     enum Item: Hashable, Sendable {
         case server(String)
         case addServer
-        /// The Mac app's own server (`BundledServerAgent`), where the app carries one.
-        case macServer
         case general, appearance, text, editor, chat, sessions, panes, voice, tailscale, wireGuard
         case sshTerminal, privacy, experiments, storage
     }
 
     /// The rows of the pages section, in the order Settings shows them.
-    /// Tailscale and WireGuard are Oppi's own tunnels, which the Mac does not
-    /// have. Panes is dropped per pass where panes do not split (`showsPanes`).
+    /// Panes is dropped per pass where panes do not split (`showsPanes`).
     private static let pages: [Item] = [
         .general, .appearance, .text, .editor, .chat, .sessions, .panes,
         .voice, .tailscale, .wireGuard, .sshTerminal, .privacy, .experiments, .storage,
-    ].filter {
-        ($0 != .tailscale || PlatformCapabilities.inAppTailnet)
-            && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
-    }
+    ]
 
     /// The pages that work with no server: device settings the local home uses.
     /// Chat, Session Rows, Panes and Editor shape server-backed screens, Text
@@ -114,25 +108,14 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
 
     // MARK: - Snapshot
 
-    private var showsMacServerRow: Bool {
-        BundledServerAgent.current != nil || PlatformCapabilities.localUnixSocketPairing
-    }
-
     override func sections() -> [ListSection<Section, Item>] {
         let pages = ListSection<Section, Item>(.pages, items: Self.pageItems(isLocal: isLocal, showsPanes: showsPanes))
-        guard !isLocal else {
-            guard showsMacServerRow else { return [pages] }
-            return [
-                ListSection(.servers, header: String(localized: "Servers"), items: [.macServer]),
-                pages,
-            ]
-        }
+        guard !isLocal else { return [pages] }
         return [
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
                 items: serverStore.servers.map { .server($0.id) } + [.addServer]
-                    + (showsMacServerRow ? [.macServer] : [])
             ),
             pages,
         ]
@@ -186,8 +169,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             return AnyHashable(tailscaleSummary)
         case .wireGuard:
             return AnyHashable(wireGuardSummary)
-        case .macServer:
-            return AnyHashable(macServerSummary)
         case .experiments:
             return AnyHashable(experimentsSummary)
         case .storage:
@@ -266,7 +247,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: ""
         case .addServer: String(localized: "Add Server")
-        case .macServer: String(localized: "Server on This Mac")
         case .general: String(localized: "General")
         case .appearance: String(localized: "Appearance")
         case .text: String(localized: "Text")
@@ -288,7 +268,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: "desktopcomputer"
         case .addServer: "plus"
-        case .macServer: "server.rack"
         case .general: "gearshape"
         case .appearance: "paintpalette"
         case .text: "textformat.size"
@@ -319,7 +298,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             SettingsVoiceViewController.dictatingEngineName(serverDictation: serverDictation, modelStore: cohereModels)
         case .tailscale: tailscaleSummary
         case .wireGuard: wireGuardSummary
-        case .macServer: macServerSummary
         case .experiments: experimentsSummary
         case .storage: cacheSizeText
         default: nil
@@ -330,7 +308,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: "settings.server"
         case .addServer: "settings.addServer"
-        case .macServer: "settings.row.macServer"
         case .general: "settings.row.general"
         case .appearance: "settings.row.appearance"
         case .text: "settings.row.text"
@@ -374,16 +351,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         return String(store.profiles.count)
     }
 
-    private var macServerSummary: String {
-        if let agent = BundledServerAgent.current {
-            return MacServerSettingsViewController.statusLabel(agent.state)
-        }
-        guard PlatformCapabilities.localUnixSocketPairing else { return "" }
-        return MacServerSettingsViewController.localStatusLabel(
-            LocalServerPairingService.shared.status(in: coordinator)
-        )
-    }
-
     private var experimentsSummary: String {
         let count = SettingsExperimentsViewController.enabledCount(root.coordinator)
         return "\(count) on"
@@ -396,30 +363,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .addServer:
             presentAddServer()
-        case .macServer:
-            if showsMacServerRow {
-                let localConnection: MacServerSettingsViewController.LocalConnection? =
-                    PlatformCapabilities.localUnixSocketPairing
-                    ? MacServerSettingsViewController.LocalConnection(
-                        status: { [coordinator] in
-                            LocalServerPairingService.shared.status(in: coordinator)
-                        },
-                        connect: { [coordinator, navigation] in
-                            _ = try await LocalServerPairingService.shared.connectManually(
-                                coordinator: coordinator,
-                                navigation: navigation
-                            )
-                        }
-                    )
-                    : nil
-                Router.push(
-                    MacServerSettingsViewController(
-                        agent: BundledServerAgent.current,
-                        localConnection: localConnection
-                    ),
-                    from: self
-                )
-            }
         case .general:
             Router.push(SettingsGeneralViewController(root: root), from: self)
         case .appearance:

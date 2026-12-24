@@ -23,16 +23,14 @@ enum SSHDial {
 
     /// A tailnet name (`TailnetHostMatch`, a learned MagicDNS suffix included)
     /// uses the embedded node while it runs. Every
-    /// other host uses the current network, and so does every host where the
-    /// app has no node of its own (the Mac, through the Tailscale app).
+    /// other host uses the current network.
     static func route(
         host: String,
         tailnetRunning: Bool,
         whenNodeStopped: WhenNodeStopped,
-        inAppTailnet: Bool = PlatformCapabilities.inAppTailnet,
         hostMatch: TailnetHostMatch = .current
     ) -> Route {
-        guard inAppTailnet, hostMatch.contains(host) else { return .direct }
+        guard hostMatch.contains(host) else { return .direct }
         if tailnetRunning { return .tailnet }
         return whenNodeStopped == .fail ? .tailnetRequired : .direct
     }

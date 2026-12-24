@@ -1,21 +1,14 @@
-#if !targetEnvironment(macCatalyst)
 import AVFoundation
-#endif
 import UIKit
 
 /// Scan Object in the composer's + menu: Apple's guided Object Capture, then an
 /// on-device reconstruction to a USDZ at real-world scale that the composer
-/// attaches like a picked file. Object Capture is iOS-only (a LiDAR iPhone or
-/// iPad Pro); the Mac build compiles none of it and never offers the item.
+/// attaches like a picked file. Object Capture needs a LiDAR iPhone or iPad Pro.
 @MainActor
 enum ObjectScan {
     /// Whether this device can scan an object.
     static var isSupported: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         return ObjectScanModel.isDeviceSupported
-        #endif
     }
 
     /// Asks for the camera when it has to, then covers `presenter` with the
@@ -26,7 +19,6 @@ enum ObjectScan {
         onScanned: @escaping (ObjectScanResult) -> Void,
         onFailure: @escaping (String) -> Void
     ) {
-        #if !targetEnvironment(macCatalyst)
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             present(from: presenter, onScanned: onScanned, onFailure: onFailure)
@@ -45,10 +37,8 @@ enum ObjectScan {
         default:
             showCameraDenied(from: presenter)
         }
-        #endif
     }
 
-    #if !targetEnvironment(macCatalyst)
     private static func present(
         from presenter: UIViewController,
         onScanned: @escaping (ObjectScanResult) -> Void,
@@ -89,10 +79,7 @@ enum ObjectScan {
             opener.follow(.system(url))
         }
     }
-    #endif
 }
-
-#if !targetEnvironment(macCatalyst)
 
 /// The scan screen: RealityKit's `ObjectCaptureView` (the SwiftUI leaf in
 /// `ObjectCaptureCanvas.swift`) under system buttons while capturing, then a
@@ -330,5 +317,3 @@ final class ObjectScanViewController: UIViewController {
         captureView = host
     }
 }
-
-#endif

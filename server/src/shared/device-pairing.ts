@@ -23,12 +23,8 @@ import type { EventLog } from "./event-log.js";
 import { generateId } from "./id.js";
 import { fitPushBody } from "./push/envelope.js";
 import type { PushNotification, PushSender } from "./push/push-sender.js";
-import type { DeviceAuthStore, EnrollResult, LocalEnrollResult } from "./storage/device-auth.js";
-import {
-  MAX_DEVICE_NAME_CODE_POINTS,
-  sanitizeDisplayText,
-  verifyDeviceSignature,
-} from "./storage/device-auth.js";
+import type { DeviceAuthStore, EnrollResult } from "./storage/device-auth.js";
+import { sanitizeDisplayText, verifyDeviceSignature } from "./storage/device-auth.js";
 import type {
   DevicePublicKey,
   PairingApprovalOutcome,
@@ -109,10 +105,7 @@ export interface PairingApprover {
 }
 
 export interface DevicePairingDeps {
-  storage: Pick<
-    DeviceAuthStore,
-    "consumePairingToken" | "enrollDevice" | "enrollLocalDevice" | "listDevices"
-  >;
+  storage: Pick<DeviceAuthStore, "consumePairingToken" | "enrollDevice" | "listDevices">;
   push?: Pick<PushSender, "registrations" | "send">;
   events?: PairingApprovalEvents;
   authModule?: PairingApprover;
@@ -170,23 +163,6 @@ function hashPendingToken(token: string): Buffer {
 
 function describePairing(method: PairingMethod, source: string | undefined): string {
   return source ? `${method}, ${source}` : method;
-}
-
-const LOCAL_DEVICE_NAME_SUFFIX = " (this Mac)";
-
-/** Server-derived display name for local-method enrollments: always ends with "(this Mac)". */
-function localDeviceDisplayName(rawName: string): string {
-  const trimmed = rawName.trim();
-  const stripped = trimmed.endsWith(LOCAL_DEVICE_NAME_SUFFIX)
-    ? trimmed.slice(0, -LOCAL_DEVICE_NAME_SUFFIX.length).trim()
-    : trimmed;
-  const maxBase = MAX_DEVICE_NAME_CODE_POINTS - Array.from(LOCAL_DEVICE_NAME_SUFFIX).length;
-  const base =
-    Array.from(stripped || "Mac")
-      .slice(0, maxBase)
-      .join("")
-      .trim() || "Mac";
-  return `${base}${LOCAL_DEVICE_NAME_SUFFIX}`;
 }
 
 export class DevicePairing {
@@ -268,56 +244,6 @@ export class DevicePairing {
     } finally {
       if (slotHeld) this.reservedSlots -= 1;
     }
-  }
-
-  /**
-   * Same-Mac local enrollment over the owner Unix socket.
-   *
-   * No invite or approval is required because the caller proved owner access on the socket.
-   * The "(this Mac)" label is derived here from the local method. Re-enrolling an active
-   * local key returns only `{ deviceId, refreshChallenge }` (no token without key proof,
-   * no duplicate alert); a non-local key gets `conflict` (409); a revoked local key gets
-   * `revoked` (403). Fresh enrollments alert other devices ("enrolled on this Mac, no approval").
-   */
-  enrollLocal(candidate: PairingCandidate): LocalEnrollResult {
-    const displayName = localDeviceDisplayName(candidate.name);
-    const outcome = this.deps.storage.enrollLocalDevice({
-      publicKey: candidate.publicKey,
-      name: displayName,
-    });
-    if (outcome.kind === "conflict") {
-      this.deps.log?.warn("auth.device_local_enroll_conflict", { name: displayName });
-      return outcome;
-    }
-    if (outcome.kind === "revoked") {
-      this.deps.log?.warn("auth.device_local_enroll_revoked", { name: displayName });
-      return outcome;
-    }
-    if (outcome.kind === "reused") {
-      this.deps.log?.info("auth.device_local_reused", {
-        device: outcome.deviceId,
-        name: displayName,
-      });
-      return outcome;
-    }
-    this.deps.log?.warn("auth.device_enrolled", {
-      device: outcome.result.deviceId,
-      name: displayName,
-      method: "local",
-    });
-    const enrolledSubject = {
-      event: "device_enrolled" as const,
-      deviceId: outcome.result.deviceId,
-      title: "New Device Paired",
-    };
-    this.pushToDevices(
-      {
-        ...enrolledSubject,
-        body: fitPushBody(enrolledSubject, displayName, " enrolled on this Mac, no approval."),
-      },
-      (deviceId) => deviceId !== outcome.result.deviceId,
-    );
-    return outcome;
   }
 
   private hasQueueRoom(): boolean {

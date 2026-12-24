@@ -126,7 +126,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         }
         hasAppeared = true
         // The WireGuard row names the chosen configuration; a read that failed reads again here.
-        if PlatformCapabilities.inAppWireGuard, coordinator.wireGuardProfiles.loadState != .loaded {
+        if coordinator.wireGuardProfiles.loadState != .loaded {
             coordinator.wireGuardProfiles.load()
         }
         super.viewWillAppear(animated)
@@ -301,11 +301,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         return serverSections + startDurableSection + featureSections + deviceSections
     }
 
-    /// This device's way to the server through a WireGuard configuration, where the
-    /// app runs its own tunnel.
+    /// This device's way to the server through a WireGuard configuration.
     private var wireGuardSection: [ListSection<Section, Item>] {
-        guard PlatformCapabilities.inAppWireGuard else { return [] }
-        return [ListSection(
+        [ListSection(
             .wireGuard,
             footer: String(localized: "Reach this server through a WireGuard configuration."),
             scope: .device,
@@ -388,7 +386,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// The Live Activity switch shows while its experiment is on; read through the store, so
     /// the page redraws as the experiment flips. Off, each server's choice is kept, unshown.
     private var showsLiveActivity: Bool {
-        PlatformCapabilities.liveActivities && deviceSettings.read(SettingsCatalog.experimentLiveActivity).current == true
+        deviceSettings.read(SettingsCatalog.experimentLiveActivity).current == true
     }
 
     /// The host the server's push relay is on, known while the server is connected.

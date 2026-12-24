@@ -18,7 +18,6 @@ The server switcher at the top changes servers and opens **Providers**, **Models
 
 | Page | Sets |
 |---|---|
-| **Server on This Mac** | *Mac Catalyst build (in progress):* runs the app's bundled server as a login item, or detects an `oppi server install` server ([Keep it running](onboarding.md#keep-it-running)) |
 | **General** | **Haptic Feedback**, **Keep Awake After Activity**, **Open Links** (in-app or default browser) |
 | **Appearance** | Theme (Dark, OLED, Light, Night, or [custom theme](themes.md)), light/dark follow, **Pi Icon** (Color or Monochrome) |
 | **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, **Monospaced Messages** |
@@ -49,7 +48,7 @@ The server switcher at the top changes servers and opens **Providers**, **Models
 - **On-device** (default): the **On-Device Model** turns it into text on this device, and the audio never leaves it.
 - **Server**: your paired server's speech service ([Voice](server-admin.md#voice)), offered only when the server has one. On a server without one, the on-device model dictates.
 
-**On-Device Model** (iPhone and iPad; the Mac always uses Apple) picks that model:
+**On-Device Model** picks that model:
 
 - **Apple** (default): built in. It starts fastest and knows more languages, but is less accurate.
 - **Cohere Nano · 8-bit**: more accurate, in 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, and Vietnamese. Text appears while you speak. It detects the language you speak, and when a take mixes Chinese, Japanese, or Korean with another language, the final pass reads each stretch in its own language. It needs an iPhone or iPad with enough memory; on another device its row is dimmed and says so.

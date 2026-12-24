@@ -43,9 +43,8 @@ Defaults:
   code with no production caller instead.
 
   A finding still needs the guards checked: this is a simulator build, so
-  device-only code (the '#else' of 'targetEnvironment(simulator)') and the
-  '#if targetEnvironment(macCatalyst)' branches are not compiled and read as
-  unused. Periphery's index also keeps records of deleted declarations, so
+  device-only code (the '#else' of 'targetEnvironment(simulator)') is not
+  compiled and reads as unused. Periphery's index also keeps records of deleted declarations, so
   re-scan with --clean-build after deleting code.
 
 Options:
@@ -164,9 +163,8 @@ function buildPeripheryArgs(options: Options, resultPath: string): string[] {
   if (options.verbose) args.push("--verbose");
   else args.push("--quiet");
   args.push(...options.passthrough);
-  // The project also supports Catalyst, where `#if targetEnvironment(macCatalyst)`
-  // replaces app types and the test target does not compile. Periphery passes
-  // build arguments to xcodebuild only after `--`, so pin the platform last.
+  // Periphery passes build arguments to xcodebuild only after `--`, so the
+  // destination goes last.
   // The generic simulator destination is not single-arch (`ONLY_ACTIVE_ARCH` is
   // NO), and its x86_64 slice cannot link the arm64-only libghostty-vt-fat.a.
   args.push("--", "-destination", DEFAULT_DESTINATION, "ARCHS=arm64");

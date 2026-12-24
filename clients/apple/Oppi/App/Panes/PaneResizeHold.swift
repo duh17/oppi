@@ -69,8 +69,8 @@ final class PaneResizeHold {
         lastMove = nil
     }
 
-    /// A window resize (rotation, Split View, Stage Manager, a Mac window
-    /// edge): the screens hold from the first change and settle when the
+    /// A window resize (rotation, Split View, Stage Manager):
+    /// the screens hold from the first change and settle when the
     /// width has rested, unless `canSettle` says a drag or a spring has taken
     /// over the hold. A resize that is not live (a rotation, tiling, full
     /// screen) settles once, as at rest. During a live resize (`live`) a rest

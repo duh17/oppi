@@ -427,7 +427,6 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
         dismissConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline)
         dismissConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 12, trailing: 0)
         dismissButton.configuration = dismissConfig
-        dismissButton.drawsComposerChrome()
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
         dismissButton.accessibilityIdentifier = "sshTerminal.dictation.dismiss"
         dismissButton.accessibilityLabel = String(localized: "Dismiss dictation")
@@ -503,7 +502,6 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
         accessibilityLabel: String,
         action: @escaping () -> Void
     ) {
-        button.drawsComposerChrome()
         var config = UIButton.Configuration.plain()
         config.title = title
         config.image = UIImage(systemName: symbol)
@@ -597,7 +595,6 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
             return outgoing
         }
         discardedUndoButton.configuration = undoConfig
-        discardedUndoButton.drawsComposerChrome()
         discardedUndoButton.translatesAutoresizingMaskIntoConstraints = false
         discardedUndoButton.titleLabel?.adjustsFontForContentSizeCategory = true
         discardedUndoButton.accessibilityIdentifier = "sshTerminal.dictation.discarded.undo"
@@ -630,7 +627,6 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
         accessibilityHint: String,
         action: @escaping () -> Void
     ) {
-        button.drawsComposerChrome()
         var config = style
         config.cornerStyle = .capsule
         config.title = title

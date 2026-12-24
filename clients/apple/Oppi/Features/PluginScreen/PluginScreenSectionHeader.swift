@@ -58,7 +58,7 @@ final class PluginScreenSectionHeader: UICollectionReusableView, UIContextMenuIn
         configuration.image = UIImage(systemName: "ellipsis.circle")
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 4)
-        // The glyph says it opens a menu; no pull-down chevron beside it (a Mac adds one).
+        // The glyph says it opens a menu; no pull-down chevron beside it.
         configuration.indicator = .none
         menuButton.configuration = configuration
         menuButton.showsMenuAsPrimaryAction = true

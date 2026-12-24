@@ -3,8 +3,8 @@ import Foundation
 /// Language identification for syntax highlighting and file/content rendering.
 ///
 /// Maps file extensions and markdown fence names to language-specific
-/// highlighting rules. Kept in OppiCore so iOS and Mac choose the same
-/// renderer for code, Markdown fences, diffs, and document formats.
+/// highlighting rules. Code, Markdown fences, diffs, and document formats
+/// choose their renderer by it.
 enum SyntaxLanguage: Sendable, Hashable {
     case swift
     case typescript

@@ -74,8 +74,6 @@ struct ForegroundReconnectGate {
 /// What the server and SSH terminal connections do when the app scene enters
 /// the background.
 enum BackgroundConnectionPlan: Equatable {
-    /// The process keeps running (the Mac): nothing closes, nothing waits.
-    case keepOpen
     /// Agents are working: hold the sockets in a background task until they finish.
     case keepAliveForAgents
     /// Live streamed audio drains over the focused stream under the audio mode.
@@ -84,11 +82,9 @@ enum BackgroundConnectionPlan: Equatable {
     case closeAfterGrace
 
     static func resolve(
-        suspendsInBackground: Bool,
         hasActiveAgent: Bool,
         hasLiveAudio: Bool
     ) -> Self {
-        guard suspendsInBackground else { return .keepOpen }
         if hasActiveAgent { return .keepAliveForAgents }
         if hasLiveAudio { return .drainLiveAudio }
         return .closeAfterGrace
@@ -208,18 +204,8 @@ final class OppiApp {
         FeatureEducationTips.configure()
         LocalHTTPCache.disableDiskCacheAndPurgeLeftovers()
         FileBrowserViewOptionsStore.removeRetiredKeys()
-        let serverStore: ServerStore
-        #if DEBUG
-        if LocalServerSocketPath.debugDataDirOverride() != nil {
-            serverStore = ServerStore(inMemoryOnlyForLocalQA: true)
-        } else {
-            serverStore = ServerStore()
-        }
-        #else
-        serverStore = ServerStore()
-        #endif
         let coordinator = ConnectionCoordinator(
-            serverStore: serverStore,
+            serverStore: ServerStore(),
             seenStorage: SessionSeenLedgerStorage(defaults: .standard)
         )
         coordinator.planLaunchAttempts()
@@ -294,9 +280,7 @@ final class OppiApp {
         // Idle timer changes made in the background were held until now.
         ScreenAwakeController.shared.applicationDidBecomeActive()
         // Resume any Cohere model conversion that waited for foreground.
-        if PlatformCapabilities.cohereDictation {
-            CohereModelStore.shared.startConversionIfNeeded()
-        }
+        CohereModelStore.shared.startConversionIfNeeded()
     }
     func sceneWillResignActive() { changeScenePhase(to: .inactive) }
     func sceneDidEnterBackground() {
@@ -430,7 +414,7 @@ final class OppiApp {
                 }
                 pairedServersUnavailable = false
                 // Read with the pairings, so Settings counts them and a server finds its tunnel.
-                if PlatformCapabilities.inAppWireGuard { coordinator.wireGuardProfiles.load() }
+                coordinator.wireGuardProfiles.load()
             }
         }
         await pairedServerLoad?.value
@@ -483,12 +467,6 @@ final class OppiApp {
         await composerDraftStore.load()
         // Everything below reads paired servers or the timeline cache.
         await loadPairedServers()
-        if PlatformCapabilities.localUnixSocketPairing {
-            await LocalServerPairingService.shared.discoverAndEnrollIfNeeded(
-                coordinator: coordinator,
-                navigation: navigation
-            )
-        }
         coordinator.startLANDiscovery()
         coordinator.startNetworkPathMonitor()
         TailnetNodeController.shared.onRouteChange = { [coordinator] in
@@ -704,15 +682,6 @@ final class OppiApp {
             AppIconBadgeService.shared.appDidBecomeActive()
             AttentionNotificationService.shared.removeFallbackNotifications()
 
-            if PlatformCapabilities.localUnixSocketPairing {
-                Task { @MainActor in
-                    await LocalServerPairingService.shared.discoverAndEnrollIfNeeded(
-                        coordinator: coordinator,
-                        navigation: navigation
-                    )
-                }
-            }
-
             if shouldReconnect {
                 let reconnectInterval = lifecycleSignposter.beginInterval("foreground.reconnect")
                 Task { @MainActor in
@@ -736,20 +705,15 @@ final class OppiApp {
 
         case .background:
             let connectionPlan = BackgroundConnectionPlan.resolve(
-                suspendsInBackground: PlatformCapabilities.suspendsInBackground,
                 hasActiveAgent: coordinator.hasActiveAgentTransport,
                 hasLiveAudio: coordinator.hasActiveAudioTransportPlayback
             )
             // First, so the background task that keeps SSH terminals running
             // for their grace period starts before anything else can take time.
-            if connectionPlan != .keepOpen {
-                SSHTerminalRegistry.shared.appDidEnterBackground()
-            }
+            SSHTerminalRegistry.shared.appDidEnterBackground()
             // The server keeps the cards current from here and dims them two hours on.
             LiveActivityManager.shared.enterBackground()
-            if PlatformCapabilities.cohereDictation {
-                CohereVoiceProvider.shared.handleDidEnterBackground()
-            }
+            CohereVoiceProvider.shared.handleDidEnterBackground()
             DictationMicWatch.shared.reportStillOpen()
             let draftFallbackInterval = lifecycleSignposter.beginInterval("scene.background.draft_fallback")
             composerDraftStore.saveQuickSessionLifecycleFallback()
@@ -764,10 +728,6 @@ final class OppiApp {
             lifecycleSignposter.endInterval("scene.background.restoration_save", restorationInterval)
 
             switch connectionPlan {
-            case .keepOpen:
-                lifecycleSignposter.emitEvent("background.mode.keep_open")
-                recordLifecycleStep(phase, "keep_open", flush: true)
-
             case .keepAliveForAgents:
                 // Keep the WS alive while agents are working so we receive status
                 // updates without reconnecting.
@@ -839,9 +799,7 @@ final class OppiApp {
 
         ToolRowRenderCache.evictAll()
         VegaEngine.shared.release()
-        if PlatformCapabilities.cohereDictation {
-            CohereVoiceProvider.shared.handleMemoryWarning()
-        }
+        CohereVoiceProvider.shared.handleMemoryWarning()
         let cacheStats = MarkdownSegmentCache.shared.snapshot()
         MarkdownSegmentCache.shared.clearAll()
 

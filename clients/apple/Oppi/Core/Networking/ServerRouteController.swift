@@ -411,19 +411,6 @@ final class ServerRouteController {
                         prepared.client,
                         candidate.transportPath == .lan ? lanBootstrapDeadline() : httpBootstrapDeadline()
                     )
-                    if candidate.transportPath == .unix {
-                        let expectedFingerprint = credentials.normalizedServerFingerprint
-                        let actualFingerprint = info.identity?.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let expectedFingerprint,
-                              let actualFingerprint,
-                              !actualFingerprint.isEmpty,
-                              actualFingerprint == expectedFingerprint else {
-                            throw APIError.server(
-                                status: 403,
-                                message: "Local server identity fingerprint mismatch"
-                            )
-                        }
-                    }
                     let handshakeMs = Double((ContinuousClock.now - handshakeStarted) / .milliseconds(1))
                     NetworkPathTelemetry.recordHandshake(
                         selection: candidate,
@@ -875,10 +862,6 @@ final class ServerRouteController {
             "reason": Self.persistentStreamHealthReason(failure),
         ])
 
-        // Unix is Mac owner-socket only. iOS must not treat it as LAN or
-        // paired recovery, and it is not an HTTPS route candidate.
-        guard let route else { return }
-
         if route == .lan {
             lanDemoted = true
             pendingLANPromotion = false
@@ -889,11 +872,10 @@ final class ServerRouteController {
 
     static func routeCandidateKind(
         for path: ConnectionTransportPath
-    ) -> ServerRouteCandidateKind? {
+    ) -> ServerRouteCandidateKind {
         switch path {
         case .lan: .lan
         case .paired: .paired
-        case .unix: nil
         }
     }
 

@@ -129,8 +129,7 @@ final class SettingsSliderRowCell: UICollectionViewListCell {
         slider.step = step
         slider.value = value
         lastStepped = value
-        // The filled track takes the slider's tint; `minimumTrackTintColor`
-        // throws in the Mac idiom.
+        // The filled track takes the slider's tint.
         slider.tintColor = style.accent
         sliderRow.tintColor = style.value
         slider.accessibilityIdentifier = identifier

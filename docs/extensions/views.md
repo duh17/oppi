@@ -72,7 +72,7 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 | `progress` | item | Progress bar (`0` to `1`, static) |
 | `status` | item | `{ text, tone }` (`neutral`, `accent`, `success`, `warning`, `danger`) |
 | `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. With `entry: true` on the action, it runs only for an item that offers it on the page the act arrives on, on every page of the view. |
-| `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, right-click on Mac); `role: "destructive"` draws one red, and `confirm` asks first. `fullSwipe: false` keeps a full pull from running one: the person taps it. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
+| `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, or right-click with a pointer); `role: "destructive"` draws one red, and `confirm` asks first. `fullSwipe: false` keeps a full pull from running one: the person taps it. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
 | `detail` | item | Collapsible child rows (one level deep; count toward the section's 200-row limit) |
 | `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, `link`, or `place`) |
 | `place`, `placeItem` | item | On a server with a tree of projects (`capabilities.places`): the id of the project the item opens, and with `placeItem` that thing in it |
@@ -196,7 +196,7 @@ switcher: {
 },
 ```
 
-- The app draws a segmented control under the navigation bar (in the toolbar on a Mac, at the top of a chat view's drawer), and a pull-down menu past five options. It needs 2 to 24 options.
+- The app draws a segmented control under the navigation bar (at the top of a chat view's drawer), and a pull-down menu past five options. It needs 2 to 24 options.
 - Choosing an option watches that option's `page` in place: `load` and `page` read the choice from `at.page`, so `page` stays a pure function. Every option's page carries the same switcher with its own `selected`.
 - The app remembers the person's choice on the device (per server, view, scope and page; one for every chat in a chat view) and opens it next time.
 - On a sidebar page the server row moves under the page's sections, so the switcher sits right above what it filters. In a chat view's drawer the switcher's line also holds the drawer's open button.
@@ -211,7 +211,7 @@ switcher: {
 ```
 
 - `tiles` draws each item as **Pinned** draws a pin: a file, folder, web page or stream by its `link`, with the preview the app reads for it; a chat (`oppi://session/<id>`) the device has as its session card, across the width. An item without such a link is a tile of its `symbol`, `title` and `subtitle`. Where two tiles do not fit (a narrow pane), the section draws rows.
-- A tiles section holds only item rows, and their links follow the pin rules: no `server=`, no Git route, paths inside their root. A tile draws its title, subtitle and link; its `actions` and `menu` are its context menu (long press, right-click on Mac). Status, buttons and detail rows draw only as rows.
+- A tiles section holds only item rows, and their links follow the pin rules: no `server=`, no Git route, paths inside their root. A tile draws its title, subtitle and link; its `actions` and `menu` are its context menu (long press, or right-click with a pointer). Status, buttons and detail rows draw only as rows.
 - `rows` draws the same items on a card, as rows; any row kind may sit in it. An item drawn as a row whose `link` is a file says under its title what the file's tile would: its summary, else its kind and size or when it changed, else its `subtitle`.
 - A section with a layout and a `header` folds from its heading, which shows the item count while folded. A section without a `header` (a first, ungrouped one) has no heading.
 - A tiles section's `footer` shows under its tiles, so an empty open group can say what goes there.
@@ -238,7 +238,7 @@ menu: [
 ```
 
 - A section's `menu` opens from the `⋯` on its heading and on a right-click of the heading. Its action's `run` gets `input.section`.
-- An item's `menu` is its context menu; its `actions` (at most 3) stay its swipe. Its action's `run` gets `input.row`. An item whose `link` opens a pane leads its menu with **Open** (on a wide window, **Open Here**, **Open in New Pane** and **Open in Pane**), and drags into a pane on iPad and Mac.
+- An item's `menu` is its context menu; its `actions` (at most 3) stay its swipe. Its action's `run` gets `input.row`. An item whose `link` opens a pane leads its menu with **Open** (on a wide window, **Open Here**, **Open in New Pane** and **Open in Pane**), and drags into a pane on iPad.
 - Unlike swipe actions, one menu may name an action several times with other `values` (Move to ▸ each group). The app sends back the chosen entry's values, and the server runs the action only with values one of that row's or section's entries carries on the page the act arrives on; anything else is refused, on every page of the view, even one that offers no such entry or was never drawn. That is what `entry: true` says: a page whose menu names an action without it fails with that reason. Put it on an item's button and swipe actions too, so no other page of the view runs them either. The action then receives only the row or section it was checked for, and an act that names both is refused. An entry's action runs only from an item or a menu, so a page whose button row, switch, choice, bar item or submit names one fails with that reason.
 - A menu holds at most 64 entries, nested at most 3 deep.
 

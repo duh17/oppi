@@ -29,7 +29,7 @@ struct SSHTerminalDictationPaneKey: Hashable, Sendable {
 
 /// Shared session-scoped store for all terminal dictation drafts, per-pane
 /// discard buffers, and the single active take across terminal windows (iPad
-/// split view / Mac Catalyst). One `VoiceInputManager` runs at most one take at
+/// split view). One `VoiceInputManager` runs at most one take at
 /// a time; keeping `activeTake` here ensures a live/finishing take renders only
 /// in its own pane and Stop always files into that pane whichever screen taps it.
 @MainActor @Observable

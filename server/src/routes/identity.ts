@@ -841,60 +841,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     return device?.pairing?.method === "local";
   }
 
-  async function handleLocalEnroll(
-    req: IncomingMessage,
-    res: ServerResponse,
-    principal: RequestPrincipal | undefined,
-  ): Promise<void> {
-    if (!isLocalRequest(req) || principal?.kind !== "owner") {
-      helpers.error(res, 403, "Local owner credentials required");
-      return;
-    }
-    const parsed = await parseBootstrapBody<{
-      devicePublicKey?: unknown;
-      deviceName?: string;
-    }>(req);
-    if (!parsed.ok) {
-      helpers.error(res, parsed.status, parsed.error);
-      return;
-    }
-    const body = parsed.body;
-    if (body.devicePublicKey === undefined) {
-      helpers.error(res, 400, "devicePublicKey required");
-      return;
-    }
-    const publicKey = parseDevicePublicKey(body.devicePublicKey);
-    if (!publicKey) {
-      helpers.error(res, 400, "Invalid devicePublicKey");
-      return;
-    }
-    const name = normalizeDeviceName(body.deviceName);
-    const outcome = ctx.pairing.enrollLocal({ publicKey, name });
-    if (outcome.kind === "conflict") {
-      helpers.error(res, 409, "key_enrolled_other_method");
-      return;
-    }
-    if (outcome.kind === "revoked") {
-      helpers.error(res, 403, "revoked");
-      return;
-    }
-    const identity = ensureIdentityMaterial(identityConfigForDataDir(ctx.storage.getDataDir()));
-    if (outcome.kind === "reused") {
-      helpers.json(res, {
-        deviceId: outcome.deviceId,
-        refreshChallenge: outcome.refreshChallenge,
-        serverFingerprint: identity.fingerprint,
-        serverName: hostname(),
-      });
-      return;
-    }
-    helpers.json(res, {
-      ...outcome.result,
-      serverFingerprint: identity.fingerprint,
-      serverName: hostname(),
-    });
-  }
-
   async function handleAuthChallenge(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const source = pairingSourceKey(req);
     const now = Date.now();
@@ -1086,10 +1032,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         decodeURIComponent(approvalMatch[1]),
         approvalMatch[2] as "approve" | "deny",
       );
-      return true;
-    }
-    if (path === "/auth/local-enroll" && method === "POST") {
-      await handleLocalEnroll(req, res, principal);
       return true;
     }
     if (path === "/auth/challenge" && method === "POST") {

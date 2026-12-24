@@ -459,7 +459,7 @@ enum TreeSitterHighlighter {
         GrammarRegistry.shared.supports(language)
     }
 
-    /// Shared token provider for iOS and Mac painters.
+    /// Shared token provider for painters.
     ///
     /// Uses tree-sitter when a grammar is registered. A registered language
     /// with a missing query paints as plain text rather than the line scanner.

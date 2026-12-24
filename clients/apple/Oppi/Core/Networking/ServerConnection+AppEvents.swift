@@ -159,15 +159,8 @@ extension ServerConnection {
 
     func approvePairingApproval(_ approval: PendingPairingApproval) async throws {
         guard let apiClient else { throw APIError.invalidResponse }
-        let key: any DeviceKey
-        if credentials?.resolvedScheme == .unix {
-            let fingerprint = credentials?.normalizedServerFingerprint ?? currentServerId ?? ""
-            key = try loadLocalDeviceKey(fingerprint)
-        } else {
-            key = try loadDeviceKey()
-        }
         let signature = try PairingApprovalSigning.signatureBase64URL(
-            key: key,
+            key: try loadDeviceKey(),
             approvalId: approval.id,
             keyThumbprint: approval.keyThumbprint
         )
@@ -321,9 +314,8 @@ extension ServerConnection {
     }
 
     /// What a pane can offer while this connection's server is unreachable
-    /// (`PaneConnectionStatus.unreachable`). Every connection today is to a
-    /// remote server, which can be tried again unless it refused this device's
-    /// pairing; the Mac's own server will answer Restart or Open Login Items here.
+    /// (`PaneConnectionStatus.unreachable`). A server can be tried
+    /// again unless it refused this device's pairing.
     var unreachableRemedy: PaneConnectionRemedy { devicePairing == .rejected ? .pairAgain : .retry }
 
     private func clearSessionScopedAppEventState(for event: AppEventMessage, sessionId: String) {

@@ -635,8 +635,7 @@ struct CohereConverterHeaderTests {
                 load: { _ in fatalError("load unused") },
                 convert: { _, _, _ in }
             ),
-            storageDirectory: outputDir,
-            isPlatformEnabled: true
+            storageDirectory: outputDir
         )
         #expect(store.state.isReady)
     }

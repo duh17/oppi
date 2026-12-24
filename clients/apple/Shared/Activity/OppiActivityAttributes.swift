@@ -60,7 +60,4 @@ struct OppiActivityAttributes {
     }
 }
 
-// ActivityKit's protocol is unavailable to Mac Catalyst in the SDK the app builds with.
-#if !targetEnvironment(macCatalyst)
 extension OppiActivityAttributes: ActivityAttributes {}
-#endif

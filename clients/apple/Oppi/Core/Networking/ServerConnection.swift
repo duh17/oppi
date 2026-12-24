@@ -47,9 +47,6 @@ final class ServerConnection {
     var httpAuthSession: DeviceAuthSession?
     /// Where this connection's device key comes from; a test hands in its own.
     let loadDeviceKey: () throws -> any DeviceKey
-    /// Per-server device key for same-Mac local Unix-socket servers
-    /// (`oppi.device-key.local.<serverFingerprint>`).
-    let loadLocalDeviceKey: (String) throws -> any DeviceKey
     /// Whether the server still accepts this device's pairing. The device-key
     /// session sets it from the one refresh the server refuses, and every screen
     /// reads it here, so the state is learned once and never guessed per screen.
@@ -312,13 +309,9 @@ final class ServerConnection {
     init(
         seenStorage: SessionSeenLedgerStorage? = nil,
         loadDeviceKey: (() throws -> any DeviceKey)? = nil,
-        loadLocalDeviceKey: ((String) throws -> any DeviceKey)? = nil,
         noticeTimerEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment()
     ) {
         self.loadDeviceKey = loadDeviceKey ?? { try DeviceKeyProvider.shared.loadOrCreate() }
-        self.loadLocalDeviceKey = loadLocalDeviceKey
-            ?? loadDeviceKey.map { loader in { _ in try loader() } }
-            ?? { try DeviceKeyProvider.shared.loadOrCreateLocal(serverFingerprint: $0) }
         extensionNotifyChipStore = ExtensionNotifyChipStore(environment: noticeTimerEnvironment)
         sessionStore = SessionStore(seenStorage: seenStorage)
         // Opening a session clears its notifications; the app icon badge counts down with the seen ledger.

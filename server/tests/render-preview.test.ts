@@ -65,7 +65,7 @@ const DEVICES = [
   { id: "dev-phone", name: "Sam's iPhone" },
   { id: "dev-phone2", name: "Old iPhone" },
   { id: "dev-pad", name: "Sam's iPad" },
-  { id: "dev-mac", name: "Sam's Mac" },
+  { id: "dev-studio", name: "Studio iPad" },
   { id: "dev-kitchen", name: "Kitchen iPad" },
 ];
 
@@ -395,11 +395,14 @@ const TWO_PAGES: RenderDeviceReport = {
 };
 
 describe("render preview: which device", () => {
-  it("asks an active phone or pad, the width's idiom first, and the Mac only when none is active", async () => {
+  it("asks an active phone or pad, the width's idiom first, and none that is not active", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     const pad = await FakeDevice.connect(harness, "dev-pad", { idiom: "pad" });
-    const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac", phase: "background" });
+    const studio = await FakeDevice.connect(harness, "dev-studio", {
+      idiom: "pad",
+      phase: "inactive",
+    });
 
     // The pad's active frame is newer, but a phone width asks the phone first.
     const forPhone = await create(harness, { prefer: "phone" });
@@ -412,16 +415,17 @@ describe("render preview: which device", () => {
     expect(await pad.requested()).toBe(forPad.id);
     await cancel(harness, forPad.id);
 
-    // Neither in the foreground: the Mac app, though it is hidden.
+    // The third comes to the front as the others leave it.
     await phone.declare({ idiom: "phone", phase: "background" });
     await pad.declare({ idiom: "pad", phase: "inactive" });
-    const forMac = await create(harness);
-    expect(forMac.device?.id).toBe("dev-mac");
-    expect(await mac.requested()).toBe(forMac.id);
-    await cancel(harness, forMac.id);
+    await studio.declare({ idiom: "pad" });
+    const forStudio = await create(harness);
+    expect(forStudio.device?.id).toBe("dev-studio");
+    expect(await studio.requested()).toBe(forStudio.id);
+    await cancel(harness, forStudio.id);
 
     // Only the chosen socket heard of each request.
-    await Promise.all([phone.barrier(), pad.barrier(), mac.barrier()]);
+    await Promise.all([phone.barrier(), pad.barrier(), studio.barrier()]);
     expect(phone.renderEvents()).toEqual([
       `render_requested:${forPhone.id}`,
       `render_settled:${forPhone.id}:cancelled`,
@@ -430,18 +434,18 @@ describe("render preview: which device", () => {
       `render_requested:${forPad.id}`,
       `render_settled:${forPad.id}:cancelled`,
     ]);
-    expect(mac.renderEvents()).toEqual([
-      `render_requested:${forMac.id}`,
-      `render_settled:${forMac.id}:cancelled`,
+    expect(studio.renderEvents()).toEqual([
+      `render_requested:${forStudio.id}`,
+      `render_settled:${forStudio.id}:cancelled`,
     ]);
   });
 
-  it("puts the Mac first for a Mac width, and otherwise the newest active frame of an idiom", async () => {
+  it("asks the newest active frame of an idiom, and of any when the width names none", async () => {
     const harness = await startHarness();
     const old = await FakeDevice.connect(harness, "dev-phone2", { idiom: "phone" });
     harness.clock.advance(1_000);
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
 
     const newest = await create(harness);
     expect(newest.device?.id).toBe("dev-phone");
@@ -454,11 +458,8 @@ describe("render preview: which device", () => {
     expect(again.device?.id).toBe("dev-phone2");
     await cancel(harness, again.id);
 
-    const forMac = await create(harness, { window: 1024, prefer: "mac" });
-    expect(forMac.device?.id).toBe("dev-mac");
-    await cancel(harness, forMac.id);
-    // A width in points prefers no idiom: the newest active phone or pad.
-    const points = await create(harness, { window: 600, prefer: undefined });
+    // `--width mac` and a width in points prefer no idiom: the newest active phone or pad.
+    const points = await create(harness, { window: 1024, prefer: undefined });
     expect(points.device?.id).toBe("dev-phone2");
     expect(phone.renderEvents()).toEqual([
       `render_requested:${newest.id}`,
@@ -470,13 +471,13 @@ describe("render preview: which device", () => {
     const harness = await startHarness();
     await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     await FakeDevice.connect(harness, "dev-pad", { idiom: "pad", phase: "background" });
-    const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    const studio = await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
 
-    const named = await create(harness, { device: "sam's mac" });
-    expect(named.device?.id).toBe("dev-mac");
+    const named = await create(harness, { device: "studio ipad" });
+    expect(named.device?.id).toBe("dev-studio");
     await cancel(harness, named.id);
-    const byIdiom = await create(harness, { device: "mac" });
-    expect(byIdiom.device?.id).toBe("dev-mac");
+    const byIdiom = await create(harness, { device: "ipad" });
+    expect(byIdiom.device?.id).toBe("dev-studio");
     await cancel(harness, byIdiom.id);
     const byId = await create(harness, { device: "dev-phone" });
     expect(byId.device?.id).toBe("dev-phone");
@@ -489,14 +490,32 @@ describe("render preview: which device", () => {
       reason: "No Oppi app is connected that can draw (Sam's iPad: in the background).",
       skipped: [{ device: "Sam's iPad", reason: "in the background" }],
     });
-    expect((await create(harness, { device: "ipad" })).reason).toBe(
-      "No Oppi app is connected that can draw (Sam's iPad: in the background).",
-    );
     expect((await create(harness, { device: "Nope" })).reason).toBe(
       'No paired device is named "Nope".',
     );
-    await mac.barrier();
-    expect(mac.renderEvents()).toHaveLength(4);
+    await studio.barrier();
+    expect(studio.renderEvents()).toHaveLength(4);
+  });
+
+  it("ignores an old build's mac frame, and refuses mac as an idiom to ask", async () => {
+    const harness = await startHarness();
+    const old = await FakeDevice.connect(harness, "dev-studio", {
+      idiom: "mac",
+    } as unknown as Partial<RenderProviderFrame>);
+    expect((await create(harness, { device: "dev-studio" })).reason).toBe(
+      "No Oppi app is connected that can draw (Studio iPad: its app does not draw previews).",
+    );
+    expect((await create(harness, { device: "mac" })).reason).toBe(
+      'No paired device is named "mac".',
+    );
+    const refused = await call(harness.base, OWNER, "POST", "/render/requests", {
+      ...createBody(),
+      prefer: "mac",
+    });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toBe("prefer is phone or pad.");
+    await old.barrier();
+    expect(old.renderEvents()).toEqual([]);
   });
 
   it("without a device that can draw, answers at once with each device and why it was passed over", async () => {
@@ -505,12 +524,12 @@ describe("render preview: which device", () => {
     await FakeDevice.connect(harness, "dev-phone2", { idiom: "phone", locked: true });
     await FakeDevice.connect(harness, "dev-pad", { idiom: "pad", available: false });
     // An app that predates render preview: connected, never declares itself.
-    await FakeDevice.connect(harness, "dev-mac");
+    await FakeDevice.connect(harness, "dev-studio");
 
     const view = await create(harness);
     expect(view.state).toBe("no_renderer");
     expect(view.reason).toBe(
-      "No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: App Lock is on; Sam's iPad: turned off; Sam's Mac: its app does not draw previews; Kitchen iPad: not connected).",
+      "No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: App Lock is on; Sam's iPad: turned off; Studio iPad: its app does not draw previews; Kitchen iPad: not connected).",
     );
   });
 
@@ -525,7 +544,7 @@ describe("render preview: which device", () => {
     const padded = await FakeDevice.connect(harness, "dev-pad");
     padded.ws.send(JSON.stringify({ ...PROVIDER_FRAME, padding: "x".repeat(1_024) }));
     await padded.barrier();
-    const newer = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    const newer = await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
     await newer.declare({ v: 2 } as unknown as Partial<RenderProviderFrame>);
 
     const view = await create(harness);
@@ -536,7 +555,7 @@ describe("render preview: which device", () => {
         { device: "Sam's iPhone", reason: "its app does not draw previews" },
         { device: "Old iPhone", reason: "not connected" },
         { device: "Sam's iPad", reason: "its app does not draw previews" },
-        { device: "Sam's Mac", reason: "its app does not draw previews" },
+        { device: "Studio iPad", reason: "its app does not draw previews" },
         { device: "Kitchen iPad", reason: "not connected" },
       ],
     });
@@ -550,7 +569,7 @@ describe("render preview: falling through", () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     const pad = await FakeDevice.connect(harness, "dev-pad", { idiom: "pad" });
-    const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    const studio = await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
     const view = await create(harness);
 
     expect(await phone.requested()).toBe(view.id);
@@ -566,19 +585,19 @@ describe("render preview: falling through", () => {
     harness.clock.advance(RENDER_FETCH_MS - 1);
     expect((await ownerView(harness, view.id)).device?.id).toBe("dev-pad");
     harness.clock.advance(1);
-    expect(await mac.requested()).toBe(view.id);
+    expect(await studio.requested()).toBe(view.id);
     await pad.barrier();
     expect(pad.renderEvents()).toEqual([
       `render_requested:${view.id}`,
       `render_settled:${view.id}:cancelled`,
     ]);
 
-    // The Mac never fetches: no device is left.
+    // The studio never fetches: no device is left.
     harness.clock.advance(RENDER_FETCH_MS);
     expect(await ownerView(harness, view.id)).toMatchObject({
       state: "no_renderer",
       reason:
-        "No Oppi app could draw it (Sam's iPhone: not in the foreground; Old iPhone: not connected; Sam's iPad: did not answer within 3 s; Sam's Mac: did not answer within 3 s; Kitchen iPad: not connected).",
+        "No Oppi app could draw it (Sam's iPhone: not in the foreground; Old iPhone: not connected; Sam's iPad: did not answer within 3 s; Studio iPad: did not answer within 3 s; Kitchen iPad: not connected).",
     });
   });
 
@@ -588,21 +607,21 @@ describe("render preview: falling through", () => {
       idiom: "phone",
       available: false,
     });
-    const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    const studio = await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
 
     const view = await create(harness);
-    expect(view.device?.id).toBe("dev-mac");
-    expect(await mac.requested()).toBe(view.id);
+    expect(view.device?.id).toBe("dev-studio");
+    expect(await studio.requested()).toBe(view.id);
     // The switch turned off after the request was sent: the app refuses, and nobody is left.
-    await mac.post(view.id, { state: "refused", reason: "switched_off" });
+    await studio.post(view.id, { state: "refused", reason: "switched_off" });
     expect((await ownerView(harness, view.id)).reason).toBe(
-      "No Oppi app could draw it (Sam's iPhone: turned off; Old iPhone: not connected; Sam's iPad: not connected; Sam's Mac: turned off; Kitchen iPad: not connected).",
+      "No Oppi app could draw it (Sam's iPhone: turned off; Old iPhone: not connected; Sam's iPad: not connected; Studio iPad: turned off; Kitchen iPad: not connected).",
     );
 
     expect((await create(harness, { device: "Sam's iPhone" })).reason).toBe(
       'Turned off on "Sam\'s iPhone".',
     );
-    mac.ws.close();
+    studio.ws.close();
     await vi.waitFor(async () =>
       expect((await create(harness)).reason).toBe('Turned off on "Sam\'s iPhone".'),
     );
@@ -613,20 +632,20 @@ describe("render preview: falling through", () => {
   it("a socket that closes falls through, drawing or not", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    const studio = await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
     const before = await create(harness);
     await phone.requested();
     await phone.post(before.id, { state: "drawing" });
     expect((await phone.put(before.id, 1, PNG("the phone's"))).status).toBe(200);
     phone.ws.close();
-    expect(await mac.requested()).toBe(before.id);
-    // The phone's page is not the Mac's.
-    await mac.post(before.id, { state: "drawing" });
+    expect(await studio.requested()).toBe(before.id);
+    // The phone's page is not the studio's.
+    await studio.post(before.id, { state: "drawing" });
     const report = { ...TWO_PAGES, pages: [TWO_PAGES.pages[0]] };
-    expect((await mac.post(before.id, { state: "done", report })).status).toBe(400);
+    expect((await studio.post(before.id, { state: "done", report })).status).toBe(400);
     await cancel(harness, before.id);
-    await mac.barrier();
-    expect(mac.renderEvents()).toEqual([
+    await studio.barrier();
+    expect(studio.renderEvents()).toEqual([
       `render_requested:${before.id}`,
       `render_settled:${before.id}:cancelled`,
     ]);
@@ -661,7 +680,7 @@ describe("render preview: falling through", () => {
     cleanups.push(() => broker.dispose());
     const phone = broker.attach("dev-phone", () => true);
     phone.frame({ ...PROVIDER_FRAME });
-    broker.attach("dev-mac", () => true).frame({ ...PROVIDER_FRAME, idiom: "mac" });
+    broker.attach("dev-studio", () => true).frame({ ...PROVIDER_FRAME, idiom: "pad" });
     const { id } = broker.create({
       caller: { kind: "cli" },
       subject: { kind: "document", markdown: "# A note\n", surface: "chat" },
@@ -672,16 +691,16 @@ describe("render preview: falling through", () => {
     });
     broker.post(id, "dev-phone", { state: "drawing" });
 
-    // The phone's socket closes while its page is being written; the Mac takes the request.
+    // The phone's socket closes while its page is being written; the studio takes the request.
     const late = broker.putPage(id, "dev-phone", 1, PNG("the phone's"));
     phone.closed();
-    broker.post(id, "dev-mac", { state: "drawing" });
+    broker.post(id, "dev-studio", { state: "drawing" });
     await expect(late).rejects.toMatchObject({ status: 409 });
     const folder = join(dataDir, "render-preview", id);
     expect(readdirSync(folder)).toEqual([]);
 
-    await broker.putPage(id, "dev-mac", 1, PNG("the Mac's"));
-    expect(readFileSync(join(folder, "page-1.png"))).toEqual(PNG("the Mac's"));
+    await broker.putPage(id, "dev-studio", 1, PNG("the studio's"));
+    expect(readFileSync(join(folder, "page-1.png"))).toEqual(PNG("the studio's"));
   });
 });
 
@@ -988,7 +1007,7 @@ describe("render preview: limits", () => {
     expect(fourth).toMatchObject({
       state: "no_renderer",
       reason:
-        "No Oppi app could draw it (Sam's iPhone: busy: its queue is full; Old iPhone: not connected; Sam's iPad: not connected; Sam's Mac: not connected; Kitchen iPad: not connected).",
+        "No Oppi app could draw it (Sam's iPhone: busy: its queue is full; Old iPhone: not connected; Sam's iPad: not connected; Studio iPad: not connected; Kitchen iPad: not connected).",
     });
 
     expect(await phone.requested()).toBe(first.id);
@@ -1004,7 +1023,7 @@ describe("render preview: limits", () => {
     const harness = await startHarness();
     await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     await FakeDevice.connect(harness, "dev-pad", { idiom: "pad" });
-    await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
+    await FakeDevice.connect(harness, "dev-studio", { idiom: "pad" });
     const live = [];
     for (let i = 0; i < 8; i += 1) live.push(await create(harness));
     expect(live.every((view) => view.state === "sent" || view.state === "queued")).toBe(true);
@@ -1176,7 +1195,7 @@ describe("oppi render without a picture", () => {
     writeFileSync(join(notes, "note.md"), NOTE);
     const { lines, exitCode } = await render(harness, [join(notes, "note.md")]);
     expect(lines[0]).toBe(
-      "picture: none. No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: not connected; Sam's iPad: not connected; Sam's Mac: not connected; Kitchen iPad: not connected).",
+      "picture: none. No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: not connected; Sam's iPad: not connected; Studio iPad: not connected; Kitchen iPad: not connected).",
     );
     expect(exitCode).toBe(0);
 
@@ -1246,7 +1265,7 @@ describe("merging a drawing into the report", () => {
       }),
       {
         requestId: "rr_merge",
-        device: "Sam's Mac",
+        device: "Studio iPad",
         report: { ...TWO_PAGES, renderer: { ...TWO_PAGES.renderer, ...renderer }, blocks },
         paths: new Map([
           [1, "/out/page-1.png"],
@@ -1286,12 +1305,10 @@ describe("merging a drawing into the report", () => {
     ).toBe(0);
   });
 
-  it("calls a Mac's picture exact only at the Mac's width", async () => {
-    const atPhone = reportLines(await merge([], { idiom: "mac", window: 393 }))[0];
-    expect(atPhone).toBe(
-      "picture: 2 pages · Sam's Mac · chat 361 pt · dark · text size L · Mac text metrics",
+  it("calls a picture exact for iPhone and iPad at any width", async () => {
+    const wide = reportLines(await merge([], { idiom: "pad", window: 1024 }))[0];
+    expect(wide).toBe(
+      "picture: 2 pages · Studio iPad · chat 361 pt · dark · text size L · exact for iPhone and iPad",
     );
-    const atMac = reportLines(await merge([], { idiom: "mac", window: 1024 }))[0];
-    expect(atMac).toMatch(/· exact for Mac$/);
   });
 });

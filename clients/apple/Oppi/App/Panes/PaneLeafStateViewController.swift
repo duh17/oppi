@@ -254,18 +254,6 @@ final class PaneLeafStateViewController: UIViewController {
                     message: String(localized: "This pane opens when the server is reachable."),
                     retry: RetryAction { [weak self] in self?.retry() }
                 ), palette: palette)
-            case .restart:
-                config = .loadState(.failed(
-                    title: String(localized: "\(name) Stopped"),
-                    message: String(localized: "Start the Oppi server on this Mac to open this pane."),
-                    retry: nil
-                ), palette: palette)
-            case .openLoginItems:
-                config = .loadState(.failed(
-                    title: String(localized: "\(name) Is Turned Off"),
-                    message: String(localized: "Turn on Oppi in System Settings › Login Items to open this pane."),
-                    retry: nil
-                ), palette: palette)
             case .pairAgain:
                 // The pane belongs to this server, so its second way on is Close
                 // Pane, not Switch Server.

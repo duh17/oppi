@@ -107,8 +107,8 @@ export async function cmdUninstall(flags: Record<string, string>): Promise<void>
   const systemd = process.platform === "linux" ? await import("../../systemd.js") : undefined;
   const launchd = process.platform === "darwin" ? await import("../../launchd.js") : undefined;
   const service = systemd ?? launchd;
-  // The service this home installed. A job loaded without that file is another home's or the
-  // Mac app's (same user, same launchd label), and stays.
+  // The service this home installed. A job loaded without that file is another home's
+  // (same user, same launchd label), and stays.
   const serviceFile = systemd?.systemdUnitPath() ?? launchd?.plistPath();
   const installed = systemd?.readInstalledUnit() ?? launchd?.readInstalledPlist() ?? null;
   // The service's data folder, else the one every other command uses.

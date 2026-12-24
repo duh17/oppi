@@ -13,11 +13,6 @@ protocol DeviceKeySealedStorage: Sendable {
 /// with the other Oppi keychain items so app extensions can reach it.
 struct KeychainDeviceKeyStorage: DeviceKeySealedStorage {
     static let defaultAccount = "oppi.device-key.v1"
-    /// Per-server Secure Enclave / Keychain slot for same-Mac local Unix-socket pairing
-    /// so rotating after a local revoke never disturbs remote servers' keys.
-    static func localAccount(for serverFingerprint: String) -> String {
-        "oppi.device-key.local.\(serverFingerprint)"
-    }
 
     private let account: String
 
@@ -105,50 +100,6 @@ enum DeviceKeyStore {
             container: lockContainer
         ) {
             try loadOrCreate(storage: storage, useEnclave: useEnclave)
-        }
-    }
-
-    /// An uncommitted candidate key created in memory/Enclave before persisting
-    /// to storage, so a failed enrollment never overwrites a working Keychain key.
-    struct PendingDeviceKey: Sendable {
-        let key: any DeviceKey
-        let sealedData: Data
-    }
-
-    /// Generate a fresh key without writing it to `storage` yet.
-    static func generateCandidate(useEnclave: @Sendable () -> Bool) -> PendingDeviceKey {
-        if useEnclave(), let key = try? SecureEnclave.P256.Signing.PrivateKey() {
-            return PendingDeviceKey(
-                key: EnclaveP256DeviceKey(privateKey: key),
-                sealedData: key.dataRepresentation
-            )
-        }
-        let key = P256.Signing.PrivateKey()
-        return PendingDeviceKey(
-            key: FallbackP256DeviceKey(privateKey: key),
-            sealedData: key.rawRepresentation
-        )
-    }
-
-    /// Atomically persist a previously generated candidate key into `storage`.
-    static func commitCandidate(
-        _ candidate: PendingDeviceKey,
-        storage: any DeviceKeySealedStorage
-    ) throws {
-        try storage.save(candidate.sealedData)
-    }
-
-    static func commitCandidateShared(
-        _ candidate: PendingDeviceKey,
-        storage: any DeviceKeySealedStorage,
-        lockContainer: URL,
-        lockId: String
-    ) throws {
-        try CrossProcessFileLock.withLock(
-            serverId: lockId,
-            container: lockContainer
-        ) {
-            try storage.save(candidate.sealedData)
         }
     }
 

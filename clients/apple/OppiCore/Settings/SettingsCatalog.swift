@@ -386,8 +386,7 @@ enum SettingsCatalog {
     )
 
     /// Phone Tools: calendar tools this device offers paired servers' sessions, each
-    /// call approved on the device; the switch at the top of the Phone page. The Mac has no Phone page
-    /// (`PlatformCapabilities.phoneToolsAvailable`); a flip reaches the servers at once (`SettingsStore.liveAfterWrite`).
+    /// call approved on the device; the switch at the top of the Phone page. A flip reaches the servers at once (`SettingsStore.liveAfterWrite`).
     static let phoneTools = SettingDeclaration<Bool>(
         id: phoneToolsId,
         key: AppPreferenceStore.PhoneTools.enabledKey,

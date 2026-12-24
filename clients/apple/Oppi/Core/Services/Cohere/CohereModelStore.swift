@@ -107,7 +107,6 @@ final class CohereModelStore {
     @ObservationIgnored private let availableDiskSpace: @Sendable () -> Int64?
     @ObservationIgnored private let checkExpensiveNetwork: @Sendable () async -> Bool
     @ObservationIgnored private let isAppForeground: @MainActor () -> Bool
-    @ObservationIgnored private let isPlatformEnabled: Bool
     @ObservationIgnored private let beginBackgroundTaskHandler: BackgroundTaskBeginner
     @ObservationIgnored private let endBackgroundTaskHandler: BackgroundTaskEnder
     @ObservationIgnored private let isPreviewFixed: Bool
@@ -128,10 +127,8 @@ final class CohereModelStore {
         availableDiskSpace: @escaping @Sendable () -> Int64? = { CohereModelStore.defaultAvailableDiskSpace() },
         isExpensiveNetwork: @escaping @Sendable () async -> Bool = { await CohereModelStore.probeExpensiveNetwork() },
         isAppForeground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState != .background },
-        isPlatformEnabled: Bool = PlatformCapabilities.cohereDictation,
         beginBackgroundTask: @escaping BackgroundTaskBeginner = { name, onExpire in
-            guard PlatformCapabilities.suspendsInBackground else { return .invalid }
-            return UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: onExpire)
+            UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: onExpire)
         },
         endBackgroundTask: BackgroundTaskEnder? = nil
     ) {
@@ -142,7 +139,6 @@ final class CohereModelStore {
         self.availableDiskSpace = availableDiskSpace
         self.checkExpensiveNetwork = isExpensiveNetwork
         self.isAppForeground = isAppForeground
-        self.isPlatformEnabled = isPlatformEnabled
         self.beginBackgroundTaskHandler = beginBackgroundTask
         if let endBackgroundTask {
             self.endBackgroundTaskHandler = endBackgroundTask
@@ -165,7 +161,6 @@ final class CohereModelStore {
         self.availableDiskSpace = { nil }
         self.checkExpensiveNetwork = { false }
         self.isAppForeground = { true }
-        self.isPlatformEnabled = true
         self.beginBackgroundTaskHandler = { _, _ in .invalid }
         self.endBackgroundTaskHandler = { _ in }
         self.isPreviewFixed = true
@@ -185,7 +180,6 @@ final class CohereModelStore {
         if isPreviewFixed {
             return state.isUnsupported ? .unsupported : .supported
         }
-        guard isPlatformEnabled else { return .unsupported }
         if state.isUnsupported { return .unsupported }
         switch hardwareSupport {
         case .none:
@@ -214,7 +208,7 @@ final class CohereModelStore {
     /// Starts downloading or resumes an interrupted download, then converts if in foreground.
     func startDownload() {
         guard !isPreviewFixed else { return }
-        guard isPlatformEnabled, !state.isUnsupported else { return }
+        guard !state.isUnsupported else { return }
         switch state {
         case .downloading, .converting, .ready, .unsupported:
             return
@@ -296,7 +290,7 @@ final class CohereModelStore {
     /// Triggers conversion when the app returns to foreground with `.downloaded` state.
     func startConversionIfNeeded() {
         guard !isPreviewFixed else { return }
-        guard isPlatformEnabled, !state.isUnsupported else { return }
+        guard !state.isUnsupported else { return }
         guard state == .downloaded, activeTask == nil else { return }
         guard isAppForeground() else { return }
         activeTask = Task { @MainActor [weak self] in
@@ -877,13 +871,6 @@ final class CohereModelStore {
     }
 
     private func restoreStateFromDisk() {
-        // Check platform BEFORE touching `factory.support()` so Catalyst never probes Metal.
-        guard isPlatformEnabled else {
-            hardwareSupport = false
-            state = .unsupported(reason: Self.unsupportedReasonText)
-            return
-        }
-
         if hardwareSupport == false {
             state = .unsupported(reason: Self.unsupportedReasonText)
             return
@@ -921,7 +908,7 @@ final class CohereModelStore {
     }
 
     private func startDeviceSupportProbeIfNeeded() {
-        guard isPlatformEnabled, hardwareSupport == nil, supportProbeTask == nil else { return }
+        guard hardwareSupport == nil, supportProbeTask == nil else { return }
         let supportClosure = factory.support
         let modelSpec = spec
         supportProbeTask = Task { @MainActor [weak self] in
@@ -941,7 +928,6 @@ final class CohereModelStore {
     /// Awaits the background hardware probe if it has not completed yet.
     func resolveDeviceSupportIfNeeded() async -> Bool {
         if isPreviewFixed { return !state.isUnsupported }
-        guard isPlatformEnabled else { return false }
         if let hardwareSupport {
             return hardwareSupport
         }

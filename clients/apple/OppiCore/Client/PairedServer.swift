@@ -7,21 +7,15 @@ import Foundation
 enum ServerScheme: String, Codable, Sendable {
     case http
     case https
-    case unix
 
     func baseURL(host: String, port: Int) -> URL? {
-        switch self {
-        case .unix:
-            return UnixSocketURL.baseURL(socketPath: host)
-        case .http, .https:
-            guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
-            let formattedHost = if host.contains(":"), !(host.hasPrefix("[") && host.hasSuffix("]")) {
-                "[\(host)]"
-            } else {
-                host
-            }
-            return URL(string: "\(rawValue)://\(formattedHost):\(port)")
+        guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
+        let formattedHost = if host.contains(":"), !(host.hasPrefix("[") && host.hasSuffix("]")) {
+            "[\(host)]"
+        } else {
+            host
         }
+        return URL(string: "\(rawValue)://\(formattedHost):\(port)")
     }
 }
 

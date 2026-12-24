@@ -7,8 +7,7 @@
  *   owner socket never gets one). The last frame wins; a closed socket withdraws it. A socket
  *   that never sends one is never asked, so an old app costs no wait.
  * - **Choice.** `--device` names one device or an idiom. Otherwise an `active` phone or pad, the
- *   idiom the width asks for first, then the newest `active` frame; then the Mac app in any
- *   phase (it keeps its sockets while hidden). `--width mac` puts the Mac first.
+ *   idiom the width asks for first, then the newest `active` frame.
  * - **One request.** `render_requested` goes to the chosen socket alone. The device fetches the
  *   request within 3 s and says within 3 s more whether it draws, or the next candidate is
  *   asked. A machine refusal (switched off, locked, not in front, busy) and a socket that closes
@@ -75,12 +74,11 @@ const NOT_CONNECTED = "not connected";
 const NO_PROVIDER = "its app does not draw previews";
 /** Devices that could never have drawn this request: they do not make a switch-off ambiguous. */
 const NOT_CANDIDATE = new Set([NOT_CONNECTED, NO_PROVIDER]);
-/** `--device phone|ipad|mac`. */
-const WANTED_IDIOMS: Record<string, RenderIdiom> = { phone: "phone", ipad: "pad", mac: "mac" };
+/** `--device phone|ipad`. */
+const WANTED_IDIOMS: Record<string, RenderIdiom> = { phone: "phone", ipad: "pad" };
 const IDIOM_WORDS: Record<RenderIdiom, string> = {
   phone: "an iPhone",
   pad: "an iPad",
-  mac: "a Mac",
 };
 const REFUSAL_WORDS: Record<string, string> = {
   not_active: "not in the foreground",
@@ -532,12 +530,8 @@ export class RenderPreviewBroker implements RenderProviderPort {
 
   private nextCandidate(record: RequestRecord): ProviderSocket | undefined {
     const prefer = record.input.prefer;
-    // Mac first only when the width asks for one; otherwise an active phone or pad, the asked
-    // idiom first, newest active frame first, then the Mac in any phase.
-    const tier = (idiom: RenderIdiom | undefined): number =>
-      prefer === "mac" ? (idiom === "mac" ? 0 : 1) : idiom === "mac" ? 2 : idiom === prefer ? 0 : 1;
-    const newest = (socket: ProviderSocket): number =>
-      socket.declared?.idiom === "mac" ? socket.frameAt : socket.activeAt;
+    // An active phone or pad: the asked idiom first, then the newest active frame.
+    const tier = (idiom: RenderIdiom | undefined): number => (idiom === prefer ? 0 : 1);
     return [...this.declaredSockets().values()]
       .filter(
         (socket) =>
@@ -546,7 +540,7 @@ export class RenderPreviewBroker implements RenderProviderPort {
           ineligibleReason(socket) === undefined,
       )
       .sort(
-        (a, b) => tier(a.declared?.idiom) - tier(b.declared?.idiom) || newest(b) - newest(a),
+        (a, b) => tier(a.declared?.idiom) - tier(b.declared?.idiom) || b.activeAt - a.activeAt,
       )[0];
   }
 
@@ -776,8 +770,8 @@ function ineligibleReason(socket: Pick<ProviderSocket, "declared">): string | un
   if (!frame) return NO_PROVIDER;
   if (!frame.available) return TURNED_OFF;
   if (frame.locked) return "App Lock is on";
-  // An iOS app that is not active cannot safely draw; the Mac app draws hidden.
-  if (frame.idiom !== "mac" && frame.phase !== "active") {
+  // An app that is not active cannot safely draw.
+  if (frame.phase !== "active") {
     return frame.phase === "background" ? "in the background" : "not in the foreground";
   }
   return undefined;
@@ -790,7 +784,7 @@ function callerFields(caller: RenderCaller): Record<string, unknown> {
 }
 
 const PHASES = new Set(["active", "inactive", "background"]);
-const IDIOMS = new Set(["phone", "pad", "mac"]);
+const IDIOMS = new Set(["phone", "pad"]);
 
 /** A `render_provider` frame, or undefined when it is not one this server reads. */
 export function parseProviderFrame(

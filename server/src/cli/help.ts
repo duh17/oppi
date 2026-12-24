@@ -630,7 +630,7 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       "Use this after config or runtime changes when Oppi runs as a background service.",
       "Without --drain the restart is immediate: busy sessions are interrupted and resume afterward.",
-      "--drain asks the server that owns this data directory (OPPI_DATA_DIR) to re-exec itself, so it also works for a foreground or Mac app server. A steer into a running turn, and messages a running session sends to its children, still go through. A session waiting on your answer does not hold the restart. At the --max-wait deadline the server restarts anyway: durable sessions continue their run, classic sessions are interrupted and continued. Exit code 4 means the running server predates --drain.",
+      "--drain asks the server that owns this data directory (OPPI_DATA_DIR) to re-exec itself, so it also works for a foreground server. A steer into a running turn, and messages a running session sends to its children, still go through. A session waiting on your answer does not hold the restart. At the --max-wait deadline the server restarts anyway: durable sessions continue their run, classic sessions are interrupted and continued. Exit code 4 means the running server predates --drain.",
     ],
     examples: [
       { command: "oppi server restart" },

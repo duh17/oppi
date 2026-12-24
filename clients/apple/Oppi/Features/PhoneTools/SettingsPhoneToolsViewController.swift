@@ -165,26 +165,23 @@ final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhone
     }
 }
 
-/// The Phone row that leads every paired server's MCP Servers page (`McpServersRouteViewController`) on iPhone and iPad:
-/// phone tools On or Off, opening the Phone page. The Mac offers no phone tools, so its pages have no row.
+/// The Phone row that leads every paired server's MCP Servers page (`McpServersRouteViewController`):
+/// phone tools On or Off, opening the Phone page.
 @MainActor
 enum PhoneToolsEntry {
-    /// Whether this build shows the row (`PlatformCapabilities.phoneToolsAvailable`).
-    static var shows: Bool { PlatformCapabilities.phoneToolsAvailable }
-
     /// What the row shows: On or Off, from the Phone page's switch.
     static var value: String {
-        PlatformCapabilities.phoneTools ? String(localized: "On") : String(localized: "Off")
+        AppPreferenceStore.PhoneTools.isEnabled ? String(localized: "On") : String(localized: "Off")
     }
 
     /// The line under the row's section: what the row is, on this device.
     static var footer: String {
-        String(localized: "Calendar tools on this \(PlatformCapabilities.deviceName) that agents can call. You approve each call here.")
+        String(localized: "Calendar tools on this \(ThisDevice.kind) that agents can call. You approve each call here.")
     }
 
     /// Draws `cell` as the row, opening the Phone page over `screen`. Its icon is this device: an iPhone or an iPad.
     static func configure(_ cell: SettingsIndexRowCell, from screen: UIViewController) {
-        let icon: IconRole = PlatformCapabilities.deviceBadgeIcon == .ipad ? .entityPad : .entityPhone
+        let icon: IconRole = ThisDevice.badgeIcon == .ipad ? .entityPad : .entityPhone
         cell.configure(
             title: String(localized: "Phone"),
             image: .symbol(icon.appleName),

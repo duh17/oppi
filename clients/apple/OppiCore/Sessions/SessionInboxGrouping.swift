@@ -100,7 +100,7 @@ struct SessionListSplit<Item> {
     var stopped: [Item]
 }
 
-/// Shared session-list sectioning for iOS and Mac lists.
+/// Session-list sectioning.
 enum SessionInboxGrouping {
     /// The one list of a server that marks its sessions, as its project pages order them: those with a
     /// mark above the rest, each group by what was used last.
