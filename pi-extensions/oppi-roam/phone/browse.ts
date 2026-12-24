@@ -158,7 +158,8 @@ const failureResponse = (error: unknown): HttpResponse => {
   return errorResponse(503, "Couldn't read files right now.");
 };
 
-function messageKeyOf(error: unknown): string | undefined {
+/** The key of the words Roam refused with, if it gave some. */
+export function messageKeyOf(error: unknown): string | undefined {
   if (!isChordError(error)) return undefined;
   return (error.details as { message?: { key?: string } } | undefined)?.message?.key;
 }
@@ -332,8 +333,11 @@ async function resolveProjectRoot(ctx: Ctx, placeId: WorkspaceId): Promise<Resol
   }
 }
 
-/** Resolves a session's (or subagent's `<session>.<conversation>`) current working folder as the signed-in person. */
-async function resolveSessionRoot(ctx: Ctx, chatId: string): Promise<ResolvedRoot> {
+/**
+ * The machine and folder where a session (or subagent `<session>.<conversation>`) works now, as the signed-in person;
+ * null while none is chosen.
+ */
+export async function workplaceOf(ctx: Ctx, chatId: string) {
   const target = parseChatId(chatId);
   const held = await sessionAt(ctx, target.session);
   held.release();
@@ -364,12 +368,17 @@ async function resolveSessionRoot(ctx: Ctx, chatId: string): Promise<ResolvedRoo
     const mainOwn = ownOf(main);
     const sessionLoc = mainOwn === undefined ? own : mainOwn;
     const keyOwn = target.kind === "subagent" ? ownOf(target.conversation) : undefined;
-    const chosen = keyOwn === undefined ? sessionLoc : keyOwn;
-    if (chosen === null) throw new BrowseFailure(404, "This session doesn't have a folder yet.", NO_FOLDER_CODE);
-    return { kind: "session", workspace: session, machine: chosen.machine, folder: chosen.folder };
+    return { session, at: keyOwn === undefined ? sessionLoc : keyOwn };
   } finally {
     agent.release();
   }
+}
+
+/** Resolves a session's (or subagent's) current working folder as the signed-in person. */
+async function resolveSessionRoot(ctx: Ctx, chatId: string): Promise<ResolvedRoot> {
+  const { session, at } = await workplaceOf(ctx, chatId);
+  if (at === null) throw new BrowseFailure(404, "This session doesn't have a folder yet.", NO_FOLDER_CODE);
+  return { kind: "session", workspace: session, machine: at.machine, folder: at.folder };
 }
 
 type OpenedRoot = {

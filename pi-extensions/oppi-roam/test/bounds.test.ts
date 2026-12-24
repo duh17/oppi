@@ -12,6 +12,14 @@ import { Pages } from "../phone/pages.ts";
 import { toolOutput } from "../phone/server.ts";
 import { providersIn } from "../phone/session.ts";
 
+const held = <T>(value: T) => ({ value, watch: async () => ({ value, start() {}, stop: async () => ({ kind: "stopped" }), closed: new Promise(() => {}) }) });
+/** What says where a made-up session works: on machine `m1`. */
+const worksOnM1 = (name: string | undefined) => {
+  if (name === "pi.things.things-list") return { list: held({ rows: [{ thing: "a1", kind: "pi.sessions.agent" }] }), release() {} };
+  if (name === "pi.sessions.agent") return { settings: held({ rows: [] }), location: held({ machine: "m1", folder: "/work" }), main: held("1"), release() {} };
+  return undefined;
+};
+
 it("bounds context ledgers map with LRU eviction", () => {
   const ctx = { principal: { kind: "person", person: "p1" } } as unknown as Ctx;
   const usage = (n: number) => ({
@@ -58,14 +66,13 @@ it("streams receiveUpload chunks instead of buffering the entire upload in memor
 
   const fakeCtx = {
     get: async (contract: { name?: string }) => {
-      if (contract?.name === "pi.environments.machines") {
-        return { machines: { value: { rows: [{ machine: "m1" }] }, watch: async () => ({ value: { rows: [{ machine: "m1" }] }, start: () => {}, stop: async () => ({ kind: "stopped" }), closed: new Promise(() => {}) }) } };
-      }
+      const works = worksOnM1(contract?.name);
+      if (works) return works;
       if (contract?.name === "pi.files.files") {
         return { attach: async () => ({ url: "/upload/slot", path: "/uploads/a.txt" }) };
       }
       // sessionAt(ctx, session) calls ctx.get(Workspace, ...)
-      return { info: { value: { workspace: "s1", kind: SessionWorkspace.name } } };
+      return { info: { value: { workspace: "s1", kind: SessionWorkspace.name } }, release() {} };
     },
   } as unknown as Ctx;
 
@@ -145,14 +152,9 @@ it("refuses cut or errored uploads with a clear error and consumes attachments o
   try {
     const fakeCtx = {
       get: async (contract: { name?: string }) => {
-        if (contract?.name === "pi.things.workspace") return { info: { value: { workspace: "s1", kind: SessionWorkspace.name } } };
-        if (contract?.name === "pi.environments.machines")
-          return {
-            machines: {
-              value: { rows: [{ machine: "m1" }] },
-              watch: async () => ({ value: { rows: [{ machine: "m1" }] }, start() {}, stop: async () => {} }),
-            },
-          };
+        if (contract?.name === "pi.things.workspace") return { info: { value: { workspace: "s1", kind: SessionWorkspace.name } }, release() {} };
+        const works = worksOnM1(contract?.name);
+        if (works) return works;
         if (contract?.name === "pi.files.files") return { attach: async () => ({ url: "/put", path: "/tmp/file.bin" }) };
         throw new Error(`unexpected ${contract?.name}`);
       },

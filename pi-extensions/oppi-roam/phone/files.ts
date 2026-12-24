@@ -2,14 +2,14 @@
 // with the one-use addresses `Files` answers the signed-in person, so Roam's checks and its uploads folder apply.
 
 import { randomBytes } from "node:crypto";
-import { type Ctx, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
-import { Machines } from "@earendil-works/pi-roam/v1/environments";
+import { type Ctx, idOf, ThingsList, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { Machine, type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { Files } from "@earendil-works/pi-roam/v1/files";
 import { inputMentions } from "@earendil-works/pi-roam/v1/harness";
 import type { MentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import type { Entry, JsonRecord } from "../core/oppi.js";
-import { streamDownload } from "./browse.ts";
+import { messageKeyOf, streamDownload, workplaceOf } from "./browse.ts";
 import { attachmentTarget, FILE_MENTION, type FileSubject, imageTypeOf } from "./entries.ts";
 import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
 
@@ -61,16 +61,35 @@ export async function createUpload(session: string, body: JsonRecord, ctx: Ctx):
   return { uploadId: id, contentUrl: `/attachments/${id}/content`, expiresAt };
 }
 
+/**
+ * The machine a file for chat `chatId` goes to, as Roam's composer has it: where that conversation works, else This
+ * device. One that can't be reached is refused, never replaced by another: the agent would look for the file there.
+ */
+async function machineFor(ctx: Ctx, chatId: string, workspace: WorkspaceId): Promise<MachineId> {
+  const { at } = await workplaceOf(ctx, chatId);
+  if (at !== null) return at.machine;
+  const devices = await ctx.get(ThingsList, { workspace, kind: ThisDevice.name, from: "" });
+  try {
+    const device = (await until(devices.list, () => true, ctx)).rows.at(-1);
+    const machine = device && idOf(Machine, device);
+    if (!machine) throw new Error("This session has no computer for files.");
+    return machine;
+  } finally {
+    devices.release();
+  }
+}
+
 /** Lands an upload's bytes in the session's uploads folder on its machine; answers what a message refers to. */
 export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx): Promise<JsonRecord> {
   const upload = uploads.get(request.params.attachment ?? "");
   if (upload === undefined || upload.session !== request.params.session) throw new Error("This upload is gone. Attach the file again.");
   const workspace = upload.workspace;
-  const machines = await ctx.get(Machines, { workspace });
-  const [machine] = (await until(machines.machines, (list) => list.rows.length > 0, ctx)).rows;
-  if (machine === undefined) throw new Error("This session has no machine for files.");
-  const files = await ctx.get(Files, { workspace, machine: machine.machine });
-  const slot = await files.attach({ name: upload.name }, ctx);
+  const machine = await machineFor(ctx, upload.session, workspace);
+  const files = await ctx.get(Files, { workspace, machine });
+  const slot = await files.attach({ name: upload.name }, ctx).catch((error: unknown) => {
+    if (messageKeyOf(error) === "unreachable") throw new Error("The computer this chat works on can't be reached now. The file wasn't sent.");
+    throw error;
+  });
   const headerRaw = request.headers?.get("content-length");
   const headerSize = headerRaw !== null && headerRaw !== undefined && /^\d+$/.test(headerRaw.trim()) ? Number(headerRaw.trim()) : undefined;
   if (headerSize !== undefined && headerSize > UPLOAD_MAX) throw new Error("This file is larger than 100 MB.");
@@ -116,7 +135,7 @@ export async function receiveUpload(request: HttpRequest, port: number, ctx: Ctx
   const expected = upload.expectedSize ?? headerSize;
   if (expected !== undefined && sizeBytes !== expected) throw new Error("The upload was cut short. Attach the file again.");
   if (!landed.ok) throw new Error(`Pi Roam didn't take the file (${landed.status}).`);
-  upload.subject = { machine: machine.machine, path: slot.path };
+  upload.subject = { machine, path: slot.path };
   return {
     attachment: {
       type: "attachment",

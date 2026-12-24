@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, createHost, type Ctx, defineFacet, idOf, PI_WORKSPACE, type PiRoamPrincipal, ThingsList, until } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, createHost, type Ctx, defineFacet, idOf, PI_WORKSPACE, type PiRoamPrincipal, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { createHttp, Http, OneThing, ServerRuntime, WebSocket, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { ConversationChoice, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, ConversationChoice, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
-import { createUpload, receiveUpload } from "../phone/files.ts";
+import { createUpload, mentionsOf, receiveUpload } from "../phone/files.ts";
 import { placesNow } from "../phone/places.ts";
 import { closeSocket } from "../phone/server.ts";
-import { createSession, modelsIn } from "../phone/session.ts";
+import { createSession, modelsIn, openSession } from "../phone/session.ts";
 import { appEvents, sendFrame, sessionSocket } from "../phone/socket.ts";
 import { type Roam, roam } from "./roam.ts";
 
@@ -316,6 +318,71 @@ it("binds uploaded attachments to their target session and consumes them on disp
     const replay = await chat.ask({ type: "prompt", message: "Again", attachments: [{ id: uploadId, name: "secret.txt" }], clientTurnId: "t-a2" });
     assert.equal(replay.success, false, "replayed attachment must be refused");
   });
+});
+
+/** `ctx` with the session's agent working at `location`. */
+const elsewhere = (ctx: Ctx, location: { machine: string; folder: string }) => {
+  const at = { value: location, watch: async () => ({ value: location, start() {}, stop: async () => ({ kind: "stopped" }), closed: new Promise(() => {}) }) };
+  return new Proxy(ctx, {
+    get(target, prop) {
+      const own = Reflect.get(target, prop, target);
+      if (prop !== "get") return typeof own === "function" ? own.bind(target) : own;
+      return async (type: { name?: string }, ...rest: never[]) => {
+        const held = await (target.get as (...args: unknown[]) => Promise<object>)(type, ...rest);
+        if (type.name !== AgentKind.name) return held;
+        return new Proxy(held, {
+          get(agent, name) {
+            const value = name === "location" ? at : Reflect.get(agent, name, agent);
+            return typeof value === "function" ? value.bind(agent) : value;
+          },
+        });
+      };
+    },
+  });
+};
+
+it("sends an attachment to the computer its conversation works on, though another is listed first", async () => {
+  const port = (await pi.server.host.registry(ServerRuntime, context)).value.listening()!.port;
+  const { signIn } = await pi.server.host.root(
+    async (ctx) => (await ctx.get(SignIns, {})).issue({ person: ann.person, name: ann.name, provider: "test", subject: "d2", label: "Test", kind: "device" }, ctx),
+    context,
+  );
+  const as = <T>(work: (ctx: Ctx) => Promise<T>) => pi.as({ ...ann, signIn }, (ctx) => work(ctx as Ctx));
+  // Nothing listens there: a computer that is off.
+  const address = { host: "127.0.0.1", port: 1, user: "alex" };
+  const { thing: attic } = await pi.at(ann, PI_WORKSPACE, (held, ctx) =>
+    held.makeThing({ kind: "pi.ssh.host", name: "Attic", input: { address, hostKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpMadeUpMadeUpMadeUpMadeUpMadeUpMade"], signIn: { kind: "system" } } }, ctx),
+  );
+  try {
+    const session = await as((ctx) => createSession(ctx, PI_WORKSPACE, {}));
+    const attach = (worksOn?: string) =>
+      as(async (real) => {
+        // Roam moves no session to a computer that is off: this one went off since.
+        const ctx = worksOn === undefined ? real : elsewhere(real, { machine: worksOn, folder: "/work" });
+        const id = String((await createUpload(session, { name: "note.txt", mimeType: "text/plain", sizeBytes: 5 }, ctx)).uploadId);
+        await receiveUpload({ params: { session, attachment: id }, async *body() { yield new TextEncoder().encode("beans"); } } as never, port, ctx);
+        const [mention] = mentionsOf(session, [{ id, name: "note.txt" }]);
+        return mention!.subject as unknown as { machine: string; path: string };
+      });
+    const here = await as(async (ctx) => {
+      const machines = await until((await ctx.get(Machines, { workspace: session as never })).machines, ({ rows }) => rows.length === 2, ctx);
+      assert.equal(machines.rows[0]?.machine, attic);
+      return machines.rows[1]!.machine as string;
+    });
+    const sent = await attach();
+    assert.deepEqual([sent.machine, readFileSync(sent.path, "utf8")], [here, "beans"]);
+
+    // No place chosen: This device, as in Roam's composer.
+    await as(async (ctx) => {
+      const { agent } = await openSession(ctx, session);
+      await withTicks(agent, "configure")!.moveLocation({ location: null }, ctx);
+      await until(agent.location, (at) => at === null, ctx);
+    });
+    assert.equal((await attach()).machine, here);
+    await assert.rejects(attach(attic), /The computer this chat works on can't be reached now/);
+  } finally {
+    await pi.at(ann, PI_WORKSPACE, (held, ctx) => held.removeThing({ thing: attic }, ctx));
+  }
 });
 
 it("terminates sessionSocket and appEvents sockets when unsent data passes the limit", async () => {
