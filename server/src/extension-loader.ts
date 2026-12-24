@@ -9,14 +9,11 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { expandHome } from "./shared/path-utils.js";
 
-import {
-  DefaultPackageManager,
-  SettingsManager,
-  type ResolvedResource,
-} from "@earendil-works/pi-coding-agent";
+import { SettingsManager, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 
 import { PiSettingsOperationError } from "./settings/pi-resource-errors.js";
 import { offerShippedAutoName } from "./auto-name-package.js";
+import { resolveInstalledPiResources } from "./installed-pi-resources.js";
 
 const DEFAULT_AGENT_DIR = join(homedir(), ".pi", "agent");
 
@@ -184,14 +181,11 @@ async function resolveConfiguredHostExtensionResources(
     projectTrusted: options.projectTrusted ?? true,
   });
   throwIfSettingsErrors(settingsManager, "load");
-  const packageManager = new DefaultPackageManager({
+  const resolved = await resolveInstalledPiResources({
     cwd,
     agentDir,
     settingsManager: offerShippedAutoName(settingsManager, agentDir),
   });
-
-  // Do not auto-install missing packages from the server route.
-  const resolved = await packageManager.resolve(async () => "skip");
   throwIfSettingsErrors(settingsManager, "resolve");
   return resolved.extensions;
 }
@@ -210,7 +204,7 @@ function listFromResolvedResources(
   resources: ResolvedResource[],
   options: { includeDisabled: boolean },
 ): HostExtensionInfo[] {
-  // DefaultPackageManager.resolve() already returns resources in pi precedence order.
+  // Pi's resolution already returns resources in pi precedence order.
   // Keep first name collision to mirror native pi behavior.
   const byName = new Map<string, HostExtensionInfo>();
 

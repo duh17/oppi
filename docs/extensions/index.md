@@ -21,7 +21,7 @@ To turn extensions on and off as a user, see [Settings](../settings.md#extension
 
 While the server's **Durable Sessions** setting is on (it is off by default), new sessions are [durable](../sessions.md#durable-sessions) unless started on Classic, so an extension reaches them only with a plugin beside it. Classic gets fixes only.
 
-Oppi never runs `pi install` and installs no extension by itself. A project's `.pi/extensions` load only when the project is [trusted](../mcp.md#project-trust).
+Oppi never runs `pi install`. As in Pi, a host session start installs missing packages that Pi's settings list; a project's own list counts only when the project is trusted. A sandbox session does not install the packages its workspace lists. The app's lists of prompts, Skills, and extensions show only what is installed. A project's `.pi/extensions` load only when the project is [trusted](../mcp.md#project-trust).
 
 A Pi package whose extensions touch nothing on the host, such as one whose only tool asks the user, can declare `"oppi": { "classicRuntimes": ["host", "sandbox"] }` in its `package.json` to load in sandbox sessions.
 

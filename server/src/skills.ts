@@ -20,12 +20,8 @@ import { join } from "node:path";
 import { isPathWithinRoot } from "./shared/path-utils.js";
 import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
-import {
-  DefaultPackageManager,
-  loadSkills,
-  SettingsManager,
-  type Skill,
-} from "@earendil-works/pi-coding-agent";
+import { loadSkills, SettingsManager, type Skill } from "@earendil-works/pi-coding-agent";
+import { resolveInstalledPiResources } from "./installed-pi-resources.js";
 import { createLogger } from "./logger.js";
 import { serverResourceId } from "./server-resource-id.js";
 
@@ -99,7 +95,7 @@ export class SkillRegistry extends EventEmitter {
   /**
    * Resolve skill paths from pi settings (packages + skills arrays).
    *
-   * Uses the SDK's SettingsManager + DefaultPackageManager to discover
+   * Uses the SDK's SettingsManager + package resolution to discover
    * skills from `pi install`-ed packages and settings-declared skill
    * directories — the same logic pi uses at startup.
    *
@@ -111,15 +107,11 @@ export class SkillRegistry extends EventEmitter {
     this.packageSkillsResolved = true;
 
     try {
-      const settingsManager = SettingsManager.create(SKILLS_SDK_CWD, HOST_AGENT_DIR);
-      const packageManager = new DefaultPackageManager({
+      const resolved = await resolveInstalledPiResources({
         cwd: SKILLS_SDK_CWD,
         agentDir: HOST_AGENT_DIR,
-        settingsManager,
+        settingsManager: SettingsManager.create(SKILLS_SDK_CWD, HOST_AGENT_DIR),
       });
-
-      // Skip missing packages — don't auto-install in server context
-      const resolved = await packageManager.resolve(async () => "skip");
 
       // Collect enabled skill paths, excluding those already under scanDirs
       // (those are loaded by scan() directly to avoid double-loading).
@@ -184,7 +176,7 @@ export class SkillRegistry extends EventEmitter {
 
     // Load skills resolved from pi packages/settings.
     // These are individual file paths (SKILL.md or top-level .md) from
-    // DefaultPackageManager.resolve(). Feed them to loadSkills which
+    // resolvePackageSkills(). Feed them to loadSkills which
     // handles both files and directories, validates frontmatter, etc.
     if (this.packageSkillPaths.length > 0) {
       try {

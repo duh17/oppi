@@ -6,7 +6,6 @@ import { expandHome, isPathWithinRoot } from "../shared/path-utils.js";
 
 import {
   CONFIG_DIR_NAME,
-  DefaultPackageManager,
   SettingsManager,
   getAgentDir,
   loadSkills,
@@ -24,6 +23,7 @@ import {
   scanDirectories,
 } from "../host.js";
 import { listConfiguredHostExtensionResources } from "../extension-loader.js";
+import { resolveInstalledPiResources } from "../installed-pi-resources.js";
 import {
   isShippedAutoNameSource,
   offerShippedAutoName,
@@ -95,17 +95,16 @@ async function resolvePiResources(
 ): Promise<{
   agentDir: string;
   settingsManager: SettingsManager;
-  resolved: Awaited<ReturnType<DefaultPackageManager["resolve"]>>;
+  resolved: Awaited<ReturnType<typeof resolveInstalledPiResources>>;
 }> {
   const agentDir = getAgentDir();
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
   throwIfPiSettingsErrors(settingsManager, "load");
-  const packageManager = new DefaultPackageManager({
+  const resolved = await resolveInstalledPiResources({
     cwd,
     agentDir,
     settingsManager: offerShippedAutoName(settingsManager, agentDir),
   });
-  const resolved = await packageManager.resolve(async () => "skip");
   throwIfPiSettingsErrors(settingsManager, "resolve");
   return { agentDir, settingsManager, resolved };
 }

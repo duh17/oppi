@@ -39,6 +39,7 @@ import {
   type EventBus,
   SessionManager as PiSessionManager,
   createEventBus,
+  type DefaultPackageManager,
   DefaultResourceLoader,
   ModelRuntime,
   ModelRegistry,
@@ -144,6 +145,7 @@ import { keepAutoDiscoveryOffHost, resolveSandboxExtensions } from "./sandbox-ho
 import { canonicalServerResourcePath } from "./server-resource-id.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
 import { hostMountValidationError } from "./host.js";
+import { useGlobalNpmCommand } from "./installed-pi-resources.js";
 import { keepPreviousPiDefaults } from "./pi-defaults.js";
 import { resolveSessionWorkRoot } from "./session-work-root.js";
 import { resolveSandboxGuestCwd } from "./workspace-folder.js";
@@ -563,6 +565,36 @@ function keepSandboxSkillDiscoveryOffHost(loader: DefaultResourceLoader): void {
   keepAutoDiscoveryOffHost((loader as unknown as { packageManager?: unknown }).packageManager);
   const extendResources = loader.extendResources.bind(loader);
   loader.extendResources = (paths) => extendResources({ ...paths, skillPaths: [] });
+}
+
+/**
+ * Keep a classic sandbox start from installing the packages its workspace's `.pi/settings.json`
+ * lists: Pi installs on the host. Installed ones load as before, and the user's own missing
+ * packages still install. Call after `keepSandboxSkillDiscoveryOffHost`, which checks that this
+ * Pi version has the `packageManager` field.
+ */
+function skipSandboxProjectInstalls(
+  loader: DefaultResourceLoader,
+  settings: SettingsManager,
+  onSkipped: (sources: string[]) => void,
+): void {
+  const { packageManager } = loader as unknown as { packageManager: DefaultPackageManager };
+  const resolve = packageManager.resolve.bind(packageManager);
+  packageManager.resolve = async () => {
+    const listed = new Set(
+      settings
+        .getProjectSettings()
+        .packages?.map((entry) => (typeof entry === "string" ? entry : entry.source)),
+    );
+    const skipped: string[] = [];
+    const resolved = await resolve(async (source) => {
+      if (!listed.has(source)) return "install";
+      skipped.push(source);
+      return "skip";
+    });
+    if (skipped.length > 0) onSkipped(skipped);
+    return resolved;
+  };
 }
 
 /**
@@ -1226,6 +1258,8 @@ export class SdkBackend implements AgentBackend {
       const settingsManager = keepPreviousPiDefaults(
         SettingsManager.create(hostCwd, runtimeAgentDir, { projectTrusted: !trustManagedProject }),
       );
+      // A sandbox never asks for trust, so its project settings name no command for the host.
+      if (sandboxMode) useGlobalNpmCommand(settingsManager);
       let sessionTrust: boolean | undefined;
       // The Agent's own plugin selection decides the classic extension list; undefined is Pi
       // discovery. It is resolved before the trust decision, which bootstraps the project-trust
@@ -1557,7 +1591,13 @@ export class SdkBackend implements AgentBackend {
             }
           : {}),
       });
-      if (sandboxMode) keepSandboxSkillDiscoveryOffHost(loader);
+      if (sandboxMode) {
+        keepSandboxSkillDiscoveryOffHost(loader);
+        skipSandboxProjectInstalls(loader, settingsManager, (sources) => {
+          const warning = `This sandbox did not load packages its workspace's .pi/settings.json lists, because they are not installed and installing runs on the server, outside the sandbox: ${sources.join(", ")}.`;
+          session.warnings = [...new Set([...(session.warnings ?? []), warning])];
+        });
+      }
       const reload = loader.reload.bind(loader);
       loader.reload = async (options) => {
         selectedResourceReloadError = undefined;

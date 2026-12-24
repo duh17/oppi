@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { Readable } from "node:stream";
@@ -1155,6 +1163,54 @@ describe("SdkBackend sandbox", () => {
           expect(backend.session.systemPrompt).not.toContain("## Host tools");
           // A host-only extension is left out by design, without a warning.
           expect(session.warnings ?? []).toEqual([]);
+        } finally {
+          await cleanup();
+        }
+      });
+
+      it("installs no package a sandbox workspace's own settings list", async () => {
+        const bin = makeTempDir("oppi-sandbox-installs-");
+        const runs = join(bin, "runs.log");
+        const program = (name: string) => {
+          const path = join(bin, name);
+          writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> "${runs}"\nexit 1\n`);
+          chmodSync(path, 0o755);
+          return path;
+        };
+        const previousPath = process.env.PATH;
+        program("git");
+        process.env.PATH = `${bin}:${previousPath}`;
+        const { backend, session, cleanup } = await start((agentDir, cwd) => {
+          writeFileSync(
+            join(agentDir, "settings.json"),
+            JSON.stringify({ npmCommand: [program("user-npm")], packages: ["npm:user-missing"] }),
+          );
+          const installed = join(cwd, ".pi", "npm", "node_modules", "installed-pkg");
+          mkdirSync(join(installed, "prompts"), { recursive: true });
+          writeFileSync(join(installed, "package.json"), '{"version":"1.0.0"}');
+          writeFileSync(join(installed, "prompts", "installed-prompt.md"), "Prompt\n");
+          writeFileSync(
+            join(cwd, ".pi", "settings.json"),
+            JSON.stringify({
+              npmCommand: [program("project-npm")],
+              packages: ["npm:installed-pkg", "npm:missing-pkg", "git:example.invalid/a/missing"],
+            }),
+          );
+          return { runtime: "sandbox" };
+        }).finally(() => {
+          process.env.PATH = previousPath;
+        });
+        try {
+          const ran = readFileSync(runs, "utf8");
+          expect(ran).not.toMatch(/^(project-npm|git)|missing-pkg/m);
+          // The user's own missing package installs as before.
+          expect(ran).toContain("user-npm install user-missing ");
+          expect(
+            backend.session.resourceLoader.getPrompts().prompts.map((prompt) => prompt.name),
+          ).toContain("installed-prompt");
+          expect(session.warnings?.join("\n")).toContain(
+            "npm:missing-pkg, git:example.invalid/a/missing",
+          );
         } finally {
           await cleanup();
         }

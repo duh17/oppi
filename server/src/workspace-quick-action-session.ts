@@ -10,6 +10,7 @@ import {
 import { getCommitDetail } from "./git-commits.js";
 import { gitTrustForWorkspace } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
+import { resolveInstalledPiResources } from "./installed-pi-resources.js";
 import { normalizePath } from "./shared/path-utils.js";
 import { getGitStatus } from "./git-status.js";
 import { workspaceMountRoot } from "./session-work-root.js";
@@ -40,18 +41,37 @@ export async function loadWorkspacePromptTemplates(
 ): Promise<PromptTemplate[]> {
   const cwd = workspaceMountRoot(workspace, { create: true });
   const agentDir = getAgentDir();
-  const settingsManager = SettingsManager.create(cwd, agentDir);
+  const resolved = await resolveInstalledPiResources({
+    cwd,
+    agentDir,
+    settingsManager: SettingsManager.create(cwd, agentDir),
+  });
+  const scopes = new Map(
+    resolved.prompts
+      .filter((resource) => resource.enabled)
+      .map((resource) => [resource.path, resource.metadata.scope]),
+  );
+  // The loader resolves packages too, and installs missing ones, so it gets no settings: it only
+  // reads the prompt files found above, whose scope it then cannot know.
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir,
-    settingsManager,
+    settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
+    additionalPromptTemplatePaths: [...scopes.keys()],
     noExtensions: true,
     noSkills: true,
+    noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
   });
   await loader.reload();
-  return loader.getPrompts().prompts;
+  return loader.getPrompts().prompts.map((prompt) => ({
+    ...prompt,
+    sourceInfo: {
+      ...prompt.sourceInfo,
+      scope: scopes.get(prompt.filePath) ?? prompt.sourceInfo.scope,
+    },
+  }));
 }
 
 function substitutePromptTemplateArgs(content: string, args: string[]): string {
