@@ -55,6 +55,8 @@ type Stored = {
   phones: Record<string, Phone>;
   /** Since when alerts tell of paired devices: the first start that could. */
   alertsFrom?: number;
+  /** Since when Roam's Inbox tells of each (`pairing/notices.ts`): the first start that could. */
+  noticesFrom?: number;
 };
 
 /** Where phones reach this plugin: an https address leading to `BASE`, and its certificate's pin when self-signed. */
@@ -114,7 +116,15 @@ export class Devices {
     });
     // Cut off between its key and its sign-in: nobody can use it, and it would keep the next device waiting.
     for (const { id, revokedAt } of this.#devices) if (revokedAt === undefined && this.phone(id) === undefined) this.#drop(id);
-    if (this.#stored.alertsFrom === undefined) this.#save({ ...this.#stored, alertsFrom: Date.now() });
+    if (this.#stored.alertsFrom === undefined || this.#stored.noticesFrom === undefined)
+      this.#save({ ...this.#stored, alertsFrom: this.#stored.alertsFrom ?? Date.now(), noticesFrom: this.#stored.noticesFrom ?? Date.now() });
+    // An invite ends with the run that made it: nobody knows of it any more, and its page says that it is gone. Below the
+    // saves that can fail this start: tried again after that, it would put this start's list over a newer one.
+    const { pairingToken, pairingTokenExpiresAt: _until, pairingTokenOrigin: _origin, ...auth } = this.#stored.auth;
+    if (pairingToken !== undefined) {
+      this.#stored = { ...this.#stored, auth };
+      this.#saveSoon();
+    }
     this.pairing = new DevicePairing({
       storage: {
         consumePairingToken: (token, admit, key) => {
@@ -217,13 +227,27 @@ export class Devices {
     this.#retry.unref?.();
   }
 
+  /** Writes what already counts in memory, later when it can't be written now. */
+  #saveSoon(): void {
+    this.#dirty = true;
+    try {
+      this.#write(this.#stored);
+    } catch (error) {
+      this.#log(`saving paired devices: ${error instanceof Error ? error.message : String(error)}`);
+      this.#scheduleRetry();
+    }
+  }
+
   #save(stored: Stored): void {
     this.#write(stored);
     this.#stored = stored;
   }
 
-  /** A signed one-use invite (`oppi://connect…`) for a phone to pair at `address`; an earlier unused one stops working. */
-  invite(address: Address, name: string): { url: string; expiresAt: number } {
+  /**
+   * A signed one-use invite (`oppi://connect…`) for a phone to pair at `address`; an earlier unused one stops working,
+   * and so does this one when the plugin starts anew. `open`: whether nobody used it yet and no other took its place.
+   */
+  invite(address: Address, name: string): { url: string; expiresAt: number; open(): boolean } {
     const at = new URL(address.url);
     const pairingToken = `pt_${randomBytes(24).toString("base64url")}`;
     const expiresAt = Date.now() + INVITE_MS;
@@ -251,7 +275,7 @@ export class Devices {
       signature: sign(null, payload, this.identity.privateKeyPem).toString("base64url"),
     };
     const invite = Buffer.from(JSON.stringify(envelope)).toString("base64url");
-    return { url: `oppi://connect?${new URLSearchParams({ v: "3", invite })}`, expiresAt };
+    return { url: `oppi://connect?${new URLSearchParams({ v: "3", invite })}`, expiresAt, open: () => this.#stored.auth.pairingToken === pairingToken };
   }
 
   /**
@@ -364,11 +388,14 @@ export class Devices {
     return new Map(Object.entries(this.#stored.phones).map(([id, phone]) => [phone.signIn, id]));
   }
 
-  /** The phones paired now, each with the key it paired with. */
-  paired(): readonly (Phone & { readonly device: string; readonly key: unknown })[] {
-    return this.#devices.flatMap(({ id, publicKey }) => {
+  /**
+   * The phones paired now, each with the key it paired with, the device's own name, since when, its last use, and whether
+   * the Inbox is to tell of it (`fresh`).
+   */
+  paired(): readonly (Phone & { readonly device: string; readonly key: unknown; readonly called: string; readonly at: number; readonly used: number; readonly fresh: boolean })[] {
+    return this.#devices.flatMap(({ id, publicKey, name, createdAt, lastUsedAt }) => {
       const phone = this.phone(id);
-      return phone ? [{ ...phone, device: id, key: publicKey }] : [];
+      return phone ? [{ ...phone, device: id, key: publicKey, called: name, at: createdAt, used: lastUsedAt ?? createdAt, fresh: createdAt >= (this.#stored.noticesFrom ?? 0) }] : [];
     });
   }
 
@@ -381,11 +408,6 @@ export class Devices {
     this.#stored = { ...this.#stored, auth: { ...this.#stored.auth, authDevices }, phones };
     this.#dirty = true;
     afterDrop?.();
-    try {
-      this.#write(this.#stored);
-    } catch (error) {
-      this.#log(`saving paired devices: ${error instanceof Error ? error.message : String(error)}`);
-      this.#scheduleRetry();
-    }
+    this.#saveSoon();
   }
 }

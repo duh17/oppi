@@ -5,20 +5,15 @@ import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  bool,
   type Context,
   contribute,
   type Ctx,
   type FacetHost,
   type FacetSelf,
-  int,
-  obj,
-  opt,
   PI_WORKSPACE,
   type PiRoamPrincipal,
   reportError,
   type SignInId,
-  str,
   TOKEN_PROTOCOL,
   until,
   untilAborted,
@@ -28,9 +23,6 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
   Authenticators,
-  type ConfigState,
-  configFile,
-  defineConfigFile,
   Http,
   type HttpRequest,
   type HttpResponse,
@@ -40,7 +32,6 @@ import {
   raiseAsServer,
   RequestOutcomeOf,
   serveMarks,
-  ServerCommands,
   ServerRuntime,
   serveSelections,
   ThingKinds,
@@ -52,7 +43,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, readAiSharing, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
 import { askedAbout, holdFirst } from "./consent.ts";
 import { defaultsRoutes } from "./defaults.ts";
-import { type Address, Devices, type Phone } from "./devices.ts";
+import { Devices, type Phone } from "./devices.ts";
 import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
 import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts";
@@ -76,9 +67,11 @@ import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
 import { PairDevice } from "./pair-request.ts";
 import { PinPlace, pinRoutes } from "./pins.ts";
 import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
+import { Checking } from "../pairing/reach.ts";
+import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
-import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeStreams, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
+import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeSide, composeStreams, type GateNow, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities, PhoneSide } from "./phones.ts";
 import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
@@ -98,9 +91,6 @@ const REPORTER = oppiMobile.id("app");
 /** The provider name of a phone's Roam sign-in. */
 const PROVIDER = "oppi.mobile";
 
-/** The loopback port phones come in by (`gate.ts`) when `oppi.mobile.json` names none. */
-const GATE_PORT = 8798;
-
 /** Tries to pair from one address in a minute, right or wrong. */
 const PAIRS_A_MINUTE = 10;
 const PAIRS_GLOBAL_A_MINUTE = 40;
@@ -113,47 +103,8 @@ const MARK = "x-forwarded-oppi-gate";
 /** The gate as Roam names it in the provenance of a request so marked. */
 const GATE_RELAY = oppiMobile.id("gate");
 
-/**
- * `oppi.mobile.json`: where phones reach this plugin, the loopback port that address leads to, Roam's own pages, and
- * whether agents have the tools of `ask/`.
- */
-export const AddressFile = defineConfigFile({
-  name: "oppi.mobile.json",
-  format: "jsonc",
-  schema: obj({
-    url: opt(str({ min: 1, max: 1024 })),
-    tlsCertFingerprint: opt(str({ min: 1, max: 200 })),
-    port: opt(int({ min: 1024, max: 65_535 })),
-    pages: opt(bool()),
-    questions: opt(bool()),
-  }),
-  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value", "/questions": "value" },
-  reporters: [REPORTER],
-});
-type FileValue = {
-  url?: string | undefined;
-  tlsCertFingerprint?: string | undefined;
-  port?: number | undefined;
-  pages?: boolean | undefined;
-  questions?: boolean | undefined;
-};
-
-export function valueOf(state: ConfigState<FileValue, FileValue>): FileValue | undefined {
-  const layer = state.layers.pi;
-  return layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined;
-}
-
-function addressOf(state: ConfigState<FileValue, FileValue>): Address | undefined {
-  const value = valueOf(state);
-  if (value?.url === undefined || !URL.canParse(value.url) || new URL(value.url).protocol !== "https:") return undefined;
-  return { url: value.url, ...(value.tlsCertFingerprint ? { tlsCertFingerprint: value.tlsCertFingerprint } : {}) };
-}
-
 /** The address phones load Roam's own pages at; undefined while those are off. */
-function pagesOf(state: ConfigState<FileValue, FileValue>): string | undefined {
-  const at = addressOf(state);
-  return at && valueOf(state)?.pages ? new URL(at.url).origin : undefined;
-}
+const pagesOf = (now: PhoneSettings | undefined): string | undefined => (now?.address && now.pages ? new URL(now.address.url).origin : undefined);
 
 const isLocked = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -234,6 +185,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PhoneSenders, { compose: composeSenders });
   host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
+  host.serve(PhoneSide, { compose: composeSide });
   serveRecipients(host);
   const running: { news?: News } = {};
   contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
@@ -242,18 +194,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const runtime = own.registry(ServerRuntime);
     const people = own.get(People, {});
     const signIns = own.get(SignIns, {});
-    const file = configFile(own, AddressFile);
-    const address = own.follow(file.attach);
-    let addressGen: number | undefined;
+    const settings = own.registry(Settings);
     let locked: string | undefined;
-    const reportAddress = () => {
-      if (addressGen === undefined) return;
-      file.report({ generation: addressGen, reporter: REPORTER, entries: locked ? [{ at: "", status: "not-applied", text: locked }] : [] });
-    };
-    own.on(address, ({ value }) => {
-      addressGen = value.generation;
-      reportAddress();
-    });
+    const trouble = own.writable<Trouble>({ part: "app", text: undefined });
+    own.contribute(Troubles, trouble);
     /** The app event streams phones have open. */
     const apps = new Set<WebSocketHandle>();
     const tellApps = (event: JsonRecord) => {
@@ -263,6 +207,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     let askDesktop: ((approval: PairingApproval) => void) | undefined;
     let reconcileMissing: (() => Promise<void>) | undefined;
     let devices: Devices | undefined;
+    /** The parts of this plugin that hear what the app's event stream does (`PhoneSide`). */
+    const listeners = new Set<(event: JsonRecord) => void>();
     const loadDevices = (): Devices | undefined => {
       if (devices !== undefined) return devices;
       try {
@@ -279,7 +225,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         if (locked !== undefined) {
           locked = undefined;
           console.error("oppi.mobile: paired devices file is readable again; phone access resumed.");
-          reportAddress();
+          trouble.set({ part: "app", text: locked });
           tellPhones();
           tellPairings();
           void reconcileMissing?.();
@@ -290,7 +236,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         if (locked === undefined) {
           locked = "Can't read paired devices or server identity (the Mac may be locked). Phone access will resume once readable.";
           console.error(`oppi.mobile: ${locked}`);
-          reportAddress();
+          trouble.set({ part: "app", text: locked });
         }
         return undefined;
       }
@@ -304,6 +250,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       try {
         pairings.set(pairingsNow());
         tellApps(event);
+        for (const listener of listeners) listener(event);
       } catch {
         // This part has ended, and a timer's last word came after it: thrown on, it would end Roam.
       }
@@ -370,8 +317,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       kinds: own.registry(ThingKinds),
       displays: own.registry(Displays),
       icons,
-      settings: address,
-      webPages: () => pagesOf(address.value) !== undefined,
+      settings,
+      webPages: () => pagesOf(settings.value) !== undefined,
       host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
       entries: () => parts.value,
     };
@@ -468,15 +415,18 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         }
       };
 
-    // Asked over the data directory's private socket, as Roam's own owner link is: the owner's processes only.
-    own.contribute(ServerCommands, {
-      name: "oppi-pair",
-      run: async () => {
+    const gateNow = own.writable<GateNow | undefined>(undefined);
+    own.contribute(PhoneSide, {
+      gate: gateNow,
+      waiting: () => devices?.pairing.list() ?? [],
+      invite: (at) => {
         const store = loadDevices();
         if (store === undefined) throw new Error(locked ?? "Can't read paired devices right now.");
-        const at = addressOf(address.value);
-        if (at === undefined) throw new Error('Set "url" (https) in oppi.mobile.json first: where a phone reaches this Pi.');
         return store.invite(at, "Pi Roam");
+      },
+      hear: (listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
       },
     });
 
@@ -530,34 +480,48 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       if (listening === undefined) throw new Error("Pi Roam isn't listening yet.");
       return listening.port;
     };
-    // The gate, open while the plugin serves and phones have an address; a change of its port moves it.
+    // The gate, open while the plugin serves and phones have an address, or the owner's page tries one (`pairing/reach.ts`);
+    // a change of its port moves it.
+    const checking = own.registry(Checking);
     own.onLive(async (ctx) => {
       const gatePages = { session: (cookie: string | undefined) => pages.byCookie(cookie), mark: [MARK, mark] as const };
       let open: { readonly port: number; readonly gate: Gate } | undefined;
-      const place = (state: ConfigState<FileValue, FileValue>) => {
-        const at = addressOf(state);
-        const origin = pagesOf(state);
+      let saved = false;
+      const place = () => {
+        const now = settings.value;
+        // Not known for the moment: what is open stays so.
+        if (now === undefined) return;
+        saved = now.address !== undefined;
+        const origin = pagesOf(now);
         if (origin !== pagesOrigin) pages.end();
         pagesOrigin = origin;
-        const wanted = at && (valueOf(state)?.port ?? GATE_PORT);
+        const wanted = saved || checking.value ? now.port : undefined;
         if (open?.port === wanted) return;
         open?.gate.close();
         open = undefined;
+        gateNow.set(undefined);
         if (wanted === undefined) return;
-        const gate = makeGate(BASE, port, () => (pagesOrigin === undefined ? undefined : gatePages));
-        gate.server.on("error", (error) => reportError(`oppi.mobile: port ${wanted}`, error, ctx));
+        const gate = makeGate(BASE, port, () => (pagesOrigin === undefined ? undefined : gatePages), () => saved);
+        gate.server.on("error", (error) => {
+          reportError(`oppi.mobile: port ${wanted}`, error, ctx);
+          // A passing trouble, as with too many open files, leaves it listening: closed for that, it would cut off every phone.
+          if (open?.gate !== gate || gate.server.listening) return;
+          // Tried again at the next change, and when the page asks.
+          gate.close();
+          open = undefined;
+          gateNow.set({ port: wanted, open: false });
+        });
+        gate.server.on("listening", () => open?.gate === gate && gateNow.set({ port: wanted, open: true }));
         gate.server.listen(wanted, "127.0.0.1");
         open = { port: wanted, gate };
       };
-      const watch = await address.watch(ctx);
-      watch.start(async (call) => {
-        if (call.kind === "value") place(call.value);
-      });
-      place(watch.value);
+      const watches = await Promise.all([settings.watch(ctx), checking.watch(ctx)]);
+      for (const watch of watches) watch.start(async (call) => void (call.kind === "value" && place()));
+      place();
       try {
         await untilAborted(ctx);
       } finally {
-        await watch.stop();
+        for (const watch of watches) await watch.stop();
         open?.gate.close();
         pages.end();
       }

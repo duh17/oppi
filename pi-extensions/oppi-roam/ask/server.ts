@@ -2,9 +2,9 @@
 // it, and its files for the people who read it.
 
 import { allow, constant, type Ctx, deny, type FacetHost, invalid, type PiRoamPrincipal, SessionRequests, until } from "@earendil-works/pi-roam/v1";
-import { configFile, RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { FileReadLimiter } from "../phone/browse.ts";
-import { AddressFile, valueOf } from "../phone/server.ts";
+import { Settings } from "../pairing/settings.ts";
 import { Ask, type AskAnswer, AskedFiles, type AskReading, SessionQuestions } from "./contract.ts";
 import { addressOf, askedAt, filesTrouble, type Here } from "./files.ts";
 import { wordsTrouble } from "./phone.ts";
@@ -32,9 +32,9 @@ export function questions(host: FacetHost<PiRoamPrincipal>, fileReads: FileReadL
     SessionQuestions,
     ({ session }, principal, _admitted, self) => {
       const runtime = self.registry(ServerRuntime);
-      const settings = self.follow(configFile(self, AddressFile).attach);
+      const settings = self.registry(Settings);
       return {
-        on: self.derive([settings], ([state]) => state !== undefined && valueOf(state)?.questions !== false),
+        on: self.derive([settings], ([now]) => now?.questions === true),
         trouble: async (input) => wordsTrouble(input) ?? null,
         read: async ({ request }, ctx) => {
           // Roam says whose request it is: it names one to the session that raised it, and to no other.

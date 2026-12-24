@@ -63,6 +63,9 @@ export function isItemAddress(url: string): boolean {
   return /^\/at\/w\/[\w-]+\/t\/[\w-]+\?view=[\w.-]+$/.test(url);
 }
 
+/** The one path that is open while the owner's page tries an address nobody saved yet (`pairing/reach.ts`). */
+export const REACH_PATH = /^\/reach\/[\w-]{43}$/;
+
 /** Where phone path `url` leads: below `base`, or with a page session (`paged`) to what Roam's page asks for. */
 export function gatePath(url: string | undefined, base: string, paged = false): string | undefined {
   const path = plainPath(url);
@@ -99,10 +102,11 @@ export type Gate = { readonly server: Server; close(): void };
 /**
  * A gate to paths below `base` on Roam's port (`roamPort`, asked at each request). Not listening yet. It runs in Roam's own
  * process, so nothing a request does may throw out of a handler: that would end Roam. `pagesNow` is asked at each request
- * too: undefined while Roam's own pages stay closed.
+ * too: undefined while Roam's own pages stay closed. So is `saved`: until an address is, only `REACH_PATH` leads anywhere.
  */
-export function makeGate(base: string, roamPort: () => number, pagesNow: () => GatePages | undefined = () => undefined): Gate {
+export function makeGate(base: string, roamPort: () => number, pagesNow: () => GatePages | undefined = () => undefined, saved: () => boolean = () => true): Gate {
   const upgraded = new Set<Duplex>();
+  const closed = (request: IncomingMessage) => !saved() && !(request.headers.upgrade === undefined && REACH_PATH.test(request.url ?? ""));
   /** Where `request` leads; what a page opens (`its`) ends with its page session. */
   const placed = (request: IncomingMessage, its: Duplex | ServerResponse) => {
     const pages = pagesNow();
@@ -118,6 +122,7 @@ export function makeGate(base: string, roamPort: () => number, pagesNow: () => G
   const server = createServer((request, response) => {
     const fail = (status: number) => (response.headersSent ? response.destroy() : response.writeHead(status).end());
     try {
+      if (closed(request)) return void fail(404);
       const { path, pages } = placed(request, response);
       if (path === undefined) return void fail(400);
       const port = roamPort();
@@ -147,6 +152,7 @@ export function makeGate(base: string, roamPort: () => number, pagesNow: () => G
     socket.on("error", () => socket.destroy());
     socket.on("close", () => upgraded.delete(socket));
     try {
+      if (closed(request)) return void socket.destroy();
       const { path, pages, page } = placed(request, socket);
       const isWebSocket = (request.headers.upgrade ?? "").toLowerCase() === "websocket";
       const hasBody = request.headers["content-length"] !== undefined || request.headers["transfer-encoding"] !== undefined;

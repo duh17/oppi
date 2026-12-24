@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it, mock } from "node:test";
@@ -300,14 +301,13 @@ describe("a further device", () => {
     assert.deepEqual([devices.paired().length, told], [2, ["requested", "approved"]]);
   });
 
-  it("waits however short its invite, and after a restart", async () => {
+  it("needs an invite of this run, and waits after a restart too", async () => {
     const { own, devices } = await home();
-    const pairingToken = tokenOf(devices.invite({ url: "https://pi.example" }, "Pi").url);
-    const file = join(own, "devices.json");
-    const stored = JSON.parse(readFileSync(file, "utf8"));
-    writeFileSync(file, JSON.stringify({ ...stored, auth: { ...stored.auth, pairingTokenExpiresAt: Date.now() + 30_000, pairingTokenOrigin: { method: "invite", ttlMs: 30_000 } } }));
-    const outcome = await new Devices(own).pair({ pairingToken, devicePublicKey: other, deviceName: "iPad" }, async () => phone);
-    assert.equal(outcome.kind, "approval_required");
+    const before = tokenOf(devices.invite({ url: "https://pi.example" }, "Pi").url);
+    const restarted = new Devices(own);
+    assert.doesNotMatch(readFileSync(join(own, "devices.json"), "utf8"), /pt_/);
+    const pair = async (pairingToken: string) => (await restarted.pair({ pairingToken, devicePublicKey: other, deviceName: "iPad" }, async () => phone)).kind;
+    assert.deepEqual([await pair(before), await pair(tokenOf(restarted.invite({ url: "https://pi.example" }, "Pi").url))], ["invalid", "approval_required"]);
   });
 
   it("waits two minutes, and no longer than this run", async () => {
@@ -411,12 +411,39 @@ describe("a further device", () => {
       assert.deepEqual(new Devices(own).newly().map(({ name }) => name), ["iPad"]);
       // The file as the version before left it.
       const file = join(own, "devices.json");
-      const { alertsFrom: _none, ...before } = JSON.parse(readFileSync(file, "utf8"));
+      const { alertsFrom: _none, noticesFrom: _nor, ...before } = JSON.parse(readFileSync(file, "utf8"));
       writeFileSync(file, JSON.stringify(before));
       mock.timers.tick(1000);
       const updated = new Devices(own);
       assert.deepEqual([updated.newly(), updated.unseen(first).map(({ name }) => name)], [[], ["iPad"]]);
+      // Nor does Roam's Inbox tell of those now.
+      assert.ok(updated.paired().length > 0 && updated.paired().every(({ fresh }) => !fresh));
     } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("is not lost to a start that failed before", async () => {
+    const { own, devices } = await home();
+    devices.invite({ url: "https://pi.example" }, "Pi");
+    const file = join(own, "devices.json");
+    // As the version before left it, so that the start has to save.
+    const { noticesFrom: _none, ...before } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify(before));
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const full = mock.method(fs, "renameSync", () => { throw new Error("no space left"); });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => new Devices(own), /no space left/);
+      full.mock.restore();
+      syncBuiltinESMExports();
+      const newer = JSON.stringify({ ...before, auth: {}, phones: {} });
+      writeFileSync(file, newer);
+      mock.timers.tick(60_000);
+      assert.equal(readFileSync(file, "utf8"), newer);
+    } finally {
+      full.mock.restore();
+      syncBuiltinESMExports();
       mock.timers.reset();
     }
   });

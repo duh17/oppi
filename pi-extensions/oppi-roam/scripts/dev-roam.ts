@@ -46,9 +46,12 @@ writeFileSync(
     },
   }),
 );
+// OPPI_ROAM_DEV_FRESH: no address yet, as for somebody who just installed the plugin: the page Oppi in Pi's Settings is to
+// find it out. Only the port stands in the file, for others may use the common one here.
+const fresh = process.env.OPPI_ROAM_DEV_FRESH !== undefined;
 // OPPI_ROAM_DEV_URL: a real address that leads to the plugin (Tailscale), instead of the front below.
 const url = process.env.OPPI_ROAM_DEV_URL;
-writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify({ port: gatePort, pages: true, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
+writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify(fresh ? { port: gatePort } : { port: gatePort, pages: true, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
 
 /** OPPI_ROAM_DEV_SCRIPT: a JSON file, read at each request, of what the model does when it is told those words. */
 type Scripted = { readonly code?: string; readonly answer: string; /** Its provider refuses instead, with these words. */ readonly error?: string };
@@ -120,14 +123,16 @@ const data = join(dir, "pi");
 // A home of its own: `--dir` moves a Pi's data, but uploads and scratch folders stay in the home's Pi folder.
 mkdirSync(join(dir, "home"), { recursive: true });
 const { OPPI_DATA_DIR: _data, NOTEBOOK_DIR: _notes, ...env } = process.env;
-$.env({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("XDG_"))), HOME: join(dir, "home") });
+$.env({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("XDG_"))), HOME: join(dir, "home"), NODE_EXTRA_CA_CERTS: cert });
 await $`${node} ${roam} start --dir ${data} --port ${roamPort}`.quiet();
 const installed = await $`${node} ${roam} plugin list --dir ${data}`.text();
 if (!installed.includes("oppi.mobile")) console.log(await $`${node} ${roam} plugin install ${plugin} --yes --dir ${data}`.nothrow().text());
 else console.log(await $`${node} ${roam} apply --dir ${data}`.nothrow().text());
 
-await invite();
-console.log(`invite: ${join(dir, "invite.txt")}`);
+if (!fresh) {
+  await invite();
+  console.log(`invite: ${join(dir, "invite.txt")}`);
+}
 const problems = readFileSync(join(data, "logs", "server.log"), "utf8").match(/^.*(activation_failed|route_failed).*$/gm);
 if (problems) console.log(`PROBLEMS\n${problems.slice(-3).join("\n")}`);
 process.on("SIGTERM", async () => {

@@ -8,12 +8,15 @@ import { AskForm } from "./ask/form.tsx";
 import { iconsPage } from "./icons/web.tsx";
 import { SessionFailed } from "./inbox/failed-request.ts";
 import { messages } from "./phone/messages.ts";
+import { DevicePaired } from "./pairing/paired-request.ts";
+import { pairingPage } from "./pairing/web.tsx";
 import { PairDevice } from "./phone/pair-request.ts";
 import { PHONE_SWITCHES, PhoneKind } from "./phone/tool-kind.ts";
 
 export default defineFacet((host, self) => {
   self.contribute(Translations, messages.translations);
   requestForm(self, PairDevice);
+  requestForm(self, DevicePaired);
   requestForm(self, SessionFailed);
   switchesPage(self, PhoneKind, {
     makeRow: CheckRow,
@@ -25,6 +28,7 @@ export default defineFacet((host, self) => {
     labels: { ask: { label: messages.message("phoneAsk"), line: messages.message("phoneAskLine") } },
   });
   iconsPage(host, self);
+  pairingPage(self);
   // Kept while Roam reads a request anew, so what somebody types stays.
   requestForm(self, Ask, AskForm, { keepDraft: true });
 });

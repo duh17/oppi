@@ -20,13 +20,13 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 **It is installed when** `pi-roam plugin list` shows `oppi.mobile` as on.
 
-**First step:** give the phone its address, as in [Reach it from a phone](#reach-it-from-a-phone). Then pair it. Three things only you can do: install the app, scan the code with it, and [say yes](#pairing-another-device) to each further device.
+**First step:** in Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. The page finds the address for your phone and then shows the code to scan: [Set it up](#set-it-up). Three things only you can do: install the app, scan the code with it, and [say yes](#pairing-another-device) to each further device.
 
 **It works when** the app shows your projects.
 
 ## Settings
 
-All are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+The phone's address and alerts are set on the page [Oppi](#set-it-up), without a file. The rest, and those two if you prefer, are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
 
 | File | What it sets |
 | --- | --- |
@@ -36,13 +36,13 @@ All are files in the Pi's config folder; `pi-roam paths` says where that is. Eac
 
 ## Remove
 
-First unpair your phones: in Pi Roam, under **Your settings → Sign-ins and security**, end each sign-in named "Oppi · <device>". Then:
+First unpair your phones, on the page [Oppi](#set-it-up) under **Phones and iPads**. Then:
 
 ```sh
 pi-roam plugin remove npm:oppi-roam
 ```
 
-Your chats and projects are Pi Roam's own and stay. So do the settings files above, the project icons, and the folder `oppi.mobile` in the Pi's data folder, with this Pi's key for phones and the list of them. Phones you didn't unpair can connect again once the plugin is back. If you gave the phone its address with `tailscale serve`, turn that off there.
+Your chats and projects are Pi Roam's own and stay. So do the settings files above, what you chose on the page Oppi, the project icons, and the folder `oppi.mobile` in the Pi's data folder, with this Pi's key for phones and the list of them. Phones you didn't unpair can connect again once the plugin is back. If you gave the phone its address with `tailscale serve`, turn that off there.
 
 ## What works
 
@@ -75,8 +75,22 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
 - An icon for each project, on Pi Roam's own page and for the app: see [Project icons](#project-icons).
+- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts.
 
 Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
+
+## Set it up
+
+In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees it, because every phone paired here acts as them. Others you made owners don't.
+
+1. **Connection** says whether your phone can reach this Pi, and the one thing to do when it can't. With [Tailscale](https://tailscale.com/download) on this computer and on your phone, that is one command to copy. The page looks again every few seconds and goes on by itself.
+2. **Pair a phone** shows a code. Install [Oppi](https://apps.apple.com/app/id6759307154), open it and scan the code. It is for one device and ten minutes, and whoever scans it can use this Pi as you. It goes from the page when it is used or runs out, and when you leave the page. A restart of Pi Roam or an update of this plugin ends an unused code, also one from `oppi-pair`: make a new one.
+3. **Phones and iPads** lists your devices: rename one here, or unpair it. A device that waits for a yes shows here too.
+4. **Alerts** are off until you turn them on.
+
+The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
+
+The page doesn't work inside the Oppi app, not even with `"pages": true`: a phone can't pair another one that way.
 
 ## How it works
 
@@ -102,18 +116,22 @@ If an update of Pi Roam starts its search index anew, it takes in a session's wo
 
 ### Pairing another device
 
-The first device pairs with its invite alone. Every further one waits, up to two minutes, until you say yes:
+Press **Pair another device** on the page [Oppi](#set-it-up) and scan the code with it.
+
+The first device pairs with its code alone. Every further one waits, up to two minutes, until you say yes:
 
 - **On a device already paired**: the app asks "Approve New Device?" and wants your Face ID or passcode. Its yes is signed with that device's own key.
-- **On this computer**, when the others are lost: a request in Pi Roam's Inbox, "Pair a device", for the owner alone. An agent's Roam tools can't answer it, and there is no command that does. It also works once the last lost device is unpaired, for two minutes from when the new one began to wait.
+- **On this computer**, when the others are lost: on the page Oppi, or by the request in Pi Roam's Inbox, "Pair a device". Both are the same question, for the owner alone. An agent's Roam tools can't answer it, and there is no command that does. It also works once the last lost device is unpaired, for two minutes from when the new one began to wait.
 
 **Say yes only if your new device says it is waiting for approval.** If it says that its invite is invalid, somebody else has used that: say no.
 
-Both name the device, the address it comes from and a code. The name is the device's own word. The code tells two waiting devices apart, on your other devices and here; the waiting device itself doesn't show it. At most eight wait at once, and ten tries a minute come through from one address. An update of this plugin forgets who waits: make a new invite.
+Both name the device, the address it comes from and a code. The name is the device's own word. The code tells two waiting devices apart. The waiting device itself doesn't show it. At most eight wait at once, and ten tries a minute come through from one address. An update of this plugin forgets who waits: make a new invite.
 
-A yes on a phone counts at once, and the request here stays open until its two minutes are over: Decline then undoes nothing. To put a device out, end its sign-in, "Oppi · <device>", under Your settings, Sign-ins and security.
+A yes on a phone counts at once, and the request here stays open until its two minutes are over: Decline then undoes nothing. To put a device out, press **Unpair** on the page Oppi, or end its sign-in, "Oppi · <device>", under Your settings, Sign-ins and security. Signing out a browser doesn't unpair a device that was paired from it.
 
-Your other devices hear of both, "wants to pair" and "was paired". With a [push relay](#alerts) that is an alert, even with every switch off, which says the device's name and a time. Without one, the app asks as soon as it is open, and lists "New Device Paired" in its sidebar until you say OK there, each device for itself. The first device has no other to tell: it stands only in your sign-ins in Pi Roam. Somebody who unpaired all your devices could pair their own that way; each of yours then says that it is no longer paired.
+**Every new device stands in Pi Roam's Inbox**, the first one too, until you press "It's mine" or "Unpair" there. Decline, which Pi Roam offers with every request, unpairs it too. It stays there through a restart, however the device was paired. A real one comes from Oppi: Pi Roam names a plugin as its sender, never a person or an agent. The page Oppi lists the real devices; look there when in doubt. The app doesn't show the request, because the phone could be the very one it is about. But with `"pages": true` Pi Roam's own page, opened on a phone, does, and can answer it.
+
+Your other devices hear of both, "wants to pair" and "was paired". With a [push relay](#alerts) that is an alert, even with every switch off, which says the device's name and a time. Without one, the app asks as soon as it is open, and lists "New Device Paired" in its sidebar until you say OK there, each device for itself. Somebody who unpaired all your devices could pair their own that way; each of yours then says that it is no longer paired.
 
 This keeps out someone who got hold of an invite. It does not keep out a program running as your user on this computer: it can ask for an invite and also for Pi Roam's own owner link, sign in with that as you, and answer the request itself, or change this plugin's files. That includes an agent that can run shell commands on this computer. Your other devices hear of a device paired by such a yes, but not of a file changed.
 
@@ -152,13 +170,7 @@ To keep agents to Pi Roam's own questions, write `"questions": false` in `oppi.m
 
 ## Alerts
 
-Name a push relay in `oppi.mobile.alerts.json`, beside `oppi.mobile.json`:
-
-```json
-{ "relay": "https://push.oppi.chaosdonkey.dev" }
-```
-
-That is Oppi's own, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](https://github.com/duh17/oppi/blob/main/relay/README.md). Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
+Turn on **Alerts on your devices** on the page [Oppi](#set-it-up). They go through Oppi's own push relay, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](https://github.com/duh17/oppi/blob/main/relay/README.md), which you can name there. Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
 
 | Alert | When |
 | --- | --- |
@@ -174,6 +186,12 @@ This Pi seals each alert for one phone; the relay and Apple see that one was sen
 An alert from a project you made Private in Pi Roam says only that something needs you or has ended.
 
 Without a relay nothing leaves this computer.
+
+Instead of the switch you can name the relay in a file, `oppi.mobile.alerts.json`, beside `oppi.mobile.json`:
+
+```json
+{ "relay": "https://push.oppi.chaosdonkey.dev" }
+```
 
 ### When a session fails
 
@@ -299,10 +317,10 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
 - A failed session: `SessionHere`.
 - Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
-- Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits, `Things` and `RequestOutcomeOf`.
+- Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits or was paired, `Things` and `RequestOutcomeOf`.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
 
-For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
+For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 
 Where a message goes is the `baseUrl` of `SessionModels`' definition of its model, unless a sign-in names another: `authorize` of the provider's kind says so. Of pi-ai's own providers only GitHub Copilot's does, which `phone/sharing.ts` names and `test/sharing.test.ts` checks, and Azure's settings. A provider with settings answers it only for a model and its revision, which a session's worker reads from `WorkerDefinitions`. Pi Roam doesn't export that either: `phone/sharing.ts` declares it again, to the letter, and the same test notices.
 
@@ -312,19 +330,25 @@ Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.t
 
 ## Reach it from a phone
 
-Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once `oppi.mobile.json` names an address. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
+The page [Oppi](#set-it-up) finds out what is missing and says it, checks that the address leads to this Pi, and saves it. This is what stands behind it, and the way by hand.
+
+Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once an address is saved. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
 
 ```sh
 tailscale serve --bg --https=8443 http://127.0.0.1:8798
 ```
 
-Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` there: a path with `..` climbs out of such a mapping to Pi Roam's sign-in page. Configure the HTTPS front to strip/set `X-Forwarded-For` (`tailscale serve` does this automatically) so per-address pairing limits see the real client address. Then write `oppi.mobile.json` in the Pi's config folder (`pi-roam paths` says where); `port` moves the gate:
+Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` there: a path with `..` climbs out of such a mapping to Pi Roam's sign-in page. Configure the HTTPS front to strip/set `X-Forwarded-For` (`tailscale serve` does this automatically) so per-address pairing limits see the real client address. While the page checks an address that isn't saved yet, the gate opens for that check alone, for some seconds each time, and closes at once when you leave the page. The check asks the address a question only this Pi can answer. The page runs two read-only Tailscale commands while it looks, `tailscale status` and `tailscale serve status`, and never changes anything there.
+
+Paired phones keep the address they were paired with. It works for as long as it leads here, also after you saved another.
+
+By hand, instead of the page, write `oppi.mobile.json` in the Pi's config folder (`pi-roam paths` says where); `port` moves the gate:
 
 ```json
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
+`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the same invite as the page's code; the newest of either is the one that counts.
 
 ## Develop
 
@@ -338,6 +362,8 @@ bun scripts/dev-client.ts    # a scripted phone: pairing, places and documents, 
 bun scripts/dev-inbox.ts     # another: the Inbox, and alerts to a stand-in relay, through an update and a restart
 bun scripts/dev-pairing.ts   # two: a second device waits for a yes, and the first hears of it; needs a Pi without phones
 ```
+
+`scripts/dev-setup.ts` shows every state of the page Oppi as a picture, with a made-up Tailscale; its head says how to run it.
 
 All of them read `OPPI_ROAM_DEV_DIR`, `OPPI_ROAM_DEV_PORTS` and `OPPI_ROAM_DEV_RELEASE` (`scripts/dev-roam.ts` says what they are), so copies can run side by side.
 

@@ -7,6 +7,7 @@ import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, 
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, AskedFiles } from "../ask/contract.ts";
 import { errorLine, redactLogString } from "../core/oppi.js";
+import { DevicePaired } from "../pairing/paired-request.ts";
 import { refused } from "../phone/follow.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { allowed, sessionAt } from "../phone/session.ts";
@@ -21,9 +22,13 @@ export type Inbox = Awaited<ReturnType<typeof openInbox>>;
 export const askedIn = ({ conversation }: RequestView): string | undefined => conversation?.session;
 /** Whether `view` comes from a session Roam doesn't name to this person. */
 export const hidesSession = (view: RequestView) => askedIn(view) === undefined && (view.asker === "Agent" || view.asker.endsWith(AGENT));
-/** What waits for `ctx`'s person, the newest first, but for a device that wants to pair: the app's own sheet asks about that. */
-export const waitingNow = async (inbox: Inbox, ctx: Ctx): Promise<RequestView[]> =>
-  (await inbox.actionablePage({ limit: 100 }, ctx)).rows.filter(({ type }) => type !== PairDevice.name);
+/**
+ * Whether the phone shows `view`. Not a device that wants to pair, which the app's own sheet asks about, nor the notice of
+ * one that was: the phone it is about could answer that away. The app tells each phone of the others itself.
+ */
+export const onPhone = ({ type }: Pick<RequestView, "type">) => type !== PairDevice.name && type !== DevicePaired.name;
+/** What waits for `ctx`'s person, the newest first. */
+export const waitingNow = async (inbox: Inbox, ctx: Ctx): Promise<RequestView[]> => (await inbox.actionablePage({ limit: 100 }, ctx)).rows.filter(onPhone);
 /** The sessions something waiting for `ctx`'s person comes from. */
 export const sessionsAsking = async (inbox: Inbox, ctx: Ctx): Promise<ReadonlySet<string>> =>
   new Set((await waitingNow(inbox, ctx)).flatMap((view) => askedIn(view) ?? []));
@@ -91,6 +96,7 @@ export type Reply = { readonly text: string } | { readonly choice: number } | As
 export async function openRequest(id: string, ctx: Ctx) {
   const view = await readRequest(id, ctx);
   if (view === undefined) throw new Error("This request is gone.");
+  if (!onPhone(view)) throw new Error("Answer this in Pi Roam on your computer.");
   if (view.outcome !== null || view.youAnswered) throw new Error("This is already answered.");
   const respond = withTicks(await ctx.get(Request, { request: id as RequestId }), "respond");
   if (!view.canAnswer || respond === undefined) throw new Error("You can't answer this any more.");

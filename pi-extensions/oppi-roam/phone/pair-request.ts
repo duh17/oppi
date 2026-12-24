@@ -17,3 +17,6 @@ export const PairDevice = oppiMobile.request("pair-device", {
   // As long as the device itself waits.
   lasts: 2 * 60_000,
 });
+
+/** The number in a waiting device's `from`. */
+export const codeIn = (from: string | undefined): string => /Code (\d{6})$/.exec(from ?? "")?.[1] ?? "";

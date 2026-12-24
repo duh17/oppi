@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// Development only: two scripted phones and a stand-in push relay against `dev-roam.ts`, with its environment and a Pi of
+// Development only: two scripted phones, paired by codes of the page Oppi, and a stand-in push relay against `dev-roam.ts`, with its environment and a Pi of
 // its own: the first pairs alone, the second needs a yes, the first hears of it. Then the desktop's yes, an update of the
 // plugin, and what is left once every phone is lost. OPPI_ROAM_DEV_PLUGIN is the installed plugin's folder, a copy.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPush, registration, standInRelay } from "../test/relay.ts";
-import { answerDevice, invite as newInvite, roam, touch } from "./dev-desktop.ts";
+import { answerDevice, pageCode, roam, touch } from "./dev-desktop.ts";
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 const dir = process.env.OPPI_ROAM_DEV_DIR ?? "/tmp/oppi-roam-dev";
@@ -32,8 +32,7 @@ const told = async (device: { poll(): Promise<number> }, status: number) => {
 let serverKey = "";
 let fingerprint = "";
 async function scripted(deviceName: string) {
-  await newInvite();
-  const envelope = JSON.parse(Buffer.from(new URL(readFileSync(join(dir, "invite.txt"), "utf8")).searchParams.get("invite")!, "base64url").toString());
+  const envelope = JSON.parse(Buffer.from(new URL(await pageCode()).searchParams.get("invite")!, "base64url").toString());
   const { host, port, pairingToken, fingerprint: its } = JSON.parse(Buffer.from(envelope.signedPayload, "base64url").toString());
   [serverKey, fingerprint] = [envelope.publicKey, its];
   const base = `https://${host}:${port}`;

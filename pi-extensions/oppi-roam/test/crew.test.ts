@@ -98,7 +98,7 @@ async function awayOf(who: PagePerson, host: object, ...wanted: Switch[]) {
   const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
   const relay = await standInRelay();
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const paired: PairedPhone = { device: "dev_1", person: who.person, name: "Theirs", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
+  const paired: PairedPhone = { device: "dev_1", person: who.person, name: "Theirs", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: publicKey.export({ format: "jwk" }), open: [] };
   const phones = changing<readonly PairedPhone[] | undefined>([paired]);
   const start = () => {
     const pairings = changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] });

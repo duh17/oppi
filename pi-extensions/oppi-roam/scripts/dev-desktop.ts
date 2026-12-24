@@ -30,6 +30,16 @@ export async function invite(): Promise<void> {
   writeFileSync(join(dir, "invite.txt"), reply.answer.value.url, { mode: 0o600 });
 }
 
+/** The link of a new code, as the page Oppi in Pi's Settings gets it at the press of its button. */
+export async function pageCode(): Promise<string> {
+  const desk = await desktop(await signIn());
+  try {
+    return await desk.code();
+  } finally {
+    await desk.close();
+  }
+}
+
 /** Answers what waits for the owner about device `name` in Roam's Inbox; false when nothing does within `ms`. */
 export async function answerDevice(name: string, yes = true, ms = 10_000): Promise<boolean> {
   const desk = await desktop(await signIn());
@@ -77,6 +87,9 @@ const PROJECT = "pi.coding.project";
 export async function desktop({ origin, token }: { origin: string; token: string }) {
   const { ArchivedList, BACKGROUND_CONTEXT: context, createHost, MyMarks, Request, RequestInbox, RolePlaces, ThingsList, until, webSocketLink, withTicks, Workspace } = await import(join(dist, "src/api/v1/index.js"));
   const { DocumentKind } = await import(join(dist, "plugins/markdown-documents/contract.js"));
+  // Our own contract, declared by the Pi Roam that runs, not by the one in `node_modules`: Roam takes no other copy's.
+  Bun.plugin({ name: "pi-roam", setup: (build) => void build.module("@earendil-works/pi-roam/v1", async () => ({ exports: await import(join(dist, "src/api/v1/index.js")), loader: "object" })) });
+  const { PhonePairing } = await import("../pairing/contract.ts");
   const host = createHost({ onError: () => {} });
   const socket = new WebSocket(`${origin.replace("http", "ws")}/chord`, { headers: { authorization: `Bearer ${token}` } } as never);
   host.connect(webSocketLink(socket), { principal: { kind: "server" } }, context);
@@ -137,6 +150,7 @@ export async function desktop({ origin, token }: { origin: string; token: string
       as(async (ctx) => {
         await (await ctx.get(MyMarks, {})).set({ workspace: id, row: id, mark: "pi.sessions.read-at", value: Date.now() }, ctx);
       }),
+    code: (): Promise<string> => as(async (ctx) => (await (await ctx.get(PhonePairing, {})).newCode(ctx)).link),
     /** Answers the request about device `name`, as its Inbox's buttons do. */
     device: (name: string, yes: boolean, ms: number): Promise<boolean> =>
       as(async (ctx) => {

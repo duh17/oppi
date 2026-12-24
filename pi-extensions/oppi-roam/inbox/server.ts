@@ -2,9 +2,10 @@
 // phone read in Pi Roam. Each in an object of its own, so that one that fails takes nothing else down.
 
 import { join } from "node:path";
-import { type Ctx, contribute, type FacetHost, obj, opt, type PiRoamPrincipal, type SignInId, str } from "@earendil-works/pi-roam/v1";
-import { ConfigFiles, configFile, defineConfigFile, Http, type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord, parseRelayOrigin } from "../core/oppi.js";
+import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal, type SignInId } from "@earendil-works/pi-roam/v1";
+import { Http, type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
+import { Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { serverOf } from "../phone/defaults.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { PairedPhones, PairingNews, PhoneCapabilities } from "../phone/phones.ts";
@@ -15,14 +16,6 @@ import { markReading } from "./reading.ts";
 import { AlertStore } from "./store.ts";
 
 const REPORTER = oppiMobile.id("alerts");
-/** `oppi.mobile.alerts.json`: the push relay alerts go through, an https origin (http on this computer, to test). Without one, none are sent. */
-const AlertsFile = defineConfigFile({
-  name: "oppi.mobile.alerts.json",
-  format: "jsonc",
-  schema: obj({ relay: opt(str({ max: 1024, pattern: "^(https://[^/?#@\\s]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?)/?$" })) }),
-  display: { "/relay": "value" },
-  reporters: [REPORTER],
-});
 
 /** Longer than a push waits for its relay (`relay-client.ts`). */
 const RELAY_MS = 12_000;
@@ -76,9 +69,6 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
     own.onLive((ctx) => markReading({ host: { root: (work, its, options) => runtime.value.host.root(work, its, options) }, phones, lookingMs: PACE.looking, clock }, ctx));
   });
 
-  // Not from the facet, which contributes one value to a registry, and the phone part gives its own file; nor from the
-  // object below, which waits for it.
-  contribute(host, oppiMobile.id("alerts-file"), (own) => own.contribute(ConfigFiles, [AlertsFile]));
   contribute(host, REPORTER, (own) => {
     const runtime = own.registry(ServerRuntime);
     const phones = own.registry(PairedPhones);
@@ -86,16 +76,12 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
     const changed = own.writable<object>({});
     const capabilities = own.writable<JsonRecord>({});
     own.contribute(PhoneCapabilities, capabilities);
-    const file = configFile(own, AlertsFile);
-    const settings = own.follow(file.attach);
+    const settings = own.registry(Settings);
+    const trouble = own.writable<Trouble>({ part: "alerts", text: undefined });
+    own.contribute(Troubles, trouble);
     let active: Alerts | undefined;
     let locked: string | undefined;
     let currentRelay: string | undefined;
-    let generation: number | undefined;
-    const report = () => {
-      if (generation === undefined) return;
-      file.report({ generation, reporter: REPORTER, entries: locked ? [{ at: "", status: "not-applied", text: locked }] : [] });
-    };
     const openAlerts = (): Alerts | undefined => {
       if (active !== undefined) return active;
       const folder = join(runtime.value.dataDir, "oppi.mobile");
@@ -115,7 +101,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         if (locked !== undefined) {
           locked = undefined;
           console.error("oppi.mobile: alerts state is readable again; resuming alerts.");
-          report();
+          trouble.set({ part: "alerts", text: locked });
         }
         active = made;
         running.alerts = made;
@@ -126,7 +112,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         if (locked === undefined) {
           locked = "Can't read alerts state or server identity (the Mac may be locked). Alerts will resume once readable.";
           console.error(`oppi.mobile: ${locked}`);
-          report();
+          trouble.set({ part: "alerts", text: locked });
         }
         return undefined;
       }
@@ -146,12 +132,8 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
       { closeTimeout: RELAY_MS },
     );
     own.on(settings, ({ value }) => {
-      const layer = value.layers.pi;
-      const written = layer.kind === "read" ? layer.value.relay : layer.kind === "unreadable" ? layer.held?.value.relay : undefined;
-      const relay = written === undefined ? undefined : parseRelayOrigin(written);
-      generation = value.generation;
-      currentRelay = relay?.ok ? relay.value : undefined;
-      report();
+      if (value === undefined) return;
+      currentRelay = value.relay;
       active?.setRelay(currentRelay);
       capabilities.set(currentRelay ? { pushNotifications: { version: 1, relay: currentRelay } } : {});
     });

@@ -69,7 +69,7 @@ async function away(...wanted: Switch[]) {
   const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
   const relay = await standInRelay();
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
+  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: publicKey.export({ format: "jwk" }), open: [] };
   const phones = changing<readonly PairedPhone[] | undefined>([paired]);
   const pairings = changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] });
   const shown = { inbox: false };
@@ -457,7 +457,7 @@ it("redacts every alert under Global once it is Private, which it isn't on a fre
 it("marks a session read in Roam when the phone opens it, and an answer when it stayed or left in front", async () => {
   const chat = await session("Reading", "One.", "Two.", "Three.", "Four.");
   const phones = changing<readonly PairedPhone[] | undefined>([]);
-  const opens = (...open: OpenSocket[]) => phones.set([{ device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: {}, open }]);
+  const opens = (...open: OpenSocket[]) => phones.set([{ device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: {}, open }]);
   const stop = new AbortController();
   const done = pi.server.host.root(
     (ctx) => markReading({ host: pi.server.host as never, phones, lookingMs: 1000, clock: changing<object>({}) }, ctx as Ctx),
@@ -539,7 +539,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
   const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
   const relay = await standInRelay();
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, key: publicKey.export({ format: "jwk" }), open: [] };
+  const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: publicKey.export({ format: "jwk" }), open: [] };
   const store = new AlertStore(join(folder, "alerts.json"));
   store.want(ann.person, "sessions", { since });
 

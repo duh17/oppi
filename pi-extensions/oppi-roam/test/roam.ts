@@ -42,12 +42,15 @@ type Switch = ReturnType<typeof changing<boolean>>;
 
 /** `plugins`: the made-up ones by name, others by their path. */
 export const roam = (...plugins: string[]) => start(plugins, false);
+/** The same, once `prepare` changed the copy of this plugin, given its folder. */
+export const prepared = (prepare: (folder: string) => void) => start([], false, prepare);
 /** The same, but this plugin can be switched off, as an owner may: one under test is required. Its files are in `shared/oppi`. */
 export const switchable = (...plugins: string[]) => start(plugins, true);
-async function start(plugins: readonly string[], shared: boolean) {
+async function start(plugins: readonly string[], shared: boolean, prepare: (folder: string) => void = () => {}) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-roam-test-"));
   // Copies: Pi Roam refuses a plugin folder it lies in itself, and a test changes them.
   cpSync(ROOT, join(dir, shared ? "shared/oppi" : "oppi"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
+  prepare(join(dir, "oppi"));
   for (const name of plugins) if (!isAbsolute(name)) cpSync(join(ROOT, "test/plugins", name), join(dir, name), { recursive: true });
   let server = await testServer({ plugins: [...(shared ? [] : ["oppi"]), ...plugins].map((name) => resolve(dir, name)), ...(shared ? { sharedRoot: join(dir, "shared") } : {}) }, context);
   const kinds = { kinds: server.host.usableRegistry(ThingKinds), displays: server.host.usableRegistry(Displays), icons: server.host.usableRegistry(Chosen) } as Kinds & Pick<Items, "icons">;

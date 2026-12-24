@@ -1,11 +1,11 @@
 // The paired phones as the plugin's other parts see them, and what those parts add to what the app is told of this Pi.
 // Registries, so a part neither holds the phone part nor stops it.
 
-import type { Context, PiRoamPrincipal, RegistryTable } from "@earendil-works/pi-roam/v1";
+import type { Context, NativeWatchable, PiRoamPrincipal, RegistryTable } from "@earendil-works/pi-roam/v1";
 import type { WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord, PairingApproval } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
-import type { PairedDevice, Phone } from "./devices.ts";
+import type { Address, PairedDevice, Phone } from "./devices.ts";
 
 /** One socket a phone has open: a chat, with its session, or one of the app's own. */
 export type OpenSocket = {
@@ -17,6 +17,12 @@ export type PairedPhone = Phone & {
   readonly device: string;
   /** The key it paired with (a JWK), which signs what it registers. */
   readonly key: unknown;
+  /** The device's own name; since when it is paired, and when it was last used. */
+  readonly called: string;
+  readonly at: number;
+  readonly used: number;
+  /** Paired since Roam's Inbox tells of each (`pairing/notices.ts`). */
+  readonly fresh: boolean;
   readonly open: readonly OpenSocket[];
 };
 
@@ -29,6 +35,22 @@ export const composePhones = (table: RegistryTable<readonly PairedPhone[] | unde
 export type Pairings = { readonly waiting: readonly PairingApproval[]; readonly paired: readonly PairedDevice[]; readonly approving: readonly PairedDevice[] };
 export const PairingNews = oppiMobile.registry<Pairings, Pairings | undefined>("pairing-news", { version: 1 });
 export const composePairings = (table: RegistryTable<Pairings>) => table[0]?.value;
+
+/** The gate's port, and whether it is open there: another program may have it. */
+export type GateNow = { readonly port: number; readonly open: boolean };
+/** What the phone part holds, for the page in Pi's Settings and `oppi-pair` (`pairing/server.ts`). */
+export type PhoneSide = {
+  /** Undefined while the gate is closed or opening. */
+  readonly gate: NativeWatchable<GateNow | undefined>;
+  /** The devices that wait for a yes. */
+  waiting(): readonly PairingApproval[];
+  /** `Devices.invite`; throws in words while the devices can't be read. */
+  invite(at: Address): { readonly url: string; readonly expiresAt: number; open(): boolean };
+  /** Tells `listener` what open apps hear of devices, at once, until the answered function is called. */
+  hear(listener: (event: JsonRecord) => void): () => void;
+};
+export const PhoneSide = oppiMobile.registry<PhoneSide, PhoneSide | undefined>("phone-side", { version: 1 });
+export const composeSide = (table: RegistryTable<PhoneSide>) => table[0]?.value;
 
 /** An open app's event stream, for a part that talks with the app on it. `alive`: whether its phone's sign-in still exists, asked of Roam now. */
 export type AppStream = {

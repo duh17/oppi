@@ -8,13 +8,12 @@ import { askOf, questionRows, textRow, titleOf } from "../ask/phone.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { keep, type Page } from "../phone/follow.ts";
 import type { Act, Acted, PhoneEntry } from "../phone/part-pages.ts";
-import { PairDevice } from "../phone/pair-request.ts";
 import type { AsServer } from "../phone/session.ts";
 import { requireReplyAllowed } from "../phone/sharing.ts";
 import type { Alerts } from "./alerts.ts";
 import { SessionFailed } from "./failed-request.ts";
 import { markSeen } from "./failures.ts";
-import { answer, type Asked, askedIn, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
+import { answer, type Asked, askedIn, onPhone, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
 export const INBOX = "oppi.inbox";
@@ -35,8 +34,6 @@ const parse = (id: string) => {
 };
 
 const decline = { id: "decline", title: "Decline", symbol: "xmark.circle", role: "destructive", confirm: { title: "Decline this request?", button: "Decline" } };
-/** Whether `view` shows here: a device that wants to pair has the app's own sheet. */
-const shows = ({ type }: RequestView) => type !== PairDevice.name;
 const chatOf = ({ session }: Source) => (session ? { link: `oppi://session/${session}` } : {});
 const headerOf = ({ who, place }: Source) => `${who} · ${place}`;
 
@@ -143,14 +140,14 @@ const listPage =
           inbox.page({ closed: true, limit: HISTORY }, ctx),
         ]);
         // What waits for an answer first: a provider that is out can fail every session at once.
-        const asked = open.rows.filter((view) => shows(view) && view.type !== SessionFailed.name);
+        const asked = open.rows.filter((view) => onPhone(view) && view.type !== SessionFailed.name);
         const failures = open.rows.filter(({ type }) => type === SessionFailed.name);
         const [sections, history] = await Promise.all([
           Promise.all([
             ...asked.slice(0, WAITING).map(async (view) => waiting(view, await from(view))),
             ...failures.slice(0, FAILED).map(async (view) => failed(view, await from(view))),
           ]),
-          Promise.all(closed.rows.filter(shows).map(async (view) => past(view, await from(view)))),
+          Promise.all(closed.rows.filter(onPhone).map(async (view) => past(view, await from(view)))),
         ]);
         const more = count - open.rows.length + Math.max(0, asked.length - WAITING);
         const failedMore = failures.length - FAILED;

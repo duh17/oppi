@@ -1,0 +1,206 @@
+/* The page "Oppi" in Pi's Settings: one column at most a readable width, as Roam's Plugins page. Elanor's tokens only. */
+
+.app {
+  padding-block: var(--semantic-dimension-space-padding-large);
+  padding-inline: var(--semantic-dimension-space-padding-medium);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+.head,
+.outcome:not(:empty) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-xx-small);
+  padding-inline: var(--semantic-dimension-space-padding-small);
+}
+
+.title {
+  margin: 0;
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+  outline: none;
+}
+
+/* What stands beside the rows begins where their words do. */
+.part > .start,
+.part > .form,
+.part > p,
+.ways {
+  margin-inline: var(--semantic-dimension-space-padding-small);
+}
+
+.part + .part[data-oppi-pair] {
+  padding-block-start: var(--semantic-dimension-space-padding-small);
+}
+
+.start {
+  align-self: flex-start;
+}
+
+.muted {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.negative {
+  color: var(--semantic-color-text-negative);
+}
+
+.says {
+  font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
+  align-items: flex-start;
+  padding-block: var(--semantic-dimension-space-padding-small);
+  padding-inline: var(--semantic-dimension-space-padding-small);
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+/* The list below it has a line of its own. */
+.status:has(+ ul) {
+  border-block-end: 0;
+}
+
+.ways .status {
+  padding-inline: 0;
+}
+
+.sign {
+  display: inline-flex;
+  flex: none;
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+  color: var(--semantic-color-icon-secondary);
+}
+
+.sign > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.sign[data-tone="good"] {
+  color: var(--semantic-color-icon-positive);
+}
+
+.sign[data-tone="bad"] {
+  color: var(--semantic-color-icon-warning);
+}
+
+.status > .words {
+  flex: 1 1 14rem;
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.command {
+  max-inline-size: 100%;
+}
+
+.ways {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.grow {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-large);
+  align-items: center;
+  margin-inline: var(--semantic-dimension-space-padding-small);
+  padding: var(--semantic-dimension-space-padding-large);
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+  border-radius: var(--semantic-dimension-radius-large);
+}
+
+/* An invite is a long text: its many small squares need room, for a phone's camera at arm's length. */
+.qr > svg {
+  display: block;
+  inline-size: min(18rem, 100%);
+  block-size: auto;
+  aspect-ratio: 1;
+}
+
+.qr {
+  flex: 0 1 18rem;
+}
+
+.beside {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+  min-inline-size: 0;
+}
+
+.device {
+  display: flex;
+  gap: var(--semantic-dimension-space-gap-small);
+  align-items: center;
+  padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+}
+
+.device,
+.rename {
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.device > .sign {
+  margin-inline-end: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.device > .words {
+  flex: 1;
+  gap: 0;
+}
+
+.rename {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding: var(--semantic-dimension-space-padding-small);
+}
+
+.renameForm {
+  display: flex;
+  gap: var(--semantic-dimension-space-gap-small);
+}
