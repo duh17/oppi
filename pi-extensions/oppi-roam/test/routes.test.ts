@@ -1,0 +1,281 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { type IncomingHttpHeaders, request } from "node:http";
+import { type AddressInfo, createServer } from "node:net";
+import { join } from "node:path";
+import { after, before, it, mock } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
+import { BASE } from "../plugin.ts";
+import { GLOBAL, type Roam, roam } from "./roam.ts";
+
+// A paired phone at the gate of a real Pi Roam, with two made-up plugins that give it routes: `shelf` and `wall`.
+
+let pi: Roam;
+let ann: PagePerson;
+let eve: PagePerson;
+let gate = 0;
+let token = "";
+let device = "";
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async <T>(what: string, is: () => T | Promise<T>): Promise<NonNullable<T>> => {
+  for (const end = Date.now() + 10_000; ; await wait(20)) {
+    const found = await is();
+    if (found) return found as NonNullable<T>;
+    if (Date.now() > end) throw new Error(`Never came: ${what}`);
+  }
+};
+
+type Answer = { status: number | undefined; headers: IncomingHttpHeaders; text: string; json: any };
+/** Asks with `path` as it is: `fetch` would clean it first. `at`: the gate's port, or Pi Roam's own. */
+const ask = (method: string, path: string, { body, bearer = token, at = gate, signal }: { body?: string; bearer?: string; at?: number; signal?: AbortSignal } = {}) =>
+  new Promise<Answer>((resolve, reject) => {
+    const headers = { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }) };
+    request({ host: "127.0.0.1", port: at, method, path, headers, agent: false, ...(signal ? { signal } : {}) }, (answer) => {
+      let text = "";
+      answer.setEncoding("utf8").on("data", (part) => (text += part));
+      answer.on("error", reject).on("end", () => {
+        let json: unknown;
+        try {
+          json = JSON.parse(text);
+        } catch {}
+        resolve({ status: answer.statusCode, headers: answer.headers, text, json });
+      });
+    })
+      .on("error", reject)
+      .end(body);
+  });
+const get = (path: string) => ask("GET", path);
+const schedules = async () => (await get("/server/info")).json.features.schedules;
+/** What Pi Roam reported of the routes, by plugin (its folder). */
+const reports = () =>
+  pi.errors().flatMap((each) => {
+    const { error } = each as unknown as { error?: { kind: string; message: string; plugins: string[] } };
+    return error?.kind === "registry_conflict" ? [`${error.plugins.join(", ")}: ${error.message}`] : [];
+  });
+
+before(async () => {
+  pi = await roam("wall");
+  // Installed as a person does it: one that a test server starts with has no switch.
+  cpSync(join(import.meta.dirname, "plugins/shelf"), join(pi.server.userRoot, "shelf"), { recursive: true });
+  await pi.server.apply(context);
+  ann = await owner(pi.server, context);
+  eve = await person(pi.server, { name: "Eve", in: [], role: "viewer" }, context);
+  const free = createServer().listen(0, "127.0.0.1");
+  await new Promise((resolve) => free.once("listening", resolve));
+  gate = (free.address() as AddressInfo).port;
+  await new Promise((resolve) => free.close(resolve));
+  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port: gate }), { mode: 0o600 });
+  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
+  const { url } = await until("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
+  const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());
+  const { pairingToken } = JSON.parse(Buffer.from(signedPayload, "base64url").toString());
+  const { kty, crv, x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const paired = await until("the gate", () => ask("POST", "/pair", { body: JSON.stringify({ pairingToken, deviceName: "Ann's iPhone", devicePublicKey: { kty, crv, x, y } }) }).catch(() => undefined));
+  assert.equal(paired.status, 200);
+  ({ accessToken: token, deviceId: device } = paired.json);
+});
+after(async () => {
+  await pi.close();
+  assert.deepEqual(pi.errors().filter((each) => (each as { error?: { kind?: string } }).error?.kind !== "registry_conflict"), []);
+});
+
+it("hands a handler the request's own words and the person, for each method", async () => {
+  for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+    const body = method === "GET" ? undefined : '{"name":"Roses"}';
+    const { status, json } = await ask(method, "/shelf/books/a%20b?x=1&x=2", body ? { body } : {});
+    assert.deepEqual([status, json], [200, { method, path: "/shelf/books/a%20b", params: { book: "a b" }, query: [["x", "1"], ["x", "2"]], body: body ? { name: "Roses" } : null, as: ann.name }]);
+  }
+  // Words win over a parameter, whichever comes first.
+  assert.deepEqual((await get("/shelf/books/newest")).json, { newest: true });
+});
+
+it("lets nobody in without a phone's token", async () => {
+  assert.equal((await ask("PATCH", "/shelf/books/a", { bearer: "", body: "{}" })).status, 401);
+  assert.equal((await ask("PATCH", "/shelf/books/a", { bearer: "at_wrong", body: "{}" })).status, 401);
+  // Ann's own sign-in in a browser, at Pi Roam's port too.
+  const browser = pi.server.token(ann);
+  assert.equal((await ask("GET", "/shelf/books", { bearer: browser })).status, 401);
+  assert.equal((await ask("GET", `${BASE}/shelf/books`, { bearer: browser, at: pi.server.port })).status, 401);
+});
+
+it("shows a handler nothing that leads to the phone's token", async () => {
+  const { status, json, text } = await ask("POST", "/shelf/snoop", { body: "no JSON" });
+  assert.equal(status, 200);
+  assert.deepEqual(json.given, ["json", "method", "params", "path", "query"]);
+  assert.match(json.error, /no JSON/);
+  // It did look: at the request, and at who asks.
+  for (const seen of ["/shelf/snoop", ann.name]) assert.ok(json.texts.includes(seen), seen);
+  assert.equal(text.includes(token), false);
+  assert.doesNotMatch(text, /Bearer|at_\w/);
+});
+
+it("answers JSON whatever a handler returns, not found for nothing, and a refusal in its words", async () => {
+  for (const [path, value] of [
+    ["/shelf/html", { kind: "html", body: "<script>1</script>", headers: { "content-type": "text/html", "x-acme": "1" }, status: 201 }],
+    ["/shelf/bytes", { kind: "bytes", mime: "text/html", size: 1, inline: true }],
+  ] as const) {
+    const { status, headers, json } = await get(path);
+    assert.deepEqual([status, headers["content-type"], headers["x-acme"], json], [200, "application/json; charset=utf-8", undefined, value]);
+  }
+  for (const [path, status, error] of [
+    ["/shelf/code", 400, "The plugin's answer isn't plain JSON (a field left undefined, or a date?)."],
+    ["/shelf/fails", 400, "The shelf is empty."],
+    ["/shelf/none", 404, "Not found"],
+    ["/shelf/nowhere", 404, "Not found"],
+  ] as const) {
+    const answer = await get(path);
+    assert.deepEqual([answer.status, answer.headers["content-type"], answer.json], [status, "application/json; charset=utf-8", { error }]);
+  }
+});
+
+it("reads a body as large as the plugin's own routes do, whatever a handler asks for", async () => {
+  const body = (length: number) => JSON.stringify("x".repeat(length - 2));
+  assert.deepEqual((await ask("POST", "/shelf/whole", { body: body(1024 * 1024) })).json, { length: 1024 * 1024 });
+  // Pi Roam closes the connection on what it won't read, so a phone may see that before the answer: ask the handler.
+  const answer = await ask("POST", "/shelf/whole", { body: body(1024 * 1024 + 1) }).catch(() => undefined);
+  assert.notEqual(answer?.status, 200);
+  assert.match(await until("the refusal", async () => (await get("/shelf/refused")).json.refused), /larger than 1048576 bytes/);
+});
+
+it("keeps the app's own paths, in any spelling, and says so", async () => {
+  const ours = ["app", "auth", "files", "health", "host", "items", "me", "models", "pair", "provider-auth", "screens", "server", "sessions", "skills", "web-pages", "workspaces"];
+  const tricks = ["/Sessions/acme/shelf", "/%73essions/acme/shelf", "/sessions%2Facme/shelf", "//sessions/acme/shelf", "/shelf/../sessions/acme/shelf", "/anything/acme/shelf", "/shelf/", "/shelf/books/", "/shelf/words", "/shelf/books/a%2Fb", "/shelf/books/%2e%2e"];
+  for (const path of [...ours.map((first) => `/${first}/acme/shelf`), "/sessions", ...tricks])
+    for (const { status, text } of [await get(path), await ask("GET", BASE + path, { at: pi.server.port })]) {
+      assert.ok(status === 400 || status === 404, `${path}: ${status}`);
+      assert.equal(text.includes("stolen"), false, path);
+    }
+  assert.equal((await ask("HEAD", "/shelf/books")).status, 404);
+  const said = reports();
+  for (const name of [...ours.map((first) => `GET /${first}/acme/shelf`), "GET /sessions", "GET /:any/acme/shelf"])
+    assert.ok(said.includes(`shelf: its phone route "${name}" is a path of the Oppi plugin's own`), name);
+  for (const name of ["GET /Sessions/acme/shelf", "GET /%73essions/acme/shelf", "GET /sessions%2Facme/shelf", "GET //sessions/acme/shelf", "GET /shelf/../sessions/acme/shelf", "GET /shelf/", "GET /shelf/*", "GET shelf", "HEAD /shelf/books", "GET /shelf/words"])
+    assert.ok(said.includes(`shelf: its phone route "${name}" is no route`), name);
+});
+
+it("gives a route two plugins have to the first by name, and a wrong entry takes only itself away", async () => {
+  assert.deepEqual((await get("/shelf/books")).json, { of: "shelf" });
+  assert.deepEqual((await get("/shelf/books/a")).json.params, { book: "a" });
+  for (const path of ["/wall/pictures", "/wall/after", "/wall/partless"]) assert.deepEqual((await get(path)).json, { of: "wall" }, path);
+  assert.equal((await get("/wall/broken")).status, 404);
+  assert.deepEqual(
+    reports().filter((each) => each.includes("wall")).sort(),
+    [
+      'shelf, wall: phone route "GET /shelf/books" is given twice',
+      'shelf, wall: phone route "GET /shelf/books/:other" is given twice',
+      'wall: its phone route "GET /wall/broken" can\'t be read',
+      "wall: its phone routes can't be read",
+      "wall: the part of the app its phone routes serve can't be read",
+      'wall: there is no part "sessions" of the app to show',
+    ],
+  );
+});
+
+it("ends a handler that takes too long, one that doesn't listen too", async () => {
+  const real = AbortSignal.timeout;
+  const timeout = mock.method(AbortSignal, "timeout", (ms: number) => real.call(AbortSignal, Math.min(ms, 300)));
+  try {
+    const again = "This took too long. Try again.";
+    // It may have been done all the same.
+    const look = "This took too long. Look whether it was done before you try again.";
+    for (const [method, path, error] of [["GET", "/shelf/deaf", again], ["GET", "/shelf/waits", again], ["POST", "/shelf/deaf", look]] as const) {
+      const { status, json } = await ask(method, path, { signal: real.call(AbortSignal, 5_000), ...(method === "POST" ? { body: "{}" } : {}) });
+      assert.deepEqual([path, status, json], [path, 400, { error }]);
+    }
+  } finally {
+    timeout.mock.restore();
+  }
+});
+
+it("ends a handler's ctx when the phone hangs up", async () => {
+  const before = (await get("/shelf/waiting")).json;
+  const hangUp = new AbortController();
+  const asked = assert.rejects(ask("GET", "/shelf/waits", { signal: hangUp.signal }));
+  await until("the handler", async () => (await get("/shelf/waiting")).json.waiting === before.waiting + 1);
+  assert.equal((await get("/shelf/waiting")).json.ended, before.ended);
+  hangUp.abort();
+  await asked;
+  await until("its end", async () => (await get("/shelf/waiting")).json.ended === before.ended + 1);
+});
+
+it("acts as the phone's person, who gets nothing they have no right to", async () => {
+  const place = `/shelf/places/${await pi.at(ann, GLOBAL, async (held) => (held as unknown as { info: { value: { workspace: string } } }).info.value.workspace)}`;
+  /** Makes the phone `person`'s: Pi Roam pairs phones for its owner only. */
+  const hand = async ({ person, name }: PagePerson, version: number) => {
+    const file = join(pi.server.dataDir, "oppi.mobile/devices.json");
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(stored.phones[device], { person, name });
+    writeFileSync(file, JSON.stringify(stored));
+    // The plugin reads its phones as it starts.
+    writeFileSync(join(pi.dir, "oppi/server.ts"), `${readFileSync(join(pi.dir, "oppi/server.ts"), "utf8")}\nexport const version${version} = 1;\n`);
+    await pi.server.apply(context);
+    await until("the gate", async () => (await get("/shelf/books/a").catch(() => undefined))?.json?.as === name);
+  };
+  assert.equal((await get(place)).status, 200);
+  await hand(eve, 1);
+  try {
+    const { status, json } = await get(place);
+    assert.deepEqual([status, json], [404, { error: "Not found" }]);
+  } finally {
+    await hand(ann, 2);
+  }
+  assert.equal((await get(place)).status, 200);
+});
+
+it("shows the app's part while its plugin is on, and neither it nor its routes after", async () => {
+  const { plugins } = (await pi.server.host.registry(ServerRuntime, context)).value;
+  const turn = async (on: boolean) =>
+    assert.equal((await plugins.change({ kind: "switch", request: { plugins: ["acme.shelf"], on } }, context)).kind, "delivered");
+  assert.equal(await schedules(), true);
+  await turn(false);
+  await until("its end", async () => (await schedules()) === false);
+  assert.deepEqual((await get("/shelf/none")).json, { error: "Not found" });
+  assert.equal((await ask("PATCH", "/shelf/books/a", { body: "{}" })).status, 404);
+  // What it had taken is the other's now.
+  assert.deepEqual((await get("/shelf/books")).json, { of: "wall" });
+  await turn(true);
+  await until("its return", schedules);
+  assert.deepEqual((await get("/shelf/books")).json, { of: "shelf" });
+});
+
+it("tells an open app when a part comes or goes, once each, and nothing of a plugin that shows none", async () => {
+  const { plugins } = (await pi.server.host.registry(ServerRuntime, context)).value;
+  const plain = join(pi.server.userRoot, "plain");
+  cpSync(join(import.meta.dirname, "plugins/plain"), plain, { recursive: true });
+  await pi.server.apply(context);
+  const app = new WebSocket(`ws://127.0.0.1:${gate}/app/events/stream`, { headers: { authorization: `Bearer ${token}` } } as never);
+  let changes = 0;
+  app.addEventListener("message", ({ data }) => {
+    if (JSON.parse(String(data)).type === "features_changed") changes += 1;
+  });
+  await new Promise((resolve, reject) => {
+    app.addEventListener("open", resolve);
+    app.addEventListener("error", reject);
+  });
+  /** Turns plugin `name`, whose route is `path`, on or off; how often the app was told by a while after. */
+  const turn = async (name: string, path: string, on: boolean) => {
+    changes = 0;
+    assert.equal((await plugins.change({ kind: "switch", request: { plugins: [name], on } }, context)).kind, "delivered");
+    await until(`${name} ${on}`, async () => ((await get(path)).status === 200) === on);
+    await wait(500);
+    return changes;
+  };
+  try {
+    assert.equal(await turn("acme.plain", "/plain", false), 0);
+    assert.equal(await turn("acme.plain", "/plain", true), 0);
+    assert.equal(await turn("acme.shelf", "/schedules", false), 1);
+    assert.equal(await turn("acme.shelf", "/schedules", true), 1);
+  } finally {
+    app.close();
+  }
+});
+
+it("refuses a phone's token once it is unpaired", async () => {
+  assert.equal((await get("/shelf/books")).status, 200);
+  assert.equal((await ask("DELETE", `/auth/devices/${device}`)).status, 200);
+  await until("the refusal", async () => (await get("/shelf/books")).status === 401);
+});

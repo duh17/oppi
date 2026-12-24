@@ -98,6 +98,25 @@ self.contribute(OppiDisplays, [{ kind: "acme.recipes.recipe", symbol: "book", fi
 
 `from` is a state member, or a method taking `{}` (with `follow`, the state member that changes with it), then fields: `readText.markdown`. It gives text or bytes, within 5 seconds. `extension` is up to 16 lowercase letters and digits. Instead of `file`, `rows: [{ label, from }]` makes a native page. The whole shape is `Display` in `phone/items.ts`.
 
+### Give the app's screens your plugin's data
+
+Where the app has a screen of its own for what your plugin does, serve that screen's requests: contribute to the registry `oppi.mobile.routes`. As above, your plugin needs neither Oppi's code nor Oppi installed.
+
+```ts
+const PhoneRoutes = plugin("oppi.mobile").registry<object, unknown>("routes", { version: 1 });
+self.contribute(PhoneRoutes, {
+  feature: "schedules",
+  routes: {
+    "GET /schedules": async (request, ctx) => ({ schedules: await schedulesOf(ctx) }),
+    "PATCH /schedules/:id": async ({ params, json }, ctx) => change(params.id, await json(), ctx),
+  },
+});
+```
+
+`feature` names the part of the app to show while your routes under `/<feature>` are there; `schedules` is the only one so far. A handler gets `method`, `path`, `params`, `query` and `json()` (at most 1 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
+
+Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase letters, digits and dashes, or a parameter, which can't be the first. Paths that begin with one of Oppi's own first steps, such as `/sessions` or `/workspaces`, are refused; `OURS` in `phone/routes.ts` lists them. When two plugins give the same route, the first by plugin name keeps it. Pi Roam reports each route that is refused, and the others stay.
+
 ### Pi Roam contracts it imports
 
 They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Nineteen objects:

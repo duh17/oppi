@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.plain",
+  "version": "0.1.0",
+  "title": "Plain",
+  "description": "A test plugin with a phone route and no part of the app."
+}

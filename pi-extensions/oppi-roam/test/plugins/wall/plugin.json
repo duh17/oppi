@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.wall",
+  "version": "0.1.0",
+  "title": "Wall",
+  "description": "A made-up plugin for Oppi's tests: a second plugin with routes, some of them the shelf's, some that can't be read."
+}

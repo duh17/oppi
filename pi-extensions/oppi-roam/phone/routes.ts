@@ -1,0 +1,132 @@
+// Routes another plugin gives the phone, so the app's own screens show its things (`README.md`, "Give the app's screens
+// your plugin's data"). They are asked only where this plugin has no route, as the person whose phone it is.
+
+import { type ComposeContext, type Ctx, type Host, type PiRoamPrincipal, type RegistryTable, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { type HttpRequest, isJsonValue } from "@earendil-works/pi-roam/v1/server";
+import { oppiMobile } from "../plugin.ts";
+
+/** What a handler learns of a request: never its headers, which carry the phone's access. */
+export type PhoneRequest = {
+  readonly method: string;
+  readonly path: string;
+  readonly params: Readonly<Record<string, string>>;
+  readonly query: URLSearchParams;
+  readonly json: () => Promise<unknown>;
+};
+/** Answers JSON; undefined: not found. What it throws is a refusal in its words. `ctx` acts as the person. */
+export type PhoneRoute = (request: PhoneRequest, ctx: Ctx) => Promise<unknown>;
+/**
+ * The parts of the app a plugin may show, as `/server/info` names them, which is also the first step of their paths. Not
+ * those that change who may do what.
+ */
+const FEATURES = ["schedules"] as const;
+export type RoutesOf = {
+  /** The part of the app these routes serve, shown while they are here. */
+  readonly feature?: (typeof FEATURES)[number];
+  /** By method and path: `"GET /schedules/:id"`. */
+  readonly routes: Readonly<Record<string, PhoneRoute>>;
+};
+/** A route by its steps (`["", "schedules", ":id"]`). */
+type Served = { readonly plugin: string; readonly method: string; readonly steps: readonly string[]; readonly answer: PhoneRoute };
+/** `served`: those with fewer parameters first. */
+export type Routes = { readonly features: ReadonlySet<string>; readonly served: readonly Served[] };
+
+/** The first steps of this plugin's own paths, served today or not: nobody else's, so no later path of ours changes theirs. */
+const OURS = new Set(["app", "auth", "files", "health", "host", "items", "me", "models", "pair", "provider-auth", "screens", "server", "sessions", "skills", "web-pages", "workspaces"]);
+const ROUTE = /^(GET|POST|PUT|PATCH|DELETE) ((?:\/(?::[a-zA-Z]+|[a-z0-9][a-z0-9-]*))+)$/;
+const LONGEST_MS = 15_000;
+
+export const PhoneRoutes = oppiMobile.registry<RoutesOf, Routes>("routes", { version: 1 });
+
+/** Composes `PhoneRoutes`: values come unchecked from other plugins, and a wrong route takes only itself away. */
+export function composeRoutes(table: RegistryTable<RoutesOf>, { report }: ComposeContext): Routes {
+  const features = new Set<string>();
+  /** By what they answer to: two that only name a parameter differently are one. */
+  const served = new Map<string, Served>();
+  for (const { plugin, value } of table) {
+    const refuse = (message: string) => report({ message, plugins: [plugin] });
+    /** What `read` gives; undefined, and reported, when it throws. */
+    const reading = <T>(what: string, read: () => T): T | undefined => {
+      try {
+        return read();
+      } catch {
+        refuse(`${what} can't be read`);
+        return undefined;
+      }
+    };
+    const given = reading("its phone routes", () => {
+      const { routes } = value;
+      return { routes, names: Object.keys(routes) };
+    });
+    if (given === undefined) continue;
+    /** The first steps of the routes it keeps. */
+    const serves = new Set<string>();
+    for (const name of given.names) {
+      const called = `its phone route ${JSON.stringify(name)}`;
+      const read = reading(called, () => ({ answer: given.routes[name] }));
+      if (read === undefined) continue;
+      const { answer } = read;
+      const [, method, path] = ROUTE.exec(name) ?? [];
+      if (method === undefined || path === undefined || typeof answer !== "function") {
+        refuse(`${called} is no route`);
+        continue;
+      }
+      const steps = path.split("/");
+      const first = steps[1]!;
+      if (first.startsWith(":") || OURS.has(first)) {
+        refuse(`${called} is a path of the Oppi plugin's own`);
+        continue;
+      }
+      const shape = name.replace(/:[a-zA-Z]+/g, ":");
+      const taken = served.get(shape);
+      if (taken !== undefined) {
+        report({ message: `phone route ${JSON.stringify(name)} is given twice`, plugins: [taken.plugin, plugin] });
+        continue;
+      }
+      served.set(shape, { plugin, method, steps, answer });
+      serves.add(first);
+    }
+    reading("the part of the app its phone routes serve", () => {
+      const { feature } = value;
+      if (feature === undefined) return;
+      if (!FEATURES.includes(feature)) refuse(`there is no part ${JSON.stringify(feature)} of the app to show`);
+      else if (serves.has(feature)) features.add(feature);
+    });
+  }
+  const open = ({ steps }: Served) => steps.filter((step) => step.startsWith(":")).length;
+  return { features, served: [...served.values()].sort((a, b) => open(a) - open(b)) };
+}
+
+/** The parameters of a path's `steps` as `names` names them; undefined when it is another path. */
+function match(names: readonly string[], steps: readonly string[]): Record<string, string> | undefined {
+  if (names.length !== steps.length) return undefined;
+  const params: Record<string, string> = {};
+  for (const [index, name] of names.entries()) {
+    const step = steps[index]!;
+    if (!name.startsWith(":")) {
+      if (name !== step) return undefined;
+    } else {
+      if (step === "") return undefined;
+      // Pi Roam answered a path that doesn't decode, or decodes to a separator, before it came here.
+      params[name.slice(1)] = decodeURIComponent(step);
+    }
+  }
+  return params;
+}
+
+/** Asks the plugin that serves `path`; undefined when none does. A path with words wins over one with a parameter. */
+export async function answerRoute({ served }: Routes, request: HttpRequest, path: string, host: Pick<Host<PiRoamPrincipal>, "root">, ctx: Ctx): Promise<unknown> {
+  const { method } = request;
+  const steps = path.split("/");
+  let params: Record<string, string> | undefined;
+  const route = served.find((each) => each.method === method && (params = match(each.steps, steps)) !== undefined)?.answer;
+  if (route === undefined || params === undefined) return undefined;
+  const limit = AbortSignal.timeout(LONGEST_MS);
+  const late = new Promise<never>((_, reject) => limit.addEventListener("abort", () => reject(new Error(method === "GET" ? "This took too long. Try again." : "This took too long. Look whether it was done before you try again.")), { once: true }));
+  const asked: PhoneRequest = { method, path, params, query: new URLSearchParams(request.query), json: () => request.json() };
+  // A root of its own, as the same person: what the plugin holds goes when the time is up or the phone hangs up.
+  const answering = host.root((own) => route(asked, own as Ctx), withAbortSignal(limit, ctx), { principal: ctx.principal as PiRoamPrincipal });
+  const answer = await Promise.race([answering, late]);
+  if (answer !== undefined && !isJsonValue(answer)) throw new Error("The plugin's answer isn't plain JSON (a field left undefined, or a date?).");
+  return answer;
+}

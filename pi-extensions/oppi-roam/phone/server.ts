@@ -64,6 +64,7 @@ import { placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, session
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
 import { answers, composeCapabilities, composePairings, composePhones, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities } from "./phones.ts";
+import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn } from "./session.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
@@ -203,6 +204,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
   host.serve(PhoneEntries, { compose: composeEntries });
   host.serve(PairedPhones, { compose: composePhones });
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
+  host.serve(PhoneRoutes, { compose: composeRoutes });
   host.serve(PairingNews, { compose: composePairings });
   serveRequestTypes(self, [PairDevice]);
   const running: { news?: News } = {};
@@ -294,6 +296,15 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
     let pagesOrigin: string | undefined;
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
+    const others = own.registry(PhoneRoutes);
+    let told = "";
+    own.on(others, ({ value: { features } }) => {
+      const now = [...features].join();
+      if (now === told) return;
+      told = now;
+      // An open app reads again which parts it has to show.
+      tellApps({ type: "features_changed" });
+    });
     const capabilities = own.registry(PhoneCapabilities);
     /** The sockets phones have open, for the other parts (`PairedPhones`). */
     const showing = new Map<OpenSocket, string>();
@@ -763,7 +774,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
                 serverPageFolders: false,
               },
             },
-            features: { schedules: false, mcp: false, liveStreams: false, providerAuth: false },
+            features: { schedules: others.value.features.has("schedules"), mcp: false, liveStreams: false, providerAuth: false },
             sidebar: entries.sidebar,
             serverMenu: [],
             chat: entries.chat,
@@ -943,9 +954,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
         ...Object.fromEntries(
           Object.entries(NOT_SERVED).flatMap(([why, paths]) => paths.map((path) => [at("GET", path), route(async () => failed(404, why))])),
         ),
-        // Without these, Roam answers an address nobody serves with its own page, which the app can't read.
+        // Other plugins' routes. Without these, Roam answers an address nobody serves with its own page, which the app can't read.
         ...Object.fromEntries(
-          ["GET", "POST", "PUT", "DELETE", "HEAD"].map((method) => [at(method, "/*"), route(async () => undefined)]),
+          ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((method) => [
+            at(method, "/*"),
+            route(async (request, ctx) => {
+              const value = await answerRoute(others.value, request, request.path.slice(BASE.length), runtime.value.host, ctx);
+              // Always as JSON: a plugin's answer never chooses its own type at this address.
+              return value === undefined ? undefined : json(value);
+            }),
+          ]),
         ),
       },
     });
