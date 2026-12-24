@@ -679,7 +679,8 @@ run_harness_gate() {
     run_self_test
   else
     echo "[harness] bun test --changed=$BASE_SHA over scripts/ and clients/apple/scripts/"
-    (cd "$REPO_ROOT" && run_without_git_local_env bun test --changed="$BASE_SHA" scripts clients/apple/scripts)
+    # ./ makes them folders; a bare word also matches a server test with "scripts" in its name.
+    (cd "$REPO_ROOT" && run_without_git_local_env bun test --changed="$BASE_SHA" ./scripts ./clients/apple/scripts)
     if [[ ${#HARNESS_TESTS[@]} -gt 0 ]]; then
       echo "[harness] basename-selected: ${#HARNESS_TESTS[@]} test file(s)"
       (cd "$REPO_ROOT" && run_without_git_local_env bun test ${HARNESS_TESTS[@]+"${HARNESS_TESTS[@]}"})
