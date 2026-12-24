@@ -130,7 +130,10 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     examples: [
       { command: "oppi config set port 8080" },
-      { command: "oppi config set asr.sttEndpoint http://127.0.0.1:7936" },
+      {
+        command:
+          'oppi config set asr \'{"provider":"http","sttEndpoint":"http://127.0.0.1:7936"}\'',
+      },
       { command: 'oppi config set tls \'{"mode":"self-signed"}\'' },
     ],
   },
@@ -391,7 +394,10 @@ const HELP_TOPICS: HelpTopic[] = [
     examples: [
       { command: "oppi config show" },
       { command: "oppi config get port" },
-      { command: "oppi config set asr.sttEndpoint http://127.0.0.1:7936" },
+      {
+        command:
+          'oppi config set asr \'{"provider":"http","sttEndpoint":"http://127.0.0.1:7936"}\'',
+      },
     ],
   },
   {
@@ -506,6 +512,7 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       'JSON-valued keys must receive valid JSON, for example \'{"mode":"self-signed"}\'.',
       "Run 'oppi config set' without enough arguments to print the complete supported-key list with current values.",
+      "To move dictation or read aloud to another service, set the whole asr or tts object. Setting asr.provider, asr.sttEndpoint, tts.provider, or tts.endpoint alone keeps the old service's other keys, so a credential can go to the old address.",
     ],
     examples: [
       { command: "oppi config set port 8080" },

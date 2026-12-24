@@ -146,7 +146,6 @@ describe("Server HTTP dictation boot enablement", () => {
     }
   });
 
-  // The Models page saves Speech to Text through this server's own config store.
   it("applies an asr change saved after boot to the next dictation socket", () => {
     const dataDir = tempDir("oppi-stt-live-");
     const storage = new Storage(dataDir);

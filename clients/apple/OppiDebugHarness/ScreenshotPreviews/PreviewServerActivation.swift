@@ -17,13 +17,11 @@ extension ConnectionCoordinator {
         _ server: PairedServer,
         apiClient: APIClient? = nil,
         durableSessions: Bool = false,
-        serverMenu: [PluginScreenSidebarEntry]? = nil,
-        modelJobs: Bool = false
+        serverMenu: [PluginScreenSidebarEntry]? = nil
     ) -> ServerConnection {
         let info = Self.previewServerInfo(
             durableSessions: durableSessions,
-            serverMenu: serverMenu,
-            modelJobs: modelJobs
+            serverMenu: serverMenu
         )
         _serverInfoBootstrapForTesting = { _, _ in info }
         _initialLANEndpointForTesting = { _ in nil }
@@ -48,8 +46,7 @@ extension ConnectionCoordinator {
 
     private static func previewServerInfo(
         durableSessions: Bool,
-        serverMenu: [PluginScreenSidebarEntry]?,
-        modelJobs: Bool
+        serverMenu: [PluginScreenSidebarEntry]?
     ) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
@@ -57,9 +54,6 @@ extension ConnectionCoordinator {
             appEventStream: nil,
             sessionEngines: durableSessions ? .durable : nil
         )
-        if modelJobs {
-            capabilities.modelJobs = .init(version: 1)
-        }
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
         // a view as the screen of the Pinned place (`PaneRestorePinned`). A preview fixture that
         // pins one of its sessions (`SCREENSHOT_PIN_ORCH`) keeps pins too, without a places view.

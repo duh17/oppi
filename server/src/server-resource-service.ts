@@ -69,8 +69,6 @@ const MAX_WARNINGS = 8;
 /** Pi built-in extensions a managed host session loads; `-builtin:<name>` still disables one. */
 const HOST_BUILTIN_EXTENSION_NAMES = availableMcpBuiltinNames({ managed: true, sandbox: false });
 
-export type PiGlobalSettings = ReturnType<SettingsManager["getGlobalSettings"]>;
-
 export type ResourceProvenanceKind =
   "builtIn" | "piAgent" | "agents" | "userSettings" | "package" | "unknown";
 
@@ -323,8 +321,7 @@ export function serveDictionaryToPlugins(host: OppiDictionaryHost): void {
 
 export class ServerResourceService {
   private readonly dataDir: string;
-  /** Pi's agent directory: its `settings.json`, and the files of plugins that follow Pi's. */
-  readonly agentDir: string;
+  private readonly agentDir: string;
   private readonly catalogCwd: string;
   private readonly plugins?: ServerPluginCatalog;
   private mutationTail: Promise<void> = Promise.resolve();
@@ -559,23 +556,11 @@ export class ServerResourceService {
   }
 
   async setPiDefaultModel(provider: string, modelId: string): Promise<{ model: string }> {
-    await this.editPiGlobalSettings((settings) =>
-      settings.setDefaultModelAndProvider(provider, modelId),
-    );
-    return { model: `${provider}/${modelId}` };
-  }
-
-  /** Pi's global `settings.json`, without a project's override. */
-  getPiGlobalSettings(): PiGlobalSettings {
-    return this.piSettings().getGlobalSettings();
-  }
-
-  /** One change to Pi's global settings through its settings manager, which keeps every other key. */
-  editPiGlobalSettings(edit: (settings: SettingsManager) => void): Promise<void> {
     return this.withMutationLock(async () => {
       const settings = this.piSettings();
-      edit(settings);
+      settings.setDefaultModelAndProvider(provider, modelId);
       await this.finishSettingsWrite(settings);
+      return { model: `${provider}/${modelId}` };
     });
   }
 

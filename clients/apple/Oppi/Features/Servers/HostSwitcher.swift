@@ -8,8 +8,6 @@ import UIKit
 enum HostSwitcherDestination: Hashable {
     case inbox
     case modelProviders
-    /// The Models page: which model does each job, on a host that serves `/model-jobs`.
-    case models
     case serverSettings
     /// A view the server lists in its server menu, drawn by the generic plugin page. The entry
     /// carries all the menu shows; the app never names a view.
@@ -20,25 +18,22 @@ enum HostSwitcherDestination: Hashable {
     private var menuRank: (order: Double, view: Int) {
         switch self {
         case .modelProviders: (10, 0)
-        case .models: (11, 0)
         case .view(let entry): (entry.order, 1)
         default: (100, 0)
         }
     }
 
-    /// The server menu: Providers, Models where the host serves it (`offersModels`), the
-    /// views the server lists there (`serverMenu`) by their `order`, then Server Settings; a view the server unlists (Server Metrics while sampling is
+    /// The server menu: Providers, the views the server lists there (`serverMenu`) by their
+    /// `order`, then Server Settings; a view the server unlists (Server Metrics while sampling is
     /// off) is not in the list. `serverMenu` is nil for a server from before placements (0.57), one
     /// whose plugins have not loaded yet (it says so with `features_changed` once they have), or
     /// before its `/server/info` arrives: the menu then has the two native items alone.
     static func menuItems(
         serverMenu: [PluginScreenSidebarEntry]?,
-        offersServerSettings: Bool = true,
-        offersModels: Bool = false
+        offersServerSettings: Bool = true
     ) -> [Self] {
         let settings: [Self] = offersServerSettings ? [.serverSettings] : []
-        let models: [Self] = offersModels ? [.models] : []
-        let items: [Self] = [.modelProviders] + models + (serverMenu ?? []).map(Self.view) + settings
+        let items: [Self] = [.modelProviders] + (serverMenu ?? []).map(Self.view) + settings
         return items.enumerated()
             .sorted {
                 ($0.element.menuRank.order, $0.element.menuRank.view, $0.offset)
@@ -51,7 +46,6 @@ enum HostSwitcherDestination: Hashable {
         switch self {
         case .inbox: "All Sessions"
         case .modelProviders: "Providers"
-        case .models: "Models"
         case .serverSettings: "Server Settings"
         case .view(let entry): entry.title
         }
@@ -63,7 +57,6 @@ enum HostSwitcherDestination: Hashable {
         switch self {
         case .inbox: "tray.full"
         case .modelProviders: "cpu"
-        case .models: "square.stack.3d.up"
         case .serverSettings: "gearshape"
         case .view(let entry): entry.icon
         }
@@ -73,7 +66,6 @@ enum HostSwitcherDestination: Hashable {
         switch self {
         case .inbox: "hostSwitcher.inbox"
         case .modelProviders: "workspace.modelProviders.open"
-        case .models: "hostSwitcher.models"
         case .serverSettings: "hostSwitcher.serverSettings"
         case .view(let entry): "hostSwitcher.view.\(entry.id)"
         }
@@ -181,8 +173,7 @@ struct HostSwitcherModel {
     var destinations: [HostSwitcherDestination] {
         HostSwitcherDestination.menuItems(
             serverMenu: currentConnection?.serverCapabilities?.pluginServerMenu,
-            offersServerSettings: currentConnection?.offersServerSettings ?? true,
-            offersModels: currentConnection?.offersModelJobs ?? false
+            offersServerSettings: currentConnection?.offersServerSettings ?? true
         )
     }
 

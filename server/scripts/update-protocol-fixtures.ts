@@ -24,10 +24,6 @@ import {
   serializeModelProvidersFixture,
 } from "../tests/model-providers-fixtures.js";
 import {
-  MODEL_JOBS_SNAPSHOT_FILE,
-  serializeModelJobsFixture,
-} from "../tests/model-jobs-fixtures.js";
-import {
   SCHEDULE_CALENDAR_SNAPSHOT_FILE,
   serializeScheduleCalendarFixture,
 } from "../tests/schedule-calendar-fixtures.js";
@@ -90,8 +86,6 @@ const fixtures = [
   { path: MEDIA_INFO_SNAPSHOT_FILE, content: serializeMediaInfoFixture() },
   // Canonical GET /models and GET /provider-auth/status payloads including destination.
   { path: MODEL_PROVIDERS_SNAPSHOT_FILE, content: serializeModelProvidersFixture() },
-  // The Models page: capabilities.modelJobs and the real job registry's GET /model-jobs answer.
-  { path: MODEL_JOBS_SNAPSHOT_FILE, content: await serializeModelJobsFixture() },
   // One schedule calendar answer, every entry shape.
   { path: SCHEDULE_CALENDAR_SNAPSHOT_FILE, content: serializeScheduleCalendarFixture() },
   // The plugin screen vocabulary and its stream, from the MCP Servers plugin's real pages.

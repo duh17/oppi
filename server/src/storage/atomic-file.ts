@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  fchmodSync,
-  fsyncSync,
-  openSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 export type AtomicWriteStep =
@@ -19,8 +11,6 @@ export interface AtomicWriteOptions {
    * crash can leave the old file, or on some filesystems an empty new one, but never a torn one.
    */
   durable: boolean;
-  /** The new file's permission bits; 0600 when absent. */
-  mode?: number;
   /**
    * Called as each step completes (`after_temp_fsync` only when `durable`); throwing aborts the
    * write. After `after_rename` the target already holds the new bytes, so a caller that rolls
@@ -30,8 +20,7 @@ export interface AtomicWriteOptions {
 }
 
 /**
- * Replaces `path` with `data`: a reader sees the old file or the whole new one. The file is 0600
- * unless `mode` says otherwise.
+ * Replaces `path` with `data`: a reader sees the old file or the whole new one. The file is 0600.
  * The temp file is unique to this call, beside `path`, and removed on failure. The caller owns
  * the directory's existence and any lock against concurrent writers.
  */
@@ -40,14 +29,12 @@ export function writeFileAtomic(
   data: string | Uint8Array,
   options: AtomicWriteOptions,
 ): void {
-  const { durable, mode, onStep } = options;
+  const { durable, onStep } = options;
   const directory = dirname(path);
   const temporaryPath = join(directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   let descriptor: number | undefined;
   try {
     descriptor = openSync(temporaryPath, "wx", 0o600);
-    // Set explicitly: the umask would narrow a mode passed to open.
-    if (mode !== undefined) fchmodSync(descriptor, mode);
     writeFileSync(descriptor, data);
     onStep?.("after_temp_write");
     if (durable) {

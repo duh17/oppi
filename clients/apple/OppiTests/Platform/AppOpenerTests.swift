@@ -188,7 +188,7 @@ struct AppOpenerTests {
             let url = try #require(URL(string: raw))
             #expect(AppOpenRequest(url: url, origin: .external) == .invite(url), Comment(rawValue: raw))
         }
-        for raw in ["oppi://nonsense", "oppi://sesion/abc", "oppi://connected?v=3", "oppi://", "oppi:"] {
+        for raw in ["oppi://nonsense", "oppi://models", "oppi://sesion/abc", "oppi://connected?v=3", "oppi://", "oppi:"] {
             let url = try #require(URL(string: raw))
             #expect(AppOpenRequest(url: url, origin: .external) == .unsupportedLink(url), Comment(rawValue: raw))
             #expect(AppOpenRequest.unsupportedLinkMessage(url) == "Oppi can\u{2019}t open this link")

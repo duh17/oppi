@@ -1383,20 +1383,6 @@ const rawApiRouteSpecs = [
     surface: "admin",
     auth: "owner",
   },
-  {
-    method: "GET",
-    path: "/model-jobs",
-    operationId: "listModelJobs",
-    surface: "admin",
-    auth: "owner",
-  },
-  {
-    method: "PUT",
-    path: "/model-jobs/{id}",
-    operationId: "setModelJob",
-    surface: "admin",
-    auth: "owner",
-  },
 
   { method: "GET", path: "/skills", operationId: "listSkills", surface: "admin", auth: "owner" },
   {

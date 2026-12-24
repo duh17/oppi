@@ -110,7 +110,7 @@ export interface AutoNameConfig {
 }
 
 /** The model setting's file in Pi's agent directory. */
-export const CONFIG_FILE = "auto-name.json";
+const CONFIG_FILE = "auto-name.json";
 
 /**
  * `~/.pi/agent/auto-name.json`, `{ "model": "provider/model-id" }`, read at each use so an edit

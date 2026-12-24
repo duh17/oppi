@@ -238,9 +238,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/shared/types/protocol.ts`).
         /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
         var surfaces: ServerSurfacesCapability? = nil
-        /// The Models page (`ModelJobsCapability` in `server/src/shared/types/protocol.ts`): the host serves
-        /// `GET /model-jobs` and `PUT /model-jobs/{id}`. Nil means the app shows no Models page.
-        var modelJobs: CapabilityVersion? = nil
         /// The session commands the host runs (`SessionCommandsCapability` in `server/src/shared/types/protocol.ts`).
         /// Nil from Oppi servers, which run every command.
         var sessionCommands: SessionCommandsCapability? = nil
@@ -265,9 +262,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         func offers(_ feature: ServerFeature) -> Bool {
             features?[feature.rawValue] ?? feature.isOnByDefault
         }
-
-        /// Whether the server serves the Models page's jobs: absent means off.
-        var offersModelJobs: Bool { modelJobs?.version ?? 0 >= 1 }
 
         /// Whether the server takes attachment uploads (`uploadProtocol`). Every Oppi server sends
         /// it; a host that leaves it out gets no attach button, image paste, or file drop.

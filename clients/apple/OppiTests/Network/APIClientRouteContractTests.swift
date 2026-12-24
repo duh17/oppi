@@ -293,10 +293,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("removeProviderCredential") {
             try? await $0.removeProviderCredential(providerId: Placeholder.name)
         },
-        APIClientEndpoint("listModelJobs") { _ = try? await $0.listModelJobs() },
-        APIClientEndpoint("setModelJob") {
-            _ = try? await $0.setModelJob(id: Placeholder.name, value: .many(["m1", "m2"]))
-        },
         APIClientEndpoint("listThemes") { _ = try? await $0.listThemes() },
         APIClientEndpoint("getTheme") { _ = try? await $0.getTheme(name: Placeholder.name) },
     ]

@@ -25,7 +25,7 @@ Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI
 - [Live streams](live-streams.md): watch the Simulator, a browser, the screen, or an app's own frames (Blender's viewport) from the server's Mac
 - [Terminal](terminal.md): a shell on a saved host, with Herdr and Rex
 - [Oppi Mirror](oppi-mirror.md): show a terminal Pi session in Oppi
-- [Running the server](server-admin.md): config, voice backends, reverse proxy, updates, uninstall
+- [Running the server](server-admin.md): config, models for each job, voice backends, reverse proxy, updates, uninstall
 
 ## Build an extension
 

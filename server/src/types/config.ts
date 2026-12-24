@@ -8,7 +8,7 @@ import type {
 } from "../shared/types/device.js";
 import type { PushConfig, PushRegistration } from "../shared/types/push.js";
 
-/** Live Voice's backends (`asr.liveVoiceBackend`), in the order the Models page offers them. */
+/** Live Voice's backends (`asr.liveVoiceBackend`). */
 export const LIVE_VOICE_BACKENDS = ["yuwp", "fish-realtime", "grok-voice", "openrouter"] as const;
 export type LiveVoiceBackend = (typeof LIVE_VOICE_BACKENDS)[number];
 
@@ -249,8 +249,7 @@ export interface ServerConfig {
   /**
    * Read-aloud (text-to-speech) for chat messages. Enabled by `provider: "xai"`,
    * a non-empty `endpoint`, or a `modelProvider` that resolves one. The running server
-   * serves its loaded config: a Models page save applies to the next request, an
-   * `oppi config set` from another process after a restart. Apps read
+   * serves its loaded config, so an `oppi config set` applies after a restart. Apps read
    * `capabilities.speech` on connect.
    */
   tts?: {

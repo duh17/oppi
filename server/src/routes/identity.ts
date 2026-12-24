@@ -22,7 +22,6 @@ import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { checkPushRegistration } from "../shared/push/registration.js";
 import type {
-  ModelJobsCapability,
   PushRegistrationRequest,
   ServerSurfacesCapability,
   WorkspaceFileEditingCapability,
@@ -648,8 +647,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
                 shell: hostShell,
               } satisfies HostCapabilities)
             : undefined,
-        // `GET /model-jobs` and `PUT /model-jobs/{id}`: the Models page.
-        modelJobs: { version: 1 } satisfies ModelJobsCapability,
         // Structural host surfaces: every real Oppi server serves all of them; a host that is
         // not a full Oppi server sets the server-only ones to false so the app hides them generically.
         surfaces: {

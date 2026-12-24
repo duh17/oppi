@@ -64,7 +64,7 @@ export interface RouteContext {
   refreshModelCatalog: (options?: { force?: boolean }) => Promise<void>;
   getModelCatalog: () => ModelInfo[];
   /** Connected models beyond the picker's: every chat model, and image and classifier models. */
-  modelCatalog: Pick<ModelCatalog, "getConnected" | "getAvailableOfType" | "getProviderName">;
+  modelCatalog: Pick<ModelCatalog, "getConnected" | "getAvailableOfType">;
   getProviderQuotasStatus?: () => Promise<ProviderQuotasStatus>;
   /** Configured provider credentials (API key or refreshed OAuth token), e.g. xAI for read aloud. */
   getProviderAuth?: SttGetAuth;

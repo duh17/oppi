@@ -146,9 +146,9 @@
       "reason": "The help table is also the flag allow-list, so one file stays the source of truth; the plan keeps it whole. Frozen at 2795 after the session import topic and its list note."
     },
     "server/src/routes/registry.ts": {
-      "budget": 1517,
+      "budget": 1503,
       "owner": "route registry",
-      "reason": "The route table is one list of rows that RouteHandler, the metrics names, and protocol/routes.json read; split it only with a second table owner. Frozen at 1503 by the rows for removing a built-in plugin and Oppi's prompt texts, then 1517 by the Models page's /model-jobs rows."
+      "reason": "The route table is one list of rows that RouteHandler, the metrics names, and protocol/routes.json read; split it only with a second table owner. Frozen at 1503 by the rows for removing a built-in plugin and Oppi's prompt texts."
     },
     "server/src/durable-backend.ts": {
       "budget": 1800,
@@ -178,7 +178,7 @@
     "server/src/server.ts": {
       "budget": 1911,
       "owner": "SV1 server composition root",
-      "reason": "The composition root stays; the WS registry, HTTP gate, startup bind/TLS security checks, Bonjour, and upload GC are out. 1911: the model catalog handed to routes for the Models page."
+      "reason": "The composition root stays; the WS registry, HTTP gate, startup bind/TLS security checks, Bonjour, and upload GC are out. 1911: the model catalog handed to routes for the Providers page."
     },
     "server/src/session-protocol.ts": {
       "budget": 1600,

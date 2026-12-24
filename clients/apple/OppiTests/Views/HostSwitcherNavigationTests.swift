@@ -33,13 +33,6 @@ struct HostSwitcherDestinationTests {
         ])
     }
 
-    @Test func modelsFollowsModelProvidersOnlyOnAHostThatServesIt() {
-        #expect(HostSwitcherDestination.menuItems(serverMenu: [Self.usage], offersModels: true) == [
-            .modelProviders, .models, .view(Self.usage), .serverSettings,
-        ])
-        #expect(!HostSwitcherDestination.menuItems(serverMenu: [Self.usage]).contains(.models))
-    }
-
     @Test func aServerWithoutPlacementsListsOnlyTheNativeItems() {
         // A server from before 0.57 sends no `serverMenu` (nor does any before `/server/info` arrives).
         #expect(HostSwitcherDestination.menuItems(serverMenu: nil) == [.modelProviders, .serverSettings])

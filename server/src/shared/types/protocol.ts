@@ -1329,16 +1329,6 @@ export interface SessionCommandsCapability {
 }
 
 /**
- * Models page capability (`capabilities.modelJobs` in `GET /server/info`): the host answers
- * `GET /model-jobs` and `PUT /model-jobs/{id}`. A client shows the Models page only when this
- * is advertised.
- * @public
- */
-export interface ModelJobsCapability {
-  version: 1;
-}
-
-/**
  * The host's sessions live in a tree of places with items of their own (`capabilities.places`):
  * `WS /screens/stream` answers `oppi.places`, `oppi.place.page` (since version 2) and `oppi.item`
  * (`types/screens.ts`), and
@@ -1364,66 +1354,6 @@ export interface WebPageOpenRequest {
 export interface WebPageOpenResponse {
   /** A path on the same server; its fragment carries a one-use code that signs the web view in. */
   url: string;
-}
-
-// ── Model jobs (GET /model-jobs, PUT /model-jobs/{id}) ──
-
-/**
- * `single` takes one option's value, `multi` a list of them (empty: the job's "all"), and `info`
- * only lists what is available.
- */
-export type ModelJobKind = "single" | "multi" | "info";
-
-/** One choice of a model job; the server already left out what is not connected. */
-export interface ModelJobOption {
-  /** What `PUT /model-jobs/{id}` takes, and what the job's `value` holds when chosen. */
-  value: string;
-  title: string;
-  subtitle?: string;
-  /** Where the data goes, worded for display: "On this Mac", "Anthropic", "OpenRouter → Google". */
-  destination?: string;
-  /** The heading a client lists the option under, such as the provider's name. */
-  group?: string;
-}
-
-/**
- * One job a model does on this host, read from and written to the job's own home file. A client
- * renders it from these fields alone and never branches on its `id`.
- */
-export interface ModelJob {
-  id: string;
-  title: string;
-  detail?: string;
-  kind: ModelJobKind;
-  /** The chosen option's value (`multi`: values). `null`: nothing set, or no single value. */
-  value: string | string[] | null;
-  /** What the row shows for the value: a model's title, "Automatic", "Mixed", "All models". */
-  valueLabel: string;
-  /** Where the chosen option sends data, worded for display. */
-  destination?: string;
-  options: ModelJobOption[];
-  writable: boolean;
-  /** A saved value applies only after the server restarts. */
-  restartRequired?: boolean;
-  /** A line under the row, such as why the value is not among the options. */
-  note?: string;
-}
-
-/** A titled group of jobs; a client keys its folded state by `id`. */
-export interface ModelJobSection {
-  id: string;
-  title: string;
-  jobs: ModelJob[];
-}
-
-/** `GET /model-jobs`. */
-export interface ModelJobsResponse {
-  sections: ModelJobSection[];
-}
-
-/** `PUT /model-jobs/{id}` body; answered with the updated `ModelJob`. */
-export interface PutModelJobRequest {
-  value: string | string[];
 }
 
 // ── HTTP internal-URL view (GET /…/sessions/{id}/internal-url) ──

@@ -653,7 +653,6 @@ describe("voice backend health in GET /server/info", () => {
   });
 
   it("keeps Yuwp Live Voice on a default Yuwp install while dictation and read aloud use xAI", async () => {
-    // What the Models page writes after Speech to Text and Read Aloud are switched to xAI.
     const voice: VoiceConfig = {
       asr: { provider: "xai", sttModel: "grok-stt", liveVoiceBackend: "yuwp" },
       tts: { provider: "xai", voice: "rex" },

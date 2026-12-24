@@ -9,8 +9,8 @@ import Testing
 @Suite("Server capability gates")
 @MainActor
 struct ServerCapabilityGateTests {
-    private static func info(host: String?) throws -> ServerInfo {
-        let hostField = host.map { #","host":\#($0)"# } ?? ""
+    private static func info(host: String?, capability: String = "") throws -> ServerInfo {
+        let hostField = (host.map { #","host":\#($0)"# } ?? "") + capability
         let json = #"{"name":"Test","version":"1","uptime":1,"os":"linux","arch":"x64","hostname":"test","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"sessionStream":{"version":1}\#(hostField)},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}"#
         return try JSONDecoder().decode(ServerInfo.self, from: Data(json.utf8))
     }
@@ -52,12 +52,14 @@ struct ServerCapabilityGateTests {
         #expect(places.map(\.place).contains(.utility(.rex)))
     }
 
-    @Test("The Models page is offered only by a server that advertises its jobs")
-    func modelJobsFromServerInfo() throws {
-        #expect(try #require(Self.info(host: nil).appCapabilities).offersModelJobs == false)
-        #expect(makeTestServerInfo(modelJobs: true).capabilities?.offersModelJobs == true)
-        // Off until `/server/info` says so.
-        #expect(!ServerConnection().offersModelJobs)
+    @Test("A server that still advertises the removed Models page reads as one that does not", arguments: [
+        #","modelJobs":{"version":1}"#, #","modelJobs":{"version":2,"sections":[]}"#, #","modelJobs":true"#,
+    ])
+    func modelJobsIsIgnored(field: String) throws {
+        let info = try Self.info(host: nil, capability: field)
+        #expect(try info == Self.info(host: nil))
+        let menu = HostSwitcherDestination.menuItems(serverMenu: try #require(info.appCapabilities).pluginServerMenu)
+        #expect(menu == [.modelProviders, .serverSettings])
     }
 
     @Test("The Provider Sign-In switch reads on from a server that does not list it")

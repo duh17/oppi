@@ -7,8 +7,7 @@ import UIKit
 /// activation, and `app.buttons[id]` all run the row's push. Without a symbol
 /// or artwork the title starts at the row's margin. The value sits beside the
 /// title when both fit on one line, and under it when they do not (a long
-/// summary, or a large text size), so neither is squeezed. Optional `detail`
-/// lines (where the value sends data, a note) sit under both and wrap.
+/// summary, or a large text size), so neither is squeezed.
 final class SettingsIndexRowCell: UICollectionViewListCell {
     /// The row's leading mark: a symbol in the kit's accent, or an entity's
     /// artwork (`EntityIcon.image(_:size:)`), which brings its own color.
@@ -19,12 +18,9 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
 
     private let button = SettingsRowButton(type: .system)
     private let iconView = UIImageView()
-    /// The title-and-value line, then the detail lines under it.
-    private let column = UIStackView()
     private let textStack = UIStackView()
     private let titleLabel = UILabel()
     private let valueLabel = UILabel()
-    private let detailLabel = UILabel()
     private var stackAfterIcon: NSLayoutConstraint?
     private var stackAtMargin: NSLayoutConstraint?
     private var isSideBySide = true
@@ -34,21 +30,12 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
     /// The gap between the title and the value, beside or under it.
     private static let textSpacing: CGFloat = 8
     private static let stackedSpacing: CGFloat = 2
-    private static let detailSpacing: CGFloat = 3
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(valueLabel)
-        column.axis = .vertical
-        column.spacing = Self.detailSpacing
-        column.addArrangedSubview(textStack)
-        column.addArrangedSubview(detailLabel)
-        detailLabel.font = .preferredFont(forTextStyle: .subheadline)
-        detailLabel.adjustsFontForContentSizeCategory = true
-        detailLabel.numberOfLines = 0
-        detailLabel.isHidden = true
-        for view in [iconView, column, button] {
+        for view in [iconView, textStack, button] {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
         }
@@ -71,25 +58,25 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
         // element, so the row reads as a single control.
         accessibilityElements = [button]
         // One of the two text starts is active, by whether the row has a symbol.
-        let afterIcon = column.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: Self.iconSpacing)
+        let afterIcon = textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: Self.iconSpacing)
         stackAfterIcon = afterIcon
-        stackAtMargin = column.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor)
+        stackAtMargin = textStack.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor)
         NSLayoutConstraint.activate([
             afterIcon,
             iconView.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconWidth),
-            column.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
-            column.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            column.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12),
-            column.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
+            textStack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            textStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             button.topAnchor.constraint(equalTo: contentView.topAnchor),
             button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             // A grouped list's separator starts where the row's title does.
-            separatorLayoutGuide.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            separatorLayoutGuide.leadingAnchor.constraint(equalTo: textStack.leadingAnchor),
         ])
     }
 
@@ -101,12 +88,11 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
     ///
     /// `image` is the row's leading mark: an accent symbol
     /// (`UIImage(systemName:)`), or an entity's artwork (`EntityIcon`), which
-    /// takes the icon slot. `detail` is the lines under the title and value.
+    /// takes the icon slot.
     func configure(
         title: String,
         image: Image?,
         value: String?,
-        detail: String? = nil,
         valueNeedsAttention: Bool = false,
         identifier: String,
         isEnabled: Bool = true,
@@ -129,16 +115,12 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
         // A value that asks for something ("Needs setup") is drawn in the warning color.
         valueLabel.textColor = valueNeedsAttention ? style.warning : style.value
         valueLabel.isHidden = value == nil
-        detailLabel.text = detail
-        detailLabel.textColor = style.value
-        detailLabel.isHidden = detail == nil
         accessories = isEnabled ? [.disclosureIndicator()] : []
         button.isEnabled = isEnabled
         button.accessibilityTraits = isEnabled ? .button : [.button, .notEnabled]
         button.accessibilityIdentifier = identifier
         button.accessibilityLabel = title
-        let spoken = [value, detail].compactMap { $0 }.joined(separator: ", ")
-        button.accessibilityValue = spoken.isEmpty ? nil : spoken
+        button.accessibilityValue = value
         button.setTapAction(action)
         setNeedsLayout()
     }
@@ -202,7 +184,6 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
         iconView.image = nil
         titleLabel.text = nil
         valueLabel.text = nil
-        detailLabel.text = nil
         isHighlighted = false
     }
 }

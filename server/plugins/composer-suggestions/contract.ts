@@ -1,10 +1,6 @@
 // What the server shares with this plugin: the side call's instructions, which the E2E faux model
-// (`src/e2e-faux-provider.ts`) answers with scripted suggestions, and the model setting's file,
-// which the Models page writes (`src/model-jobs.ts`). Imports nothing from `oppi/v1`, which only
-// the plugin host resolves.
-
-/** `~/.pi/agent/composer-suggestions.json`: `{ "model": "provider/model-id" }`. */
-export const CONFIG_FILE = "composer-suggestions.json";
+// (`src/e2e-faux-provider.ts`) answers with scripted suggestions. Imports nothing from `oppi/v1`,
+// which only the plugin host resolves.
 
 /** The side call's instructions. Its reply is one suggestion per line, or `NONE`. */
 export const SUGGESTION_INSTRUCTIONS = `You predict what the user of a coding assistant will type next.

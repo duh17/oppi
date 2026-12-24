@@ -54,7 +54,7 @@ export interface ProviderDirectorySources {
   /** Connected chat models, before `enabledModels` scopes the picker. */
   chatModels(): readonly { provider: string }[];
   /**
-   * Image or classifier models Pi lists as available, as the Models page reads them: a provider
+   * Image or classifier models Pi lists as available: a provider
    * signed in one way (OpenAI through ChatGPT) may not reach the models another way serves.
    */
   availableOfType(type: "image" | "classifier"): Promise<readonly { provider: string }[]>;

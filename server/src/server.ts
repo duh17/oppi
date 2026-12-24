@@ -1438,8 +1438,8 @@ export class Server {
   // ─── Dictation ───
 
   /**
-   * Dictation's STT settings from the loaded config, read per dictation socket, so a save on the
-   * Models page applies to the next one; undefined unless xAI or an endpoint is configured.
+   * Dictation's STT settings from the loaded config, read per dictation socket, so a change
+   * saved by this server applies to the next one; undefined unless xAI or an endpoint is configured.
    * Never DEFAULT_DICTATION_CONFIG.sttEndpoint: that would enable Yuwp when `asr` is unset.
    */
   private dictationConfig(): DictationConfig | undefined {

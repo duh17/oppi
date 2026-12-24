@@ -195,13 +195,10 @@ describe("OpenRouter Live Voice models", () => {
     expect(openRouterLiveVoiceModels({ asr: { liveVoiceBackend: "openrouter" } })).toEqual({
       ...DEFAULT_STT,
       ...DEFAULT_TTS,
-      sttDefault: "off",
-      ttsDefault: "off",
     });
     expect(openRouterLiveVoiceModels({ asr: VOICE_CONFIG.asr })).toEqual({
       sttModel: "openai/whisper-large-v3",
       ...DEFAULT_TTS,
-      ttsDefault: "off",
     });
     expect(
       openRouterLiveVoiceModels({ tts: { ...VOICE_CONFIG.tts, voice: "en-US-Iris" } }),
@@ -209,54 +206,47 @@ describe("OpenRouter Live Voice models", () => {
       ...DEFAULT_STT,
       ...DEFAULT_TTS,
       ttsVoice: "en-US-Iris",
-      sttDefault: "off",
     });
   });
 
   // Configs from before the voice jobs, with dictation or read aloud elsewhere, keep working.
   it.each([
-    ["Speech to Text on xAI", { ...VOICE_CONFIG, asr: { provider: "xai" } }, "stt", "elsewhere"],
+    ["Speech to Text on xAI", { ...VOICE_CONFIG, asr: { provider: "xai" } }, "stt"],
     [
       "Speech to Text on Yuwp",
       { ...VOICE_CONFIG, asr: { provider: "http", sttEndpoint: "http://127.0.0.1:7936" } },
       "stt",
-      "elsewhere",
     ],
     [
       "Speech to Text on another model provider",
       { ...VOICE_CONFIG, asr: { provider: "openai", modelProvider: "groq" } },
       "stt",
-      "elsewhere",
     ],
     [
       "Read Aloud on Yuwp",
       { ...VOICE_CONFIG, tts: { provider: "yuwp", endpoint: "http://x" } },
       "tts",
-      "elsewhere",
     ],
     [
       "Read Aloud without a model",
       { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, model: "" } },
       "tts",
-      "unplayable",
     ],
     [
       "Read Aloud at another rate than the call plays",
       { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, sampleRate: 16_000 } },
       "tts",
-      "unplayable",
     ],
     [
       "Read Aloud as WAV",
       { ...VOICE_CONFIG, tts: { ...VOICE_CONFIG.tts, responseFormat: "wav" } },
       "tts",
-      "unplayable",
     ],
-  ] as const)("use the default half with %s, saying why", (_name, config, half, why) => {
+  ] as const)("use the default half with %s", (_name, config, half) => {
     expect(openRouterLiveVoiceModels(config as never)).toEqual(
       half === "stt"
-        ? { ...MODELS, ...DEFAULT_STT, sttDefault: why }
-        : { ...MODELS, ...DEFAULT_TTS, ttsDefault: why },
+        ? { ...MODELS, ...DEFAULT_STT }
+        : { ...MODELS, ...DEFAULT_TTS },
     );
   });
 });

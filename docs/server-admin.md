@@ -10,7 +10,7 @@ For the person who operates an Oppi server: configuration, restarts and updates,
 ```bash
 oppi config show
 oppi config get asr.sttEndpoint
-oppi config set asr.sttEndpoint http://127.0.0.1:7936
+oppi config set images.autoResize false
 oppi config validate
 ```
 
@@ -22,7 +22,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `tls.mode` | `disabled`, `self-signed`, `tailscale`, or `manual` |
 | `publicUrl`, `proxy.trustedPeers` | The phone-facing origin behind a [reverse proxy](#reverse-proxy) |
 | `runtimeEnv.<NAME>` | An environment variable for sessions and the server, such as a provider API key. Stored in plain text. |
-| `asr.*`, `tts.*` | [Voice](#voice) backends |
+| `asr.*`, `tts.*` | [Voice](#voice) backends; see also [Models for each job](#models-for-each-job) |
 | `push.mode`, `push.relays` | [Push](#push) |
 | `features`, `features.<name>` | The [feature switches](settings.md#feature-switches): `schedules`, `mcp`, `liveStreams`, `providerAuth` |
 | `experimental.serverDurable` | `true` starts new sessions on the [durable engine](sessions.md#durable-sessions); unset or `false` (the default) starts every new session on Classic |
@@ -71,6 +71,37 @@ For an install the app cannot update, such as an installer install, About This S
 
 About This Server reads **Update Available** when a newer `oppi-server` is on npm, **Rebuild Available** for a linked source checkout with changes the running build lacks, and **Server Outdated** when the app needs a newer server than is installed.
 
+## Models for each job
+
+Which model does each job is a value in a file on the server, and the server reads it as the last column says. In the app, the star in a chat's model picker sets the default model, and **Save as Default** in a Classic chat's thinking menu the default thinking; the rest changes here.
+
+| Setting | File | Key | Example | Takes effect |
+|---|---|---|---|---|
+| Default model | `~/.pi/agent/settings.json` | `defaultProvider` and `defaultModel` | `"anthropic"` and `"claude-sonnet-5-5"` | Next new session |
+| Default thinking | `~/.pi/agent/settings.json` | `defaultThinkingLevel` | `"high"` | Next new session |
+| Models shown in the picker | `~/.pi/agent/settings.json` | `enabledModels` | `["anthropic/*", "openai/gpt-5*"]` | Next time the picker loads its list; an open session accepts a newly shown model after `/reload` |
+| Titles model | `~/.pi/agent/auto-name.json` | `model` | `{ "model": "anthropic/claude-haiku-5-5" }` | Next new session |
+| Suggestions model (durable sessions only) | `~/.pi/agent/composer-suggestions.json` | `model` | `{ "model": "anthropic/claude-haiku-5-5" }` | Next reply, in open sessions too |
+| Speech to text | `~/.config/oppi/config.json` | `asr` | `{"provider":"xai"}` | Server restart |
+| Read aloud | `~/.config/oppi/config.json` | `tts` | `{"provider":"xai","voice":"eve"}` | Server restart |
+| Live Voice | `~/.config/oppi/config.json` | `asr.liveVoiceBackend` | `grok-voice` | Next call |
+
+**Edit the `~/.pi/agent` files by hand**, and keep their other keys: `oppi config set` refuses them. **Set `asr`, `tts`, and any key under them with `oppi config set`**; [Voice](#voice) has the values for each service. It asks for a restart after each of them, but Live Voice needs none. Speech to text and read aloud can change before the restart, when the server saves a setting of its own.
+
+- **Default model:** `defaultModel` is the id without its provider. When `enabledModels` hides the default, a new session starts on the first model it does list.
+- **Default thinking:** `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. A level in the model's `enabledModels` pattern (`anthropic/*:high`) wins over the model's entry in `modelThinkingLevels`, and both win over the default.
+- **Models shown in the picker:** a pattern limits only the providers it names; every other provider shows all its models. Remove the key, or set `[]`, to show everything. [Rules](../server/docs/model-selection.md#pi-enabledmodels-scopes-providers).
+- **Titles and suggestions:** each works only while its extension is on (`oppi extensions enable auto-name` or `composer-suggestions`); a session already open gets suggestions when it is next opened or after `/reload`. Without a `model`, each uses a small model of the session's provider, or the session's own model when there is no small one. OpenAI Codex sessions get neither without a `model` of another provider. A model that is not available gives nothing but a line in the server log.
+- **Changing the voice service:** set `asr` or `tts` as one JSON object. It replaces the whole object, so name every key to keep. Never change only `asr.provider`, `asr.sttEndpoint`, `tts.provider`, or `tts.endpoint` to move to another service: the other keys stay, and your xAI credential would go to the old service's address. An empty value (`""`) is refused, so it cannot clear a key.
+- **Turning one off:** `oppi config set tts '{}'` turns off read aloud. `asr '{}'` turns off speech to text and, with it, Live Voice; to keep Live Voice, name it: `oppi config set asr '{"liveVoiceBackend":"grok-voice"}'`.
+- **Speech to text off Yuwp, Live Voice still on it:** put `"liveVoiceBackend":"yuwp"` in the same object, or Live Voice turns off. With `modelProvider`, keep Yuwp's address in `sttEndpoint`. With `xai`, leave `sttEndpoint` out; Live Voice then uses only the Yuwp at `http://localhost:7936`. With a keyless `openai` server it cannot stay: `sttEndpoint` is that server, and Live Voice would call it too.
+
+```bash
+oppi config set asr '{"provider":"openai","modelProvider":"openrouter","sttModel":"openai/whisper-large-v3-turbo","sttEndpoint":"http://127.0.0.1:7936","liveVoiceBackend":"yuwp"}'
+oppi config set asr '{"provider":"xai","liveVoiceBackend":"yuwp"}'
+oppi server restart
+```
+
 ## Voice
 
 Three features use a voice backend. The app offers each only while its backend is ready. **Server Settings → About This Server → Voice** shows the state of each: **Ready**, **Checking**, **Not reachable**, **Needs sign-in**, or **Not set up**.
@@ -81,15 +112,14 @@ Three features use a voice backend. The app offers each only while its backend i
 | Read aloud | `tts.provider`, `tts.modelProvider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language`, `tts.sampleRate`, `tts.responseFormat` | `yuwp`, `openai` (OpenAI-compatible `POST /audio/speech`, streamed PCM or a decoded WAV), or `xai` |
 | Live Voice | `asr.liveVoiceBackend`, `asr.fishRealtimeEndpoint` | `yuwp` (uses `asr.sttEndpoint` when dictation is on Yuwp; set explicitly, else a Yuwp on its default port; speaks with `tts`), `grok-voice`, `fish-realtime` (Yuwp's local realtime socket), or `openrouter` (uses the `asr` and `tts` models while those jobs are on OpenRouter, else default ones) |
 
-The **Voice** rows of the app's **Models** page (Speech to Text, Read Aloud, Live Voice) write the same keys. They list only what works on this server: Yuwp when it is configured or answers on its default port, xAI and OpenRouter once they are connected, and Live Voice backends that read **Ready**. A setting made with `oppi config set` that the page does not list shows as set outside the page while it works. Moving Speech to Text off Yuwp sets `asr.liveVoiceBackend: yuwp` when it was unset, so Live Voice stays on Yuwp; the page refuses xAI for Speech to Text while Live Voice listens on a Yuwp at another address, since xAI would replace that address.
-
 ```bash
-# Dictation: choose one backend
-oppi config set asr.sttEndpoint http://127.0.0.1:7936
-oppi config set asr.provider xai
+# Dictation: choose one backend. Each line replaces all of asr; to keep a key, such as
+# liveVoiceBackend, add it ("Changing the voice service" above).
+oppi config set asr '{"provider":"http","sttEndpoint":"http://127.0.0.1:7936"}'
+oppi config set asr '{"provider":"xai"}'
 oppi config set asr '{"provider":"openai","modelProvider":"openrouter","sttModel":"openai/whisper-large-v3-turbo"}'
 
-# Read aloud: choose one backend
+# Read aloud: choose one backend. Each line replaces all of tts.
 oppi config set tts '{"provider":"yuwp","endpoint":"http://127.0.0.1:7938","voice":"elena"}'
 oppi config set tts '{"provider":"xai","voice":"eve"}'
 oppi config set tts '{"provider":"openai","modelProvider":"openrouter","model":"microsoft/mai-voice-2.1-flash"}'
@@ -102,7 +132,7 @@ oppi config set tts '{"provider":"openai","endpoint":"http://127.0.0.1:8880/v1",
 oppi server restart
 ```
 
-- A change on the **Models** page applies to the next dictation, read-aloud request, or call. A dictation or read-aloud change made with `oppi config set` needs a restart. Live Voice reads its config at each call.
+- Dictation and read aloud need a restart. Live Voice reads its config at each call.
 - An `openai` backend with `modelProvider` reads **Ready** when that Pi model provider has a credential; there is no network probe. Its target is the provider's origin, such as `https://openrouter.ai`, so About This Server and AI-sharing consent show where audio goes; a local server's target is its own origin, which the app shows as a speech service on your server's computer.
 - A `modelProvider` whose base URL is not `http(s)` reads **Not set up**.
 - A `modelProvider` the server does not know (a typo, or a provider an extension has not registered yet) reads **Not set up** with `Unknown model provider <id>`, so the app never offers a backend that would fail when it connects.

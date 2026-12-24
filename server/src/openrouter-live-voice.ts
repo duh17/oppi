@@ -57,21 +57,12 @@ export const OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL = defaultSttModel(
 );
 export const OPENROUTER_LIVE_VOICE_DEFAULT_TTS_MODEL = "microsoft/mai-voice-2.1-flash";
 export const OPENROUTER_LIVE_VOICE_DEFAULT_TTS_VOICE = "en-US-Harper:MAI-Voice-2.1-Flash";
-/**
- * Why a half of the call uses its default: its voice job is off, on another service, or (Read
- * Aloud) on an OpenRouter model or format the call cannot play at its rate.
- */
-export type OpenRouterLiveVoiceDefault = "off" | "elsewhere" | "unplayable";
 
 /** What an OpenRouter call hears and speaks with. */
 export interface OpenRouterLiveVoiceModels {
   sttModel: string;
   ttsModel: string;
   ttsVoice?: string;
-  /** Present when hearing uses the default model instead of Speech to Text's. */
-  sttDefault?: Exclude<OpenRouterLiveVoiceDefault, "unplayable">;
-  /** Present when speaking uses the default model and voice instead of Read Aloud's. */
-  ttsDefault?: OpenRouterLiveVoiceDefault;
 }
 
 /**
@@ -87,31 +78,25 @@ export function openRouterLiveVoiceModels({
     ttsModel: OPENROUTER_LIVE_VOICE_DEFAULT_TTS_MODEL,
     ttsVoice: OPENROUTER_LIVE_VOICE_DEFAULT_TTS_VOICE,
   };
-  if (!isDictationStreamEnabled(asr)) models.sttDefault = "off";
-  else if (
-    resolveAsrProvider(asr) !== "openai" ||
-    asr?.modelProvider?.trim() !== OPENROUTER_PROVIDER
+  if (
+    isDictationStreamEnabled(asr) &&
+    resolveAsrProvider(asr) === "openai" &&
+    asr?.modelProvider?.trim() === OPENROUTER_PROVIDER
   ) {
-    models.sttDefault = "elsewhere";
-  } else {
-    models.sttModel = asr?.sttModel?.trim() || OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL;
+    models.sttModel = asr.sttModel?.trim() || OPENROUTER_LIVE_VOICE_DEFAULT_STT_MODEL;
   }
   const ttsModel = tts?.model?.trim();
-  if (!isSpeechEnabled(tts)) models.ttsDefault = "off";
-  else if (
-    resolveTtsProvider(tts) !== "openai" ||
-    tts?.modelProvider?.trim() !== OPENROUTER_PROVIDER
+  if (
+    ttsModel &&
+    isSpeechEnabled(tts) &&
+    resolveTtsProvider(tts) === "openai" &&
+    tts?.modelProvider?.trim() === OPENROUTER_PROVIDER &&
+    // The call plays only this format at this rate.
+    (tts.responseFormat ?? "pcm") === "pcm" &&
+    (tts.sampleRate ?? LIVE_VOICE_PLAYBACK_SAMPLE_RATE) === LIVE_VOICE_PLAYBACK_SAMPLE_RATE
   ) {
-    models.ttsDefault = "elsewhere";
-  } else if (
-    !ttsModel ||
-    (tts?.responseFormat ?? "pcm") !== "pcm" ||
-    (tts?.sampleRate ?? LIVE_VOICE_PLAYBACK_SAMPLE_RATE) !== LIVE_VOICE_PLAYBACK_SAMPLE_RATE
-  ) {
-    models.ttsDefault = "unplayable";
-  } else {
     models.ttsModel = ttsModel;
-    models.ttsVoice = tts?.voice?.trim() || undefined;
+    models.ttsVoice = tts.voice?.trim() || undefined;
   }
   return models;
 }

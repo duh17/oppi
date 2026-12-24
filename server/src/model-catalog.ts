@@ -15,8 +15,7 @@ import type { Session } from "./types.js";
 import type { ModelInfo } from "./shared/types/protocol.js";
 import { createLogger } from "./logger.js";
 import { modelCandidatesFromRegistry, type ModelResolutionCandidate } from "./model-resolution.js";
-import { destinationForProvider, prettifyProviderName } from "./provider-destination.js";
-import type { TypedModelRef } from "./model-jobs.js";
+import { destinationForProvider } from "./provider-destination.js";
 
 // ─── Types ───
 
@@ -194,13 +193,8 @@ export class ModelCatalog {
     );
   }
 
-  /** A provider's display name: Pi's name for it, else its id made readable, as Model Providers. */
-  getProviderName(providerId: string): string {
-    return this.registry.getProvider(providerId)?.name || prettifyProviderName(providerId);
-  }
-
   /** Image or classifier models whose provider is connected, as Pi resolves auth. */
-  getAvailableOfType(type: "image" | "classifier"): Promise<readonly TypedModelRef[]> {
+  getAvailableOfType(type: "image" | "classifier"): Promise<readonly { provider: string }[]> {
     return this.registry.getAvailableOfType(type);
   }
 

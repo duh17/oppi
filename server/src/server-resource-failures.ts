@@ -1,6 +1,6 @@
 /**
  * How the server-resource routes log and answer a failed Pi resource or Pi configuration
- * operation. Shared by `/server/resources/*` and `/model-jobs`, which both edit Pi's settings.
+ * operation.
  */
 import type { ServerResponse } from "node:http";
 

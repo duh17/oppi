@@ -180,7 +180,6 @@ let testTraceCacheServerId = "sha256:test-trace-cache"
 /// uploads unless `uploads` is false.
 func makeTestServerInfo(
     appEventStream: Bool = false,
-    modelJobs: Bool = false,
     surfaces: ServerInfo.ServerSurfacesCapability? = nil,
     uploads: Bool = true
 ) -> ServerInfo {
@@ -201,8 +200,7 @@ func makeTestServerInfo(
             sessionStream: .init(version: 1),
             dictationStream: nil,
             appEventStream: appEventStream ? .init(version: 1) : nil,
-            surfaces: surfaces,
-            modelJobs: modelJobs ? .init(version: 1) : nil
+            surfaces: surfaces
         ),
         stats: .init(
             workspaceCount: 0,

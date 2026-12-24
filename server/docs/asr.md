@@ -106,7 +106,7 @@ Create response:
 
 ## Live Voice (Yuwp realtime transcription)
 
-Local Live Voice (`asr.liveVoiceBackend: yuwp`) does not use the HTTP session API above. Each call opens one WebSocket to `{endpoint}/v1/realtime?intent=transcription` (`http` becomes `ws`, `https` becomes `wss`), Yuwp's OpenAI Realtime transcription session. The endpoint is `asr.sttEndpoint` unless dictation is on xAI: a Yuwp server, or a keyless OpenAI-compatible speech server (`openai` without a `modelProvider`) that serves the same realtime route. Otherwise, for example with dictation on xAI, it is a default Yuwp install at `http://localhost:7936`, but only while `asr.liveVoiceBackend` is set to `yuwp` explicitly. Left unset with no such server configured, Live Voice reads `not_configured`. Only the Models page checks the default port, to decide whether to offer Yuwp; no call audio goes there until Yuwp is chosen. The call speaks with Read Aloud (`tts`) whatever service that uses.
+Local Live Voice (`asr.liveVoiceBackend: yuwp`) does not use the HTTP session API above. Each call opens one WebSocket to `{endpoint}/v1/realtime?intent=transcription` (`http` becomes `ws`, `https` becomes `wss`), Yuwp's OpenAI Realtime transcription session. The endpoint is `asr.sttEndpoint` unless dictation is on xAI: a Yuwp server, or a keyless OpenAI-compatible speech server (`openai` without a `modelProvider`) that serves the same realtime route. Otherwise, for example with dictation on xAI, it is a default Yuwp install at `http://localhost:7936`, but only while `asr.liveVoiceBackend` is set to `yuwp` explicitly. Left unset with no such server configured, Live Voice reads `not_configured`. The call speaks with Read Aloud (`tts`) whatever service that uses.
 
 1. Oppi sends `session.update` with `session.type: "transcription"`, `audio.input.format: { "type": "audio/pcm", "rate": 16000 }` and `turn_detection: { "type": "semantic_vad", "eagerness": "auto", "silence_duration_ms": 2000 }`, then waits up to 10 s for `session.updated`. Yuwp's `semantic_vad` scores each pause with Smart Turn: a pause that sounds finished commits after about 1 s, one that sounds mid-thought waits longer, up to 4 s (`auto` = `medium`). It ignores `silence_duration_ms`; a Yuwp from before `semantic_vad` reads the update as `server_vad`, and the field keeps that Yuwp's pause at 2 s instead of its 500 ms default. The `realtime_transcription.session_ready` log line records which one Yuwp applied (`turnDetection`). Yuwp accepts 16 kHz or 24 kHz PCM, so the phone's 16 kHz audio goes out as is. When the Dictation Dictionary has phrases for the call's session (its workspace list first, then the global list, as dictation selects them), the update also carries `audio.input.transcription.prompt: "Vocabulary: <phrase>, <phrase>, …"`, the same system context Yuwp builds from dictation's `contextual_strings`. Phrases that would push the prompt past Yuwp's 8192-byte limit are left out, last first. The server reads the dictionary at each call's start; there is no per-device consent, since the call already streams all its audio to the same endpoint. A dictionary that cannot be read logs `voice_media.vocabulary_unavailable` and the call starts without hints.
 2. Oppi sends the call's audio as `input_audio_buffer.append` (base64 PCM16 mono) until the call ends.
@@ -119,7 +119,7 @@ Oppi has no silence timers of its own for Yuwp Live Voice: Yuwp's turn detection
 
 ## Live Voice (OpenRouter)
 
-`asr.liveVoiceBackend: openrouter` runs Live Voice on a server whose only credential is an OpenRouter API key: the key models use, stored through **Providers** or set as `OPENROUTER_API_KEY`. It hears with the Speech to Text model while that job is on OpenRouter (`asr` with `provider: openai` and `modelProvider: openrouter`) and speaks with the Read Aloud model and voice while that job is on OpenRouter (`tts` the same, with `tts.model` set). A job that is off, on another service, or (Read Aloud) on an OpenRouter model or format that does not play 24 kHz PCM uses the server default for its half: `openai/whisper-large-v3-turbo` to hear, `microsoft/mai-voice-2.1-flash` with voice `en-US-Harper:MAI-Voice-2.1-Flash` to speak. So a server with only `asr.liveVoiceBackend: openrouter` and an OpenRouter key, or one with dictation on Yuwp, works as is. The Models page offers OpenRouter for Live Voice whenever OpenRouter is connected, and while it is chosen its note says which half uses the default and why. It ignores `asr.sttEndpoint`. OpenRouter offers speech only as plain HTTP requests: [`POST /api/v1/audio/transcriptions`](https://openrouter.ai/docs/api/api-reference/stt/create-transcription.md) "transcribes audio into text" from a whole clip, and [`POST /api/v1/audio/speech`](https://openrouter.ai/docs/api/api-reference/tts/create-speech.md) "returns a raw audio bytestream in the requested format". Its docs list no realtime or streaming transcription, so the Oppi server does the turn-taking:
+`asr.liveVoiceBackend: openrouter` runs Live Voice on a server whose only credential is an OpenRouter API key: the key models use, stored through **Providers** or set as `OPENROUTER_API_KEY`. It hears with the Speech to Text model while that job is on OpenRouter (`asr` with `provider: openai` and `modelProvider: openrouter`) and speaks with the Read Aloud model and voice while that job is on OpenRouter (`tts` the same, with `tts.model` set). A job that is off, on another service, or (Read Aloud) on an OpenRouter model or format that does not play 24 kHz PCM uses the server default for its half: `openai/whisper-large-v3-turbo` to hear, `microsoft/mai-voice-2.1-flash` with voice `en-US-Harper:MAI-Voice-2.1-Flash` to speak. So a server with only `asr.liveVoiceBackend: openrouter` and an OpenRouter key, or one with dictation on Yuwp, works as is. It ignores `asr.sttEndpoint`. OpenRouter offers speech only as plain HTTP requests: [`POST /api/v1/audio/transcriptions`](https://openrouter.ai/docs/api/api-reference/stt/create-transcription.md) "transcribes audio into text" from a whole clip, and [`POST /api/v1/audio/speech`](https://openrouter.ai/docs/api/api-reference/tts/create-speech.md) "returns a raw audio bytestream in the requested format". Its docs list no realtime or streaming transcription, so the Oppi server does the turn-taking:
 
 1. The call fails to start without an OpenRouter credential. `voiceBackends` reads `needs_credentials` then, and the app does not offer Live Voice.
 2. The server measures the level of each 20 ms of the phone's 16 kHz audio against a running noise floor. 200 ms of continuous speech opens an utterance, with 400 ms of audio from before it. Clicks and quiet room noise do not.
@@ -132,7 +132,7 @@ Limits:
 - **Latency.** A reply cannot start until the 2-second pause, one transcription request, the agent's first sentence, and one speech request have all finished. A mid-sentence pause of 2 seconds or more splits what you say into two messages.
 - **No live captions.** The input bar shows nothing while you talk. The words appear only after the utterance is transcribed.
 - **Energy detection.** Steady background noise that is loud enough to count as speech can hold an utterance open until the 30-second cap, and Whisper may then turn the noise into words. Use the call somewhere quiet.
-- **Models from Speech to Text and Read Aloud, or the defaults.** The speech model must return 24 kHz PCM; OpenRouter does not document other models' PCM rates, so the Models page offers only MAI-Voice. If OpenRouter retires a model, calls go silent or drop every utterance until another is chosen. The `tts_failed` and `transcription_failed` log lines show OpenRouter's reason.
+- **Models from Speech to Text and Read Aloud, or the defaults.** The speech model must return 24 kHz PCM; OpenRouter does not document other models' PCM rates. If OpenRouter retires a model, calls go silent or drop every utterance until another is set. The `tts_failed` and `transcription_failed` log lines show OpenRouter's reason.
 - **No Dictation Dictionary.** Phrases are not sent. OpenRouter's `keyterms` field returns a 400 on models that do not support it.
 - **Health is credential-only**, as with xAI. A revoked key or an empty credit balance still reads `ready` until a request fails.
 - **Cost.** About $0.012 per hour of speech for Whisper and $15 per million characters spoken (OpenRouter's listed prices on 2026-10-30), plus the agent's model.
@@ -168,9 +168,11 @@ curl -sf http://127.0.0.1:7936/v1/info | jq .
 Configure the Oppi server for HTTP:
 
 ```bash
-oppi config set asr.sttEndpoint http://127.0.0.1:7936
+oppi config set asr '{"provider":"http","sttEndpoint":"http://127.0.0.1:7936"}'
 oppi config validate
 ```
+
+This replaces the whole `asr` object: see [Changing the voice service](../../docs/server-admin.md#models-for-each-job) for the keys to keep.
 
 Restart the Oppi server. Then choose **Settings → Voice & Dictation → Dictation Engine → Server** in the iOS app.
 
@@ -197,7 +199,7 @@ Official APIs: [Speech to Text](https://docs.x.ai/developers/model-capabilities/
 Auth reuses existing Pi/Oppi provider auth for `xai` — API key or SuperGrok/X OAuth access token via `getAuth` (same credentials as Grok chat), then `XAI_API_KEY`. Vocabulary is sent as documented `keyterm` query parameters (max 100 terms, 50 characters each; longer Oppi phrases are dropped).
 
 ```bash
-oppi config set asr.provider xai
+oppi config set asr '{"provider":"xai"}'
 oppi config validate
 ```
 
@@ -209,7 +211,7 @@ oppi config validate
 }
 ```
 
-Optional `asr.sttEndpoint` overrides the default `https://api.x.ai`. Proxies must support the WebSocket STT API to keep live partials.
+Set the whole object: with `asr.provider` alone, a Yuwp address left in `asr.sttEndpoint` would get your xAI credential. Optional `asr.sttEndpoint` overrides the default `https://api.x.ai`. Proxies must support the WebSocket STT API to keep live partials.
 
 ### OpenAI-compatible
 

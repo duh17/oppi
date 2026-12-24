@@ -43,7 +43,6 @@ import {
   type SpeechBackendObserver,
 } from "./speech-synthesis.js";
 import type { ServerConfig } from "./types.js";
-import type { LiveVoiceBackend } from "./types/config.js";
 
 export type VoiceFeature = "dictation" | "speech" | "liveVoice";
 
@@ -161,48 +160,6 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     ];
     const urls = new Set(probes.flatMap((url) => url ?? []));
     await Promise.all([...urls].map((url) => this.ensureFresh(url)));
-  }
-
-  /**
-   * Live Voice's health were `backend` chosen, over the voice settings on disk; waits for the
-   * probes it needs. The Models page offers only the backends that read `ready`.
-   */
-  async liveVoiceHealthIf(backend: LiveVoiceBackend): Promise<VoiceBackendHealthEntry> {
-    const current = this.deps.voiceConfig();
-    const voice = { asr: { ...current.asr, liveVoiceBackend: backend }, tts: current.tts };
-    const urls = liveVoiceProbeUrls(voice).flatMap((url) => url ?? []);
-    await Promise.all(urls.map((url) => this.ensureFresh(url)));
-    return entry("liveVoice", await this.liveVoiceHealth(voice));
-  }
-
-  /**
-   * Dictation's and read aloud's health over `voice` (the Models page's settings on disk);
-   * waits for the probes they need.
-   */
-  async speechJobsHealth({ asr, tts }: VoiceConfig): Promise<{
-    dictation: VoiceBackendHealthEntry;
-    speech: VoiceBackendHealthEntry;
-  }> {
-    const urls = [rootProbeUrl(httpAsrEndpoint(asr)), rootProbeUrl(httpTtsEndpoint(tts))];
-    await Promise.all(urls.flatMap((url) => (url ? [this.ensureFresh(url)] : [])));
-    const [dictation, speech] = await Promise.all([
-      this.dictationHealth(asr),
-      this.speechHealth(tts),
-    ]);
-    return { dictation: entry("dictation", dictation), speech: entry("speech", speech) };
-  }
-
-  /** Whether anything answers HTTP at `endpoint`'s origin; waits for a cold or stale probe. */
-  async answers(endpoint: string): Promise<boolean> {
-    const url = rootProbeUrl(endpoint);
-    if (!url) return false;
-    await this.ensureFresh(url);
-    return this.results.get(url)?.reachable === true;
-  }
-
-  /** Whether `providerId` has a voice credential, as the features that use it resolve one. */
-  hasCredential(providerId: string): Promise<boolean> {
-    return hasVoiceProviderCredential(providerId, this.deps.getAuth);
   }
 
   // ─── SpeechBackendObserver: real read-aloud and Live Voice TTS requests ───

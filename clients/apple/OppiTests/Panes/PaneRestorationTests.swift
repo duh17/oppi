@@ -544,6 +544,38 @@ struct PaneRestorationTests: PaneFixtureBuilding {
         #expect(store.load(scene: "scene-3") == layout("second"))
     }
 
+    /// A saved tree that names a page this build no longer has (Models): over a
+    /// list the list opens, a side pane of only that page is gone, and a window
+    /// of only that page opens All Sessions.
+    @Test func aRemovedPageIsLeftOutOfARestore() async throws {
+        let page = #"{"link":"oppi://models","server":"\#(serverId)"}"#
+        let list = #"{"link":"oppi://sessions?workspace=ws-1","server":"\#(serverId)"}"#
+        func leaf(_ id: String, _ stack: String) -> String {
+            #"{"leaf":{"id":"\#(id)","origin":"split","stack":[\#(stack)]}}"#
+        }
+        func archive(_ root: String, recency: String) -> Data {
+            Data(#"{"chatScroll":{},"collapsed":{},"focus":"leaf-1","recency":[\#(recency)],"root":\#(root),"v":1}"#.utf8)
+        }
+        let split = #"{"axis":"row","children":[\#(leaf("leaf-1", list + "," + page)),\#(leaf("leaf-2", page))],"weights":[0.5,0.5]}"#
+        let store = try makeStore()
+        store.defaults.set(archive(split, recency: #""leaf-1","leaf-2""#), forKey: PaneTreeStore.key(forScene: "scene-page"))
+        store.defaults.set(archive(leaf("leaf-1", page), recency: #""leaf-1""#), forKey: PaneTreeStore.key(forScene: "scene-only-page"))
+
+        let listed = try await makeRoot(sessions: [])
+        listed.navigation.panes.connect(scene: "scene-page", store: store)
+        listed.navigation.panes.restore(navigation: listed.navigation, coordinator: listed.coordinator)
+        #expect(listed.navigation.mainPaneRoute == PaneStack(
+            place: .sessions(WorkspaceNavTarget(serverId: serverId, workspace: workspace))
+        ))
+        #expect(listed.navigation.panes.tree.leaves.map(\.id) == [id("leaf-1")])
+
+        let empty = try await makeRoot(sessions: [])
+        empty.navigation.panes.connect(scene: "scene-only-page", store: store)
+        empty.navigation.panes.restore(navigation: empty.navigation, coordinator: empty.coordinator)
+        #expect(empty.navigation.showsAllSessionsRoot)
+        #expect(empty.navigation.panes.tree.leaves.count == 1)
+    }
+
     /// A restore the app did not survive (the mark is still set at launch)
     /// is not tried again: the window starts on the list, and the trees go.
     @Test func aRestoreTheAppDidNotSurviveIsNotTriedAgain() async throws {

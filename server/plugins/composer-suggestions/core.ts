@@ -18,7 +18,10 @@ import {
   type UIRequest,
 } from "oppi/v1";
 import { chooseModel, readConfig, userText, type TitleModels } from "../auto-name/core.js";
-import { ASK_SUGGESTION_INSTRUCTIONS, CONFIG_FILE, SUGGESTION_INSTRUCTIONS } from "./contract.js";
+import { ASK_SUGGESTION_INSTRUCTIONS, SUGGESTION_INSTRUCTIONS } from "./contract.js";
+
+/** `~/.pi/agent/composer-suggestions.json`: `{ "model": "provider/model-id" }`. */
+const CONFIG_FILE = "composer-suggestions.json";
 
 /** The end of the user's last message the side call sees, in characters. */
 export const MAX_USER_CHARS = 1_500;

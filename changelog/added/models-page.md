@@ -1,1 +1,0 @@
-- **Client:** **Server Settings → Models** (also in the server switcher) shows which model does each job on a server: the default model and thinking, the models the picker shows, titles and suggestions, and the image and classifier models agents can call, each with where its data goes.
