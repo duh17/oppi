@@ -1,0 +1,12 @@
+# Changelog
+
+## [Unreleased]
+
+The first release on npm.
+
+- Pair an iPhone or iPad with your Pi Roam and use it in the Oppi app: projects and chats, live, with search, files, Git, the Inbox and the Archive.
+- Each further device waits for your yes, on a paired phone or in Pi Roam's Inbox.
+- Alerts on your phone when a request waits for you, a chat answers or a session fails. Each is off until you turn it on.
+- Agents can ask you questions with formatted answers, pictures and files to choose from.
+- With your approval each time, agents can read your phone's calendars and add events. Off until you turn it on.
+- An icon for each project, in Pi Roam and in the app.

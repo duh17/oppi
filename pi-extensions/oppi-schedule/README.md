@@ -1,8 +1,40 @@
 # Schedules
 
-Runs a prompt in a Pi Roam project at the times you choose. Each run is a new session there.
+Runs a prompt in a Pi Roam project at the times you choose, such as every weekday at 8:00. Each run is a new chat there. A list and a calendar show what came of each.
 
-In development: the list and the calendar, a schedule's page and form, runs, agents' proposals and questions about failed runs work, also through a restart or a crash.
+Pictures: [the calendar](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-schedule/pictures/calendar.png), [a schedule](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-schedule/pictures/schedule.png).
+
+## What you need
+
+- Pi Roam 1.10 or newer, running, with a model provider signed in.
+- A project for the runs to work in.
+- To see your schedules on an iPhone or iPad as well: the Oppi app and the plugin [`oppi-roam`](https://www.npmjs.com/package/oppi-roam).
+
+## Install
+
+```sh
+pi-roam plugin install npm:oppi-schedule
+```
+
+If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+
+**First step:** open Pi Roam in your browser, press **Schedules** in the sidebar, then **New schedule**. Give it a name, a project, a prompt and a time.
+
+**It works when** you press **Run now** on the schedule's page and its history shows the run, first as Working and then as Done.
+
+This Pi must be on and awake at that time. A run missed while it was off or asleep still starts up to 12 hours late, unless you choose otherwise in the schedule.
+
+## Settings
+
+There is no settings file. Each schedule has its own: its times, its model, how late a missed run may start, and how long a run may take.
+
+## Remove
+
+```sh
+pi-roam plugin remove npm:oppi-schedule
+```
+
+Nothing runs from then on. Your schedules and their history stay in Pi Roam's data, and the chats of past runs stay in their projects. Install the plugin again and the schedules are back and active: to keep one quiet, pause or archive it before you remove the plugin.
 
 ## The calendar
 
@@ -69,9 +101,10 @@ Moving a whole project is different: its schedules stay active, and their next r
 
 ## Moving from Oppi
 
-`scripts/from-oppi.ts` brings your schedules over from an Oppi server, one at a time, each with your yes. It needs [Bun](https://bun.sh), this folder's `npm install`, and the `oppi` command of your server. It only reads from Oppi and changes nothing there. The plugin itself never talks to Oppi.
+`scripts/from-oppi.ts` brings your schedules over from an Oppi server, one at a time, each with your yes. It needs [Bun](https://bun.sh), npm, and the `oppi` command of your server. It only reads from Oppi and changes nothing there. The plugin itself never talks to Oppi. Get the script in a folder of its own, not the installed plugin's:
 
 ```sh
+npm pack oppi-schedule && tar -xzf oppi-schedule-*.tgz && cd package && npm install
 bun scripts/from-oppi.ts show --dir <data folder>
 bun scripts/from-oppi.ts make <schedule> --project <project> --dir <data folder>
 bun scripts/from-oppi.ts switch <schedule> --dir <data folder>

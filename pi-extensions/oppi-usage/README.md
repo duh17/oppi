@@ -1,6 +1,38 @@
 # Usage
 
-Shows what is left of each model provider's usage limits in Pi Roam, how fast you use them, and when they reset.
+Shows what is left of your AI plans' usage limits in Pi Roam, how fast you use them, and when they reset.
+
+Pictures: [the page](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-usage/pictures/usage.png), [the sidebar](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-usage/pictures/sidebar.png).
+
+## What you need
+
+- Pi Roam 1.10 or newer, running.
+- A sign-in in Pi Roam to one of [these providers](#which-providers-it-reads).
+- To see it on an iPhone or iPad as well: the Oppi app and the plugin [`oppi-roam`](https://www.npmjs.com/package/oppi-roam).
+
+## Install
+
+```sh
+pi-roam plugin install npm:oppi-usage
+```
+
+If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+
+**First step:** open Pi Roam in your browser and choose **Usage** in **Switch app**.
+
+**It works when** the page lists your providers, each with a bar for every limit or the reason why there is none. The limit that runs out first also stands in the sidebar, below Search.
+
+## Settings
+
+There are none. It reads the providers you are signed in to in Pi Roam.
+
+## Remove
+
+```sh
+pi-roam plugin remove npm:oppi-usage
+```
+
+Nothing stays behind: readings are kept in memory only. Your sign-ins are Pi Roam's own and stay.
 
 ## Which providers it reads
 
@@ -12,7 +44,7 @@ Shows what is left of each model provider's usage limits in Pi Roam, how fast yo
 | OpenCode Go | 5-hour, weekly and monthly limits | `opencode.ai` |
 | OpenAI, signed in with ChatGPT | Why there is no number: OpenAI offers no way to read it | Nothing |
 
-xAI and OpenAI signed in with a key are paid as they are used, and the page says so. Another plugin can [add a provider](#add-a-provider).
+xAI and OpenAI signed in with a key are paid as they are used, and the page says so. Any other provider, Anthropic's Claude plans among them, is listed with the note that its usage can't be read yet. Another plugin can [add a provider](#add-a-provider).
 
 ## What it shows
 
@@ -29,7 +61,7 @@ The page has every provider you manage, each with its limits, its balance or a n
 
 A reading is kept for a minute, in memory only. So for up to a minute after somebody signs in with another account, the page may still show the numbers of the one before.
 
-Oppi's app shows the same readings on its Providers page and in its model picker, through the plugin [`oppi-roam`](../oppi-roam/README.md). Install the two in the same version, together.
+Oppi's app shows the same readings on its Providers page and in its model picker, through the plugin `oppi-roam`. Install the two in the same version, together.
 
 ## Who sees it
 

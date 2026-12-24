@@ -806,7 +806,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             arch: process.arch,
             hostname: hostname(),
             nodeVersion: process.version,
-            piVersion: "1.11.0",
+            // The version of the plugins Roam ships is its own.
+            piVersion: runtime.value.plugins.rows().all.find(({ origin }) => origin === "earendil")?.manifest?.version ?? "",
             configVersion: 1,
             identity: { fingerprint: devices!.identity.fingerprint, keyId: devices!.identity.keyId, algorithm: "ed25519" },
             uploadProtocol: { version: 1 },

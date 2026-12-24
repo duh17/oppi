@@ -9,6 +9,10 @@
       "release": true,
       "version": "0.60.0"
     },
+    "plugins": {
+      "release": false,
+      "version": "0.1.0"
+    },
     "ios": {
       "release": true,
       "target": "Oppi",

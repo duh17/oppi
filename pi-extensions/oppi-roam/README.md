@@ -1,8 +1,48 @@
 # Oppi
 
-Serves the Oppi app from Pi Roam: pair an iPhone or iPad with this Pi and use its sessions in Oppi's native chat, with no Oppi server.
+Use Pi Roam from your iPhone or iPad with the Oppi app: your projects, your agents' chats, files and requests, in native views. This plugin is the part that runs on your computer. You need no Oppi server.
 
-Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-works/pi-roam`); it needs that release or newer.
+Pictures of the app are in the [App Store](https://apps.apple.com/app/id6759307154).
+
+## What you need
+
+- Pi Roam 1.10 or newer, running on your computer.
+- The [Oppi app](https://apps.apple.com/app/id6759307154), up to date, on an iPhone or iPad.
+- An HTTPS address at which the phone reaches this computer. [Tailscale](https://tailscale.com) gives you one.
+
+## Install
+
+```sh
+pi-roam plugin install npm:oppi-roam
+```
+
+If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+
+**It is installed when** `pi-roam plugin list` shows `oppi.mobile` as on.
+
+**First step:** give the phone its address, as in [Reach it from a phone](#reach-it-from-a-phone). Then pair it. Three things only you can do: install the app, scan the code with it, and [say yes](#pairing-another-device) to each further device.
+
+**It works when** the app shows your projects.
+
+## Settings
+
+All are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+
+| File | What it sets |
+| --- | --- |
+| `oppi.mobile.json` | The phone's address, and what the app and agents may do: [Reach it from a phone](#reach-it-from-a-phone) |
+| `oppi.mobile.alerts.json` | The relay for [alerts](#alerts). Without it none are sent |
+| `oppi.mobile.icons.json` | Turns [project icons](#project-icons) off |
+
+## Remove
+
+First unpair your phones: in Pi Roam, under **Your settings → Sign-ins and security**, end each sign-in named "Oppi · <device>". Then:
+
+```sh
+pi-roam plugin remove npm:oppi-roam
+```
+
+Your chats and projects are Pi Roam's own and stay. So do the settings files above, the project icons, and the folder `oppi.mobile` in the Pi's data folder, with this Pi's key for phones and the list of them. Phones you didn't unpair can connect again once the plugin is back. If you gave the phone its address with `tailscale serve`, turn that off there.
 
 ## What works
 
@@ -32,14 +72,14 @@ Experimental and not published yet. Built against Pi Roam 1.11.0 (`@earendil-wor
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
-- What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](../oppi-usage/README.md); without that one there is none. Install the two in the same version, together.
+- What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
 - An icon for each project, on Pi Roam's own page and for the app: see [Project icons](#project-icons).
 
 Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
 ## How it works
 
-Pi Roam is the server Oppi builds for ([where Oppi is going](../../dev/architecture.md#where-this-is-going)), and this plugin is the phone's part of it: the gate, pairing, push, the page stream, the app's chat frames, and what Pi Roam lacks for a phone. It does that one job and needs none of Oppi's other plugins. What it has in common with the Oppi server is shared code, in `server/src/shared/`.
+Pi Roam is the server Oppi builds for ([where Oppi is going](https://github.com/duh17/oppi/blob/main/dev/architecture.md#where-this-is-going)), and this plugin is the phone's part of it: the gate, pairing, push, the page stream, the app's chat frames, and what Pi Roam lacks for a phone. It does that one job and needs none of Oppi's other plugins. What it has in common with the Oppi server is shared code, in `server/src/shared/`.
 
 The plugin speaks Oppi's own client protocol under `/x/oppi.mobile`, so the app has no code for Pi Roam. Each request acts as you, through Pi Roam's own objects, so its roles and rules decide what a phone may do. The chat frames come from the Oppi server's own code (`core/entry.ts`), bundled by `npm run build`.
 
@@ -53,7 +93,7 @@ Such a page can do what you can do in Pi Roam on this computer: use terminals, i
 
 Search finds archived chats too, their subagents' as well, called "… · Archived", and a tap opens one to read. Nothing can be sent there: restore it on its project's page (Archive) to go on. One inside an archived project isn't found before the project is restored. The archive is looked through from the newest message back, for a second and a half at most: only a very common word takes longer, and then the last one listed says that there may be more.
 
-Pi Roam itself lets nobody read an archived chat and has no way for a plugin to ask. So the plugin reads three of Pi Roam's own files, never writes to them, and makes no copy: the search index, which keeps an archived chat's words, the chat's file, and the main store, for which conversation is the main one and what the subagents are called. `archived/files.ts` alone knows their shapes, which are Pi Roam 1.11's own and can change with any update. They are checked before each read. A small process of its own reads them, so that nothing slow or stuck in a file holds up Pi Roam or its restart: it starts with the first question, ends three minutes after the last, and is killed when a read takes over ten seconds. When they don't fit, search finds names only, an archived chat opens with a card that says it can't be read, and Pi Roam's log says so once.
+Pi Roam itself lets nobody read an archived chat and has no way for a plugin to ask. So the plugin reads three of Pi Roam's own files, never writes to them, and makes no copy: the search index, which keeps an archived chat's words, the chat's file, and the main store, for which conversation is the main one and what the subagents are called. `archived/files.ts` alone knows their shapes, which are Pi Roam 1.10's and 1.11's own and can change with any update. They are checked before each read. A small process of its own reads them, so that nothing slow or stuck in a file holds up Pi Roam or its restart: it starts with the first question, ends three minutes after the last, and is killed when a read takes over ten seconds. When they don't fit, search finds names only, an archived chat opens with a card that says it can't be read, and Pi Roam's log says so once.
 
 **Only owners of the Pi get this.** Pi Roam tells a plugin who may restore a chat, not who could read it, and the two can differ. So the plugin asks, before it opens a file and again before it answers, whether you are an owner now and whether Pi Roam's archive shows you that chat.
 
@@ -117,7 +157,7 @@ Name a push relay in `oppi.mobile.alerts.json`, beside `oppi.mobile.json`:
 { "relay": "https://push.oppi.chaosdonkey.dev" }
 ```
 
-That is Oppi's own, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](../../relay/README.md). Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
+That is Oppi's own, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](https://github.com/duh17/oppi/blob/main/relay/README.md). Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
 
 | Alert | When |
 | --- | --- |
@@ -142,7 +182,7 @@ It stands in your Inbox, on the phone and in Pi Roam, until it works again, you 
 
 **Oppi Phone** is one of Pi Roam's agent tools: a place's Settings, under Agent tools. It is off everywhere at first. Turn on "Ask my phone" in Global for every place, or make one with Override here for one place and the places in it. Where it is off, agents' prompts don't mention it. Only who is Admin at a place turns it on or off there. "Agents pick their own tools" is off too: with it on, agents that are Admin at a place can as well.
 
-On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server's sidebar; the switch is the phone's, for every server) and keep Oppi open. An agent then calls `oppi__mobile__phone__ask` with an `action`: `calendars`, `events` or `add_event`. Each call shows the app's sheet: what will be read or added, and the session, its project and the model that gets the answer. [Phone tools](../../docs/phone-tools.md) has the rest: Always Allow, calendar access, several phones.
+On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server's sidebar; the switch is the phone's, for every server) and keep Oppi open. An agent then calls `oppi__mobile__phone__ask` with an `action`: `calendars`, `events` or `add_event`. Each call shows the app's sheet: what will be read or added, and the session, its project and the model that gets the answer. [Phone tools](https://github.com/duh17/oppi/blob/main/docs/phone-tools.md) has the rest: Always Allow, calendar access, several phones.
 
 - **Only in a session that is yours alone**, and only on your own phones: what the phone answers stays in the chat, for whoever reads there. While nobody else uses this Pi, that is every session. Once others do, only you may be let in, no other session's agent may be among its roles, and none may write to it unasked: Pi Roam's agent to agent tools otherwise let another person's agent write to it and read its answers. For that make the session itself Private. A Private project around it isn't enough: Pi Roam closes a session's inbox by the session's own Private, and shows its name to others' agents all the same. A project's Session defaults can make every new session Private; closing one session's inbox, or disabling Agent to agent for the project, does it too. Another owner of this Pi is let in everywhere, so with two owners the phone answers in no session.
 - **Only for what you asked.** When another person's agent wrote into the turn, as a reply to yours may, that turn gets no answer from the phone, nor do its subagents. Write to the session yourself and it does. Three things this doesn't see, where only the phone's sheet guards you, and nothing does under Always Allow: what such an agent wrote in an earlier turn, which is still in the chat; what it told another session of yours, whose agent then writes to this one; and a message its turn sent to a subagent that was busy, when it arrives in a turn you began since.
@@ -156,7 +196,7 @@ A project can have an icon in place of the folder in Pi Roam's sidebar: an emoji
 
 - **Who:** whoever may rename the project in Pi Roam. Everybody who is let in to the project sees its icon, nobody else. Agents can't change it.
 - **It goes with the project:** through a rename, a move, an archive and a restore. It goes when the project is deleted. It is kept in Pi Roam's database under the project's id, so a backup has it too.
-- **Pictures:** PNG, JPEG, WebP or GIF, up to 2 MB. One at a time for each person, two at a time for everybody, and four may wait; one more is refused and can be tried again. What is kept is a new PNG of at most 128 pixels on a side that this Pi drew from it, never the file: of a moving picture its first frame, and no SVG. This uses the image library inside Pi Roam 1.11.0, which its docs don't promise to plugins: if an update takes it away, pictures are refused and everything else goes on.
+- **Pictures:** PNG, JPEG, WebP or GIF, up to 2 MB. One at a time for each person, two at a time for everybody, and four may wait; one more is refused and can be tried again. What is kept is a new PNG of at most 128 pixels on a side that this Pi drew from it, never the file: of a moving picture its first frame, and no SVG. This uses the image library inside Pi Roam, which its docs don't promise to plugins: if an update takes it away, pictures are refused and everything else goes on.
 - **Drawings** are SF Symbols by name, so the app shows Apple's. Pi Roam's page shows a drawing of our own for `quote.bubble`, `checkmark.seal` and `gamecontroller.fill`, Pi Roam's own icon for `terminal`, and the folder for any other.
 - **Open or folded:** the folder shows it by its own form, so an icon in its place has a small chevron before it that does. It is part of the same button.
 - **On a touch screen** Pi Roam's sidebar shows a chevron where a project's icon would be, so there you see it only at the head of the row's menu.
@@ -177,7 +217,7 @@ The first three answer `{ "icon": … }`, a picture as `{ "kind": "image", "asse
 
 ### Icons from an Oppi server
 
-Whoever moved from an Oppi server to Pi Roam can give the projects the icons their workspaces have there:
+Whoever moved from an Oppi server to Pi Roam can give the projects the icons their workspaces have there, with a script from [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam):
 
 ```sh
 bun scripts/take-over-icons.ts --pi default --map map.jsonl          # what it would set; changes nothing
@@ -271,6 +311,8 @@ Never point the address at Pi Roam's own port, not even at `/x/oppi.mobile` ther
 `"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the invite link; a button for it in Pi Roam is still to come.
 
 ## Develop
+
+In a checkout of [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam), not in the installed package:
 
 ```sh
 npm install                  # Pi Roam and Node's types; the build and types also use ../../server's packages

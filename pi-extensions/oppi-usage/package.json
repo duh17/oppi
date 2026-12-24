@@ -1,11 +1,11 @@
 {
   "name": "oppi-usage",
   "version": "0.1.0",
-  "description": "Pi Roam plugin that shows what is left of each model provider's usage limits.",
+  "description": "Shows what is left of your AI plans' usage limits in Pi Roam, and when they reset: OpenAI Codex, OpenRouter, xAI, OpenCode Go. Also in the Oppi app on iPhone and iPad.",
   "type": "module",
   "license": "MIT",
   "author": "Chaos Donkey",
-  "keywords": ["pi-roam-plugin", "oppi", "usage", "coding-agent"],
+  "keywords": ["pi-roam-plugin", "pi-roam", "oppi", "usage", "usage limits", "quota", "coding-agent"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duh17/oppi.git",
@@ -14,7 +14,7 @@
   "bugs": "https://github.com/duh17/oppi/issues",
   "homepage": "https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-usage#readme",
   "exports": { "./contract": "./contract.ts", "./contract.server": "./contract.server.ts" },
-  "files": ["*.ts", "*.tsx", "*.css", "core/*.js", "core/*.d.ts", "plugin.json", "README.md", "LICENSE"],
+  "files": ["*.ts", "*.tsx", "*.css", "core/*.js", "core/*.d.ts", "!core/*entry.ts", "plugin.json", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "build": "node scripts/build-core.mjs",
     "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
@@ -22,6 +22,6 @@
     "check": "npm run build && npm run typecheck && npm test",
     "prepack": "npm run check"
   },
-  "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0" },
+  "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
   "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12" }
 }

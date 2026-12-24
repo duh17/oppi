@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -342,7 +342,8 @@ it("serves a paired phone, and nobody once its sign-in ended", async () => {
   assert.equal(paired.status, 200);
   token = paired.json.accessToken;
 
-  const { capabilities } = (await call("GET", "/server/info")).json;
+  const { capabilities, piVersion } = (await call("GET", "/server/info")).json;
+  assert.equal(piVersion, JSON.parse(readFileSync(join(import.meta.dirname, "../node_modules/@earendil-works/pi-roam/package.json"), "utf8")).version);
   assert.deepEqual([capabilities.sessionDefaults, capabilities.surfaces.serverSettings], [{ version: 2 }, false]);
   const field = await place("Field");
   assert.deepEqual(await call("PUT", `/workspaces/${field}/session-defaults`, { model: "faux/faux-thinking", thinking: "medium" }), { status: 200, json: { ok: true } });

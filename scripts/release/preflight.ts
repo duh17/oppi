@@ -2,12 +2,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pluginFolder, ROAM_PLUGINS, versionsOf } from "./roam-plugins";
 
 export type ReleaseIntent = {
   schemaVersion: number;
   components: {
     server: { release: boolean; version: string };
     mirror: { release: boolean; version: string };
+    /** The three Pi Roam plugins, always one version. */
+    plugins: { release: boolean; version: string };
     ios: {
       release: boolean;
       target: string;
@@ -33,6 +36,8 @@ export type ReleasePreflightInput = {
   lockfileVersion: string;
   lockfileRootVersion: string;
   mirrorManifestVersion: string;
+  /** By file: each Pi Roam plugin's package.json, plugin.json and changelog. */
+  pluginVersions: Record<string, string>;
   iosBuilds: Record<string, number | null>;
   whatsNewSource: string;
   changelog: string;
@@ -121,6 +126,16 @@ export function validateReleasePreflight(
     failures.push(
       `oppi-mirror version ${input.mirrorManifestVersion} does not match target ${input.mirrorVersion}`,
     );
+  }
+  const { plugins } = input.intent.components;
+  if (plugins.release) {
+    for (const [file, version] of Object.entries(input.pluginVersions)) {
+      if (version !== plugins.version) {
+        failures.push(
+          `${file} version ${version || "missing"} does not match target ${plugins.version}`,
+        );
+      }
+    }
   }
   for (const target of REQUIRED_IOS_TARGETS) {
     if (input.iosBuilds[target] !== input.targetBuild) {
@@ -253,6 +268,7 @@ async function main(): Promise<void> {
     "release/intent.json",
     "scripts/release/preflight.ts",
     "scripts/release/release-notes.ts",
+    "scripts/release/roam-plugins.ts",
     "scripts/release/apple/testflight.ts",
     "scripts/release/apple/asc.ts",
   ];
@@ -285,6 +301,18 @@ async function main(): Promise<void> {
     lockfileVersion: serverLock.version ?? "",
     lockfileRootVersion: serverLock.packages?.[""]?.version ?? "",
     mirrorManifestVersion: mirrorManifest.version ?? "",
+    pluginVersions: Object.fromEntries(
+      ROAM_PLUGINS.flatMap((name) => {
+        const versions = versionsOf((file) => {
+          const path = resolve(root, pluginFolder(name), file);
+          return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+        });
+        return Object.entries(versions).map(([file, version]) => [
+          `${name}/${file}`,
+          version,
+        ]);
+      }),
+    ),
     iosBuilds: Object.fromEntries(
       REQUIRED_IOS_TARGETS.map((target) => {
         const raw = readTargetSetting(

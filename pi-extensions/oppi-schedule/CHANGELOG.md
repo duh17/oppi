@@ -1,0 +1,11 @@
+# Changelog
+
+## [Unreleased]
+
+The first release on npm.
+
+- Run a prompt in a project once, every so often, on days of the week or by a cron expression. Each run is a new chat.
+- See your schedules as a list, or as a calendar by day, week or month, with what came of each run.
+- When a run fails you are asked whether to run it again.
+- Agents can propose a schedule or a change to one. Nothing changes before your yes.
+- With the plugin `oppi-roam`, your schedules are in the Oppi app too.

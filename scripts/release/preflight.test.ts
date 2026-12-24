@@ -17,6 +17,7 @@ function validInput(): ReleasePreflightInput {
       components: {
         server: { release: true, version: "0.46.0" },
         mirror: { release: true, version: "0.46.0" },
+        plugins: { release: true, version: "0.46.0" },
         ios: {
           release: true,
           target: "Oppi",
@@ -37,6 +38,10 @@ function validInput(): ReleasePreflightInput {
     lockfileVersion: "0.46.0",
     lockfileRootVersion: "0.46.0",
     mirrorManifestVersion: "0.46.0",
+    pluginVersions: {
+      "oppi-roam/package.json": "0.46.0",
+      "oppi-roam/CHANGELOG.md": "0.46.0",
+    },
     iosBuilds: {
       Oppi: 44,
       OppiActivityExtension: 44,
@@ -67,6 +72,15 @@ describe("release preflight", () => {
     expect(validateReleasePreflight(input)).toEqual([]);
   });
 
+  test("rejects a plugin version that differs, once the plugins are released", () => {
+    const input = validInput();
+    input.pluginVersions["oppi-roam/CHANGELOG.md"] = "Unreleased";
+    expect(validateReleasePreflight(input)).toEqual([
+      "oppi-roam/CHANGELOG.md version Unreleased does not match target 0.46.0",
+    ]);
+    input.intent.components.plugins.release = false;
+    expect(validateReleasePreflight(input)).toEqual([]);
+  });
 
   test("rejects version, build, notes, and tracking drift", () => {
     const input = validInput();
