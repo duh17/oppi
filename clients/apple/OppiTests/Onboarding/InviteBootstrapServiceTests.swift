@@ -314,15 +314,15 @@ struct InviteBootstrapServiceTests {
                 return apis.removeFirst()
             },
             deviceKeyProvider: { InMemoryP256DeviceKey() },
-            onWaitingForApproval: { expiresAt in
-                events.append("waiting:\(expiresAt.map(String.init) ?? "ended")")
+            onWaitingForApproval: { wait in
+                events.append("waiting:\(wait.map { "\($0.expiresAt):\($0.approvalCode ?? "none")" } ?? "ended")")
             },
             sleep: { _ in }
         )
 
         #expect(await log.snapshot().contains("poll:pa_test"))
         #expect(events.first == "client:")
-        #expect(events.contains("waiting:4102444800000"))
+        #expect(events.contains("waiting:4102444800000:482913"))
         #expect(events.last == "waiting:ended")
     }
 
@@ -1009,7 +1009,8 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
                 status: "approval_required",
                 approvalId: "pa_test",
                 pendingToken: "pw_test",
-                expiresAt: 4_102_444_800_000
+                expiresAt: 4_102_444_800_000,
+                approvalCode: "482913"
             ))
         }
         return .enrolled(enrolledResponse())

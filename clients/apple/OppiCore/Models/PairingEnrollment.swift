@@ -75,7 +75,7 @@ enum PairingEnrollment {
     static func complete(
         start: PairDeviceStart,
         poll: (String, String) async throws -> PairingApprovalPoll,
-        onWaiting: ((Int64) -> Void)? = nil,
+        onWaiting: ((PairingWait) -> Void)? = nil,
         pollInterval: Duration = pollInterval,
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> PairDeviceResponse {
@@ -88,7 +88,7 @@ enum PairingEnrollment {
                   !required.pendingToken.isEmpty else {
                 throw Failure.invalidResponse
             }
-            onWaiting?(required.expiresAt)
+            onWaiting?(PairingWait(expiresAt: required.expiresAt, approvalCode: required.approvalCode))
             while true {
                 try Task.checkCancellation()
                 do {
@@ -109,7 +109,7 @@ enum PairingEnrollment {
                 case .enrolled(let response):
                     return response
                 case .pending(let expiresAt):
-                    onWaiting?(expiresAt)
+                    onWaiting?(PairingWait(expiresAt: expiresAt, approvalCode: required.approvalCode))
                 }
             }
         }

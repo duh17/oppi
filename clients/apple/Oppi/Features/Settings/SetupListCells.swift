@@ -342,15 +342,15 @@ final class PairingWaitRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func configure(expiresAt: Int64, colors: ComposerThemeColors, onCancel: @escaping () -> Void) {
+    func configure(_ wait: PairingWait, colors: ComposerThemeColors, onCancel: @escaping () -> Void) {
         waitingView.apply(colors: colors)
         waitingView.onCancel = onCancel
-        waitingView.show(expiresAt: expiresAt)
+        waitingView.show(wait)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         waitingView.onCancel = nil
-        waitingView.show(expiresAt: 0)
+        waitingView.show(nil)
     }
 }

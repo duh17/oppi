@@ -158,7 +158,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private enum Phase: Equatable {
         case idle
         case pairing
-        case waitingForApproval(expiresAt: Int64)
+        case waitingForApproval(PairingWait)
         case connected
         case failed(OnboardingPairingFailure)
     }
@@ -441,8 +441,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         case .pairing:
             pairingSlot.isHidden = false
             shown = pairingLabel
-        case .waitingForApproval(let expiresAt):
-            waitingView.show(expiresAt: expiresAt)
+        case .waitingForApproval(let wait):
+            waitingView.show(wait)
             waitingView.isHidden = false
             shown = waitingView
         case .connected:
@@ -710,9 +710,9 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
                 credentials: credentials,
                 serverStore: coordinator.serverStore,
                 coordinator: coordinator,
-                onWaitingForApproval: { [weak self] expiresAt in
+                onWaitingForApproval: { [weak self] wait in
                     guard let self, generation == self.pairingGeneration else { return }
-                    self.phase = expiresAt.map { .waitingForApproval(expiresAt: $0) } ?? .pairing
+                    self.phase = wait.map { .waitingForApproval($0) } ?? .pairing
                 },
                 confirmFullTunnel: { [weak self] profileName, host in
                     guard let self, generation == self.pairingGeneration else { return .cancel }

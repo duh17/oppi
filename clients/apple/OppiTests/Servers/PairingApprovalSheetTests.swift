@@ -330,6 +330,35 @@ struct PairingApprovalSheetTests {
         _ = presentation
     }
 
+    @Test("The sheet says when to approve, by whether the new device shows the code itself", arguments: [
+        (true, "Approve only if your new device shows this code."),
+        (false, "Your new device shows no code. Approve only if it says it is waiting for approval."),
+        (nil, nil),
+    ] as [(Bool?, String?)])
+    func saysWhenToApprove(showsCode: Bool?, words: String?) async throws {
+        var asked = approval("pa_1")
+        asked.showsCode = showsCode
+        let controller = present([asked])
+        let (anchor, window, presentation) = try await presentSheet(controller)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            guard let shown = sheet(on: anchor), shown.takesTaps else { return false }
+            shown.view.layoutIfNeeded()
+            return shown.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "pairing.approval.expiry" }
+        })
+        let shown = try #require(sheet(on: anchor))
+        let cell = shown.collectionView.visibleCells
+            .compactMap { $0 as? UICollectionViewListCell }
+            .first { $0.accessibilityIdentifier == "pairing.approval.compare" }
+        #expect((cell?.contentConfiguration as? UIListContentConfiguration)?.text == words)
+        if let cell {
+            let approve = try #require(Self.button("pairing.approval.approve", in: shown.view))
+            let barTop = approve.convert(approve.bounds, to: nil).minY
+            #expect(cell.convert(cell.bounds, to: nil).maxY <= barTop, "it needs no scrolling")
+        }
+        _ = presentation
+    }
+
     @Test("A tap meant for what was there before the sheet decides nothing")
     func theFirstTapsDoNotCount() async throws {
         let controller = present([approval("pa_1")])

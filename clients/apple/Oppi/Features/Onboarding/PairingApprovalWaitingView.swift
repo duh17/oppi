@@ -1,13 +1,15 @@
 import UIKit
 
 /// Waiting chrome while another paired device approves this enrollment:
-/// a spinner, the message, a countdown, and Cancel when `onCancel` is set.
-/// The countdown ticks from `show(expiresAt:)` while the view is visible in a
+/// a spinner, the message, the request's code when the server sent one, a
+/// countdown, and Cancel when `onCancel` is set.
+/// The countdown ticks from `show(_:)` while the view is visible in a
 /// window. The app-level cover and the SSH setup list row both host this view.
 @MainActor
 final class PairingApprovalWaitingView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let messageLabel = UILabel()
+    private let codeLabel = UILabel()
     private let countdownLabel = UILabel()
     private let cancelButton = UIButton(configuration: .plain())
     private var expiresAt: Int64 = 0
@@ -23,15 +25,21 @@ final class PairingApprovalWaitingView: UIView {
 
         spinner.startAnimating()
 
-        messageLabel.text = String(localized: "Waiting for approval on your other device")
         messageLabel.font = .scaled(.headline, .semibold)
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.numberOfLines = 0
         messageLabel.textAlignment = .center
         messageLabel.accessibilityIdentifier = "pairing.waiting.message"
 
+        codeLabel.font = .scaled(.largeTitle, .bold, monospacedDigits: true)
+        codeLabel.adjustsFontForContentSizeCategory = true
+        codeLabel.numberOfLines = 0
+        codeLabel.textAlignment = .center
+        codeLabel.accessibilityIdentifier = "pairing.waiting.code"
+
         countdownLabel.font = .scaled(.subheadline, monospacedDigits: true)
         countdownLabel.adjustsFontForContentSizeCategory = true
+        countdownLabel.numberOfLines = 0
         countdownLabel.textAlignment = .center
         countdownLabel.accessibilityIdentifier = "pairing.waiting.countdown"
 
@@ -40,7 +48,7 @@ final class PairingApprovalWaitingView: UIView {
         cancelButton.isHidden = true
         cancelButton.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .primaryActionTriggered)
 
-        let stack = UIStackView(arrangedSubviews: [spinner, messageLabel, countdownLabel, cancelButton])
+        let stack = UIStackView(arrangedSubviews: [spinner, messageLabel, codeLabel, countdownLabel, cancelButton])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
@@ -52,14 +60,22 @@ final class PairingApprovalWaitingView: UIView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
         ])
+        show(nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// The approval's expiry, in epoch milliseconds.
-    func show(expiresAt: Int64) {
-        self.expiresAt = expiresAt
+    /// The present request's wait; `nil` ends the countdown and forgets the code.
+    func show(_ wait: PairingWait?) {
+        expiresAt = wait?.expiresAt ?? 0
+        let code = wait?.approvalCode
+        messageLabel.text = code == nil
+            ? String(localized: "Waiting for approval on your other device")
+            : String(localized: "Say yes on your computer or on your other device only if it shows this code.")
+        codeLabel.text = code.map(Self.grouped)
+        codeLabel.accessibilityLabel = code.map { String(localized: "Code \(Self.spoken($0))") }
+        codeLabel.isHidden = code == nil
         tick()
         updateTimer()
     }
@@ -71,6 +87,7 @@ final class PairingApprovalWaitingView: UIView {
     func apply(colors: ComposerThemeColors) {
         spinner.color = colors.comment
         messageLabel.textColor = colors.fg
+        codeLabel.textColor = colors.fg
         countdownLabel.textColor = colors.comment
         cancelButton.configuration?.baseForegroundColor = colors.blue
     }
@@ -80,7 +97,7 @@ final class PairingApprovalWaitingView: UIView {
         updateTimer()
     }
 
-    /// Ticks only between `show(expiresAt:)` and being hidden or removed.
+    /// Ticks only between `show(_:)` and being hidden or removed.
     private func updateTimer() {
         let ticks = expiresAt > 0 && !isHidden && window != nil
         guard ticks != (timer != nil) else { return }
@@ -100,6 +117,16 @@ final class PairingApprovalWaitingView: UIView {
         countdownLabel.text = Self.countdown(until: expiresAt, now: Date())
     }
 
+    /// "482913" as "482 913". A line can break between groups.
+    nonisolated private static func grouped(_ code: String) -> String {
+        code.enumerated().map { $0 > 0 && $0.isMultiple(of: 3) ? " \($1)" : String($1) }.joined()
+    }
+
+    /// "4 8 2 9 1 3", which VoiceOver reads digit by digit instead of as a number.
+    nonisolated private static func spoken(_ code: String) -> String {
+        code.map(String.init).joined(separator: " ")
+    }
+
     static func countdown(until expiresAt: Int64, now: Date) -> String {
         let remaining = max(0, TimeInterval(expiresAt) / 1_000 - now.timeIntervalSince1970)
         let seconds = Int(remaining.rounded(.down))
@@ -115,11 +142,11 @@ final class PairingApprovalWaitingView: UIView {
 /// An invite waiting for approval on the user's other device covers the app.
 @MainActor
 final class PairingWaitCoverViewController: UIViewController {
-    private let expiresAt: Int64
+    private let wait: PairingWait
     private let onCancel: () -> Void
 
-    init(expiresAt: Int64, onCancel: @escaping () -> Void) {
-        self.expiresAt = expiresAt
+    init(wait: PairingWait, onCancel: @escaping () -> Void) {
+        self.wait = wait
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
     }
@@ -135,11 +162,28 @@ final class PairingWaitCoverViewController: UIViewController {
         waiting.translatesAutoresizingMaskIntoConstraints = false
         waiting.apply(colors: ComposerThemeColors(palette: palette))
         waiting.onCancel = onCancel
-        waiting.show(expiresAt: expiresAt)
-        view.addSubview(waiting)
+        waiting.show(wait)
+        // Centered, and scrolling once large text outgrows the screen, so Cancel stays reachable.
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentInsetAdjustmentBehavior = .always
+        scroll.addSubview(waiting)
+        view.addSubview(scroll)
         let margins = view.layoutMarginsGuide
+        let content = scroll.contentLayoutGuide
+        let fits = content.heightAnchor.constraint(equalTo: scroll.safeAreaLayoutGuide.heightAnchor)
+        fits.priority = .defaultLow
         NSLayoutConstraint.activate([
-            waiting.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.safeAreaLayoutGuide.widthAnchor),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: scroll.safeAreaLayoutGuide.heightAnchor),
+            fits,
+            waiting.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor),
+            waiting.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor),
+            waiting.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             waiting.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             waiting.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
         ])

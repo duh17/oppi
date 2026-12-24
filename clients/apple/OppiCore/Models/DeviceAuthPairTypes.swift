@@ -4,6 +4,8 @@ struct PairDeviceRequest: Encodable {
     let pairingToken: String
     let deviceName: String?
     let devicePublicKey: DevicePublicKey
+    /// This device shows `PairingApprovalRequired.approvalCode` while it waits.
+    let showsApprovalCode = true
 }
 
 struct TailscalePairingInvite: Decodable, Equatable, Sendable {
@@ -39,6 +41,16 @@ struct PairingApprovalRequired: Decodable, Equatable, Sendable {
     let approvalId: String
     let pendingToken: String
     let expiresAt: Int64
+    /// The digits the request shows on the devices that can approve it, when the server sends them.
+    var approvalCode: String?
+}
+
+/// What this device shows while its pairing request waits for a yes.
+struct PairingWait: Hashable, Sendable {
+    /// Epoch milliseconds.
+    let expiresAt: Int64
+    /// This request's code, to compare with the one on the approving device.
+    let approvalCode: String?
 }
 
 struct PairingApprovalPendingStatus: Decodable, Equatable, Sendable {
@@ -64,6 +76,8 @@ struct PendingPairingApproval: Decodable, Equatable, Identifiable, Sendable {
     let requestedAt: Int64
     let expiresAt: Int64
     let keyThumbprint: String
+    /// Whether the waiting device shows the code in `source` itself; nil when the server does not say.
+    var showsCode: Bool?
 }
 
 struct PairingApprovalListResponse: Decodable, Equatable, Sendable {

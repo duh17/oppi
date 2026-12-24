@@ -38,7 +38,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
 
     private var pairingPeerID: String? { didSet { setNeedsUpdateProperties() } }
     private var pairingMessage: String? { didSet { setNeedsUpdateProperties() } }
-    private var pairingWaitExpiresAt: Int64? { didSet { setNeedsUpdateProperties() } }
+    private var pairingWait: PairingWait? { didSet { setNeedsUpdateProperties() } }
     private var pairingTask: Task<Void, Never>?
     private var pairingGeneration: UInt64 = 0
     /// Latest Oppi probe per peer id; a missing entry means none has started.
@@ -214,7 +214,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             var items: [Item] = []
             for peer in peers {
                 items.append(.peer(peer.id))
-                if pairingPeerID == peer.id, pairingWaitExpiresAt != nil { items.append(.pairingWait(peer.id)) }
+                if pairingPeerID == peer.id, pairingWait != nil { items.append(.pairingWait(peer.id)) }
             }
             sections.append(ListSection(
                 .peers,
@@ -251,11 +251,11 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                 AnyHashable(peer.tailscaleIPs),
                 AnyHashable(String(describing: status(of: peer))),
                 AnyHashable(pairingPeerID),
-                AnyHashable(pairingWaitExpiresAt == nil),
+                AnyHashable(pairingWait == nil),
                 AnyHashable(tailnet.state == .running),
             ])
         case .pairingWait:
-            return AnyHashable(pairingWaitExpiresAt)
+            return AnyHashable(pairingWait)
         case .connect, .starting, .waitingForLink, .tryAgain, .noPeers, .setUpMachine:
             return AnyHashable(0)
         }
@@ -284,10 +284,8 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
     }
 
     private lazy var waitRow = UICollectionView.CellRegistration<PairingWaitRowCell, Item> { [weak self] cell, _, _ in
-        guard let self, let expiresAt = pairingWaitExpiresAt else { return }
-        cell.configure(
-            expiresAt: expiresAt, colors: ComposerThemeColors(palette: palette)
-        ) { [weak self] in self?.cancelPairing() }
+        guard let self, let pairingWait else { return }
+        cell.configure(pairingWait, colors: ComposerThemeColors(palette: palette)) { [weak self] in self?.cancelPairing() }
     }
 
     private lazy var indexRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, item in
@@ -459,7 +457,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             row.accessibilityLabel = String(localized: "\(peer.displayName), checking for Oppi")
         case .ready:
             if pairingPeerID == peer.id {
-                if pairingWaitExpiresAt == nil {
+                if pairingWait == nil {
                     row.trailing = .spinner
                     row.lines.append(.init(text: String(localized: "Pairing\u{2026}"), color: comment))
                 }
@@ -550,18 +548,18 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
         pairingTask?.cancel()
         pairingTask = nil
         pairingPeerID = nil
-        pairingWaitExpiresAt = nil
+        pairingWait = nil
         pairingMessage = String(localized: "Pairing cancelled.")
     }
 
     private func pair(with peer: TailnetPeer, generation: UInt64) async {
         pairingMessage = nil
-        pairingWaitExpiresAt = nil
+        pairingWait = nil
         pairingPeerID = peer.id
         defer {
             if generation == pairingGeneration {
                 pairingPeerID = nil
-                pairingWaitExpiresAt = nil
+                pairingWait = nil
                 // A paired peer is recognised from the store; a failed attempt
                 // may have changed what the machine answers.
                 probes[peer.id] = nil
@@ -585,9 +583,9 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                 inviteURL: invite.inviteURL,
                 serverStore: coordinator.serverStore,
                 coordinator: coordinator,
-                onWaitingForApproval: { [weak self] expiresAt in
+                onWaitingForApproval: { [weak self] wait in
                     guard let self, generation == pairingGeneration else { return }
-                    pairingWaitExpiresAt = expiresAt
+                    pairingWait = wait
                 },
                 confirmTrust: { [weak self] request in
                     await BiometricService.shared.confirmTrust(request, from: self)

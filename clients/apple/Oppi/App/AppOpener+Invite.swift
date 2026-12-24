@@ -40,7 +40,7 @@ extension AppOpener {
         invitePairingGate.cancel()
         invitePairingTask?.cancel()
         invitePairingTask = nil
-        invitePairingWaitExpiresAt = nil
+        invitePairingWait = nil
     }
 
     /// The launch invite is launch: it runs in place instead of waiting for
@@ -87,7 +87,7 @@ extension AppOpener {
         defer {
             invitePairingGate.markFinished(attempt)
             if invitePairingGate.shouldRun(attempt) {
-                invitePairingWaitExpiresAt = nil
+                invitePairingWait = nil
             }
             // A session or workspace request that arrived during pairing is
             // still parked; it opens now.
@@ -173,9 +173,9 @@ extension AppOpener {
             credentials: credentials,
             serverStore: serverStore,
             coordinator: coordinator,
-            onWaitingForApproval: { [self] expiresAt in
+            onWaitingForApproval: { [self] wait in
                 guard invitePairingGate.shouldRun(attempt) else { return }
-                invitePairingWaitExpiresAt = expiresAt
+                invitePairingWait = wait
             },
             confirmFullTunnel: { [self] profileName, host in
                 guard invitePairingGate.shouldRun(attempt),

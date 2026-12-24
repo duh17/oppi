@@ -17,7 +17,8 @@ struct PairingApprovalAppEventTests {
             "source": "100.64.0.7",
             "requestedAt": 1760000000000,
             "expiresAt": 1760000120000,
-            "keyThumbprint": "thumbprint"
+            "keyThumbprint": "thumbprint",
+            "showsCode": true
           }
         }
         """)
@@ -33,6 +34,7 @@ struct PairingApprovalAppEventTests {
         #expect(approval.requestedAt == 1_760_000_000_000)
         #expect(approval.expiresAt == 1_760_000_120_000)
         #expect(approval.keyThumbprint == "thumbprint")
+        #expect(approval.showsCode == true)
     }
 
     @Test func decodesSettledEventFromBriefShape() throws {
@@ -90,14 +92,15 @@ struct PairingEnrollmentTests {
 
     @Test func pendingThenEnrolledCompletesWithoutSavingEarly() async throws {
         var polls = 0
-        var waiting: [Int64] = []
+        var waiting: [PairingWait] = []
         let response = try await PairingEnrollment.complete(
             start: .approvalRequired(
                 PairingApprovalRequired(
                     status: "approval_required",
                     approvalId: "pa_1",
                     pendingToken: "pw_1",
-                    expiresAt: 100
+                    expiresAt: 100,
+                    approvalCode: "482913"
                 )
             ),
             poll: { approvalId, pendingToken in
@@ -116,7 +119,11 @@ struct PairingEnrollmentTests {
         #expect(response.deviceId == "dev_new")
         #expect(response.accessToken == "at_paired")
         #expect(polls == 2)
-        #expect(waiting == [100, 200])
+        // The poll answers without the code: it stays the one this request began with.
+        #expect(waiting == [
+            PairingWait(expiresAt: 100, approvalCode: "482913"),
+            PairingWait(expiresAt: 200, approvalCode: "482913"),
+        ])
     }
 
     @Test func deniedFailsClosed() async {
@@ -269,12 +276,15 @@ struct PairingApprovalAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/pair")
+            let body = try JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+            #expect(body?["showsApprovalCode"] as? Bool == true)
             return try self.mockResponse(status: 202, json: """
             {
               "status": "approval_required",
               "approvalId": "pa_1",
               "pendingToken": "pw_1",
-              "expiresAt": 1760000120000
+              "expiresAt": 1760000120000,
+              "approvalCode": "048213"
             }
             """)
         }
@@ -290,6 +300,28 @@ struct PairingApprovalAPIClientTests {
         #expect(required.approvalId == "pa_1")
         #expect(required.pendingToken == "pw_1")
         #expect(required.expiresAt == 1_760_000_120_000)
+        #expect(required.approvalCode == "048213")
+    }
+
+    @Test func startPairDeviceAcceptsAnAnswerWithoutACode() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+        TestURLProtocol.handler = { _ in
+            try self.mockResponse(
+                status: 202,
+                json: #"{"status":"approval_required","approvalId":"pa_1","pendingToken":"pw_1","expiresAt":9}"#
+            )
+        }
+        let start = try await client.startPairDevice(
+            pairingToken: "pt_1",
+            deviceName: "iPhone",
+            devicePublicKey: InMemoryP256DeviceKey().publicKey
+        )
+        guard case .approvalRequired(let required) = start else {
+            Issue.record("Expected approval required")
+            return
+        }
+        #expect(required.approvalCode == nil)
     }
 
     @Test func pollDecodesPendingDeniedExpiredAndUnknown() async throws {
@@ -366,13 +398,24 @@ struct PairingApprovalAPIClientTests {
                   "requestedAt": 1,
                   "expiresAt": 2,
                   "keyThumbprint": "thumb"
+                },
+                {
+                  "id": "pa_2",
+                  "deviceName": "iPad",
+                  "method": "invite",
+                  "source": "100.64.0.8 · Code 048213",
+                  "requestedAt": 3,
+                  "expiresAt": 4,
+                  "keyThumbprint": "thumb",
+                  "showsCode": false
                 }
               ]
             }
             """)
         }
         let approvals = try await client.listPairingApprovals()
-        #expect(approvals.map(\.id) == ["pa_1"])
+        #expect(approvals.map(\.id) == ["pa_1", "pa_2"])
+        #expect(approvals.map(\.showsCode) == [nil, false])
         #expect(approvals[0].keyThumbprint == "thumb")
     }
 }

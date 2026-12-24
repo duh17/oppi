@@ -101,9 +101,9 @@ enum InviteBootstrapService {
         deviceKeyProvider: @MainActor () throws -> any DeviceKey = {
             try DeviceKeyProvider.shared.loadOrCreate()
         },
-        /// The approval wait's expiry while another device must approve, then `nil`
+        /// The approval wait while another device must approve, then `nil`
         /// once the server enrolled this device: the wait and its Cancel end there.
-        onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
+        onWaitingForApproval: (@MainActor (PairingWait?) -> Void)? = nil,
         /// The wait between approval polls; tests skip the real two-second interval.
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> ServerCredentials {
@@ -150,10 +150,7 @@ enum InviteBootstrapService {
                     deviceName: PairingDeviceName.resolved(deviceName),
                     devicePublicKey: try deviceKeyProvider().publicKey
                 )
-                if case .approvalRequired(let required) = start {
-                    didRequireApproval = true
-                    onWaitingForApproval?(required.expiresAt)
-                }
+                if case .approvalRequired = start { didRequireApproval = true }
                 pairResult = try await PairingEnrollment.complete(
                     start: start,
                     poll: { approvalId, pendingToken in
@@ -162,8 +159,8 @@ enum InviteBootstrapService {
                             pendingToken: pendingToken
                         )
                     },
-                    onWaiting: { expiresAt in
-                        onWaitingForApproval?(expiresAt)
+                    onWaiting: { wait in
+                        onWaitingForApproval?(wait)
                     },
                     sleep: sleep
                 )
@@ -370,7 +367,7 @@ enum InviteBootstrapService {
         inviteURL: String,
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
-        onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
+        onWaitingForApproval: (@MainActor (PairingWait?) -> Void)? = nil,
         confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
         confirmTrust: @MainActor (ServerTrustRequest) async -> Bool
     ) async throws -> InviteEnrollment {
@@ -398,7 +395,7 @@ enum InviteBootstrapService {
         credentials: ServerCredentials,
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
-        onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
+        onWaitingForApproval: (@MainActor (PairingWait?) -> Void)? = nil,
         confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
         confirmTrust: @MainActor (ServerTrustRequest) async -> Bool,
         /// nil builds `APIClient`s on the pairing's route (its WireGuard tunnel, if any).

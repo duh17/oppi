@@ -553,6 +553,16 @@
         }
       }
     },
+    "Approve only if your new device shows this code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅当你的新设备显示此代码时才批准。"
+          }
+        }
+      }
+    },
     "Ask" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -794,6 +804,16 @@
     },
     "Close Quick Session" : {
 
+    },
+    "Code %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码 %@"
+          }
+        }
+      }
     },
     "Code and tool output" : {
 
@@ -2917,6 +2937,16 @@
     "Saving icon…" : {
 
     },
+    "Say yes on your computer or on your other device only if it shows this code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅当你的电脑或另一台设备显示此代码时，才在上面同意。"
+          }
+        }
+      }
+    },
     "Scan QR Code" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3852,6 +3882,16 @@
     },
     "You can still enter an existing folder path or leave the folder empty and Oppi creates one." : {
 
+    },
+    "Your new device shows no code. Approve only if it says it is waiting for approval." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的新设备不显示代码。仅当它显示正在等待批准时才批准。"
+          }
+        }
+      }
     },
     "Your turn" : {
       "extractionState" : "stale",

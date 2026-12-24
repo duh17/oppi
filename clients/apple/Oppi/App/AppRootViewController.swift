@@ -25,8 +25,8 @@ final class AppRootViewController: UIViewController {
 #endif
     private var content: UIViewController?
     private var contentKind: Content?
-    private var pairingWait: PairingWaitCoverViewController?
-    private var pairingWaitExpiresAt: Int64?
+    private var pairingWaitCover: PairingWaitCoverViewController?
+    private var pairingWait: PairingWait?
     private weak var resourceChoiceAlert: UIAlertController?
     private var resourceChoiceShown: [String]?
     /// Workspace creation the shell starts (`oppi://workspace`, the guided first workspace):
@@ -124,7 +124,7 @@ final class AppRootViewController: UIViewController {
         // A Quick Session parked during launch/onboarding can run now that the
         // root shows the shell.
         root.opener.presentationDidUpdate()
-        showPairingWait(expiresAt: root.opener.invitePairingWaitExpiresAt)
+        showPairingWait(root.opener.invitePairingWait)
         // The App Lock cover sits in its own window above this one.
         view.accessibilityElementsHidden = AppLockService.shared.isLocked
         showResourceChoice(root.opener.pendingResourceReferenceChoice)
@@ -202,19 +202,19 @@ final class AppRootViewController: UIViewController {
         return screen
     }
 
-    private func showPairingWait(expiresAt: Int64?) {
-        guard expiresAt != pairingWaitExpiresAt else { return }
-        pairingWaitExpiresAt = expiresAt
-        if let pairingWait {
-            unembed(pairingWait)
-            self.pairingWait = nil
+    private func showPairingWait(_ wait: PairingWait?) {
+        guard wait != pairingWait else { return }
+        pairingWait = wait
+        if let pairingWaitCover {
+            unembed(pairingWaitCover)
+            self.pairingWaitCover = nil
         }
-        guard let expiresAt else { return }
-        let cover = PairingWaitCoverViewController(expiresAt: expiresAt) { [weak opener = app.root.opener] in
+        guard let wait else { return }
+        let cover = PairingWaitCoverViewController(wait: wait) { [weak opener = app.root.opener] in
             opener?.cancelInvitePairing()
         }
         embed(cover, at: view.subviews.count)
-        pairingWait = cover
+        pairingWaitCover = cover
     }
 
     private func embed(_ child: UIViewController, at index: Int) {

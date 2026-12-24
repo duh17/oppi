@@ -16,7 +16,7 @@ import UIKit
 @MainActor
 final class PairingApprovalViewController: ListScreenController<PairingApprovalViewController.Section, PairingApprovalViewController.Item> {
     enum Section: Hashable, Sendable { case header, facts }
-    enum Item: Hashable, Sendable { case header, method, source, requested, expires }
+    enum Item: Hashable, Sendable { case header, method, source, compare, requested, expires }
 
     private(set) var presented: PairingApprovalController.Presented
     private let controller: PairingApprovalController
@@ -84,7 +84,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     private func syncSheetDetents() {
         guard let sheet = (navigationController ?? self).sheetPresentationController else { return }
         let isAccessibility = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let nextDetents = Self.detents(for: traitCollection)
+        let nextDetents = Self.detents(for: traitCollection, comparesCode: presented.approval.showsCode != nil)
         sheet.animateChanges {
             sheet.detents = nextDetents
             if isAccessibility {
@@ -186,6 +186,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     override func sections() -> [ListSection<Section, Item>] {
         // First what decides it: where it asks from, with the code it shows, and how long is left.
         var facts: [Item] = [.expires, .method, .requested]
+        if presented.approval.showsCode != nil { facts.insert(.compare, at: 0) }
         if PairingApprovalPromptFormatting.source(presented.approval.source) != nil { facts.insert(.source, at: 0) }
         return [
             ListSection(.header, items: [.header]),
@@ -204,24 +205,24 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     }
 
     /// Full height at accessibility text sizes so the verification code and expiry stay visible
-    /// without scrolling; at normal text, tall enough to show all four facts cleanly without slicing
-    /// a row at the bottom edge.
-    static func detent(for traits: UITraitCollection? = nil) -> UISheetPresentationController.Detent {
+    /// without scrolling; at normal text, tall enough to show all four facts, and when to approve if
+    /// the server says it, cleanly without slicing a row at the bottom edge.
+    static func detent(for traits: UITraitCollection? = nil, comparesCode: Bool = false) -> UISheetPresentationController.Detent {
         .custom(identifier: .init("pairing.approval")) { context in
             let category = (traits ?? UITraitCollection.current).preferredContentSizeCategory
             if category.isAccessibilityCategory {
                 return context.maximumDetentValue
             }
-            let scaled = UIFontMetrics.default.scaledValue(for: 510, compatibleWith: traits)
+            let scaled = UIFontMetrics.default.scaledValue(for: comparesCode ? 580 : 510, compatibleWith: traits)
             return min(context.maximumDetentValue, max(context.maximumDetentValue / 2, scaled))
         }
     }
 
-    static func detents(for traits: UITraitCollection?) -> [UISheetPresentationController.Detent] {
+    static func detents(for traits: UITraitCollection?, comparesCode: Bool = false) -> [UISheetPresentationController.Detent] {
         if traits?.preferredContentSizeCategory.isAccessibilityCategory == true {
             return [.large()]
         }
-        return [detent(for: traits), .large()]
+        return [detent(for: traits, comparesCode: comparesCode), .large()]
     }
 
     override func inputs(of item: Item) -> AnyHashable {
@@ -233,6 +234,8 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
             return AnyHashable([presented.approval.method, category])
         case .source:
             return AnyHashable([presented.approval.source ?? "", category])
+        case .compare:
+            return AnyHashable([PairingApprovalPromptFormatting.compare(presented.approval.showsCode) ?? "", category])
         case .requested:
             return AnyHashable([String(presented.approval.requestedAt), category])
         case .expires:
@@ -255,7 +258,7 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .header: collectionView.dequeueConfiguredReusableCell(using: headerRow, for: indexPath, item: item)
-        case .method, .source, .requested, .expires: super.dequeue(item, at: indexPath)
+        case .method, .source, .compare, .requested, .expires: super.dequeue(item, at: indexPath)
         }
     }
 
@@ -272,6 +275,9 @@ final class PairingApprovalViewController: ListScreenController<PairingApprovalV
             content.text = String(localized: "Source")
             content.secondaryText = PairingApprovalPromptFormatting.source(approval.source)
             cell.accessibilityIdentifier = "pairing.approval.source"
+        case .compare:
+            content.text = PairingApprovalPromptFormatting.compare(approval.showsCode)
+            cell.accessibilityIdentifier = "pairing.approval.compare"
         case .requested:
             content.text = String(localized: "Requested")
             content.secondaryText = PairingApprovalPromptFormatting.timestamp(approval.requestedAt)
@@ -481,6 +487,15 @@ enum PairingApprovalPromptFormatting {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// When to approve: a device that shows no code must not look as if it had been compared.
+    static func compare(_ showsCode: Bool?) -> String? {
+        switch showsCode {
+        case true?: String(localized: "Approve only if your new device shows this code.")
+        case false?: String(localized: "Your new device shows no code. Approve only if it says it is waiting for approval.")
+        case nil: nil
+        }
+    }
+
     static func timestamp(_ ms: Int64) -> String {
         Date(timeIntervalSince1970: TimeInterval(ms) / 1_000)
             .formatted(date: .abbreviated, time: .shortened)
@@ -525,7 +540,9 @@ final class PairingApprovalPresentation {
         let presented = controller.presented
         let controller = controller
         let root = root
-        let detents = PairingApprovalViewController.detents(for: anchor?.traitCollection)
+        let detents = PairingApprovalViewController.detents(
+            for: anchor?.traitCollection, comparesCode: presented?.approval.showsCode != nil
+        )
         slot.update(
             id: presented?.id,
             presentation: .sheet.detents(detents).inNavigation(),

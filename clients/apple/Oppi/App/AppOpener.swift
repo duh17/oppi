@@ -299,7 +299,7 @@ final class AppOpener {
 
     /// An invite waiting for approval on the user's other device. The root
     /// covers the app until it resolves or the user cancels.
-    var invitePairingWaitExpiresAt: Int64?
+    var invitePairingWait: PairingWait?
     /// A `[[link]]` that matched more than one resource. The root asks which.
     var pendingResourceReferenceChoice: PendingResourceReferenceChoice?
 
