@@ -1,5 +1,7 @@
 # Oppi client architecture: Where to look in code
 
+Direction: these files stay in the app. What a connection offers is answered in `Core/Networking/ServerConnection+Capabilities.swift`; a new entry point reads it there.
+
 Part of [Oppi client architecture](../architecture-client.md).
 
 ## Where to look in code

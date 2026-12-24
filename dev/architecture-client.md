@@ -2,6 +2,14 @@
 
 The Apple clients render and control server-owned and terminal-owned Pi sessions: they send commands and render the server's projection, never execute Pi sessions or mutate server read models. Workspace navigation is HTTP-first; WebSockets carry only live streams. The app paints with UIKit over HTTPS/WSS; the Mac gets the same app as a Mac Catalyst build (in progress), not a separate client. Server: [Server architecture](architecture-server.md); routes: [Networking](networking.md).
 
+## Where this is going
+
+The app is the native client of Pi Roam through Oppi's plugins, and serves people who run an Oppi server too ([picture and rules](architecture.md#where-this-is-going)). Here that means:
+
+- "Server" on these pages is whichever one a connection leads to. Ask what it can do (`ServerConnection+Capabilities.swift`), never which kind it is.
+- Dictation, the terminal, Rex, and the document viewers work on the device alone; never make one depend on a server.
+- A screen for something Roam has shows Roam's own, through a plugin, never a second version of it.
+
 ## Detail map
 
 | Page | Covers |

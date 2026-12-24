@@ -1,5 +1,7 @@
 # Durable conversation stream (experimental)
 
+Direction: the wire, the shared code that makes its entries (`durable-conversation-view.ts`, `conversation-stream-parse.ts`), and the Apple client stay. In Pi Roam, `oppi-roam` serves it from Roam's own conversations (`phone/chat.ts`). Rooms, the classic-event socket rules, and `DurableHarness` belong to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md). Replicates one durable conversation's `{ entries, docs }` to clients, plus the [Apple client](#apple-client) replica.
 
 ## Gate and transport

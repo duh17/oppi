@@ -1,6 +1,14 @@
 # Oppi server architecture
 
-The server owns sessions, workspace access, runtime configuration, and the mobile projection of Pi session state; it never renders the timeline. It serves authenticated HTTP and the bearer-free mirror bridge on an owner-only Unix socket, and authenticated HTTPS/WSS to iPhone and iPad ([Listeners](architecture-server/blocks-and-boundaries.md#listeners)).
+The Oppi server owns its own sessions, workspace access, runtime configuration, and the mobile projection of Pi session state; it never renders the timeline. It serves authenticated HTTP and the bearer-free mirror bridge on an owner-only Unix socket, and authenticated HTTPS/WSS to iPhone and iPad ([Listeners](architecture-server/blocks-and-boundaries.md#listeners)).
+
+## Where this is going
+
+Pi Roam with Oppi's plugins is the server Oppi builds for; the Oppi server serves the app too, for whoever runs it ([picture and rules](architecture.md#where-this-is-going)). Here that means:
+
+- This server changes only for faults, security, and what the shared code needs. A new feature goes into a Roam plugin, the shared code, or the app.
+- What `oppi-roam` needs too lives in `server/src/shared/`, under its [import rule](#server-boundary-rules-current-code). A change there keeps what this server's users have.
+- Both servers speak one client protocol, and `/server/info` capabilities say how much of it each serves.
 
 ## Detail map
 
@@ -37,7 +45,7 @@ graph TD
 
 ## Engines
 
-A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the default, or opt-in durable (`durable-backend.ts`), both behind `AgentBackend`. **Classic is fixes-only:** session features land on durable, and classic changes only to fix a bug or follow Pi. It also carries what durable cannot: Incognito, a terminal Pi session the terminal keeps continuing, Pi extensions without a plugin. Rules: [Server durable](architecture-server/runtime.md#server-durable).
+A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the default, or opt-in durable (`durable-backend.ts`), both behind `AgentBackend`. **Classic is fixes-only:** it changes only to fix a bug or follow Pi; what else the [rules above](#where-this-is-going) allow lands on durable. It also carries what durable cannot: Incognito, a terminal Pi session the terminal keeps continuing, Pi extensions without a plugin. Rules: [Server durable](architecture-server/runtime.md#server-durable).
 
 ## Session lifecycle
 

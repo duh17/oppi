@@ -1,5 +1,7 @@
 # Oppi client architecture: Media, files, and sharing
 
+Direction: readers, caches, drafts, and the editor stay in the app. In Pi Roam, files are Roam's own, and `oppi-roam` serves them in the shapes the app reads (`phone/browse.ts`). `datasource:` tracks come from the Oppi server alone.
+
 Part of [Oppi client architecture](../architecture-client.md).
 
 ## Content access

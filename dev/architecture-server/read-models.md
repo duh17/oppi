@@ -1,5 +1,7 @@
 # Oppi server architecture: Read models and event stream
 
+Direction: the app-event wire stays. In Pi Roam, session lists, history, and search are Roam's own, and `oppi-roam` gives them to the app. The read models, `SearchIndex`, and the replay ring belong to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md).
 
 ## Session list and history read models

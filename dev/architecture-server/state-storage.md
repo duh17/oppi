@@ -1,5 +1,7 @@
 # Oppi server architecture: State storage
 
+Direction: this page belongs to the Oppi server alone, except the shared device records (`server/src/shared/storage/device-auth.ts`). In Pi Roam, Roam stores sessions and projects; a plugin stores only what its own job needs, as `oppi-roam` does paired phones and alerts.
+
 Part of [Oppi server architecture](../architecture-server.md).
 
 ## What the data directory holds

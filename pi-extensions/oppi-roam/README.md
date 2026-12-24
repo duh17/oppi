@@ -26,6 +26,8 @@ Not yet: a place's settings, subagents' chats, terminals, file browsing, Git. Th
 
 ## How it works
 
+Pi Roam is the server Oppi builds for ([where Oppi is going](../../dev/architecture.md#where-this-is-going)), and this plugin is the phone's part of it: the gate, pairing, push, the page stream, the app's chat frames, and what Pi Roam lacks for a phone. It does that one job and needs none of Oppi's other plugins. What it has in common with the Oppi server is shared code, in `server/src/shared/`.
+
 The plugin speaks Oppi's own client protocol under `/x/oppi.mobile`, so the app has no code for Pi Roam. Each request acts as you, through Pi Roam's own objects, so its roles and rules decide what a phone may do. The chat frames come from the Oppi server's own code (`core/entry.ts`), bundled by `npm run build`.
 
 A phone pairs with a one-use invite that lasts 10 minutes, and [a yes](#pairing-another-device) once another is paired. It proves itself with a key it never sends; its access tokens last 10 minutes. Behind it stands a Pi Roam sign-in named "Oppi · <device>". End that sign-in under **Your settings → Sign-ins and security** and the phone is unpaired and disconnected at once. A phone unused for 30 days must pair again, and so must every phone 400 days after pairing, when Pi Roam ends its sign-in. Only a paired phone gets in this way: a browser's Pi Roam sign-in is refused.

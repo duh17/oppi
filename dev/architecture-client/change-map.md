@@ -1,5 +1,7 @@
 # Oppi client architecture: Renderer change map and cleanup targets
 
+Direction: renderers and viewers stay in the app, on the device alone: they take content and its type, whatever connection it came by. Both servers take their content types from the same `protocol/formats.json`.
+
 Part of [Oppi client architecture](../architecture-client.md).
 
 ## Adding a document renderer

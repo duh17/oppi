@@ -1,5 +1,7 @@
 # Rex client
 
+Direction: Rex stays in the app, on the device alone, and needs neither Pi Roam nor the Oppi server. Only the `rex-panes` plugin belongs to the Oppi server.
+
 The Apple app talks to Rex directly, as any client of Rex's control API does. Nothing about Rex goes through the Oppi server; anything that joins an Oppi feature to Rex is an extension or plugin.
 
 ## Boundary

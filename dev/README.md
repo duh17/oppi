@@ -2,7 +2,7 @@
 
 In-repo guides for people and agents changing Oppi. Public user docs live in [`docs/`](../docs/index.md).
 
-- [Architecture](architecture.md): cross-system map
+- [Architecture](architecture.md): where the project is going, cross-system map
 - [Server architecture](architecture-server.md): routes, streams, runtime ownership, storage, protocol boundary
 - [Client architecture](architecture-client.md): Apple stores, transports, chat timeline
 - [Networking](networking.md): HTTPS/WSS routing, pairing trust, embedded Tailscale
@@ -16,6 +16,7 @@ In-repo guides for people and agents changing Oppi. Public user docs live in [`d
 Every sentence here must pass one test: would an agent changing this area tomorrow need it to avoid breaking something?
 
 - **Architecture docs** record only owners (which type or module owns what), boundaries (what may depend on what), invariants and rules (with the crash or bug that taught them, in one clause, a commit ref at most), and the entry points an agent needs to find code. Each item is a sentence or two naming the owning type or file.
+- **Direction first:** a new architecture page starts, under its title, with a `Direction:` line: what of its subject stays (app, shared code, plugin), what a Roam plugin has, and what belongs to the Oppi server alone ([the rules](architecture.md#where-this-is-going)).
 - **Testing docs** record commands, schemes, selectors, gotchas that bite, and how to read gate output.
 - **Everything else** (telemetry, networking) passes the same test.
 - **Not here:** feature behaviour, UI details, step-by-step flows, history, per-slice narratives, and past investigations. Put a non-obvious *why* in a short comment at the owning type, and behaviour in tests.

@@ -1,5 +1,7 @@
 # Oppi server architecture: Server blocks and HTTP/WebSocket boundaries
 
+Direction: the client protocol stays, as do the pairing and push blocks in shared code. In Pi Roam, `oppi-roam` has a gate and routes of its own, and `oppi-schedule` has schedules. Every other block, listener, and route here belongs to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md).
 
 ## Main server blocks

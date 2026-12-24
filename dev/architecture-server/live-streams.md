@@ -1,5 +1,7 @@
 # Live streams
 
+Direction: the app's viewer stays, shown where a server offers `liveStreams`. The ingest, relay, and stream records belong to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md). Local programs publish RTMP to loopback; paired devices watch over `WS /media/v1/streams/{name}`. Feature switch `liveStreams` (off by default). Wire: `protocol/live-streams.json`; user docs: `docs/live-streams.md`.
 
 ## Owners

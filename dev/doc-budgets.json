@@ -3,31 +3,31 @@
   "docs": {
     "dev/rex.md": {
       "words": 570,
-      "reason": "Rex client owner and wire boundary, revision and fail-soft rules, and the upstream watch procedure (~470 words; headroom max(15%, 100 words))."
+      "reason": "Rex client owner and wire boundary, revision and fail-soft rules, and the upstream watch procedure (~470 words; headroom max(15%, 100 words)."
     },
     "dev/README.md": {
       "words": 400,
-      "reason": "Contributor doc index and the dev/ writing standard (~320 words; headroom max(15%, 100 words))."
+      "reason": "Contributor doc index and the dev/ writing standard (~320 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-client.md": {
-      "words": 6110,
-      "reason": "Apple client owners and rules: ServerConnection coordinators, UIKit ownership and guard-referenced sections (navigation bar, load states, alerts, settings pages, document editing), shell, server features, Live Voice, SSH/Rex, timeline, grammars, and client boundary rules (~5,520 words; headroom kept within prior cap)."
+      "words": 6210,
+      "reason": "Apple client owners and rules: ServerConnection coordinators, UIKit ownership and guard-referenced sections (navigation bar, load states, alerts, settings pages, document editing), shell, server features, Live Voice, SSH/Rex, timeline, grammars, and client boundary rules, and what the project's direction means for the app (~6205 words)."
     },
     "dev/architecture-client/blocks.md": {
-      "words": 1220,
-      "reason": "Client block owners, store and focused-session invariants, extension UI, and tool inspection (~1,060 words; headroom max(15%, 100 words))."
+      "words": 1260,
+      "reason": "Client block owners, store and focused-session invariants, extension UI, and tool inspection, and the direction line (~1251 words)."
     },
     "dev/architecture-client/change-map.md": {
-      "words": 520,
-      "reason": "Steps and boundaries for adding a document renderer or file viewer format, plus client cleanup targets (~435 words; headroom kept within prior cap)."
+      "words": 550,
+      "reason": "Steps and boundaries for adding a document renderer or file viewer format, plus client cleanup targets, and the direction line (~548 words)."
     },
     "dev/architecture-client/code-map.md": {
-      "words": 420,
-      "reason": "Client entry points: one row of owning files per area (~390 words; headroom kept within prior cap)."
+      "words": 450,
+      "reason": "Client entry points: one row of owning files per area, and the direction line (~441 words)."
     },
     "dev/architecture-client/media-files.md": {
-      "words": 970,
-      "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, workspace file editing, and launch intake (~870 words; headroom max(15%, 100 words))."
+      "words": 1010,
+      "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, workspace file editing, and launch intake, and the direction line (~1006 words)."
     },
     "dev/architecture-server.md": {
       "words": 1980,
@@ -35,55 +35,55 @@
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
       "words": 820,
-      "reason": "Server block owners, listener trust boundaries, current-file read/write rules, and WebSocket upgrade owners (~715 words; headroom max(15%, 100 words))."
+      "reason": "Server block owners, listener trust boundaries, current-file read/write rules, and WebSocket upgrade owners (~715 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-server/code-map.md": {
       "words": 450,
       "reason": "Server cleanup targets and entry points: one row of owning files per area (~385 words; headroom kept within prior cap)."
     },
     "dev/architecture-server/durable-conversation-stream.md": {
-      "words": 850,
-      "reason": "Durable conversation stream wire (gate, messages, live tails, entry presentation, docs, delivery) and Apple client replica (~735 words; headroom max(15%, 100 words))."
+      "words": 900,
+      "reason": "Durable conversation stream wire (gate, messages, live tails, entry presentation, docs, delivery) and Apple client replica, and the direction line (~891 words)."
     },
     "dev/architecture-server/durable-extension-ui.md": {
-      "words": 660,
-      "reason": "Durable extension UI convention: dialogs, persistent notification slots, oppi/v1 surface, transcript cards, build/loading, background jobs, input-card output, and SQLite explorer (~550 words; headroom max(15%, 100 words))."
+      "words": 700,
+      "reason": "Durable extension UI convention: dialogs, persistent notification slots, oppi/v1 surface, transcript cards, build/loading, background jobs, input-card output, and SQLite explorer, and the direction line (~698 words)."
     },
     "dev/architecture-server/live-streams.md": {
-      "words": 610,
-      "reason": "Live stream server and Apple client owners, loopback/key/auth/relay/read invariants, and test pointers (~510 words; headroom max(15%, 100 words))."
+      "words": 630,
+      "reason": "Live stream server and Apple client owners, loopback/key/auth/relay/read invariants, and test pointers, and the direction line (~622 words)."
     },
     "dev/architecture-server/plugin-screens.md": {
-      "words": 510,
-      "reason": "Plugin screen and chat view owners on both sides, stream/generic-UI/security invariants, and tests (~405 words; headroom max(15%, 100 words))."
+      "words": 550,
+      "reason": "Plugin screen and chat view owners on both sides, stream/generic-UI/security invariants, and tests, and the direction line (~548 words)."
     },
     "dev/architecture-server/read-models.md": {
-      "words": 440,
-      "reason": "Session list, trace, search index, touched-file views, and app-event allowlist (~335 words; headroom max(15%, 100 words))."
+      "words": 460,
+      "reason": "Session list, trace, search index, touched-file views, and app-event allowlist, and the direction line (~455 words)."
     },
     "dev/architecture-server/state-storage.md": {
-      "words": 1100,
-      "reason": "Data directory inventory (owner, format, size, must-survive, state store placement per path) and the state store seam's owners and invariants: one protocol, store open/delete, mirror restore rule, single writer, loss window (~950 words; headroom max(15%, 100 words))."
+      "words": 1140,
+      "reason": "Data directory inventory (owner, format, size, must-survive, state store placement per path) and the state store seam's owners and invariants: one protocol, store open/delete, mirror restore rule, single writer, loss window, and the direction line (~1138 words)."
     },
     "dev/architecture-server/runtime.md": {
-      "words": 1600,
-      "reason": "Session runtime owners and invariants: dispatch, managed SDK/sandbox, server durable (harness, stores, restart, MCP, extensions, direct tools and script slots), subagents, branching, Agents/schedules, and mirror (~1,390 words; headroom max(15%, 100 words))."
+      "words": 1670,
+      "reason": "Session runtime owners and invariants: dispatch, managed SDK/sandbox, server durable (harness, stores, restart, MCP, extensions, direct tools and script slots), subagents, branching, Agents/schedules, and mirror, and the direction line (~1663 words)."
     },
     "dev/architecture-server/tool-inspection.md": {
       "words": 480,
-      "reason": "Server tool inspection: registry ownership, producer facts, full-output lifetime, and outline budgets (~380 words; headroom max(15%, 100 words))."
+      "reason": "Server tool inspection: registry ownership, producer facts, full-output lifetime, and outline budgets (~380 words; headroom max(15%, 100 words)."
     },
     "dev/architecture.md": {
-      "words": 860,
-      "reason": "Cross-system map: runtime topology, ownership and projection, transport map, and cross-system invariants (~755 words; headroom max(15%, 100 words))."
+      "words": 1200,
+      "reason": "Cross-system map: runtime topology, ownership and projection, transport map, and cross-system invariants, and where the project is going: the picture and four rules for new work (~1194 words)."
     },
     "dev/networking.md": {
-      "words": 2200,
-      "reason": "Transport owners and trust boundaries: credentials, pairing (including the app-routable invite-host rule, the first-run TLS choice and its auto-chosen self-signed upgrade with its default-bind, invite and hand-edited-tls conditions, and where a failure reason reaches the app), iOS routing, reverse-proxy trust, embedded Tailscale with a custom control server (Headscale) and TailscaleKit WireGuard build patch, in-app WireGuard routing, QR/file import, and /0 pairing prompt, and SSH setup (~2,150 words)."
+      "words": 2270,
+      "reason": "Transport owners and trust boundaries: credentials, pairing (including the app-routable invite-host rule, the first-run TLS choice and its auto-chosen self-signed upgrade with its default-bind, invite and hand-edited-tls conditions, and where a failure reason reaches the app), iOS routing, reverse-proxy trust, embedded Tailscale with a custom control server (Headscale) and TailscaleKit WireGuard build patch, in-app WireGuard routing, QR/file import, and /0 pairing prompt, and SSH setup, and the direction line (~2267 words)."
     },
     "dev/telemetry.md": {
       "words": 2040,
-      "reason": "Telemetry review commands, privacy model, upload/storage retention, resource sampling, catalog invariants, tag vocabulary, wire format, and Apple recording; generated event tables excluded (~1,785 words; headroom max(15%, 100 words))."
+      "reason": "Telemetry review commands, privacy model, upload/storage retention, resource sampling, catalog invariants, tag vocabulary, wire format, and Apple recording; generated event tables excluded (~1,785 words; headroom max(15%, 100 words)."
     },
     "dev/testing/README.md": {
       "words": 2220,
@@ -91,7 +91,7 @@
     },
     "dev/testing/apple.md": {
       "words": 2400,
-      "reason": "Apple test commands and gotchas: generated project, prebuilt frameworks, privacy manifests, simulator profiles, unit/UI shards, Swift Testing filters, sim-pool gotchas, coverage, E2E, debug harnesses, and previews (~2,090 words; headroom max(15%, 100 words))."
+      "reason": "Apple test commands and gotchas: generated project, prebuilt frameworks, privacy manifests, simulator profiles, unit/UI shards, Swift Testing filters, sim-pool gotchas, coverage, E2E, debug harnesses, and previews (~2,090 words; headroom max(15%, 100 words)."
     },
     "dev/testing/ios-accessibility-testability.md": {
       "words": 820,
@@ -99,15 +99,15 @@
     },
     "dev/testing/qa-verification.md": {
       "words": 490,
-      "reason": "QA verification owner, journeys, oracles, commands, and refusals (~380 words; headroom max(15%, 100 words))."
+      "reason": "QA verification owner, journeys, oracles, commands, and refusals (~380 words; headroom max(15%, 100 words)."
     },
     "dev/testing/hot-reload.md": {
       "words": 926,
-      "reason": "Simulator Swift hot reload for agents: when to use it, commands and exit codes, the refusal table (object-file and engine refusals), what reloaded means, and its cost (~805 words; headroom max(15%, 100 words))."
+      "reason": "Simulator Swift hot reload for agents: when to use it, commands and exit codes, the refusal table (object-file and engine refusals), what reloaded means, and its cost (~805 words; headroom max(15%, 100 words)."
     },
     "dev/vega-lite-views.md": {
       "words": 840,
-      "reason": "Chart block contract, Vega engine invariants, data/live-document owners, column linking, authoring rules, oppi render checker, and tests (~730 words; headroom max(15%, 100 words))."
+      "reason": "Chart block contract, Vega engine invariants, data/live-document owners, column linking, authoring rules, oppi render checker, and tests (~730 words; headroom max(15%, 100 words)."
     }
   }
 }

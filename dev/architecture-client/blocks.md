@@ -1,5 +1,7 @@
 # Oppi client architecture: Client blocks and shared core
 
+Direction: these blocks stay in the app and work with any connection that offers their data. The tool facts they draw come from shared code; a missing capability hides a feature, never the kind of server.
+
 Part of [Oppi client architecture](../architecture-client.md).
 
 ## Client blocks

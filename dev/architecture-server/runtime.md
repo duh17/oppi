@@ -1,5 +1,14 @@
 # Oppi server architecture: Session runtime
 
+Direction: the runtimes on this page belong to the Oppi server alone. In Pi Roam:
+
+| Subject | Whose it is there |
+| --- | --- |
+| Running sessions, models, subagents | Pi Roam's own |
+| Schedules | `oppi-schedule` |
+| Agents' roles and icons | a plugin of their own |
+| Their frames for the app | `oppi-roam`, with the shared code |
+
 Part of [Oppi server architecture](../architecture-server.md).
 
 ## Runtime ownership

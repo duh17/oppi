@@ -1,5 +1,7 @@
 # Oppi server architecture: Cleanup targets and code map
 
+Direction: only `server/src/shared/**` is for both servers; every other file here belongs to the Oppi server alone. For a new feature, start in `pi-extensions/` or the app.
+
 Part of [Oppi server architecture](../architecture-server.md).
 
 ## Server cleanup targets

@@ -1,5 +1,7 @@
 # Oppi server architecture: Tool inspection
 
+Direction: the renderer registry and its facts stay as shared code (`mobile-renderer*.ts`), as does the app's inspection. In Pi Roam, `oppi-roam` presents tool calls with that same code. `ToolOutputSnapshots` and trace replay belong to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md). Client side: [Tool inspection](../architecture-client/blocks.md#tool-inspection).
 
 ## Tool inspection facts

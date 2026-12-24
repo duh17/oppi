@@ -1,5 +1,14 @@
 # Networking and connection routing
 
+Direction: the app's routing stays, and each server has its own way in.
+
+| Where | What |
+| --- | --- |
+| App | connection policy, embedded Tailscale, in-app WireGuard, TLS trust, SSH |
+| Shared code | device keys and tokens, pairing approval, per-source limits |
+| `oppi-roam` | its loopback gate behind an HTTPS front, its invites |
+| Oppi server alone | listeners, TLS modes, reverse-proxy trust, pairing codes, `auth.module`, same-user Tailscale pairing |
+
 User-facing pairing and setup: [Onboarding](../docs/onboarding.md), [Reverse proxy](../docs/server-admin.md#reverse-proxy).
 
 Remote transport is authenticated HTTPS/WSS over LAN, Tailscale, or a public HTTPS reverse proxy (`publicUrl`, optional `proxy.trustedPeers`, system CA on the phone). iOS tries verified LAN HTTPS first on Wi-Fi or Ethernet, then in-app Tailscale, then the system resolver (including a system Tailscale VPN); there is no route picker. The Share extension has no Bonjour browser or embedded node.

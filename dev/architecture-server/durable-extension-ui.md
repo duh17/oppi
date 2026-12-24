@@ -1,5 +1,7 @@
 # Durable extension UI
 
+Direction: the app's cards and dialogs stay, as does the shared card shape (`transcript-card.ts`). In Pi Roam, questions and requests are Roam's own, and `oppi-roam` shows them in the chat and the Inbox. `oppi/v1` and the built-in plugins here belong to the Oppi server alone.
+
 Part of [Oppi server architecture](../architecture-server.md). Convention for durable plugins' dialogs, persistent notification slots, transcript cards, and background jobs.
 
 ## Requests

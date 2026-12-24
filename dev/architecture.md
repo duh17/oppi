@@ -1,10 +1,47 @@
 # Oppi architecture
 
-Oppi pairs Apple clients with an Oppi server to view, prompt, and steer Pi sessions. Details: [Server architecture](architecture-server.md), [Client architecture](architecture-client.md), [Networking](networking.md).
+The Oppi app views, prompts, and steers Pi sessions on a person's own computer. There it is served by Oppi's plugins in Pi Roam, or by the Oppi server. Details: [Server architecture](architecture-server.md), [Client architecture](architecture-client.md), [Networking](networking.md).
+
+## Where this is going
+
+On the computer, Pi Roam is the server Oppi builds for.
+
+```mermaid
+flowchart LR
+  App["Oppi app"]
+  subgraph Roam["Pi Roam"]
+    Phone["oppi-roam"]
+    Schedule["oppi-schedule"]
+    Agents["agents' roles and icons"]
+  end
+  Server["Oppi server"]
+  Shared["Shared code (oppi-shared)"]
+  Relay["Push relay"]
+  App --> Roam
+  App --> Server
+  Shared --> Phone
+  Shared --> Server
+  Phone --> Relay
+  Server --> Relay
+  Relay --> App
+```
+
+- **Pi Roam** has the sessions, projects, things and documents, roles, models and sign-ins, search, subagents, files, Git, and terminals. Schedules come through a plugin.
+- **Oppi's plugins** run inside it, as `oppi-mirror` runs inside Pi's terminal app. `oppi-roam` has the phone gate, pairing, push, the page stream, the app's chat frames, and what Roam lacks for a phone. `oppi-schedule` has schedules, and a third plugin agents' roles and icons. Each does one job and needs none of the others.
+- **The app** is the native client of that. Dictation, the terminal, Rex, and the document viewers are on the device alone.
+- **Shared code** (`server/src/shared/`, package `oppi-shared`) is what the Oppi server and the plugin both use. The push relay serves both.
+- **The Oppi server** serves the app too, for whoever runs it. It gets fixes for faults, security, and what the shared code needs.
+
+Rules for new work:
+
+1. A new feature goes into a Roam plugin, the shared code, or the app, not into the Oppi server.
+2. Never build a second way of something Roam has. If Roam lacks a piece, ask upstream or build it as a plugin.
+3. App code asks what a connection can do (its capabilities), never which kind of server it is.
+4. The Oppi server changes only for faults, security, and what the shared code needs. Nothing its users have goes away as a side effect.
 
 ## Runtime topology
 
-The server is the authority for sessions, workspace access, runtime configuration, saved Agents and schedules, and the mobile session projection; the app is a remote control and renderer. Execution belongs to the server's Pi SDK runtime or to a terminal Pi TUI connected through the mirror bridge (the Oppi Mirror extension).
+With either server the app is a remote control and renderer. In Pi Roam, Roam is the authority, and `oppi-roam` gives the app Roam's state in Oppi's own client protocol. The rest of this page describes that protocol and the Oppi server, which is the authority for its own sessions, workspace access, runtime configuration, saved Agents and schedules, and their projection for the app. Execution there belongs to its Pi SDK runtime or to a terminal Pi TUI connected through the mirror bridge (the Oppi Mirror extension).
 
 ```mermaid
 graph TD
