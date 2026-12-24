@@ -18,7 +18,7 @@ import {
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentConversation, AgentKind, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Gone, isGone, refused } from "./follow.ts";
 
 /** A chat id the app sends: either a session's main chat (`<session>`) or one of its subagents (`<session>.<conversation>`). */
@@ -220,6 +220,24 @@ export async function defaultModelIn(
   const first = models[0];
   if (first === undefined) return undefined;
   return { choice: { provider: first.thing, model: first.model, thinking: thinking ?? "medium" }, model: first };
+}
+
+/**
+ * The model of a session made on the phone at `workspace` without one named. As `defaultModelIn`, but a place whose own
+ * defaults choose none goes by the nearest one above that chooses one offered here, not by the first model offered: that
+ * is the model the app shows before it makes the session, and the one it asks about.
+ */
+export async function modelForNew(ctx: Ctx, workspace: WorkspaceId, models: readonly Model[], thinking?: string) {
+  const { list } = await ctx.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from: "" });
+  const { rows } = await until(list, () => true, ctx);
+  for (const { from } of rows.filter(({ hidden }) => !hidden).reverse()) {
+    const { model: choice } = await nearestDefaults((from ?? workspace) as WorkspaceId, ctx as Ctx<PiRoamPrincipal>);
+    if (choice === null) continue;
+    const model = models.find((each) => each.thing === choice.provider && each.model === choice.model);
+    // Its own choice stands also when it isn't offered any more: the app says so.
+    if (model || from === null) return { choice: thinking === undefined ? choice : { ...choice, thinking }, model };
+  }
+  return defaultModelIn(ctx, workspace, models, thinking);
 }
 
 async function readProviders(ctx: Ctx, workspace: WorkspaceId, agents: "own" | "new", waitMs: number, onIncomplete?: () => void) {

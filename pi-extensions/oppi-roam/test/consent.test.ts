@@ -46,8 +46,8 @@ const setDefault = (place: string, provider: string) =>
     const defaults = await ctx.get(SessionDefaultsKind.contract, { workspace: place as never, thing: thing! });
     await defaults.setFields?.({ model: { provider, model: "faux-1", thinking: "off" } as never }, ctx);
   });
-const project = async (name: string, inside = GLOBAL) =>
-  (await pi.at(ann, inside, (held, ctx) => held.makeWorkspace({ kind: Project.name, name, input: { folder: pi.server.home } }, ctx))).workspace;
+const project = async (name: string, inside = GLOBAL, model?: null) =>
+  (await pi.at(ann, inside, (held, ctx) => held.makeWorkspace({ kind: Project.name, name, input: { folder: pi.server.home, ...(model === null ? { model } : {}) } }, ctx))).workspace;
 
 before(async () => {
   pi = await roam(TEST_MODEL_PROVIDER);
@@ -185,6 +185,27 @@ it("holds it in a project inside the project too", async () => {
   const open = await chat(shed, quick.session.id);
   assert.equal((await open.send("t1")).success, false);
   open.close();
+});
+
+it("starts with Global's model in a project that chose none, at the first Send, and with its own once it has one", async () => {
+  // As one made before Global had a default, or brought over from elsewhere: a new one takes the model above it.
+  const yard = await project("Yard", GLOBAL, null);
+  const pit = await project("Pit", yard, null);
+  await appAsks();
+  // Pi Roam itself would take the first model offered, the other login's here or not.
+  for (const place of [yard, pit]) {
+    const { session, prompted } = await made(place, { prompt: "Our seeds" });
+    assert.deepEqual([prompted, session.status], [true, "busy"]);
+    const quick = await made(place, { thinking: "medium" });
+    const open = await chat(place, quick.session.id);
+    assert.equal(open.model, (await call("GET", "/models")).json.models.find(({ isDefault }: JsonRecord) => isDefault).id);
+    assert.equal((await open.send("t1")).success, true);
+    await open.answered("From the one asked about.");
+    open.close();
+  }
+  await setDefault(yard, other);
+  assert.equal((await made(yard, { prompt: "Our seeds" })).prompted, false);
+  assert.equal((await made(pit, { prompt: "Our seeds" })).prompted, false);
 });
 
 it("goes by the default the phone was told, also when it changed since", async () => {

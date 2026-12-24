@@ -72,7 +72,7 @@ import { answers, composeCapabilities, composePairings, composePhones, type Open
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, archive, type AsServer, createSession, defaultModelIn, modelsIn, openSession, placeForNewSession, providersIn, rename } from "./session.ts";
+import { allowed, archive, type AsServer, createSession, defaultModelIn, modelForNew, modelsIn, openSession, placeForNewSession, providersIn, rename } from "./session.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsEntry } from "./subagents.ts";
 import { mended } from "./text.ts";
@@ -894,7 +894,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           const models = await asServer(ctx)((root) => modelsIn(root, place, "new"));
           const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
           if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
-          const fallback = model ? undefined : await asServer(ctx)((root) => defaultModelIn(root, place, models, thinking));
+          const fallback = model ? undefined : await asServer(ctx)((root) => modelForNew(root, place, models, thinking));
           const prompt = typeof body.prompt === "string" ? body.prompt : "";
           // Roam keeps such a message unanswered and says why only on its own page.
           if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
