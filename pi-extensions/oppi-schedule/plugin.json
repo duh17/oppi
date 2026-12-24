@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "oppi.schedule",
+  "version": "0.1.0",
+  "title": "Schedules",
+  "description": "Runs a prompt in a project at the times you choose, each run in a new session.",
+  "icon": "calendar_month"
+}

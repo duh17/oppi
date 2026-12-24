@@ -1,0 +1,35 @@
+// The schedules one caller may see, with where each lives and how its last run went.
+
+import { type Caller, callerKeyOf, type Ctx, PI_WORKSPACE, type Reference, RolePlaces, until } from "@earendil-works/pi-roam/v1";
+import type { Things } from "@earendil-works/pi-roam/v1/server";
+import type { Places } from "./book.ts";
+import type { Entry } from "./contract.ts";
+import type { Store } from "./store.ts";
+
+/** How far back the newest run that wasn't skipped is looked for. */
+const BACK = 20;
+
+type Sources = { readonly store: Reference<typeof Store>; readonly things: Reference<typeof Things>; readonly places: Places };
+
+export async function entriesFor(caller: Caller, { store, things, places }: Sources, ctx: Ctx): Promise<Entry[]> {
+  const { rows } = await until((await ctx.get(RolePlaces, { under: PI_WORKSPACE, kind: "", containers: false, makes: "", activity: false })).list, () => true, ctx);
+  const names = new Map(rows.map(({ workspace, path, name }) => [workspace, path.length > 1 ? [...path.slice(1, -1).map((step) => step.name), name].join(" › ") : "Global"]));
+  const entries: Entry[] = [];
+  for (const { schedule, definition } of await store.all({}, ctx)) {
+    const at = places?.[schedule];
+    if (at === undefined) continue;
+    const answer = await things.answerOf({ workspace: at.workspace, thing: schedule, callerKey: callerKeyOf(caller) }, ctx);
+    if (!answer?.ticks.includes("read")) continue;
+    const newest = await store.newest({ schedule, limit: BACK }, ctx);
+    entries.push({
+      schedule,
+      workspace: at.workspace,
+      name: at.name,
+      place: names.get(at.workspace) ?? "",
+      definition,
+      last: newest[0] ?? null,
+      ran: newest.find(({ state }) => state !== "skipped") ?? null,
+    });
+  }
+  return entries;
+}

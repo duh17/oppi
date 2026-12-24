@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "acme.stuck", "version": "1.0.0", "title": "Stuck", "description": "Development only: sessions hang while the file `stuck` is in the plugin's folder's parent." }

@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "oppi.mobile", "version": "1.0.0", "title": "Test phone", "description": "Development only: takes the routes other plugins give the phone, in the Oppi plugin's place." }

@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "acme.clock", "version": "1.0.0", "title": "Test clock", "description": "Development only: the time the schedules go by, from a file." }

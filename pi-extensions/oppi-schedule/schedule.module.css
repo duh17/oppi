@@ -1,0 +1,202 @@
+/* The plugin's pages, on Elanor's tokens only: a readable column, wider than a Settings face for the table. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-large);
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+  padding: var(--semantic-dimension-space-padding-x-large) var(--semantic-dimension-space-padding-large);
+  box-sizing: border-box;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-xx-small);
+  min-inline-size: 0;
+}
+
+.muted {
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.name {
+  color: inherit;
+  font-weight: var(--semantic-typography-ui-primary-font-weight);
+  text-decoration: none;
+}
+
+.name:hover {
+  text-decoration: underline;
+}
+
+.link {
+  color: var(--semantic-color-text-link);
+  text-decoration: none;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.state svg {
+  flex: none;
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+}
+
+.done {
+  color: var(--semantic-color-text-positive);
+}
+
+.failed {
+  color: var(--semantic-color-text-negative);
+}
+
+.waiting {
+  color: var(--semantic-color-text-warning);
+}
+
+.working {
+  color: var(--semantic-color-text-information);
+}
+
+.quiet {
+  color: var(--semantic-color-text-secondary);
+}
+
+.said {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* A name or a cron expression without a space widens no column. */
+.table {
+  container: schedule-table / inline-size;
+  overflow-wrap: anywhere;
+}
+
+/* Times and states stay on one line where the table has the room. */
+.whole {
+  white-space: nowrap;
+}
+
+@container schedule-table (width < 46rem) {
+  .whole {
+    white-space: normal;
+  }
+}
+
+/* The history where a table has no room. */
+.runs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runs > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding-block: var(--semantic-dimension-space-padding-medium);
+  border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.run {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--semantic-dimension-space-gap-medium);
+  inline-size: 100%;
+}
+
+.prompt {
+  margin: 0;
+  max-block-size: 20rem;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.start {
+  align-self: flex-start;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.time {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* A browser's own time and date fields, which Elanor has none of, dressed as its text field. */
+.picker {
+  inline-size: fit-content;
+  min-block-size: 2rem;
+  padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+  border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+  border-radius: var(--semantic-dimension-radius-medium);
+  background: transparent;
+  color: inherit;
+  color-scheme: light dark;
+  font: inherit;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--semantic-dimension-space-gap-small);
+  /* Below: room for a focus ring at the sheet's edge. */
+  padding-block: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-x-small);
+}

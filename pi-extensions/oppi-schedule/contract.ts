@@ -1,0 +1,218 @@
+// The plugin's kinds: a schedule (`oppi.schedule.schedule`), which lives in the place its runs start in, and the one book
+// of them in Global (`oppi.schedule.schedules`), the page that lists every schedule its reader may see. Data only.
+
+import {
+  admin,
+  arr,
+  bool,
+  type Brand,
+  editor,
+  described,
+  EpochMs,
+  int,
+  lit,
+  method,
+  nul,
+  num,
+  obj,
+  oneOf,
+  opt,
+  Server,
+  SessionId,
+  type Static,
+  str,
+  ThingId,
+  union,
+  viewer,
+  WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { messages } from "./messages.ts";
+import { schedulePlugin } from "./plugin.ts";
+
+const TimeZone = str({ min: 1, max: 100 });
+
+/** When a schedule is due: once, every so often, or by a cron expression (`cron.ts`) in its time zone. */
+export const Trigger = union([
+  obj({ type: lit("at"), at: EpochMs, timeZone: TimeZone }),
+  obj({ type: lit("every"), intervalMs: int({ min: 60_000, max: 366 * 86_400_000 }), timeZone: TimeZone }),
+  obj({ type: lit("cron"), expression: str({ min: 1, max: 400 }), timeZone: TimeZone }),
+]);
+export type Trigger = Static<typeof Trigger>;
+
+export const Prompt = str({ min: 1, max: 100_000 });
+/** Null: the place's own default. */
+export const Model = union([ModelChoice, nul()]);
+export type Model = Static<typeof Model>;
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+/** How late a missed run may still start; 0: never late. */
+export const LateMs = int({ min: 0, max: 30 * DAY });
+export const LATE_MS = 12 * 60 * MINUTE;
+/** How long a run may work before it is stopped. */
+export const LimitMs = int({ min: MINUTE, max: 7 * DAY });
+export const LIMIT_MS = 2 * 60 * MINUTE;
+
+/** Archived: put away, as a one-time schedule is after its run. */
+export const Status = oneOf("active", "paused", "archived");
+export type Status = Static<typeof Status>;
+
+export type RunId = Brand<string, "oppi.schedule.run">;
+export const RunId = str<RunId>();
+
+export const RunState = oneOf("starting", "working", "waiting", "done", "failed", "skipped");
+export type RunState = Static<typeof RunState>;
+
+/** Why a run failed or was skipped. The detail, where there is one, is in `said`. */
+export const Reason = oneOf("none", "late", "busy", "asking", "limit", "rights", "stopped", "failed", "gone", "moved");
+export type Reason = Static<typeof Reason>;
+
+/**
+ * Where a run's session is. `open`: there. `leaving`: about to be put away, as enough newer runs have ended. `away`: put
+ * away, and can't be opened until somebody restores it. `kept`: there for good, as somebody wrote in it or restored it.
+ */
+export const Chat = oneOf("open", "leaving", "away", "kept");
+export type Chat = Static<typeof Chat>;
+
+export const Run = obj({
+  run: RunId,
+  kind: oneOf("due", "manual"),
+  /** The time it was due, or asked for by hand. */
+  at: EpochMs,
+  state: RunState,
+  reason: Reason,
+  /** Of a skipped one, how many times in a row the same run before stood in the way; else 1. */
+  count: int({ min: 1 }),
+  /** `NO_TIME` until then. */
+  startedAt: EpochMs,
+  endedAt: EpochMs,
+  /** Null until it is made. */
+  session: union([WorkspaceId, nul()]),
+  chat: Chat,
+  /** It had nothing to report. */
+  quiet: bool(),
+  /** What its session and its subagents used, in dollars; null: not known. */
+  cost: union([num(), nul()]),
+  /** The start of its last answer, or what went wrong. */
+  said: str(),
+});
+export type Run = Static<typeof Run>;
+
+export const Definition = obj({
+  status: Status,
+  /** It was moved to another project, and paused if it was active: nobody decided yet that it runs there. */
+  moved: bool(),
+  /** The Oppi schedule it was brought over from (`scripts/from-oppi.ts`); "": none. */
+  oppi: str(),
+  /** That one may still be on, so this one can't be. */
+  waitsForOppi: bool(),
+  trigger: Trigger,
+  prompt: Prompt,
+  model: Model,
+  lateMs: LateMs,
+  limitMs: LimitMs,
+  /** Rises with each change of what it does, not with a pause. */
+  version: int({ min: 0 }),
+  /** `NO_TIME` while nothing is to come. */
+  next: EpochMs,
+  createdAt: EpochMs,
+  updatedAt: EpochMs,
+});
+export type Definition = Static<typeof Definition>;
+
+/** What a person decides of a schedule. */
+const DRAFT = { trigger: Trigger, prompt: Prompt, model: opt(Model), lateMs: opt(LateMs), limitMs: opt(LimitMs) };
+export const Draft = obj(DRAFT);
+export type Draft = Static<typeof Draft>;
+
+/** What an agent proposes, as the server keeps it from the proposal to the yes. */
+export type ProposalId = Brand<string, "oppi.schedule.proposal">;
+export const ProposalId = str<ProposalId>();
+export const Name = str({ min: 1, max: 200 });
+/** How much of a name a question shows: an agent proposes none that is longer. */
+export const SHOWN_NAME = 80;
+export const Proposal = obj({
+  workspace: opt(described(WorkspaceId, "Where a new schedule's runs start. Left out: the project your session is in.")),
+  schedule: opt(described(ThingId, "The schedule to change. Left out: a new one.")),
+  name: opt(str({ min: 1, max: SHOWN_NAME })),
+  trigger: opt(described(Trigger, "When it runs: `at` once (ms since 1970), `every` so many ms, or a five-field `cron` expression; `timeZone`: a place's, as in Europe/Berlin, or UTC.")),
+  prompt: opt(described(str({ min: 1, max: 4_000 }), "Everything a run's agent is told, plain text. The person sees all of it.")),
+});
+export type Proposal = Static<typeof Proposal>;
+export const ProposalAnswer = obj({ proposal: ProposalId, state: oneOf("waiting", "yes", "no"), words: str() });
+export type ProposalAnswer = Static<typeof ProposalAnswer>;
+
+/** What became of a yes: done, the schedule changed since it was asked, or its one time is past. */
+export const Taken = oneOf("done", "changed", "past");
+export type Taken = Static<typeof Taken>;
+
+/** Where a session's own agents propose schedules. It decides nothing: a person does, in Roam's Inbox. */
+export const Proposals = schedulePlugin.remote("proposals", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: {},
+  methods: { propose: method(Proposal, ProposalAnswer) },
+});
+
+export const ScheduleView = schedulePlugin.view("schedule");
+
+export const ScheduleKind = schedulePlugin.thing("schedule", {
+  version: 1,
+  // An agent may only propose one: nothing runs unattended that no person decided.
+  make: { atLeast: editor, for: "people" },
+  /** An Editor's agents don't move or remove one either. */
+  placeAtLeast: { people: editor, agents: admin },
+  /**
+   * A draft, or a proposal somebody said yes to: the stored one is made, whatever else is said. `asked`: refused while
+   * the same person's schedule made with the same is new and unchanged. `oppi`: the Oppi schedule it is brought over from;
+   * it is made paused, and once.
+   */
+  input: union([obj({ ...DRAFT, asked: opt(str({ min: 1, max: 100 })), oppi: opt(str({ min: 1, max: 100 })) }), obj({ proposal: ProposalId })]),
+  state: { definition: Definition, runs: arr(Run) },
+  methods: {
+    /** Refused when `version` is no longer the current one. Whoever changes it is who its runs act for. */
+    change: method(obj({ version: int({ min: 0 }), draft: Draft })),
+    /** Makes the change a proposal shows, unless the schedule is no longer the one it was shown with. */
+    accept: method(obj({ proposal: ProposalId }), Taken),
+    /** `movedTo`: the project that whoever sets it active was told it was moved to. After a move it is refused without that. */
+    setStatus: method(obj({ status: Status, movedTo: opt(WorkspaceId) })),
+    /** Somebody has seen that it is off in Oppi: it may be resumed. */
+    offInOppi: method(obj({})),
+    /** Starts a run now; the same `request` again answers the same run. */
+    runNow: method(obj({ request: str({ min: 1, max: 100 }) }), RunId),
+    /** Brings back the session of a run that was put away, for good, as Roam lets whoever asks; answers the session. */
+    restoreChat: method(obj({ run: RunId }), WorkspaceId),
+  },
+  // Running it now starts a session in its person's name, which takes an Editor.
+  ticks: {
+    read: { label: messages.message("tickRead"), gives: ["definition", "runs"], atLeast: viewer },
+    edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "change", "accept", "setStatus", "offInOppi", "runNow", "restoreChat"], atLeast: editor },
+  },
+});
+
+/** A schedule in the book. */
+export const Entry = obj({
+  schedule: ThingId,
+  workspace: WorkspaceId,
+  name: str(),
+  place: str(),
+  definition: Definition,
+  /** The newest run, and the newest that was not skipped. */
+  last: union([Run, nul()]),
+  ran: union([Run, nul()]),
+});
+export type Entry = Static<typeof Entry>;
+
+export const SchedulesView = schedulePlugin.view("schedules");
+
+export const SchedulesKind = schedulePlugin.thing("schedules", {
+  version: 1,
+  /** Changes with anything `entries` answers. */
+  state: { revision: str() },
+  methods: { entries: method(obj({}), arr(Entry)) },
+  ticks: { read: { label: messages.message("tickRead"), for: "people", gives: ["revision", "entries"], atLeast: viewer } },
+  seed: { name: "Schedules", input: {} },
+});
