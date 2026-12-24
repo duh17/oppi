@@ -39,6 +39,7 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
 
     private let root: AppRootEnvironment
     private let agents: ScheduleAgentDirectory
+    private let projectIcons = ProjectIcons()
     /// The status filter, for the container's bar.
     let filterItem = UIBarButtonItem()
     /// The container's composer says an action's failure.
@@ -169,6 +170,8 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
     }
 
     override func updateProperties() {
+        // Ahead of the pass that draws the cards.
+        projectIcons.follow([root.windowConnection])
         super.updateProperties()
         followSessions()
         filterItem.title = selectedStatus.filterTitle
@@ -286,7 +289,7 @@ final class ScheduleListViewController: ListScreenController<ScheduleListViewCon
     private func card(for id: String) -> ScheduleCardView.Content? {
         guard let schedule = visibleSchedules.first(where: { $0.id == id }) else { return nil }
         let facts = overview?.facts[id]
-        let badges = ScheduleRowBadges(workspaces: root.windowConnectionOrStandIn.workspaceStore.workspaces, agents: agents.agents)
+        let badges = ScheduleRowBadges(connection: root.windowConnectionOrStandIn, agents: agents.agents)
         return ScheduleCardView.Content(
             id: schedule.id,
             name: schedule.name,

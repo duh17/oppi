@@ -25,6 +25,8 @@ import UniformTypeIdentifiers
 final class IconChoiceUIView: UIView {
     enum Content: Equatable {
         case choice(IconChoice?, purpose: Purpose, sandbox: Bool)
+        /// The icon of whatever `ProjectIcons` found for a workspace; it never plays.
+        case entity(IconEntity)
         case piAvatar
         case symbol(String, color: UIColor, style: UIFont.TextStyle, weight: UIFont.Weight)
         /// The worktree mark (`WorktreeGlyph`).
@@ -206,6 +208,8 @@ final class IconChoiceUIView: UIView {
                 size: min(512, frameSize * max(2, traitCollection.displayScale))
             ).image
             imageView.image = decoded.map { EntityIcon.tile(side: frameSize, filledWith: $0, shape: shape) }
+        case .entity(let entity):
+            imageView.image = EntityIcon.image(entity, size: frameSize, assets: assetCache, shape: shape)
         case .choice(let choice, let purpose, let sandbox):
             let entity: IconEntity = switch purpose {
             case .agent: .agent(choice)

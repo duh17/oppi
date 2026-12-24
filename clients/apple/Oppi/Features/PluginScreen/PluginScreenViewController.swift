@@ -1352,7 +1352,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let chevron = hasDetail ? detailButton(row, identifier: id, style: style) : nil
         if let chevron {
             controls.append(chevron)
-        } else if row.push != nil || (row.place != nil && row.placeItem == nil) {
+        } else if row.push != nil || row.opensPlace {
             accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: style.value)))
         }
         if moves { accessories.append(.reorder(displayed: .always)) }
@@ -1366,16 +1366,19 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
         ) { [self] in
             let count = PluginScreenElapsedLabel(row, color: style.value)
-            // A chosen icon, drawn as the session list draws an Agent's: its Genmoji and images
-            // load from this server.
-            let icon = row.icon.map { choice -> UIView in
+            // A place's own icon stands in its symbol's column, as in the tree. Any other chosen icon is
+            // drawn as the session list draws an Agent's. Genmoji and images load from this server.
+            let placeImage = row.opensPlace && (row.icon != nil || row.symbol != nil)
+                ? ServerPlaceRows.image(row.icon, symbol: row.symbol, assets: connection?.iconAssetCache) : nil
+            let icon = placeImage != nil ? nil : row.icon.map { choice -> UIView in
                 let view = IconChoiceUIView(frameSize: PluginScreenStyle.symbolWidth, shape: .circle)
                 view.apply(.choice(choice, purpose: .agent, sandbox: false), assetCache: connection?.iconAssetCache)
                 return view
             }
             return Self.atLeastRowHeight(PluginScreenStyle.item(
                 row, style: style, tone: PluginScreenStyle.tone(row.status?.tone, palette: palette), count: count,
-                action: button, reservesAction: reservesAction, chevron: chevron, icon: icon, large: drawsLargeText
+                action: button, reservesAction: reservesAction, chevron: chevron, icon: icon, image: placeImage,
+                large: drawsLargeText
             ))
         }
     }

@@ -291,6 +291,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 isDurable: row.isDurable,
                 callBadge: row.callBadge,
                 hasPlaces: row.hasPlaces,
+                projectIcon: row.projectIcon,
                 compactDetail: AppPreferenceStore.Appearance.sessionRowDetail,
                 showsUnseenOutcome: entry.depth == 0,
                 tallies: row.tallies

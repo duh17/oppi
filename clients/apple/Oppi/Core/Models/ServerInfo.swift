@@ -246,6 +246,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `server/src/shared/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil
         var hasPlaces: Bool { places?.version ?? 0 >= 1 }
+        /// The places have icons people choose: `icon` in the tree and on a place's page for a watch that
+        /// draws them, and `PUT|DELETE /workspaces/{id}/icon`. It goes while the server has them turned off.
+        var placeIcons: CapabilityVersion? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).

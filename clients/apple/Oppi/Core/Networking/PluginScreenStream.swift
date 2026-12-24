@@ -167,7 +167,8 @@ final class PluginScreenStream {
     }
 
     /// Watches `page` of `entry` in `scope` (`server`, `workspace:<id>`); `onMessage` gets its
-    /// `value`, `ops`, `failed` and `ended`. `draws` goes with an item's watch. An open socket is
+    /// `value`, `ops`, `failed` and `ended`. `draws` goes with an item's watch, and with one of a place or of
+    /// the tree on a server that keeps their icons (`ServerConnection.placeDraws`). An open socket is
     /// pinged first thing so a silently dropped connection is replaced; list tally watches pass
     /// `coalescePing: true` to share one ping per 5 s window instead of flooding pings on scroll.
     func watch(

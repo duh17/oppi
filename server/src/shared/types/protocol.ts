@@ -1354,6 +1354,21 @@ export interface SessionGitCapability {
 }
 
 /**
+ * People choose an icon for a place (`capabilities.placeIcons`, beside `places`). A watch of
+ * `oppi.places` or `oppi.place.page` whose `draws` has `icon` gets them (`types/screens.ts`), and
+ * - `PUT /workspaces/{id}/icon` sets one: an `IconChoice` of kind `emoji` or `symbol` as JSON, or a still
+ *   picture's bytes, upright, with `Content-Type: image/…`. It answers `{ icon }`, a picture as kind `image`.
+ * - `DELETE /workspaces/{id}/icon` takes it away, and the app draws its folder again.
+ * - `GET /icon-assets/{assetId}` is a picture's PNG, as on an Oppi server.
+ * 404: no such place for this person; 400: the reason in words, also when they see the place but may not change it.
+ * Absent while the host has icons turned off: no place has one then. Oppi servers have none.
+ * @public
+ */
+export interface PlaceIconsCapability {
+  version: 1;
+}
+
+/**
  * `POST /web-pages/open`: signs the app's web view in to the page of an item shown as `web`.
  * @public
  */

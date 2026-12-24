@@ -718,7 +718,7 @@ final class WorkspaceCreateViewController: ListScreenController<
                         savedValue: model.icon,
                         assetCache: model.oppiConnection?.iconAssetCache,
                         uploadAsset: { data, contentType in
-                            try await model.uploadIconAsset(data: data, contentType: contentType)
+                            try await model.uploadIconAsset(data: data, contentType: contentType).assetId
                         },
                         commit: { model.icon = $0 }
                     ))

@@ -533,10 +533,19 @@ export interface PlaceNode {
   title: string;
   /** An SF Symbol; the app has its own for a place without one. */
   symbol?: string;
+  /**
+   * The icon somebody chose for it (`capabilities.placeIcons`), drawn instead of `symbol`, and only for a
+   * watch whose `draws` has `icon`. Such a watch never gets both for a place, and a `symbol` there is the
+   * host's own, which nobody changes. Any other watch gets a chosen symbol's name as `symbol`.
+   */
+  icon?: PlaceIcon;
   /** How many things here wait on the person; those in the places inside are not counted. */
   waiting?: number;
   archived?: true;
 }
+
+/** An icon a person can choose for a place. A Genmoji is kept as a picture, and a symbol stands still. @public */
+export type PlaceIcon = Extract<IconChoice, { kind: "emoji" | "symbol" | "image" }>;
 
 /** Entry `oppi.place`, for an app from before `oppi.place.page`: page the place's id. `ended` `gone` once there is no such place. @public */
 export interface PlacePage {
@@ -579,6 +588,9 @@ export interface PlaceItem {
 /** A way to show an item that the app has, best first (`watch.draws`). @public */
 export type PlaceItemStep = "file" | "page" | "web";
 
+/** What an app draws of the tree and of a place's page besides what every app does (`watch.draws`). @public */
+export type PlaceDraws = "icon";
+
 /**
  * Entry `oppi.item`, page the item's id: the best step of `watch.draws` the host can offer.
  * An item may change step while it is watched; the app follows. A `show` the app does not know
@@ -615,8 +627,13 @@ export type ScreensClientMessage =
       page: string;
       /** The vocabulary version the app draws (`capabilities.screens.v`). */
       v: number;
-      /** On an item's watch only: what the app can show it as, best first. */
-      draws?: PlaceItemStep[];
+      /**
+       * On an item's watch: what the app can show it as, best first. On a watch of `oppi.places` or
+       * `oppi.place.page`, only at a host with `capabilities.placeIcons`: `icon` from an app that draws the
+       * icons people choose, which the host then sends on the places (`PlaceNode.icon`) and on the page's
+       * rows that open one (`ScreenItemRow.icon` beside its `symbol`). Absent anywhere else.
+       */
+      draws?: PlaceItemStep[] | PlaceDraws[];
     }
   | { type: "unwatch"; watch: string }
   | {

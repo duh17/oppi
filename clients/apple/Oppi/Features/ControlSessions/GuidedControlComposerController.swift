@@ -42,6 +42,7 @@ final class GuidedControlComposerController: UIViewController {
     private let stackedWorkspacePill = ComposerToolbarPillButton()
     private let stackedModelPill = ComposerToolbarPillButton()
     private let stackedThinkingPill = ComposerToolbarPillButton()
+    private let projectIcons = ProjectIcons()
     private var iconLoadObserver: NSObjectProtocol?
 
     /// The accessibility-size panel's thinking popover while it is up.
@@ -216,6 +217,7 @@ final class GuidedControlComposerController: UIViewController {
 
     override func updateProperties() {
         super.updateProperties()
+        projectIcons.follow([model.connection])
         applyHidden()
         let colors = colors
         if let error = model.error {
@@ -494,7 +496,7 @@ final class GuidedControlComposerController: UIViewController {
         // The Guided pill stepped its content back for the mark; main drew a 12 pt
         // icon in a 16 pt canvas.
         return EntityIcon.image(
-            .workspace(workspace?.icon, sandbox: workspace?.runtime == .sandbox),
+            ProjectIcons.entity(of: workspace, on: model.connection),
             size: 16,
             contentSize: 12,
             assets: model.selectedServerIconAssetCache
@@ -509,7 +511,7 @@ final class GuidedControlComposerController: UIViewController {
         return UIMenu(children: model.workspaces.map { workspace in
             UIAction.choice(
                 workspace.name,
-                .workspace(workspace.icon, sandbox: workspace.runtime == .sandbox),
+                ProjectIcons.entity(of: workspace, on: model.connection),
                 selected: workspace.id == selectedId,
                 assets: assets,
                 id: "\(prefix).workspace.\(workspace.id)"

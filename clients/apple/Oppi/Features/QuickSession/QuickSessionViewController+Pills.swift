@@ -54,7 +54,7 @@ extension QuickSessionViewController {
         let workspace = model.selectedWorkspace
         let word = model.selectedServerConnection()?.hasPlaces == true ? "Project" : "Workspace"
         controls.workspace.apply(QuickSessionPillButton.Content(
-            icon: .choice(workspace?.icon, purpose: .workspace, sandbox: workspace?.runtime == .sandbox),
+            icon: .entity(ProjectIcons.entity(of: workspace, on: model.selectedServerConnection())),
             iconAssetCache: model.selectedServerIconAssetCache,
             title: workspace?.name ?? word,
             titleColor: colors.fg,

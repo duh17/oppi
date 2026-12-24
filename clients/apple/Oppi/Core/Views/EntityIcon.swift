@@ -7,6 +7,8 @@ enum IconEntity: Hashable {
     case agent(IconChoice?)
     case pi
     case workspace(IconChoice?, sandbox: Bool)
+    /// A place of a server that keeps the icons people choose for them; the folder without one.
+    case project(IconChoice?)
     case provider(String)
     case model(String)
     case server(PairedServer.ID, ServerBadgeIcon)
@@ -282,6 +284,48 @@ enum EntityIcon {
         return tiled(side, shape: shape) { rect in drawCentred(symbol, in: rect) }
     }
 
+    // MARK: - Artwork in a row's text
+
+    /// A chosen emoji or picture alone, without a tile, in a `side`-point square: how a row that leads
+    /// with a plain symbol shows one in its place. Nil for any other icon, and while a picture is on its
+    /// way or cannot be had, so the row draws its symbol, in its own tint.
+    static func artwork(_ choice: IconChoice?, side: CGFloat, assets: IconAssetCache?) -> UIImage? {
+        switch choice {
+        case .emoji(let emoji)?:
+            return kept("artwork|\(emoji)|\(side)") { raster(side) { rect in drawFitting(emoji, in: rect) } }
+        case .image(let assetId)?, .genmoji(let assetId, _)?:
+            guard let picture = pixels(assetId: assetId, box: side, assets: assets).image else { return nil }
+            return kept("artwork|\(assetId)|\(side)|\(assets.map { "\(ObjectIdentifier($0))" } ?? "none")") {
+                raster(side) { rect in
+                    tilePath(rect, shape: .tile).addClip()
+                    picture.draw(in: aspectFill(picture.size, in: rect))
+                }
+            }
+        case .symbol?, .defaultValue?, nil:
+            return nil
+        }
+    }
+
+    private static func kept(_ key: String, draw: () -> UIImage) -> UIImage {
+        if let cached = rasters.object(forKey: key as NSString) { return cached }
+        let image = draw().withRenderingMode(.alwaysOriginal)
+        rasters.setObject(image, forKey: key as NSString)
+        return image
+    }
+
+    /// An emoji as wide as `rect`: set large and drawn small, for at small sizes Apple's emoji font
+    /// leaves a gap beside the glyph.
+    private static func drawFitting(_ emoji: String, in rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 64)]
+        let text = emoji as NSString
+        let size = text.size(withAttributes: attributes)
+        let scale = rect.width / max(size.width, 1)
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.scaleBy(x: scale, y: scale)
+        text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+    }
+
     // MARK: - Drawing
 
     private static func draw(
@@ -301,7 +345,7 @@ enum EntityIcon {
             return (providerMark(provider, size: frame), true)
         case .model(let model):
             return (providerMark(modelProviderKey(model) ?? model, size: frame), true)
-        case .agent(let choice):
+        case .agent(let choice), .project(let choice):
             return iconChoice(choice, fallback: fallbackSymbol(entity), box: content, assets: assets, shape: shape)
         case .workspace(let choice, let sandbox):
             guard sandbox else {
@@ -334,32 +378,35 @@ enum EntityIcon {
         case .genmoji(let assetId, _), .image(let assetId):
             // An animated image draws its first frame here; only
             // `IconChoiceUIView` plays it, when it animates or bursts.
-            if let assets, let artwork = assets.cachedImage(assetId: assetId, size: artworkSize(box)) {
-                let image = raster(box) { rect in
-                    if case .image = choice {
-                        drawFilling(artwork, in: rect, shape: shape)
-                    } else {
-                        fillTile(rect, shape: shape)
-                        let inner = contentRect(
-                            inFrame: rect.width,
-                            content: rect.width * share(tileArtworkShare, shape: shape)
-                        )
-                        artwork.draw(in: aspectFit(artwork.size, in: inner))
-                    }
+            let loaded = pixels(assetId: assetId, box: box, assets: assets)
+            guard let artwork = loaded.image else { return (fallbackTile, loaded.isFinal) }
+            let image = raster(box) { rect in
+                if case .image = choice {
+                    drawFilling(artwork, in: rect, shape: shape)
+                } else {
+                    fillTile(rect, shape: shape)
+                    let inner = contentRect(
+                        inFrame: rect.width,
+                        content: rect.width * share(tileArtworkShare, shape: shape)
+                    )
+                    artwork.draw(in: aspectFit(artwork.size, in: inner))
                 }
-                return (image, true)
             }
-            // No cache can load it, or this cache cannot draw it: the fallback is
-            // final only when asking again could not change that.
-            guard let assets else { return (fallbackTile, true) }
-            guard !assets.hasFailedLoad(assetId: assetId) else {
-                return (fallbackTile, assets.failureIsFinal(assetId: assetId))
-            }
-            startLoad(assetId: assetId, size: artworkSize(box), assets: assets)
-            return (fallbackTile, false)
+            return (image, true)
         case .fallback:
             return (fallbackTile, true)
         }
+    }
+
+    /// An asset's pixels for a `box`-point icon, asked for when they are not here. Without them the
+    /// caller draws its fallback, which `isFinal` when asking again could not change that: no cache can
+    /// load the asset, or the server does not have it.
+    private static func pixels(assetId: String, box: CGFloat, assets: IconAssetCache?) -> (image: UIImage?, isFinal: Bool) {
+        guard let assets else { return (nil, true) }
+        if let artwork = assets.cachedImage(assetId: assetId, size: artworkSize(box)) { return (artwork, true) }
+        guard !assets.hasFailedLoad(assetId: assetId) else { return (nil, assets.failureIsFinal(assetId: assetId)) }
+        startLoad(assetId: assetId, size: artworkSize(box), assets: assets)
+        return (nil, false)
     }
 
     private static func fallbackSymbol(_ entity: IconEntity) -> String {
@@ -370,6 +417,8 @@ enum EntityIcon {
             return "p.circle.fill"
         case .workspace:
             return "square.grid.2x2"
+        case .project:
+            return IconRole.entityWorkspace.appleName
         case .provider, .model:
             return "cpu"
         case .server(_, let badge):

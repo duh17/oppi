@@ -311,7 +311,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var subtitle: String?
     /// An item's leading SF Symbol.
     var symbol: String?
-    /// An icon the person chose (a saved Agent's), which leads an item instead of its `symbol`.
+    /// An icon the person chose (a saved Agent's, a place's), which leads an item instead of its `symbol`.
     /// Decoration: one this app cannot read, or `default`, leaves the symbol, and never stands the
     /// row in as its fallback.
     var icon: IconChoice?
@@ -325,6 +325,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     /// An item that opens a place of the server's tree by its id, or with `placeItem` that item of it.
     var place: String?
     var placeItem: String?
+    var opensPlace: Bool { place != nil && placeItem == nil }
     /// When an item last did something, in epoch milliseconds: the app words it and keeps it current.
     var at: Double?
     /// A session's one mark, in the wire's word (`SessionMark`); one this app does not know is none.

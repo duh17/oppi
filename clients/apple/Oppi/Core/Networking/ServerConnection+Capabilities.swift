@@ -165,6 +165,14 @@ extension ServerConnection {
         guard let serverCapabilities else { return heldPlaceTree?.value != nil }
         return serverCapabilities.hasPlaces
     }
+    /// The places have icons people choose (`capabilities.placeIcons`). A new route reads the
+    /// capabilities again: a tree already asked for them keeps them meanwhile.
+    var hasPlaceIcons: Bool {
+        guard let serverCapabilities else { return heldPlaceTree?.draws?.contains(ServerPlaces.drawsIcons) == true }
+        return serverCapabilities.placeIcons?.version ?? 0 >= 1
+    }
+    /// What a watch of the tree or a place's page says it draws.
+    var placeDraws: [String]? { hasPlaceIcons ? [ServerPlaces.drawsIcons] : nil }
     /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
     var pushRelay: URL? { serverCapabilities?.pushRelay }
 

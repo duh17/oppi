@@ -18,17 +18,28 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     private weak var gitPanel: GitPanelViewController?
     /// What the bars were last built from.
     private var bars: [Bool]?
+    /// The way up shows projects' pictures, which may arrive after it is drawn.
+    nonisolated(unsafe) private var iconLoadObserver: NSObjectProtocol?
 
     init(target: ServerPlaceNavTarget, root: AppRootEnvironment) {
         super.init(in: target, root: root, gone: ServerPlaceWords.projectGone, since: ServerPlaces.placeEntryVersion) {
-            ScreenWatch(entry: ServerPlaces.placeEntry, page: target.placeId, connection: $0)
+            ScreenWatch(entry: ServerPlaces.placeEntry, page: target.placeId, draws: { $0.placeDraws }, connection: $0)
         }
+    }
+
+    deinit {
+        if let iconLoadObserver { NotificationCenter.default.removeObserver(iconLoadObserver) }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "serverPlace.\(place.placeId)"
         SessionListBarItems.updatesWithVerticalBarEdge(self)
+        iconLoadObserver = NotificationCenter.default.addObserver(
+            forName: .oppiEntityIconDidLoad, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setNeedsUpdateProperties() }
+        }
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -56,7 +67,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
                 given: page, refresh: { [reading] in await reading.retry() }
             ))
         }
-        showTitle(page.title)
+        showTitle(page.title, connection)
         showBars(connection)
     }
 
@@ -70,21 +81,35 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
 
     // MARK: Bars
 
-    /// The name, over the places it is inside; a tap on it goes up to one of them.
-    private func showTitle(_ name: String) {
+    /// The name, over the places it is inside; a tap on it goes up to one of them, or chooses the
+    /// project's icon.
+    private func showTitle(_ name: String, _ connection: ServerConnection) {
         let above = reading.tree?.value?.ancestors(of: place.placeId) ?? []
-        guard !above.isEmpty else { return navigationItem.titleView = nil }
+        let offersIcon = ProjectIcons.offersChoice(of: place.placeId, on: connection)
+        guard !above.isEmpty || offersIcon else { return navigationItem.titleView = nil }
         titleButton.configure(
             name: name, worktreeName: above.map(\.title).joined(separator: " › "), lockSymbol: nil,
             showsChevron: true, palette: root.themeStore.activeThemeID.palette
         )
-        titleButton.menu = UIMenu(children: above.reversed().map { up in
-            UIAction(title: up.title, image: ServerPlaceRows.image(up.symbol, or: .entityWorkspace)) { [weak self] _ in
+        var items: [UIMenuElement] = above.reversed().map { up in
+            UIAction(
+                title: up.title, image: ServerPlaceRows.image(up.icon, symbol: up.symbol, assets: connection.iconAssetCache)
+            ) { [weak self] _ in
                 guard let self else { return }
                 root.navigation.open(.place(.utility(.serverPlace(.init(serverId: place.serverId, placeId: up.id)))))
             }
-        })
-        titleButton.accessibilityLabel = String(localized: "\(name), inside \(above.map(\.title).joined(separator: ", "))")
+        }
+        if offersIcon {
+            let choose = UIAction(title: ProjectIcons.choiceTitle, image: .icon(ProjectIcons.choiceIcon)) { [weak self] _ in
+                guard let self else { return }
+                IconPickerViewController.chooseIcon(ofProject: place, from: self, root: root)
+            }
+            choose.accessibilityIdentifier = "serverPlace.icon"
+            items = [UIMenu(options: .displayInline, children: items), choose]
+        }
+        titleButton.menu = UIMenu(children: items)
+        titleButton.accessibilityLabel = above.isEmpty
+            ? name : String(localized: "\(name), inside \(above.map(\.title).joined(separator: ", "))")
         titleButton.accessibilityIdentifier = "serverPlace.title"
         navigationItem.titleView = titleButton
     }

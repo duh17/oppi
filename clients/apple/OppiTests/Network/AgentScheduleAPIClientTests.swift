@@ -1580,6 +1580,16 @@ struct IconImageImportTests {
         #expect(try IconImageImport.prepare(webp) == webp)
     }
 
+    @Test func whereIconsStandStillAMovingImageBecomesThePNGOfItsFirstFrame() throws {
+        let gif = try imageIOHEIFFixture(width: 200, height: 200, visible: true, type: .gif, frames: 4)
+        for moving in [IconWebPFixtures.threeColour, gif] {
+            let prepared = try IconImageImport.prepare(moving, keepsAnimation: false)
+            let source = try #require(CGImageSourceCreateWithData(prepared as CFData, nil))
+            #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
+            #expect(CGImageSourceGetCount(source) == 1)
+        }
+    }
+
     @Test func aGIFIsRefusedAndToldToUseWebP() throws {
         for frames in [1, 4] {
             let gif = try imageIOHEIFFixture(width: 200, height: 200, visible: true, type: .gif, frames: frames)

@@ -43,6 +43,24 @@ extension APIClient {
         _ = try await delete("/workspaces/\(id)")
     }
 
+    /// Sets a project's icon to an emoji or a symbol, or with `defaultValue` takes it away
+    /// (`capabilities.placeIcons`).
+    func setProjectIcon(_ id: String, _ icon: IconChoice) async throws {
+        let path = "/workspaces/\(try percentEncodePathSegment(id))/icon"
+        _ = icon == .defaultValue ? try await delete(path) : try await put(path, body: icon)
+    }
+
+    /// Sets a project's icon to a picture and returns the asset it became.
+    func setProjectIcon(_ id: String, picture: Data, contentType: String) async throws -> String {
+        struct Response: Decodable { let icon: IconChoice }
+        let (data, response) = try await request(
+            "PUT", path: "/workspaces/\(try percentEncodePathSegment(id))/icon", body: picture, contentType: contentType
+        )
+        try checkStatus(response, data: data)
+        guard let assetId = try JSONDecoder().decode(Response.self, from: data).icon.assetId else { throw APIError.invalidResponse }
+        return assetId
+    }
+
     /// Discover project directories on the host.
     ///
     /// Scans default roots (`~/workspace`, `~/projects`, `~/src`, `~/code`, `~/Developer`)

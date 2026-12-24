@@ -65,6 +65,7 @@ struct PlaceTreeTests {
         struct Places: Decodable {
             let watches: [String: JSONValue]
             let tree: JSONValue
+            let treeWithIcons: JSONValue
             let treeOps: [ConversationDocOp]
             let changed: JSONValue
             let items: [String: JSONValue]
@@ -106,6 +107,31 @@ struct PlaceTreeTests {
         #expect(try Self.decode(PlaceItemPage.self, .object(["title": .string("T"), "show": .string("hologram")])).step == .elsewhere(message: nil))
     }
 
+    @Test func theIconsPeopleChoseReadFromTheServersBytes() throws {
+        let tree = try Self.decode(PlaceTree.self, Self.contract().treeWithIcons)
+        let picture = "ia_" + String(repeating: "A", count: 43)
+        #expect(tree.places.map(\.icon) == [nil, .emoji("🍎"), .symbol("leaf"), nil, .image(assetId: picture)])
+        #expect(tree.places.map(\.symbol) == ["globe", nil, nil, nil, nil])
+    }
+
+    /// An icon this app cannot read, or a `symbol` beside one, leaves the place in the tree.
+    @Test func anIconIsReadAndAnUnknownKindOfItIsNone() throws {
+        let tree = try JSONDecoder().decode(PlaceTree.self, from: Data(#"""
+        {"places":[
+          {"id":"g","title":"Global","symbol":"globe"},
+          {"id":"a","title":"Orchard","icon":{"kind":"emoji","value":"🌱"}},
+          {"id":"b","title":"Website","icon":{"kind":"symbol","name":"leaf"}},
+          {"id":"c","title":"Later","icon":{"kind":"hologram","name":"leaf"}},
+          {"id":"d","title":"Odd","icon":"leaf"},
+          {"id":"e","title":"Bare"},
+          {"id":"f","title":"Old","archived":true}
+        ]}
+        """#.utf8))
+        #expect(tree.places.map(\.icon) == [nil, .emoji("🌱"), .symbol("leaf"), .defaultValue, .defaultValue, nil, nil])
+        // The server's own symbol is not the person's to change, and the Archive only restores.
+        #expect(tree.places.filter { tree.takesIcon($0.id) }.map(\.id) == ["a", "b", "c", "d", "e"])
+    }
+
     @Test func theAppsWatchesMatchTheContract() throws {
         let watches = try Self.contract().watches
         func encoded(_ entry: String, _ page: String, draws: [String]? = nil) throws -> JSONValue {
@@ -115,5 +141,8 @@ struct PlaceTreeTests {
         #expect(try encoded(ServerPlaces.treeEntry, ServerPlaces.treePage) == watches["tree"])
         #expect(try encoded(ServerPlaces.placeEntry, "p-greenhouse") == watches["place"])
         #expect(try encoded(ServerPlaces.itemEntry, "i-vents", draws: PlaceItemPage.draws) == watches["item"])
+        let icons = [ServerPlaces.drawsIcons]
+        #expect(try encoded(ServerPlaces.treeEntry, ServerPlaces.treePage, draws: icons) == watches["treeWithIcons"])
+        #expect(try encoded(ServerPlaces.placeEntry, "p-greenhouse", draws: icons) == watches["placeWithIcons"])
     }
 }

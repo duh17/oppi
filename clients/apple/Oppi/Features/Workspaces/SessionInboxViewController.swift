@@ -47,6 +47,7 @@ final class SessionInboxViewController: UIViewController {
     private var threadStoppedFolds: [String: Bool] = [:] {
         didSet { setNeedsUpdateProperties() }
     }
+    private let projectIcons = ProjectIcons()
     /// The window server's Pinned section; a new one when the window's server changes.
     private var pinsSection: SessionListPinsSection?
     /// Pinned's fold of the pins past its first few is open.
@@ -285,6 +286,7 @@ final class SessionInboxViewController: UIViewController {
         overrideUserInterfaceStyle = themeStore.userInterfaceStyle
         guard isOnScreen else { return }
 
+        projectIcons.follow([root.windowConnection])
         reactToChanges()
         consumeThreadFocus()
 

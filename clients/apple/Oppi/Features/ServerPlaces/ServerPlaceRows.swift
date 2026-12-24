@@ -54,9 +54,16 @@ enum ServerPlaceRows {
         return content
     }
 
-    /// The server's symbol when this system has it.
-    static func image(_ symbol: String?, or fallback: IconRole) -> UIImage {
-        symbol.flatMap { UIImage(systemName: $0) } ?? .icon(fallback)
+    /// What leads a project's row whose text is set in `style`: the emoji or picture somebody chose, at the
+    /// folder's size, else the symbol they chose or the server gives it, for the row to tint. The folder for
+    /// a symbol this system does not have, and while a picture is on its way.
+    static func image(
+        _ icon: IconChoice?, symbol: String?, assets: IconAssetCache?, style: UIFont.TextStyle = .subheadline
+    ) -> UIImage {
+        let side = UIFont.scaled(style).lineHeight.rounded(.down)
+        if let artwork = EntityIcon.artwork(icon, side: side, assets: assets) { return artwork }
+        let name: String? = if case .symbol(let chosen, _)? = icon { chosen } else { symbol }
+        return name.flatMap { UIImage(systemName: $0) } ?? .icon(.entityWorkspace)
     }
 
     /// The quiet mark of a place with something waiting: the session row's attention dot.

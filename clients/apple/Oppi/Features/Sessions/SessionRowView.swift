@@ -101,6 +101,8 @@ final class SessionRowView: UIView {
         var callBadge: SessionRowCallBadge?
         /// The row says the marks of a server with places (`ServerConnection.hasPlaces`), and nothing at rest.
         var hasPlaces = false
+        /// The icon of the session's project, in place of the folder beside its name.
+        var projectIcon: IconChoice?
         /// What a compact row shows beside its model and status; other layouts ignore it.
         var compactDetail = AppPreferenceStore.Appearance.sessionRowDetailDefault
         /// Whether the row tracks unseen done or error outcomes: it draws the attention dot and icon burst
@@ -338,11 +340,16 @@ final class SessionRowView: UIView {
         applyModel(presentation.visibleModelSummaries.first)
         let workspace = detail == .workspace ? presentation.workspaceContext ?? session.workspaceName : nil
         workspaceLabel.setHiddenIfChanged(workspace?.isEmpty != false)
-        if let workspace, !workspace.isEmpty {
-            workspaceLabel.apply(workspace, isProject: content?.hasPlaces == true, color: colors.fgDim)
-        }
+        if let workspace, !workspace.isEmpty { applyWorkspace(workspace) }
         applyFiles(detail == .files ? (session.changeStats?.filesChanged ?? 0) : 0, session: session)
         applyStatus(status)
+    }
+
+    private func applyWorkspace(_ name: String) {
+        workspaceLabel.apply(
+            name, isProject: content?.hasPlaces == true, icon: content?.projectIcon, assets: lastApplied?.iconAssetCache,
+            color: style.colors.fgDim
+        )
     }
 
     private func applyLocked(status: SessionStatusKind, isIncognito: Bool, sessionId: String, tallies: [PluginScreenTally]) {
@@ -382,7 +389,7 @@ final class SessionRowView: UIView {
         // Context: workspace, model, compactions, worktree, the ask prompt.
         if let workspace = presentation.workspaceContext, !workspace.isEmpty {
             workspaceLabel.setHiddenIfChanged(false)
-            workspaceLabel.apply(workspace, isProject: content?.hasPlaces == true, color: colors.fgDim)
+            applyWorkspace(workspace)
         } else {
             workspaceLabel.setHiddenIfChanged(true)
         }
@@ -948,6 +955,10 @@ final class SessionRowView: UIView {
 final class SessionRowWorkspaceView: UIStackView {
     private let glyph = UIImageView()
     private let nameLabel = UILabel()
+    /// The folder's width while a chosen icon stands in for it, so names start at one edge.
+    private lazy var glyphWidth = glyph.widthAnchor.constraint(equalToConstant: 0)
+    private var picture: (icon: IconChoice, assets: IconAssetCache?)?
+    private var iconLoadObserver: NSObjectProtocol?
 
     init() {
         super.init(frame: .zero)
@@ -957,8 +968,9 @@ final class SessionRowWorkspaceView: UIStackView {
         isAccessibilityElement = true
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        glyph.setContentCompressionResistancePriority(.required, for: .horizontal)
-        glyph.setContentHuggingPriority(.required, for: .horizontal)
+        // Under `glyphWidth`, which draws a wider symbol smaller.
+        glyph.setContentCompressionResistancePriority(.required - 1, for: .horizontal)
+        glyph.setContentHuggingPriority(.required - 1, for: .horizontal)
         addArrangedSubview(glyph)
         addArrangedSubview(nameLabel)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -967,13 +979,46 @@ final class SessionRowWorkspaceView: UIStackView {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("Not supported") }
 
-    func apply(_ workspace: String, isProject: Bool, color: UIColor) {
+    isolated deinit {
+        if let iconLoadObserver { NotificationCenter.default.removeObserver(iconLoadObserver) }
+    }
+
+    func apply(_ workspace: String, isProject: Bool, icon: IconChoice?, assets: IconAssetCache?, color: UIColor) {
         glyph.image = UIImage.scaledSymbol("folder", style: .caption2, weight: .semibold)
         glyph.tintColor = color
+        glyphWidth.isActive = false
+        picture = nil
+        if let icon {
+            glyphWidth.constant = glyph.intrinsicContentSize.width
+            glyphWidth.isActive = true
+            glyph.contentMode = .scaleAspectFit
+            show(icon, assets: assets)
+            if icon.assetId != nil { picture = (icon, assets) }
+        }
+        observePictures()
         nameLabel.text = workspace
         nameLabel.font = UIFont.scaled(.caption2, .medium)
         nameLabel.textColor = color
         accessibilityLabel = isProject ? "Project \(workspace)" : "Workspace \(workspace)"
+    }
+
+    private func show(_ icon: IconChoice, assets: IconAssetCache?) {
+        let image = ServerPlaceRows.image(icon, symbol: nil, assets: assets, style: .caption2)
+        glyph.image = image.isSymbolImage
+            ? image.applyingSymbolConfiguration(UIImage.SymbolConfiguration(font: .scaled(.caption2, .semibold))) : image
+    }
+
+    /// A picture can arrive after its row is drawn.
+    private func observePictures() {
+        guard picture != nil, iconLoadObserver == nil else { return }
+        iconLoadObserver = NotificationCenter.default.addObserver(
+            forName: .oppiEntityIconDidLoad, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let picture = self.picture else { return }
+                self.show(picture.icon, assets: picture.assets)
+            }
+        }
     }
 
     override var automationElements: [Any]? {

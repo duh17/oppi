@@ -371,6 +371,7 @@ final class WorkspaceTitleButton: UIButton {
         lockImage.isHidden = lockSymbol == nil
         lockImage.tintColor = comment
         worktreeLabel.text = worktreeName
+        worktreeLabel.isHidden = worktreeName.isEmpty
         worktreeLabel.textColor = comment
         chevron.isHidden = !showsChevron
         chevron.tintColor = comment

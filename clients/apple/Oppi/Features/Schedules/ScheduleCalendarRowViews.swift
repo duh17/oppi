@@ -53,9 +53,8 @@ struct ScheduleCalendarOutcomeStyle {
 /// The calendar's rows and the list's share it, so both say the same.
 struct ScheduleRowBadge: Hashable {
     let name: String
-    let icon: IconChoice?
+    let icon: IconEntity
     let isAgent: Bool
-    let sandbox: Bool
 
     /// "oppi workspace", "Night crew Agent".
     var spoken: String {
@@ -65,7 +64,7 @@ struct ScheduleRowBadge: Hashable {
     @MainActor
     func iconView(frameSize: CGFloat, assetCache: IconAssetCache?) -> IconChoiceUIView {
         let view = IconChoiceUIView(frameSize: frameSize)
-        view.apply(.choice(icon, purpose: isAgent ? .agent : .workspace, sandbox: sandbox), assetCache: assetCache)
+        view.apply(.entity(icon), assetCache: assetCache)
         return view
     }
 }
@@ -76,12 +75,12 @@ struct ScheduleRowBadges {
     private let workspaces: [String: ScheduleRowBadge]
     private let agents: [String: ScheduleRowBadge]
 
-    init(workspaces: [Workspace], agents: [AgentDefinitionSummary]) {
-        self.workspaces = Dictionary(workspaces.map {
-            ($0.id, ScheduleRowBadge(name: $0.name, icon: $0.icon, isAgent: false, sandbox: $0.runtime == .sandbox))
+    init(connection: ServerConnection? = nil, agents: [AgentDefinitionSummary] = []) {
+        workspaces = Dictionary((connection?.workspaceStore.workspaces ?? []).map {
+            ($0.id, ScheduleRowBadge(name: $0.name, icon: ProjectIcons.entity(of: $0, on: connection), isAgent: false))
         }, uniquingKeysWith: { first, _ in first })
         self.agents = Dictionary(agents.map {
-            ($0.id, ScheduleRowBadge(name: $0.name, icon: $0.icon, isAgent: true, sandbox: false))
+            ($0.id, ScheduleRowBadge(name: $0.name, icon: .agent($0.icon), isAgent: true))
         }, uniquingKeysWith: { first, _ in first })
     }
 

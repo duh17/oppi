@@ -126,11 +126,15 @@ enum PluginScreenStyle {
     /// bar and percentage. `count` is the page clock's label for `since`, which the caller makes;
     /// `action` the row's own button, and `reservesAction` keeps its column where the row has none.
     /// `icon` is the row's chosen icon (`IconChoiceUIView`, `symbolWidth` square), which leads the
-    /// row in the symbol's column instead of its symbol. `large`: an accessibility text size.
+    /// row in the symbol's column instead of its symbol; `image` stands there for the symbol, in its
+    /// look. `large`: an accessibility text size.
     static func item(
         _ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?, count: PluginScreenElapsedLabel?,
-        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil, large: Bool = false
+        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil,
+        image: UIImage? = nil, large: Bool = false
     ) -> UIView {
+        // A name this system does not have keeps its empty column.
+        let symbol = image ?? row.symbol.map { UIImage(systemName: $0) ?? UIImage() }
         // A gone item reads dimmed, its title in the quieter colour of its other words.
         let titleColor = row.gone == true ? style.value : style.title
         let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: titleColor, lines: large ? 0 : 2)
@@ -145,7 +149,7 @@ enum PluginScreenStyle {
                 row.subtitle.map { ControlRowViews.label($0, style: .footnote, color: style.value) },
                 count.map { line([$0]) }, facts(row, style: style, tone: tone, large: true), action.map { line([$0]) },
             ]
-            return led(by: icon, symbol: row.symbol, ControlRowViews.stack(lines.compactMap(\.self), spacing: lineSpacing), style: style)
+            return led(by: icon, symbol: symbol, ControlRowViews.stack(lines.compactMap(\.self), spacing: lineSpacing), style: style)
         }
         var first: [UIView] = [title, ControlRowViews.spacer()]
         if let count {
@@ -190,11 +194,11 @@ enum PluginScreenStyle {
                 lines.append(facts)
             }
         }
-        return led(by: icon, symbol: row.symbol, ControlRowViews.stack(lines, spacing: lineSpacing), style: style)
+        return led(by: icon, symbol: symbol, ControlRowViews.stack(lines, spacing: lineSpacing), style: style)
     }
 
     /// An item's `text` after its icon or its symbol, on the title's line, when it has one.
-    private static func led(by icon: UIView?, symbol: String?, _ text: UIView, style: SettingsStyle) -> UIView {
+    private static func led(by icon: UIView?, symbol: UIImage?, _ text: UIView, style: SettingsStyle) -> UIView {
         if let icon {
             // Centred on the title's line, in the symbol's column.
             let lead = UIView()
@@ -209,7 +213,7 @@ enum PluginScreenStyle {
             return ControlRowViews.stack([lead, text], axis: .horizontal, spacing: symbolGap, alignment: .top)
         }
         guard let symbol else { return text }
-        let image = UIImageView(image: UIImage(systemName: symbol))
+        let image = UIImageView(image: symbol)
         image.tintColor = style.value
         image.contentMode = .center
         image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: .scaled(.subheadline, .medium))

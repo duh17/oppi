@@ -47,20 +47,23 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
         let savedValue: IconChoice
         let assetCache: IconAssetCache?
         /// Stores a chosen Genmoji's or imported image's bytes (with their MIME
-        /// type) on the server the icon is saved to, and returns the asset.
-        let uploadAsset: (Data, String) async throws -> IconAssetRecord
+        /// type) on the server the icon is saved to, and returns the asset's id.
+        let uploadAsset: (Data, String) async throws -> String
         /// Persists the chosen icon. A throw keeps the picker open with the reason.
         let commit: (IconChoice) async throws -> Void
 
         fileprivate var accessibilityPrefix: String { purpose.accessibilityPrefix }
 
         @MainActor fileprivate func prepareGenmoji(_ data: Data, _ contentDescription: String) async throws -> IconChoice {
-            let asset = try await uploadAsset(data, NSAdaptiveImageGlyph.contentType.preferredMIMEType ?? "image/heic")
-            return .genmoji(assetId: asset.assetId, contentDescription: contentDescription)
+            // A project keeps a Genmoji as a picture.
+            if purpose == .project { return try await prepareImage(IconImageImport.prepare(data, keepsAnimation: false)) }
+            let assetId = try await uploadAsset(data, NSAdaptiveImageGlyph.contentType.preferredMIMEType ?? "image/heic")
+            return .genmoji(assetId: assetId, contentDescription: contentDescription)
         }
 
         @MainActor fileprivate func prepareImage(_ data: Data) async throws -> IconChoice {
-            .image(assetId: try await uploadAsset(data, IconImageImport.uploadContentType).assetId)
+            // Without an animation to keep, the bytes are a PNG (`IconImageImport.prepare`).
+            .image(assetId: try await uploadAsset(data, purpose.ownPage == nil ? "image/png" : IconImageImport.uploadContentType))
         }
     }
 
@@ -171,7 +174,7 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
             items: model.validationMessage == nil ? [.chooser] : [.chooser, .validation]
         ))
         let ownPage = source.purpose.ownPage
-        if draftSymbol != nil {
+        if let ownPage, draftSymbol != nil {
             sections.append(ListSection(
                 .symbolEffect,
                 footer: String(localized: "Plays on \(ownPage). Reduce Motion and Low Power Mode keep it still."),
@@ -181,7 +184,8 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
         sections.append(ListSection(
             .image,
             header: "Image",
-            footer: String(localized: "Any photo works. An animated WebP can be up to 1 MB; it plays here and on \(ownPage)."),
+            footer: ownPage.map { String(localized: "Any photo works. An animated WebP can be up to 1 MB; it plays here and on \($0).") }
+                ?? String(localized: "Any photo works. An animated one shows its first picture."),
             items: [.importPhotos, .importFiles]
         ))
         sections.append(ListSection(
@@ -318,14 +322,13 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
     private lazy var chooserRow = UICollectionView.CellRegistration<IconPickerChooserCell, Item> { [weak self] cell, _, _ in
         guard let self else { return }
         let preview: IconPickerChooserCell.Preview = switch model.draft {
-        case .value(let value): model.selectedCustomChoice == nil ? .none : .choice(value)
+        case .value(let value): model.selectedCustomChoice == nil ? .none : .icon(source.purpose.content(value))
         case .genmoji(let data, _): .genmoji(draftGenmojiImage ?? Self.decodeDraft(data))
         case .image(let data): .importedImage(data)
         }
         cell.configure(
             choice: model.selectedCustomChoice,
             preview: preview,
-            purpose: source.purpose == .agent ? .agent : .workspace,
             assetCache: source.assetCache,
             isEnabled: !model.isSaving,
             identifier: "\(source.accessibilityPrefix).emojiGenmoji"
@@ -356,11 +359,11 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
     }
 
     private lazy var symbolEffectRow = UICollectionView.CellRegistration<IconPickerSymbolEffectCell, Item> { [weak self] cell, _, _ in
-        guard let self, let draftSymbol else { return }
+        guard let self, let draftSymbol, let ownPage = source.purpose.ownPage else { return }
         cell.configure(
             symbol: draftSymbol.name,
             effect: draftSymbol.effect,
-            ownPage: source.purpose.ownPage,
+            ownPage: ownPage,
             assetCache: source.assetCache,
             isEnabled: !model.isSaving,
             identifier: "\(source.accessibilityPrefix).symbolEffect"
@@ -466,6 +469,7 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
     }
 
     private func installImageImporter() {
+        imageImporter.keepsAnimation = source.purpose.ownPage != nil
         imageImporter.picked = { [weak self] data in
             guard let self, model.selectImage(data: data) else { return }
             draftGenmojiImage = nil
@@ -506,10 +510,10 @@ extension IconPickerViewController {
     }
 
     /// An icon asset upload to `apiClient`'s server, as `Source.uploadAsset`.
-    static func uploadAsset(using apiClient: APIClient?) -> (Data, String) async throws -> IconAssetRecord {
+    static func uploadAsset(using apiClient: APIClient?) -> (Data, String) async throws -> String {
         { data, contentType in
             guard let apiClient else { throw UploadError.serverOffline }
-            return try await apiClient.uploadIconAsset(data: data, contentType: contentType)
+            return try await apiClient.uploadIconAsset(data: data, contentType: contentType).assetId
         }
     }
 

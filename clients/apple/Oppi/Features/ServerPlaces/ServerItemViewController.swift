@@ -10,7 +10,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     init(itemId: String, title: String, in place: ServerPlaceNavTarget, root: AppRootEnvironment) {
         self.itemId = itemId
         super.init(in: place, root: root, gone: ServerPlaceWords.thingGone) {
-            ScreenWatch(entry: ServerPlaces.itemEntry, page: itemId, draws: PlaceItemPage.draws, connection: $0)
+            ScreenWatch(entry: ServerPlaces.itemEntry, page: itemId, draws: { _ in PlaceItemPage.draws }, connection: $0)
         }
         self.title = title
     }

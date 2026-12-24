@@ -3494,6 +3494,9 @@
     "capability": {
       "version": 2
     },
+    "iconsCapability": {
+      "version": 1
+    },
     "watches": {
       "tree": {
         "type": "watch",
@@ -3522,6 +3525,28 @@
           "file",
           "page",
           "web"
+        ]
+      },
+      "treeWithIcons": {
+        "type": "watch",
+        "watch": "w1",
+        "entry": "oppi.places",
+        "scope": "server",
+        "page": "tree",
+        "v": 1,
+        "draws": [
+          "icon"
+        ]
+      },
+      "placeWithIcons": {
+        "type": "watch",
+        "watch": "w1",
+        "entry": "oppi.place.page",
+        "scope": "server",
+        "page": "p-greenhouse",
+        "v": 1,
+        "draws": [
+          "icon"
         ]
       }
     },
@@ -3553,6 +3578,46 @@
           "id": "p-website",
           "title": "Website",
           "symbol": "safari"
+        }
+      ]
+    },
+    "treeWithIcons": {
+      "places": [
+        {
+          "id": "global",
+          "title": "Global",
+          "symbol": "globe"
+        },
+        {
+          "id": "p-orchard",
+          "title": "Orchard",
+          "icon": {
+            "kind": "emoji",
+            "value": "🍎"
+          },
+          "waiting": 2
+        },
+        {
+          "id": "p-greenhouse",
+          "parent": "p-orchard",
+          "title": "Greenhouse",
+          "icon": {
+            "kind": "symbol",
+            "name": "leaf"
+          }
+        },
+        {
+          "id": "p-drip",
+          "parent": "p-greenhouse",
+          "title": "Drip Lines"
+        },
+        {
+          "id": "p-website",
+          "title": "Website",
+          "icon": {
+            "kind": "image",
+            "assetId": "ia_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
         }
       ]
     },

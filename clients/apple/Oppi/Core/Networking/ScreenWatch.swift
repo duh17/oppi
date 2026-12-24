@@ -31,7 +31,9 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     @ObservationIgnored private let entry: String
     @ObservationIgnored private let scope: String
     @ObservationIgnored private let page: String
-    @ObservationIgnored private let draws: [String]?
+    @ObservationIgnored private let drawsNow: (ServerConnection) -> [String]?
+    /// What the watch said it draws.
+    @ObservationIgnored private(set) var draws: [String]?
     @ObservationIgnored private var stream: PluginScreenStream?
     @ObservationIgnored private var watchId: String?
     @ObservationIgnored private var replica = PluginScreenReplica()
@@ -41,11 +43,15 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     @ObservationIgnored private var wasReached = false
     @ObservationIgnored nonisolated(unsafe) private var foreground: NSObjectProtocol?
 
-    init(entry: String, scope: String = "server", page: String, draws: [String]? = nil, connection: ServerConnection) {
+    /// `draws`: what this app draws of the page on that server; once it changes the page is watched anew.
+    init(
+        entry: String, scope: String = "server", page: String,
+        draws: @escaping (ServerConnection) -> [String]? = { _ in nil }, connection: ServerConnection
+    ) {
         self.entry = entry
         self.scope = scope
         self.page = page
-        self.draws = draws
+        drawsNow = draws
         self.connection = connection
         foreground = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
@@ -72,11 +78,14 @@ final class ScreenWatch<Value: Decodable & Equatable> {
         let isReached = connection.serverHealth().transportState == .connected
         if isReached, !wasReached { askAgainIfGone() }
         wasReached = isReached
+        let draws = drawsNow(connection)
+        if watchId != nil, draws != self.draws { pause() }
         guard watchId == nil, end == nil else { return }
         // Read so the screen's pass runs again once the connection has a route to stream over.
         _ = connection.apiClient
         if stream == nil { stream = PluginScreenStream.shared(for: connection) }
         guard let stream else { return }
+        self.draws = draws
         watchId = stream.watch(entry: entry, scope: scope, page: page, draws: draws) { [weak self] in self?.receive($0) }
         guard value == nil else { return }
         stall = Task { [weak self] in
@@ -136,7 +145,9 @@ extension ServerConnection {
     /// it lasts while one of them holds it.
     var placeTree: ScreenWatch<PlaceTree> {
         if let heldPlaceTree { return heldPlaceTree }
-        let tree = ScreenWatch<PlaceTree>(entry: ServerPlaces.treeEntry, page: ServerPlaces.treePage, connection: self)
+        let tree = ScreenWatch<PlaceTree>(
+            entry: ServerPlaces.treeEntry, page: ServerPlaces.treePage, draws: { $0.placeDraws }, connection: self
+        )
         heldPlaceTree = tree
         return tree
     }

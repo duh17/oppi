@@ -43,8 +43,9 @@ enum IconImageImport {
         }
     }
 
-    static func prepare(_ data: Data) throws(Failure) -> Data {
-        let prepared = try encode(data)
+    /// `keepsAnimation` false: every image, moving ones too, becomes the PNG of its first frame.
+    static func prepare(_ data: Data, keepsAnimation: Bool = true) throws(Failure) -> Data {
+        let prepared = try encode(data, keepsAnimation: keepsAnimation)
         // The same decode the icon draws through: what passes here can be shown.
         do {
             _ = try IconAssetCache.decodeRemoteIcon(data: prepared, size: CGFloat(stillPixelSize))
@@ -54,7 +55,7 @@ enum IconImageImport {
         return prepared
     }
 
-    private static func encode(_ data: Data) throws(Failure) -> Data {
+    private static func encode(_ data: Data, keepsAnimation: Bool) throws(Failure) -> Data {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options),
               let typeIdentifier = CGImageSourceGetType(source),
@@ -63,10 +64,10 @@ enum IconImageImport {
             throw .undecodable
         }
 
-        if type.conforms(to: .gif) { throw .gifUnsupported }
+        if keepsAnimation, type.conforms(to: .gif) { throw .gifUnsupported }
 
         // A WebP keeps its frames; every other format uploads as one still PNG.
-        if CGImageSourceGetCount(source) > 1, type.conforms(to: .webP) {
+        if keepsAnimation, CGImageSourceGetCount(source) > 1, type.conforms(to: .webP) {
             guard data.count <= maxUploadBytes, fitsAnimatedDimension(source),
                   CGImageSourceGetCount(source) <= IconAssetCache.maxFrameCount else { throw .animatedTooLarge }
             guard CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { throw .undecodable }
@@ -105,6 +106,8 @@ enum IconImageImport {
 final class IconImageImporter: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
     /// The prepared bytes of the image the person picked.
     var picked: (Data) -> Void = { _ in }
+    /// Whether an animated image stays animated (`IconImageImport.prepare`).
+    var keepsAnimation = true
     /// A pick that could not be read or used, with the reason.
     var failed: (String) -> Void = { _ in }
 
@@ -149,7 +152,7 @@ final class IconImageImporter: NSObject, PHPickerViewControllerDelegate, UIDocum
             return
         }
         do {
-            picked(try IconImageImport.prepare(data))
+            picked(try IconImageImport.prepare(data, keepsAnimation: keepsAnimation))
         } catch {
             failed(error.localizedDescription)
         }

@@ -16,6 +16,9 @@ enum ServerPlaces {
     static let placeEntryVersion = 2
     /// Page an item's id: a `PlaceItemPage`.
     static let itemEntry = "oppi.item"
+    /// The `draws` of a watch: what a watch of the tree or a place's page draws, said only to a server with
+    /// `capabilities.placeIcons`: it then sends the icon somebody chose for a place.
+    static let drawsIcons = "icon"
 }
 
 /// Every place of a server, nested by `parent`, in the server's order.
@@ -28,7 +31,10 @@ struct PlaceTree: Decodable, Equatable, Sendable {
         let id: String
         var parent: String?
         let title: String
+        /// The server's own symbol for the place; it stands behind `icon`.
         var symbol: String?
+        /// The icon somebody chose; one this app cannot read is `defaultValue`, which draws as none.
+        var icon: IconChoice?
         var waiting: Int?
         var archived: Bool?
     }
@@ -83,6 +89,10 @@ struct PlaceTree: Decodable, Equatable, Sendable {
 
     /// Archived itself, or inside a place that is.
     func isArchived(_ id: String) -> Bool { archived.contains(id) }
+
+    /// Whether `id` can have an icon chosen, on a server that keeps them: one with a `symbol` has the
+    /// server's own, and one in the Archive is only restored.
+    func takesIcon(_ id: String) -> Bool { nodes[id].map { $0.symbol == nil && !isArchived(id) } ?? false }
 
     /// The places `id` is in, outermost first.
     func ancestors(of id: String) -> [Node] {

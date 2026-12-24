@@ -76,8 +76,10 @@ final class ScriptedPlaces {
         }
         let key = "\(entry)/\(page)"
         watches[watch] = key
-        if case .array(let steps)? = frame["draws"] {
-            draws[key] = steps.compactMap { if case .string(let step) = $0 { step } else { nil } }
+        draws[key] = if case .array(let steps)? = frame["draws"] {
+            steps.compactMap { if case .string(let step) = $0 { step } else { nil } }
+        } else {
+            nil
         }
         guard let value = pages[key] else { return end(entry, page) }
         send(["type": .string("value"), "watch": .string(watch), "value": value])

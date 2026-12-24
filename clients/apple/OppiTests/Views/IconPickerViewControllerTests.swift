@@ -89,6 +89,17 @@ struct IconPickerViewControllerTests {
         _ = try await harness.waitForButton("\(prefix).emojiGenmoji")
         #expect(try await harness.symbolButton("folder").accessibilityValue == "Selected")
     }
+
+    /// A project's icon stands still, so its picker promises no movement.
+    @Test("a project's picker offers no Animation")
+    func aProjectsIconStandsStill() async throws {
+        let harness = try Harness(purpose: .project, saved: .symbol("folder"), commit: { _ in })
+        defer { harness.hide() }
+        _ = try await harness.waitForButton("project.iconPicker.importPhotos")
+        #expect(try await harness.symbolButton("folder").accessibilityValue == "Selected")
+        #expect(harness.button("project.iconPicker.symbolEffect") == nil)
+        #expect(harness.picker.title == "Project Icon")
+    }
 }
 
 private enum StubError: LocalizedError {

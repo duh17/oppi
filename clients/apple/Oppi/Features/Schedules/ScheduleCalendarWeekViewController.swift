@@ -40,7 +40,8 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
     private let stateView = UIContentUnavailableView(loadState: .loading(nil))
 
     private var agenda: ScheduleCalendarAgenda?
-    private var badges = ScheduleRowBadges(workspaces: [], agents: [])
+    private var badges = ScheduleRowBadges()
+    private let projectIcons = ProjectIcons()
     private var blockViews: [String: (key: AnyHashable, view: WeekBlockView)] = [:]
     private var columns: [UIView] = []
     private var drawnFrame: AnyHashable?
@@ -181,7 +182,8 @@ final class ScheduleCalendarWeekViewController: UIViewController, UIContextMenuI
         _ = model.openingEntry
         let isLoaded = response != nil && model.isSelectedDayLoaded
         let live = ScheduleCalendarDayViewController.liveSessions(for: response, sessionStore: connection.sessionStore)
-        badges = ScheduleRowBadges(workspaces: connection.workspaceStore.workspaces, agents: agents.agents)
+        projectIcons.follow([connection])
+        badges = ScheduleRowBadges(connection: connection, agents: agents.agents)
         _ = EntityIcon.loadGeneration
         let agenda = isLoaded ? model.agenda(live: live) : nil
         self.agenda = agenda

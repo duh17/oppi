@@ -22,6 +22,7 @@ final class ScheduleNativeEditViewController: ListScreenController<
     }
 
     private let draft: ScheduleEditDraft
+    private let projectIcons = ProjectIcons()
     private let apiClient: APIClient?
     private let onSaved: (AgentSchedule, AgentScheduleSummary) -> Void
     private var loadTask: Task<Void, Never>?
@@ -145,6 +146,8 @@ final class ScheduleNativeEditViewController: ListScreenController<
     }
 
     override func updateProperties() {
+        // Ahead of the pass that draws the rows.
+        projectIcons.follow([draft.connection])
         super.updateProperties()
         let isSaving = draft.isSaving
         let trailingItem = isSaving ? savingItem : saveItem
@@ -231,7 +234,8 @@ final class ScheduleNativeEditViewController: ListScreenController<
         case .timeZone: return AnyHashable(trigger.timeZone)
         case .prompt: return AnyHashable(draft.prompt)
         case .workspace: return AnyHashable([
-            AnyHashable(draft.workspaceId), AnyHashable(draft.workspaces.map(\.id)), AnyHashable(EntityIcon.loadGeneration),
+            AnyHashable(draft.workspaceId), AnyHashable(draft.workspaces.map(\.id)),
+            AnyHashable(draft.workspaces.map { ProjectIcons.entity(of: $0, on: draft.connection) }), AnyHashable(EntityIcon.loadGeneration),
         ])
         case .agent: return AnyHashable([
             AnyHashable(draft.agentId), AnyHashable(draft.agents.map(\.id)), AnyHashable(EntityIcon.loadGeneration),
@@ -406,7 +410,7 @@ final class ScheduleNativeEditViewController: ListScreenController<
             let current = draft.connection.hasPlaces ? String(localized: "Current project") : "Current workspace"
             cell.configure(
                 title: draft.connection.hasPlaces ? String(localized: "Project") : "Workspace",
-                image: Self.workspaceIcon(listed, assets: assets),
+                image: workspaceIcon(listed, assets: assets),
                 identifier: "schedule.nativeEdit.workspace",
                 value: listed?.name ?? current,
                 menu: { [weak self] in
@@ -418,7 +422,7 @@ final class ScheduleNativeEditViewController: ListScreenController<
                     options += workspaces.map { workspace in
                         SettingsMenuOption(
                             title: workspace.name,
-                            image: Self.workspaceIcon(workspace, assets: assets),
+                            image: workspaceIcon(workspace, assets: assets),
                             selected: workspace.id == draft.workspaceId
                         ) { [weak self] in self?.draft.selectWorkspace(workspace.id) }
                     }
@@ -523,12 +527,8 @@ final class ScheduleNativeEditViewController: ListScreenController<
     /// A workspace's artwork with its sandbox mark, as every other row draws it.
     /// A workspace the server no longer lists draws the default icon, so the
     /// section's rows keep one left edge.
-    private static func workspaceIcon(_ workspace: Workspace?, assets: IconAssetCache?) -> UIImage {
-        EntityIcon.image(
-            .workspace(workspace?.icon, sandbox: workspace?.runtime == .sandbox),
-            size: 22,
-            assets: assets
-        )
+    private func workspaceIcon(_ workspace: Workspace?, assets: IconAssetCache?) -> UIImage {
+        EntityIcon.image(ProjectIcons.entity(of: workspace, on: draft.connection), size: 22, assets: assets)
     }
 
     private func scrollCaretVisible(in textView: UITextView) {

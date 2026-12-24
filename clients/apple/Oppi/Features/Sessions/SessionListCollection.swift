@@ -31,6 +31,8 @@ struct SessionListRowContent: Equatable {
     var callBadge: SessionRowCallBadge?
     /// The row says the marks of a server with places (`ServerConnection.hasPlaces`).
     var hasPlaces = false
+    /// The icon of the row session's project (`ProjectIcons`), beside the project's name.
+    var projectIcon: IconChoice?
     /// Non-zero tallies from `inLists` chat views, shown on the row's metrics line.
     var tallies: [PluginScreenTally] = []
     /// One line for a pinned session's row in Pinned; every detail elsewhere.
@@ -126,6 +128,7 @@ struct SessionListRowContent: Equatable {
             isDurable: connection.showsDurableMark(for: session),
             callBadge: callBadge,
             hasPlaces: connection.hasPlaces,
+            projectIcon: ProjectIcons.icon(of: session.workspaceId, on: connection),
             tallies: tallies
         )
     }

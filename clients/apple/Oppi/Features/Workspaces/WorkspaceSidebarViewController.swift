@@ -47,6 +47,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     /// The next snapshot animates: the user toggled the disclosure.
     private var animatesNextSnapshot = false
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var iconLoadObserver: NSObjectProtocol?
     /// The window's server's tree, watched while the sidebar shows it.
     private var placeTree: ScreenWatch<PlaceTree>?
     private let folds = PluginScreenDeviceMemory()
@@ -109,8 +110,15 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let row: PlaceTree.Row
         let isSelected: Bool
         let isArchived: Bool
-        /// An accessibility text size.
-        let isLarge: Bool
+        /// An emoji or a picture is drawn at this size.
+        let textSize: UIContentSizeCategory
+        /// What a picture is drawn from; nil for any other icon.
+        let picture: Picture?
+
+        struct Picture: Equatable {
+            let cache: ObjectIdentifier?
+            let loads: Int
+        }
     }
 
     /// Everything the cells draw, built in `updateProperties()`.
@@ -258,11 +266,17 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.defaultsDidChange() }
         }
+        iconLoadObserver = NotificationCenter.default.addObserver(
+            forName: .oppiEntityIconDidLoad, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setNeedsUpdateProperties() }
+        }
         setNeedsUpdateProperties()
     }
 
     deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let iconLoadObserver { NotificationCenter.default.removeObserver(iconLoadObserver) }
     }
 
     override func updateProperties() {
@@ -422,7 +436,10 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 let place = NavigationPlace.utility(.serverPlace(.init(serverId: server.id, placeId: row.node.id)))
                 model.projects[row.node.id] = ProjectRow(
                     row: row, isSelected: navigation.currentPlace == place, isArchived: tree.isArchived(row.node.id),
-                    isLarge: traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+                    textSize: traitCollection.preferredContentSizeCategory,
+                    picture: row.node.icon?.assetId.map { _ in
+                        .init(cache: connection.iconAssetCache.map(ObjectIdentifier.init), loads: EntityIcon.loadGeneration)
+                    }
                 )
                 model.mainItems.append(.project(row.node.id))
             }
@@ -512,6 +529,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         cell.accessibilityElements = [cell.element]
         cell.element.isHidden = false
         cell.element.paneItems = nil
+        cell.element.menuTitle = nil
         cell.element.accessibilityIdentifier = nil
         cell.element.accessibilityLabel = nil
         cell.element.accessibilityValue = nil
@@ -591,7 +609,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             guard let project = model.projects[id] else { return }
             paintsSelection = true
             isSelected = project.isSelected
-            cell.element.paneItems = { [weak self] in self?.place(of: id).map { self?.placePaneItems($0) ?? [] } ?? [] }
+            cell.element.paneItems = { [weak self] in self?.projectItems(id) ?? [] }
+            cell.element.menuTitle = project.row.node.title
             configureProject(cell, project, palette: palette)
         case .archive:
             let isFolded = model.archiveFolded
@@ -663,8 +682,11 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let row = project.row
         let id = row.node.id
         cell.contentConfiguration = treeRow(
-            row.node.title, ServerPlaceRows.image(row.node.symbol, or: .entityWorkspace), palette: palette, depth: row.depth,
-            color: project.isArchived ? palette.ui.comment : project.isSelected ? palette.ui.blue : nil, large: project.isLarge
+            row.node.title,
+            ServerPlaceRows.image(row.node.icon, symbol: row.node.symbol, assets: root.windowConnectionOrStandIn.iconAssetCache),
+            palette: palette, depth: row.depth,
+            color: project.isArchived ? palette.ui.comment : project.isSelected ? palette.ui.blue : nil,
+            large: project.textSize.isAccessibilityCategory
         )
         if row.waits { cell.accessories = [ServerPlaceRows.waitingMark(palette: palette)] }
         if row.hasPlacesInside {
@@ -813,6 +835,23 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         }
     }
 
+    /// A project's menu: a pane for it, and its icon where the server keeps them.
+    private func projectItems(_ id: String) -> [PaneMenuItem] {
+        guard let server = model.server, let place = place(of: id) else { return [] }
+        var items = placePaneItems(place)
+        if ProjectIcons.offersChoice(of: id, on: root.windowConnection) {
+            items.append(PaneMenuItem(
+                title: ProjectIcons.choiceTitle, symbol: ProjectIcons.choiceIcon.appleName, actionName: ProjectIcons.choiceTitle,
+                identifier: "workspace.project.icon",
+                run: { [weak self] in
+                    guard let self else { return }
+                    IconPickerViewController.chooseIcon(ofProject: .init(serverId: server.id, placeId: id), from: self, root: root)
+                }
+            ))
+        }
+        return items
+    }
+
     // MARK: Actions
 
     private func place(of project: String) -> NavigationPlace? {
@@ -928,6 +967,8 @@ final class SidebarRowElement: UIButton {
     /// nothing beside. One menu and one set of actions serve every row a cell
     /// is reused for, and both run the same `PaneMenuItem.run`.
     var paneItems: (@MainActor () -> [PaneMenuItem])?
+    /// The name over the menu, which covers the row; nil for none.
+    var menuTitle: String?
     private var rowActions: [UIAccessibilityCustomAction] = []
 
     override var isHighlighted: Bool {
@@ -945,7 +986,7 @@ final class SidebarRowElement: UIButton {
     override init(frame: CGRect) {
         super.init(frame: frame)
         addAction(UIAction { [weak self] _ in self?.onActivate?() }, for: .touchUpInside)
-        PaneOpenContextMenu.install(on: self) { [weak self] in self?.paneItems?() ?? [] }
+        PaneOpenContextMenu.install(on: self, title: { [weak self] in self?.menuTitle ?? "" }, items: { [weak self] in self?.paneItems?() ?? [] })
     }
 
     @available(*, unavailable)

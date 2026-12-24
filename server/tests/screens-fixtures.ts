@@ -46,6 +46,7 @@ import type {
   PlaceItemPage,
   PlacePage,
   PlaceSession,
+  PlaceIconsCapability,
   PlacesCapability,
   PlaceTree,
   ScreenItemRow,
@@ -268,10 +269,11 @@ export function buildScreensFixture() {
 /**
  * What a host with `capabilities.places` answers (no Oppi server is one): the three watches, the
  * tree before and after a place is renamed, moved and archived, a nested place, and one item at
- * each step.
+ * each step. With `capabilities.placeIcons` too: the watches of an app that draws icons, and its tree.
  */
 function placesContract() {
   const capability: PlacesCapability = { version: 2 };
+  const iconsCapability: PlaceIconsCapability = { version: 1 };
   const watch = (entry: string, page: string): ScreensClientMessage => ({
     type: "watch",
     watch: "w1",
@@ -297,6 +299,25 @@ function placesContract() {
       { id: "p-greenhouse", parent: "p-website", title: "Glasshouse", symbol: "leaf" },
       { id: "p-drip", parent: "p-greenhouse", title: "Drip Lines" },
       { id: "p-orchard", title: "Orchard", symbol: "tree", archived: true },
+    ],
+  };
+  // The same places for an app that draws the icons people chose: each kind of one, and none.
+  const treeWithIcons: PlaceTree = {
+    places: [
+      { id: "global", title: "Global", symbol: "globe" },
+      { id: "p-orchard", title: "Orchard", icon: { kind: "emoji", value: "🍎" }, waiting: 2 },
+      {
+        id: "p-greenhouse",
+        parent: "p-orchard",
+        title: "Greenhouse",
+        icon: { kind: "symbol", name: "leaf" },
+      },
+      { id: "p-drip", parent: "p-greenhouse", title: "Drip Lines" },
+      {
+        id: "p-website",
+        title: "Website",
+        icon: { kind: "image", assetId: `ia_${"A".repeat(43)}` },
+      },
     ],
   };
   const session = (id: string, name: string, more: Partial<PlaceSession>): PlaceSession => ({
@@ -356,12 +377,16 @@ function placesContract() {
   };
   return {
     capability,
+    iconsCapability,
     watches: {
       tree: watch("oppi.places", "tree"),
       place: watch("oppi.place.page", "p-greenhouse"),
       item: { ...watch("oppi.item", "i-vents"), draws: ["file", "page", "web"] },
+      treeWithIcons: { ...watch("oppi.places", "tree"), draws: ["icon"] },
+      placeWithIcons: { ...watch("oppi.place.page", "p-greenhouse"), draws: ["icon"] },
     },
     tree,
+    treeWithIcons,
     treeOps: diffRevisions(
       tree as unknown as JsonValue,
       changed as unknown as JsonValue,

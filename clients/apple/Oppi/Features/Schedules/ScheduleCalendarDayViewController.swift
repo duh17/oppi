@@ -77,7 +77,8 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
     private var rowInputs: [ID: AnyHashable] = [:]
     private var summaryKey: AnyHashable?
     private var agenda: ScheduleCalendarAgenda?
-    private var badges = ScheduleRowBadges(workspaces: [], agents: [])
+    private var badges = ScheduleRowBadges()
+    private let projectIcons = ProjectIcons()
     private let ticker = ScheduleCalendarMinuteTicker()
     /// The day the list last scrolled to on its own, so a redraw never moves it again.
     private var scrolledDay: String?
@@ -207,7 +208,8 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
         let isLoaded = response != nil && model.isSelectedDayLoaded
         let isAccessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let live = Self.liveSessions(for: response, sessionStore: connection.sessionStore)
-        badges = ScheduleRowBadges(workspaces: connection.workspaceStore.workspaces, agents: agents.agents)
+        projectIcons.follow([connection])
+        badges = ScheduleRowBadges(connection: connection, agents: agents.agents)
         _ = EntityIcon.loadGeneration
         let events = events(on: selected)
         let calendarDenied = root.deviceCalendar.isDenied(settings: root.settings)
@@ -345,6 +347,7 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
                         add(.entry(item.id), .entry(item, showsTime: showsTime, isNext: isNext), to: section, key: AnyHashable([
                             AnyHashable(item), AnyHashable(showsTime), AnyHashable(isNext),
                             AnyHashable(ticking ? now : .distantPast), AnyHashable(item.id == model.openingEntry),
+                            AnyHashable(badges.badge(workspaceId: item.workspaceId, agentId: item.agentId)),
                         ]))
                         if item.sessionId != nil, !item.subagents.isEmpty {
                             let summary = SessionThreadStripSummary(descendants: item.subagents.sessions, classify: classify)
@@ -354,7 +357,10 @@ final class ScheduleCalendarDayViewController: UIViewController, UICollectionVie
                         }
                     case .cluster(let cluster):
                         previousTime = cluster.items.first?.at
-                        add(.cluster(cluster.id), .cluster(cluster), to: section, key: AnyHashable(cluster))
+                        add(.cluster(cluster.id), .cluster(cluster), to: section, key: AnyHashable([
+                            AnyHashable(cluster),
+                            AnyHashable(cluster.items.map { badges.badge(workspaceId: $0.workspaceId, agentId: $0.agentId) }),
+                        ]))
                     case .event(let event, let at):
                         previousTime = at
                         add(.event(event.id), .event(event, at: at), to: section, key: AnyHashable([AnyHashable(event), AnyHashable(at)]))

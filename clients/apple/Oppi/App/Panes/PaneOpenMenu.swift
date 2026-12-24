@@ -397,16 +397,20 @@ enum PaneOpenMenu {
 /// items, and nothing where there are none.
 @MainActor
 final class PaneOpenContextMenu: NSObject, UIContextMenuInteractionDelegate {
+    private let menuTitle: @MainActor () -> String
     private let menuItems: @MainActor () -> [PaneMenuItem]
 
-    init(items: @escaping @MainActor () -> [PaneMenuItem]) {
+    init(title: @escaping @MainActor () -> String, items: @escaping @MainActor () -> [PaneMenuItem]) {
+        menuTitle = title
         menuItems = items
     }
 
     /// Adds the menu to `view`, built by `items` at the press; the view keeps
-    /// it through its interaction.
-    static func install(on view: UIView, items: @escaping @MainActor () -> [PaneMenuItem]) {
-        view.addInteraction(Interaction(menu: PaneOpenContextMenu(items: items)))
+    /// it through its interaction. `title` names what the menu is about where it covers its view.
+    static func install(
+        on view: UIView, title: @escaping @MainActor () -> String = { "" }, items: @escaping @MainActor () -> [PaneMenuItem]
+    ) {
+        view.addInteraction(Interaction(menu: PaneOpenContextMenu(title: title, items: items)))
     }
 
     /// Adds the pane items `open` runs to the item in `view`.
@@ -432,8 +436,9 @@ final class PaneOpenContextMenu: NSObject, UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         let items = menuItems()
         guard !items.isEmpty else { return nil }
+        let title = menuTitle()
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: items.map(\.element))
+            UIMenu(title: title, children: items.map(\.element))
         }
     }
 }

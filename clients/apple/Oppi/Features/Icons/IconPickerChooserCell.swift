@@ -6,7 +6,7 @@ import UIKit
 final class IconPickerChooserCell: UICollectionViewListCell {
     enum Preview {
         case none
-        case choice(IconChoice)
+        case icon(IconChoiceUIView.Content)
         case genmoji(UIImage?)
         case importedImage(Data)
     }
@@ -86,7 +86,6 @@ final class IconPickerChooserCell: UICollectionViewListCell {
     func configure(
         choice: IconPickerCustomChoice?,
         preview: Preview,
-        purpose: IconChoiceUIView.Content.Purpose,
         assetCache: IconAssetCache?,
         isEnabled: Bool,
         identifier: String,
@@ -102,12 +101,9 @@ final class IconPickerChooserCell: UICollectionViewListCell {
             iconView.clear()
             promptView.isHidden = false
             promptView.tintColor = style.accent
-        case .choice(let value):
+        case .icon(let icon):
             iconView.isHidden = false
-            iconView.apply(
-                .choice(value, purpose: purpose, sandbox: false),
-                assetCache: assetCache
-            )
+            iconView.apply(icon, assetCache: assetCache)
         case .genmoji(let image):
             iconView.clear()
             imageView.isHidden = false

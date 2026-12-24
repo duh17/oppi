@@ -185,14 +185,15 @@ extension QuickSessionViewController {
         let selectedWorkspaceId = model.selectedWorkspace?.id
         let selectedServerId = model.selectedServerId
         return .sections(sections.map { section in
-            QuickSessionPickerSection(
+            let connection = PaneEntries.connection(section.id, model.coordinator)
+            return QuickSessionPickerSection(
                 title: showsHeaders ? section.name : nil,
                 rows: section.workspaces.map { workspace in
                     let isSelected = workspace.id == selectedWorkspaceId
                         && (selectedServerId == nil || selectedServerId == section.id)
                     return QuickSessionPickerRow(
                         id: Self.workspaceKey(serverId: section.id, workspaceId: workspace.id),
-                        icon: .choice(workspace.icon, purpose: .workspace, sandbox: workspace.runtime == .sandbox),
+                        icon: .entity(ProjectIcons.entity(of: workspace, on: connection)),
                         iconAssetCache: section.iconAssetCache,
                         title: workspace.name,
                         subtitle: nil,

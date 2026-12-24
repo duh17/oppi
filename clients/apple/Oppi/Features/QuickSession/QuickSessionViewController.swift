@@ -65,6 +65,7 @@ final class QuickSessionViewController: UIViewController {
         didSet { setNeedsUpdateProperties() }
     }
 
+    private let projectIcons = ProjectIcons()
     private var setupTask: Task<Void, Never>?
     private var iconLoadObserver: NSObjectProtocol?
     private var observedFileIndexPaths: [String]??
@@ -219,6 +220,7 @@ final class QuickSessionViewController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         let colors = colors
+        projectIcons.follow(model.coordinator.serverStore.servers.map { PaneEntries.connection($0.id, model.coordinator) })
         updateErrorPanel(colors: colors)
         updateDestinationRow(colors: colors)
         updateStackedPanel(colors: colors)
