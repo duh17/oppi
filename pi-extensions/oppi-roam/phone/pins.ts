@@ -2,9 +2,10 @@
 // on the phone is pinned on the computer and the other way round. Pins of anything else Roam doesn't have.
 
 import { type Ctx, MyMarks, num, type PiRoamPrincipal, PI_WORKSPACE, type SelectionRow, until, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import type { HttpRequest, HttpResponse, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
+import { refused } from "./follow.ts";
 import { madeAt, sessionsIn } from "./places.ts";
 import { sessionAt } from "./session.ts";
 
@@ -13,6 +14,11 @@ const PINNED = "pi.coding.pinned";
 const PINNED_SESSIONS = { name: "pi.coding.pinned-sessions" };
 /** Where the person dragged a pinned chat to in the app, from 1. Roam has no order of its own. */
 export const PinPlace = oppiMobile.mark("pin-place", num(), 0);
+/**
+ * The app's pins, and the only targets it can pin here. Below version 3, which stands for pins of everything: an app from
+ * before `targets` looks for that, and would offer Pin on files, folders and links too, which is refused here.
+ */
+export const PINS = { version: 0, targets: ["session"] } as const;
 
 /** How many pins there are at most: this many pages of 50 of Roam's. Those past them are never touched. */
 const PIN_PAGES = 4;
@@ -82,3 +88,26 @@ export const pinRoutes: Readonly<Record<string, (request: HttpRequest, ctx: Ctx)
     return change(list, [...removed, ...places], (rows) => ordered(rows).join() === next.join(), ctx);
   },
 };
+
+/** Tells an open app `pins_changed`, wherever the change was made. Without Roam's Coding app there are no pins to tell of. */
+export async function tellPins(socket: WebSocketHandle, send: (event: JsonRecord) => void, ctx: Ctx): Promise<void> {
+  const list = await pinned(ctx).catch((error: unknown) => {
+    if (refused(error)) return undefined;
+    throw error;
+  });
+  if (list === undefined) return;
+  const watch = await list.watch(ctx);
+  let { revision } = answerOf(list, ctx);
+  watch.start(async () => {
+    const now = answerOf(list, ctx).revision;
+    if (now === revision) return;
+    revision = now;
+    send({ type: "pins_changed", revision, emittedAt: Date.now() });
+  });
+  const stop = () => void watch.stop();
+  if (socket.readyState !== socket.OPEN) return stop();
+  socket.once("close", stop);
+  void watch.closed.then(({ kind }) => {
+    if (kind !== "stopped" && kind !== "aborted" && socket.readyState === socket.OPEN) socket.close(1011, "watch_ended");
+  });
+}

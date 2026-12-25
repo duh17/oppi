@@ -411,9 +411,10 @@ final class ChatBarItems {
             MainActor.assumeIsolated {
                 guard let chat = self?.chat else { return completion([]) }
                 let connection = chat.connection
-                guard connection.pinsAvailable, let api = connection.apiClient else { return completion([]) }
+                let route = PaneRoute.session(chat.sessionId)
+                guard connection.takesPin(route), let api = connection.apiClient else { return completion([]) }
                 let toggle = PinMenu.toggle(
-                    route: .session(chat.sessionId),
+                    route: route,
                     titles: (String(localized: "Pin Session"), String(localized: "Unpin Session")),
                     identifiers: ("chat.toolbar.menu.pin", "chat.toolbar.menu.unpin"),
                     pins: connection.pins, api: api, view: chat.view

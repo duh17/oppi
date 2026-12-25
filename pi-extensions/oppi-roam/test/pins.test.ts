@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, PI_WORKSPACE, SelectionList, until as untilWatch } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
+import type { JsonRecord } from "../core/oppi.js";
 import { PinPlace, pinRoutes } from "../phone/pins.ts";
 import { placesNow, Sessions } from "../phone/places.ts";
 import { archive, openSession } from "../phone/session.ts";
+import { appEvents } from "../phone/socket.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
 
 // Pinned chats on a real Pi Roam with a second, switched-off computer. The computer's side is Roam's own mark and list,
@@ -162,4 +165,31 @@ it("gives each person their own pins, of chats they are let in to", async () => 
   await assert.rejects(pins(eve));
   assert.deepEqual(await ids(), [secret]);
   await unpinAll();
+});
+
+it("tells an open app of a change from the computer, and another person's nothing", async () => {
+  const day = await chat("Day");
+  const kim = await person(pi.server, { name: "Kim", in: [global as never], role: "viewer" }, context);
+  const listen = async (ctx: Ctx) => {
+    const events: JsonRecord[] = [];
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord), close: () => events.push({ type: "closed" }) });
+    await appEvents(socket as never, undefined as never, ctx);
+    return events;
+  };
+  const changes = (events: JsonRecord[]) => events.filter(({ type }) => type === "pins_changed" || type === "closed");
+  await pi.as(kim, async (hers) => {
+    const herEvents = await listen(hers as Ctx);
+    await pi.as(ann, async (ctx) => {
+      const events = await listen(ctx as Ctx);
+      assert.deepEqual(changes(events), []);
+      for (const value of [true, false]) {
+        const before = changes(events).length;
+        await pinAtDesktop(day, value);
+        for (const end = Date.now() + 10_000; changes(events).length === before; await new Promise((resolve) => setTimeout(resolve, 20)))
+          if (Date.now() > end) throw new Error("The app never heard of it");
+        assert.equal(changes(events).at(-1)?.revision, (await pins()).revision);
+      }
+    });
+    assert.deepEqual(changes(herEvents), []);
+  });
 });

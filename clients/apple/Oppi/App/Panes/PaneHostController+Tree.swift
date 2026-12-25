@@ -651,12 +651,12 @@ extension PaneHostController {
     }
 
     /// Pin or Unpin for what pane `id` shows, on any route a pin can name
-    /// (`PaneRoute.isPinnable`) and a server that keeps pins: one Pin for
+    /// (`PaneRoute.isPinnable`) and a server that takes it: one Pin for
     /// every kind of pane (`pane.menu.pin`, `pane.menu.unpin`).
     private func pinItem(for id: PaneID) -> PaneMenuItem? {
         let entry = panes.topEntry(of: id)
         guard entry.route.isPinnable, let root = AppRootEnvironment.near(self),
-              let (pins, api) = PaneEntries.pins(entry.serverId, coordinator: root.coordinator) else { return nil }
+              let (pins, api) = PaneEntries.pins(for: entry.route, on: entry.serverId, coordinator: root.coordinator) else { return nil }
         let toggle = PinMenu.toggle(
             route: entry.route, identifiers: ("pane.menu.pin", "pane.menu.unpin"),
             pins: pins, api: api, view: view

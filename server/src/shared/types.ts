@@ -7,6 +7,7 @@ export type * from "./types/ask.js";
 export type * from "./types/device.js";
 export type * from "./types/shared.js";
 export type * from "./types/git.js";
+export type * from "./types/capabilities.js";
 export type * from "./types/protocol.js";
 export type * from "./types/stream-auth-renewal.js";
 export type * from "./types/push.js";

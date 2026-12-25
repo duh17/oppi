@@ -1731,6 +1731,7 @@ final class ServerConnection {
         liveVoice: Bool = false,
         pushRelay: URL? = nil,
         pins: Bool = false,
+        pinTargets: [String]? = nil,
         promptContext: Bool = false,
         uploads: Bool = true,
         features: [String: Bool]? = nil,
@@ -1759,7 +1760,8 @@ final class ServerConnection {
             }
         )
         serverCapabilities = capabilities
-        serverCapabilities?.pins = pins ? ServerInfo.CapabilityVersion(version: 3) : nil
+        serverCapabilities?.pins = pinTargets.map { ServerInfo.PinsCapability(version: 0, targets: $0) }
+            ?? (pins ? ServerInfo.PinsCapability(version: 3) : nil)
         serverCapabilities?.features = features
         serverCapabilities?.pluginSidebar = pluginSidebar
         serverCapabilities?.pluginServerMenu = pluginServerMenu

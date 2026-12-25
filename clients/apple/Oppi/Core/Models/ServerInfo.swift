@@ -206,8 +206,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var uploadProtocol: UploadProtocolInfo? = nil
         /// `GET|POST|PUT /pins` and the `pins_changed` app event; v3 stores pane
         /// routes, the only shape this app reads. Below v3 the app offers no Pin
-        /// items and no Pinned screen.
-        var pins: CapabilityVersion? = nil
+        /// items and no Pinned screen, unless the server names its `targets`.
+        var pins: PinsCapability? = nil
         /// `GET|POST …/sessions/{id}/internal-url[/stop]`: the internal URL
         /// schemes (`proc`) the app shows in its viewer and opens from links.
         var internalUrlViews: InternalURLViewsCapability? = nil
@@ -228,7 +228,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `POST /sessions/{id}/dismiss`: clears the error a session stopped on, which the server keeps
         /// until then. Missing means the app offers no Dismiss.
         var sessionDismiss: CapabilityVersion? = nil
-        /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/shared/types/protocol.ts`).
+        /// Structural surfaces the host serves (`ServerSurfacesCapability` in `server/src/shared/types/capabilities.ts`).
         /// Real Oppi servers report `true` for all five; nil from older servers means all `true`.
         var surfaces: ServerSurfacesCapability? = nil
         /// The session commands the host runs (`SessionCommandsCapability` in `server/src/shared/types/protocol.ts`).
@@ -242,7 +242,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var offersAskAnswers: Bool { askAnswers?.version ?? 0 >= 1 }
 
         /// The host's sessions live in a tree of places (`PlacesCapability` in
-        /// `server/src/shared/types/protocol.ts`), read through `ServerConnection.offersPlaces`.
+        /// `server/src/shared/types/capabilities.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil
         var hasPlaces: Bool { places?.version ?? 0 >= 1 }
         /// The places have icons people choose: `icon` in the tree and on a place's page for a watch that
@@ -486,6 +486,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
     struct CapabilityVersion: Codable, Sendable, Equatable {
         let version: Int
+    }
+
+    struct PinsCapability: Codable, Sendable, Equatable {
+        let version: Int
+        /// The only route kinds the server pins (`session`); nil means every pinnable one.
+        var targets: [String]? = nil
     }
 
     struct ScreensCapability: Codable, Sendable, Equatable {

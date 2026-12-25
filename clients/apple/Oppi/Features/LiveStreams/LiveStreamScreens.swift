@@ -28,7 +28,7 @@ extension AppRootEnvironment {
                 }
                 try await api.setLiveStreamPaused(name: name, paused: paused)
             },
-            pins: { PaneEntries.pins(serverId, coordinator: coordinator) },
+            pins: { PaneEntries.pins(for: .stream(name), on: serverId, coordinator: coordinator) },
             reopen: { opener.follow(.pane(PaneLink(server: nil, route: .stream(name)), sourceServerID: serverId)) }
         )
     }

@@ -107,6 +107,25 @@ struct LinkPinMenuTests {
         #expect(await fixture.addedTarget() == .session(Self.sessionId))
     }
 
+    /// A server that pins only sessions (`capabilities.pins.targets`): its session links offer Pin,
+    /// and a page's or a file's menu fills in none, since the server would refuse it.
+    @Test func aServerThatPinsOnlySessionsOffersPinOnTheirLinksAlone() async throws {
+        let fixture = try await Window(regular: false, pins: Self.noPins, pinTargets: ["session"])
+        defer { fixture.end() }
+        let session = AppOpenRequest.session(SessionOpen(sessionId: Self.sessionId, origin: .link))
+        let toggle = try #require(await LinkPinMenu.toggle(for: session, in: fixture.textView))
+        toggle.run()
+        #expect(await fixture.addedTarget() == .session(Self.sessionId))
+        for request in [
+            AppOpenRequest.webLink(Self.webURL),
+            .resourceReference(Self.wikiLink("Route.md", serverId: fixture.serverId)),
+            .resourceReference(Self.wikiLink("Sources", serverId: fixture.serverId)),
+        ] {
+            #expect(await LinkPinMenu.place(for: request, opener: fixture.root.opener) != nil)
+            #expect(await LinkPinMenu.item(for: request, in: fixture.textView) == nil)
+        }
+    }
+
     /// A pinned session's link reads Unpin, and choosing it takes that pin out
     /// of the list the server keeps, as the row's Unpin does.
     @Test func aPinnedSessionLinkUnpinsThatSession() async throws {
@@ -311,7 +330,7 @@ struct LinkPinMenuTests {
         /// Every write to `/pins` the menu's own action sent.
         let writes: OSAllocatedUnfairLock<[Write]>
 
-        init(regular: Bool, pins: String) async throws {
+        init(regular: Bool, pins: String, pinTargets: [String]? = nil) async throws {
             let writes = OSAllocatedUnfairLock(initialState: [Write]())
             let scope = TestURLProtocol.routeScope { request in
                 try LinkPinMenuTests.answer(request, pins: pins, writes: writes)
@@ -320,7 +339,7 @@ struct LinkPinMenuTests {
             let serverId = "sha256:link-pin-\(UUID().uuidString)"
             let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
             let connection = try #require(root.coordinator.connection(for: serverId))
-            connection.setSplitStreamCapabilitiesForTesting(pins: true)
+            connection.setSplitStreamCapabilitiesForTesting(pins: true, pinTargets: pinTargets)
             connection.workspaceStore.upsert(makeTestWorkspace(
                 id: LinkPinMenuTests.workspaceId, name: "Route", hostMount: "/Users/someone/Projects/route"
             ), serverId: serverId)

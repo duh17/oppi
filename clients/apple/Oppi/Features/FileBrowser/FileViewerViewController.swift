@@ -74,26 +74,26 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let apiClient: @MainActor () -> APIClient?
         let audioPlayer: AudioPlayerService?
         let sessionStore: SessionStore?
-        /// The server's pins, where it keeps them, for the … menu's Pin.
-        let pins: @MainActor () -> PinStore?
+        /// The server's pins, where it takes the route, for the … menu's Pin.
+        let pins: @MainActor (PaneRoute) -> PinStore?
 
         init(connection: ServerConnection) {
             apiClient = { connection.apiClient }
             audioPlayer = connection.audioPlayer
             sessionStore = connection.sessionStore
-            pins = { connection.pinsAvailable ? connection.pins : nil }
+            pins = { connection.takesPin($0) ? connection.pins : nil }
         }
 
         init(
             apiClient: APIClient?,
             audioPlayer: AudioPlayerService? = nil,
             sessionStore: SessionStore? = nil,
-            pins: PinStore? = nil
+            pins: @escaping @MainActor (PaneRoute) -> PinStore? = { _ in nil }
         ) {
             self.apiClient = { apiClient }
             self.audioPlayer = audioPlayer
             self.sessionStore = sessionStore
-            self.pins = { pins }
+            self.pins = pins
         }
 
         init(
@@ -102,7 +102,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             self.apiClient = apiClientProvider
             self.audioPlayer = nil
             self.sessionStore = nil
-            self.pins = { nil }
+            self.pins = { _ in nil }
         }
     }
 
@@ -893,9 +893,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// (`ReaderBar.drawsCustomizeItem`).
     private var documentMenu: [UIMenuElement] {
         let pane: [UIMenuElement] = paneFile != nil && !paneMenuElements().isEmpty ? [paneMenu] : []
-        let pin: [UIMenuElement] = pinTarget != nil && services.pins() != nil && !pinMenuElements().isEmpty
-            ? [pinMenu]
-            : []
+        let pin: [UIMenuElement] = pinMenuElements().isEmpty ? [] : [pinMenu]
         return editOwner.menuActions + pane + pin
     }
 
@@ -909,7 +907,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
 
     private func pinMenuElements() -> [UIMenuElement] {
-        guard let target = pinTarget, let pins = services.pins(), let api = services.apiClient(), let view = viewIfLoaded else {
+        guard let target = pinTarget, let pins = services.pins(target), let api = services.apiClient(), let view = viewIfLoaded else {
             return []
         }
         return [PinMenu.toggle(
@@ -1484,7 +1482,7 @@ enum FileBrowserViewerFactory {
                 apiClient: services.apiClient,
                 audioPlayer: services.connection.audioPlayer,
                 sessionStore: services.connection.sessionStore,
-                pins: services.connection.pinsAvailable ? services.connection.pins : nil
+                pins: { [connection = services.connection] in connection.takesPin($0) ? connection.pins : nil }
             )
         )
         viewer.markdownViewportRestore = request.viewportRestore

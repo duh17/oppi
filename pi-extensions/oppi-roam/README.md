@@ -72,6 +72,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - What a plugin sends by itself has the same card, with the plugin's title below the name and an icon of its own, and opens nothing. The name is the one the message was sent under, unless the plugin says another (see "Name who your plugin's messages are from").
 - A new project from the app's New Workspace, in Global, with a folder it helps to find or make.
 - New sessions, renaming, model and thinking level, compacting. A new session in a project that chose no model starts with the nearest one chosen above it. The app shows the model and thinking level a project's new sessions start with, before the first message; where no level is set, your last choice on the phone applies. A message goes only to a model provider, and a host, that you allowed on that phone: else nothing of it is kept, and the app asks and then sends it ([what is checked](../../docs/privacy.md#ai-sharing-consent)). With an app from before that check, a new session's first message waits in the chat for a second tap on Send where a project has another provider than Global. Deleting a session in Oppi archives it in Pi Roam.
+- Pinned chats: yours alone, and the same in Pi Roam's Pinned. They stand in Pi Roam's order, the newest activity first, until you drag one in the app; that order is the app's and stays off Pi Roam's page. An app from before this shows no pins.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
@@ -79,7 +80,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
 - A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
 
-Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
+Not yet: pins of files, folders, links and subagents' chats, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
 ## Set it up
 

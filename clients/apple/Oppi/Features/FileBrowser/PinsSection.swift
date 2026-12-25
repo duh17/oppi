@@ -98,6 +98,11 @@ class PinsSection {
         return (connection.pins, api)
     }
 
+    /// Whether the server can pin `route`.
+    func takesPin(_ route: PaneRoute) -> Bool {
+        hooks.connection()?.takesPin(route) == true
+    }
+
     /// Reads the list again, and the live streams' states a stream pin shows; a screen calls
     /// this as it appears.
     func refresh() {
@@ -589,10 +594,11 @@ enum PinMenu {
     }
 
     /// A session row's Pin or Unpin on `connection`'s server (`session.pin.<id>`
-    /// or `session.unpin.<id>`); nil when that server keeps no pins.
+    /// or `session.unpin.<id>`); nil when that server doesn't pin it.
     static func sessionRowToggle(_ session: Session, connection: ServerConnection?, view: UIView?) -> Toggle? {
-        guard let connection, connection.pinsAvailable, let api = connection.apiClient, let view else { return nil }
-        return toggle(route: .session(session.id), identifiers: ("session.pin.\(session.id)", "session.unpin.\(session.id)"), pins: connection.pins, api: api, view: view)
+        let route = PaneRoute.session(session.id)
+        guard let connection, connection.takesPin(route), let api = connection.apiClient, let view else { return nil }
+        return toggle(route: route, identifiers: ("session.pin.\(session.id)", "session.unpin.\(session.id)"), pins: connection.pins, api: api, view: view)
     }
 
     /// Unpins `saved`, or pins `target` when nothing is saved for it.

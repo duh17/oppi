@@ -66,7 +66,7 @@ import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
 import { PairDevice, sayYesOnly } from "./pair-request.ts";
-import { PinPlace, pinRoutes } from "./pins.ts";
+import { PinPlace, pinRoutes, PINS } from "./pins.ts";
 import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { Checking } from "../pairing/reach.ts";
 import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
@@ -806,6 +806,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               sessionCommands: { version: 1, commands: [...SESSION_COMMANDS] },
               host: { version: 1, sandbox: false, shell: false },
               places: { version: 2 },
+              pins: PINS,
               promptContext: { version: 1 },
               sessionDefaults: { version: 2 },
               ...WRITING,

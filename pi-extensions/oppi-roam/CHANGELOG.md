@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- A chat you pin in the app is pinned in Pi Roam, and the other way round. It needs the app's next version; until then the app shows no pins, as before.
+
 ## [0.61.0]
 
 The first release on npm.

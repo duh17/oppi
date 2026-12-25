@@ -41,9 +41,10 @@ extension ChatViewController {
         let title = chatViews.pills.first { $0.id == id }?.title ?? chatViewListing(id)?.title ?? ""
         let sessionId = sessionId
         let pinMenu: (() -> [UIMenuElement])? = chatViewListing(id)?.pinnable == true ? { [weak self, weak connection] in
-            guard let self, let connection, connection.pinsAvailable, let api = connection.apiClient else { return [] }
+            let route = PaneRoute.panel(session: sessionId, id: id, page: page)
+            guard let self, let connection, connection.takesPin(route), let api = connection.apiClient else { return [] }
             return [PinMenu.toggle(
-                route: .panel(session: sessionId, id: id, page: page),
+                route: route,
                 identifiers: ("chatView.menu.pin", "chatView.menu.unpin"),
                 pins: connection.pins, api: api, view: view
             ).action]

@@ -301,6 +301,8 @@ it("tells an open app when a part comes or goes, once each, and nothing of a plu
 });
 
 it("serves pins to a phone alone, with the answers the app knows", async () => {
+  // Below 3, by which an app that doesn't know `targets` would offer Pin on what is refused here.
+  assert.deepEqual((await get("/server/info")).json.capabilities.pins, { version: 0, targets: ["session"] });
   const { json } = await ask("POST", "/workspaces/global/sessions", { body: '{"name":"Roses"}' });
   const { id } = json.session;
   const pin = (target: object, bearer?: string) => ask("POST", "/pins", { body: JSON.stringify({ target }), ...(bearer === undefined ? {} : { bearer }) });

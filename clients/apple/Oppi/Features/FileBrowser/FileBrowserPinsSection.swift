@@ -151,7 +151,7 @@ final class FileBrowserPinsSection: PinsSection {
     }
 
     private func toggle(for target: PaneRoute, isFolder: Bool, current: Bool) -> PinMenu.Toggle? {
-        guard let (pins, api) = store, let view = presenter?.view else { return nil }
+        guard takesPin(target), let (pins, api) = store, let view = presenter?.view else { return nil }
         let titles = current && isFolder
             ? (String(localized: "Pin This Folder"), String(localized: "Unpin This Folder"))
             : (String(localized: "Pin"), String(localized: "Unpin"))

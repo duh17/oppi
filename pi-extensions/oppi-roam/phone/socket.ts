@@ -19,6 +19,7 @@ import { historyPage, PAGE_MAX, READ } from "./history.ts";
 import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
+import { tellPins } from "./pins.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
 import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
@@ -178,6 +179,8 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     if (JSON.stringify([...places.values()]) !== before) send({ type: "workspaces_changed", emittedAt: Date.now() });
   });
   tellOpened(socket, send, ctx);
+  // Before the app reads its pins, which it does once it is connected.
+  await tellPins(socket, send, ctx);
   // Before the open ones: a phone that was away keeps what it was told of until it is told of its end.
   asked = new Map((await settledLately(inbox, ctx)).map(({ id, session }) => [id, session]));
   if (socket.readyState !== socket.OPEN) return stop();

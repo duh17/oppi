@@ -485,7 +485,7 @@ it("closes sessionSocket and appEvents when a watch ends unexpectedly", async ()
     assert.equal(refusedOnce, true);
     assert.equal(closedWith?.[0], 1011);
 
-    // 2. appEvents: one of its three watches ends unexpectedly -> socket closes with 1011 and other watches stop.
+    // 2. appEvents: one of its watches ends unexpectedly -> socket closes with 1011 and other watches stop.
     let endOneWatch: ((end: { kind: "ended" }) => void) | undefined;
     let stoppedCount = 0;
     let wrappedFirst = false;
@@ -578,7 +578,7 @@ it("closes sessionSocket and appEvents when a watch ends unexpectedly", async ()
     endOneWatch!({ kind: "ended" });
     await waitState("appEvents closed on watch end", () => eventsClosedWith !== undefined);
     assert.equal(eventsClosedWith?.[0], 1011);
-    assert.equal(stoppedCount, 3);
+    assert.equal(stoppedCount, 4, "sessions, places, the Inbox and pins");
   });
 });
 

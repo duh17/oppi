@@ -32,8 +32,8 @@ enum LinkPinMenu {
     }
 
     /// The item for `request`'s menu, resolved when the menu opens: one Pin or
-    /// Unpin, or nothing where a pin cannot name the place (a server that keeps
-    /// no pins, a file it cannot read, a `file://` link to another machine).
+    /// Unpin, or nothing where a pin cannot name the place (a server that does
+    /// not pin its kind, a file it cannot read, a `file://` link to another machine).
     static func element(for request: AppOpenRequest, in view: UIView) -> UIMenuElement {
         UIDeferredMenuElement.uncached { [weak view] completion in
             // The menu asks on the main thread; reading the place may wait on
@@ -50,7 +50,7 @@ enum LinkPinMenu {
     static func toggle(for request: AppOpenRequest, in view: UIView?) async -> PinMenu.Toggle? {
         guard let view, let root = AppRootEnvironment.near(view),
               let place = await place(for: request, opener: root.opener),
-              let (pins, api) = PaneEntries.pins(place.serverId, coordinator: root.coordinator) else { return nil }
+              let (pins, api) = PaneEntries.pins(for: place.route, on: place.serverId, coordinator: root.coordinator) else { return nil }
         return PinMenu.toggle(
             route: place.route,
             identifiers: ("link.menu.pin", "link.menu.unpin"),

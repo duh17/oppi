@@ -339,9 +339,10 @@ extension ChatViewController {
                     try await api.stopInternalURL(scope: scope, sessionId: sessionId, url: url)
                 },
                 pinMenu: { [weak self, weak connection] in
-                    guard let self, let connection, connection.pinsAvailable, let api = connection.apiClient else { return [] }
+                    let route = PaneRoute.read(session: sessionId, url: url)
+                    guard let self, let connection, connection.takesPin(route), let api = connection.apiClient else { return [] }
                     return [PinMenu.toggle(
-                        route: .read(session: sessionId, url: url),
+                        route: route,
                         identifiers: ("internalURL.menu.pin", "internalURL.menu.unpin"),
                         pins: connection.pins, api: api, view: view
                     ).action]

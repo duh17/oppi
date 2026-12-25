@@ -69,6 +69,39 @@ struct PinsContractTests {
         #expect(encoded == reorder["pins"] as? NSArray, "an absent label is left out, not sent as null")
     }
 
+    /// What the connected server pins, by the shape of its `capabilities.pins`.
+    @Test(arguments: [
+        // An Oppi server: every pinnable kind, a subagent's session too.
+        (pins: #"{"version":3}"#, taken: ["session", "child", "files", "browser", "stream"]),
+        // Pi Roam: chats of their own alone.
+        (pins: #"{"version":0,"targets":["session"]}"#, taken: ["session"]),
+        (pins: #"{"version":3,"targets":["session","files"]}"#, taken: ["session", "files"]),
+        // A kind from a newer server, and pins of a shape this app doesn't read.
+        (pins: #"{"version":0,"targets":["hologram"]}"#, taken: []),
+        (pins: #"{"version":0,"targets":[]}"#, taken: []),
+        (pins: #"{"version":2}"#, taken: []),
+    ])
+    @MainActor
+    func offersPinOnlyWhereTheServerTakesIt(_ server: (pins: String, taken: [String])) throws {
+        let connection = ServerConnection()
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.pins = try JSONDecoder().decode(
+            ServerInfo.PinsCapability.self, from: Data(server.pins.utf8)
+        )
+        var child = makeTestSession(id: "lead.7")
+        child.parentSessionId = "lead"
+        connection.sessionStore.upsert(makeTestSession(id: "lead"))
+        connection.sessionStore.upsert(child)
+        let routes: [(String, PaneRoute)] = [
+            ("session", .session("lead")),
+            ("child", .session("lead.7")),
+            ("files", .hostFiles(path: "~/notebook")),
+            ("browser", .browser(try #require(URL(string: "https://oppi.example.invalid/")))),
+            ("stream", .stream("sim")),
+        ]
+        #expect(routes.filter { connection.takesPin($0.1) }.map(\.0) == server.taken)
+    }
+
     @Test func aStatusFromANewerServerReadsAsUnknown() throws {
         let json = #"{"revision":1,"pins":[{"id":"pin_Notebook0001","target":{"kind":"files","origin":"host","path":"~/n"},"createdAt":1,"status":"asleep"}]}"#
         let list = try JSONDecoder().decode(PinsList.self, from: Data(json.utf8))

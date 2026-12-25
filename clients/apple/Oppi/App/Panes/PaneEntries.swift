@@ -90,6 +90,14 @@ enum PaneEntries {
         return (connection.pins, api)
     }
 
+    /// The same for a Pin or Unpin of `route`: nil too where that server doesn't pin its kind.
+    static func pins(
+        for route: PaneRoute, on serverId: String, coordinator: ConnectionCoordinator
+    ) -> (store: PinStore, api: APIClient)? {
+        guard connection(serverId, coordinator)?.takesPin(route) == true else { return nil }
+        return pins(serverId, coordinator: coordinator)
+    }
+
     /// Reads `serverId`'s workspace catalog again for workspace `id`, which it
     /// did not hold (`ServerConnection.refreshCatalog(forUnknownWorkspace:)`);
     /// nil when no read starts.

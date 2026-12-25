@@ -61,7 +61,21 @@ extension ServerConnection {
     }
     /// The server keeps pins as pane routes (`capabilities.pins` v3); without it no Pin item or
     /// Pinned screen shows. An older server's pins have another shape, which this app does not read.
-    var pinsAvailable: Bool { serverCapabilities?.pins?.version ?? 0 >= 3 }
+    /// A server that pins only some kinds names them (`targets`), below v3: an app that
+    /// doesn't read them offers none.
+    var pinsAvailable: Bool {
+        guard let pins = serverCapabilities?.pins else { return false }
+        return pins.version >= 3 || pins.targets?.isEmpty == false
+    }
+    /// Whether this server can pin `route`: every place offers Pin and Unpin by this. Where it
+    /// names its `targets`, a `session` is one of its own, not a subagent's.
+    func takesPin(_ route: PaneRoute) -> Bool {
+        guard pinsAvailable else { return false }
+        guard let targets = serverCapabilities?.pins?.targets else { return true }
+        guard let kind = route.kind, targets.contains(kind) else { return false }
+        if case .session(let id) = route { return sessionStore.session(id: id)?.parentSessionId == nil }
+        return true
+    }
     /// Whether the viewer shows `url`: its scheme is one the server lists in
     /// `capabilities.internalUrlViews`, so a link to it opens the session's viewer.
     func showsInternalURL(_ url: URL) -> Bool {
