@@ -2,10 +2,12 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { person } from "@earendil-works/pi-roam/v1/testing";
+import { whereOf } from "../list.ts";
 import { webp } from "./orchard.ts";
 import { eventually, roam, rolesIn, type Roam } from "./roam.ts";
 
@@ -119,6 +121,34 @@ describe("the list", () => {
     const picture = await r.page<any>((held, ctx) => held.picture({ agent: "grower" }, ctx));
     assert.deepEqual([picture.type, Buffer.from(picture.bytes)], ["image/webp", webp(64, 3)]);
     await assert.rejects(r.page((held, ctx) => held.picture({ agent: "picker" }, ctx)), /no such picture/);
+  });
+
+  it("says of one without a project that it works only in its folder, by the name in its file, and what helps", async () => {
+    const said = async (worksIn: string[]) => {
+      r.write({ picker: { entry: { worksIn } } });
+      const { worksIn: where, projects, cant } = (await r.list()).agents.find(({ id }) => id === "picker")!;
+      assert.deepEqual(projects, []);
+      return [where, cant];
+    };
+    const one = ["~/beds/north (none of your projects)", "It works only in ~/beds/north. None of your projects has this folder: make a project with it."];
+    assert.deepEqual(await said(["~/beds/north"]), one);
+    assert.deepEqual(await said([join(homedir(), "beds/north")]), one);
+    assert.deepEqual(await said([homedir()]), ["~ (none of your projects)", "It works only in ~. None of your projects has this folder: make a project with it."]);
+    // Beside the home folder, not in it.
+    assert.deepEqual(await said([`${homedir()}-old/beds`]), [`${homedir()}-old/beds (none of your projects)`, `It works only in ${homedir()}-old/beds. None of your projects has this folder: make a project with it.`]);
+    assert.deepEqual(await said(["~/beds/north", "/srv/beds"]), ["~/beds/north and 1 more folder (none of your projects)", "It works only in ~/beds/north and 1 more folder. None of your projects has one of them: make a project with one."]);
+    assert.deepEqual(await said(["/srv/beds", "~/beds/north", "~/beds/south"]), ["/srv/beds and 2 more folders (none of your projects)", "It works only in /srv/beds and 2 more folders. None of your projects has one of them: make a project with one."]);
+    r.write();
+  });
+
+  // Pi Roam lets an Admin of Global into every project, so no real person gets here: only the words are asked.
+  it("names a project its reader sees but may not start in, and no folder to one who may not read the agent's file", () => {
+    const picker = { name: "Picker", worksIn: ["~/beds/north", "/srv/beds"] };
+    assert.deepEqual(whereOf(picker, ["Shed"], true), { worksIn: "Shed", noProject: "It works only in Shed, and you may not start sessions there: that takes the role Editor in the project." });
+    const today = "There is no project you may start Picker in.";
+    assert.deepEqual(whereOf(picker, [], false), { worksIn: "None of your projects", noProject: today });
+    assert.deepEqual(whereOf(picker, ["Shed"], false), { worksIn: "Shed", noProject: today });
+    assert.deepEqual(whereOf({ ...picker, worksIn: "everywhere" }, [], true), { worksIn: "Every project outside a closed one", noProject: today });
   });
 
   it("tells an open page of a changed file; a session at work keeps what it began with, and the next one has the new", async () => {

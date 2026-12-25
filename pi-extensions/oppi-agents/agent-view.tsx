@@ -45,12 +45,12 @@ export function AgentView({ agent, agents, held, pictureOf, project, choose, to 
               {agent.purpose !== "" && <Text>{agent.purpose}</Text>}
             </div>
           </div>
-          {agent.cant === null && agent.projects.length > 0 ? (
+          {agent.cant === null ? (
             <NewSession agent={agent} held={held} project={project} choose={choose} />
           ) : (
             <Notice.Root semantic="warning" live={false} data-agent-cant="">
               <Notice.Icon />
-              <Notice.Title>{agent.cant === null ? t("noProjects", agent.name) : t("cant", agent.cant)}</Notice.Title>
+              <Notice.Title>{t("cant", agent.cant)}</Notice.Title>
             </Notice.Root>
           )}
           <Facts agent={agent} agents={agents} pictureOf={pictureOf} link={(id) => to({ agent: id, ...kept })} />

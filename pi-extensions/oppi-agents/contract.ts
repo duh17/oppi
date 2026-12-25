@@ -22,7 +22,7 @@ export const Agent = obj({
   /** What it is for; "" while its file can't be read. */
   purpose: str(),
   whenAgentStarts: WhenAgentStarts,
-  /** "Every project outside a closed one", or "Orchard, Website". */
+  /** "Every project outside a closed one", "Orchard, Website", or without a project "~/orchard (none of your projects)". */
   worksIn: str(),
   /** The projects its reader may start it in now, by name; none for one that can't start. */
   projects: arr(obj({ workspace: WorkspaceId, name: str() })),
@@ -43,7 +43,7 @@ export const Agent = obj({
   /** The SHA-256 of the picture's bytes, which `picture` gives, in base64url; null: it has none. */
   picture: union([str(), nul()]),
   chatStyle: union([oneOf("chat", "full"), nul()]),
-  /** Why it can't start, in whole sentences; null: it can. */
+  /** Why it can't start, in whole sentences, also when only a project is missing; null: it can, in each of `projects`. */
   cant: union([str(), nul()]),
 });
 export type Agent = Static<typeof Agent>;

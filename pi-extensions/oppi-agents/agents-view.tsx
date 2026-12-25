@@ -1,7 +1,9 @@
 // The page of the agents: all of them as a list, or one.
 
 import { Button, EmptyState, Heading, Notice, Text } from "@earendil-works/elanor-react";
-import { ErrorLine, FolderIcon, type ThingViewProps, useAction, useLinks, useMessages, WarningIcon } from "@earendil-works/pi-roam/v1/web";
+import { PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ErrorLine, FolderIcon, type ThingViewProps, useAction, useLinks, useMessages, useRolePlaces, WarningIcon } from "@earendil-works/pi-roam/v1/web";
 import { type MouseEvent, useEffect, useMemo, useState } from "react";
 import { AgentView } from "./agent-view.tsx";
 import styles from "./agents.module.css";
@@ -13,6 +15,8 @@ import { useWork, WorkingNow } from "./working-now.tsx";
 
 export const AGENTS_READ = ["revision"] as const;
 export type AgentsProps = ThingViewProps<typeof AgentsKind, typeof AGENTS_READ, Place>;
+
+const MAKES_SESSION = { makes: SessionWorkspace } as const;
 
 /** What a link to another place of this page takes. */
 export type LinkTo = (place: Place) => { readonly href: string; readonly onClick: (event: MouseEvent) => void };
@@ -27,7 +31,10 @@ export function AgentsPage({ workspace, thing, held, route }: AgentsProps) {
   const { overlap } = loading;
   const [found, setFound] = useState<Agents>();
   const [again, setAgain] = useState(0);
-  // Roles and projects change without the revision, so each page that opens asks anew.
+  /** Where its reader may start sessions, live: another one there, such as a project just made, and the list is asked for anew. */
+  const places = useRolePlaces(PI_WORKSPACE, MAKES_SESSION);
+  const where = places.kind === "ready" ? places.rows.map(({ workspace }) => workspace).join() : "";
+  // Other roles and names change without the revision, so each page that opens asks anew too.
   // biome-ignore lint/correctness/useExhaustiveDependencies: they say when to ask again
   useEffect(() => {
     if (see === undefined) return;
@@ -38,7 +45,7 @@ export function AgentsPage({ workspace, thing, held, route }: AgentsProps) {
     return () => {
       current = false;
     };
-  }, [see, overlap, revision, agent, again]);
+  }, [see, overlap, revision, where, agent, again]);
   const pictureOf = usePictures(held, found?.agents);
   const work = useWork(held) ?? [];
   const to: LinkTo = (place) => ({

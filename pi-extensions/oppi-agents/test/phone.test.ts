@@ -69,10 +69,15 @@ it("says on an agent's page what Pi Roam's own page says, and nothing of one the
 });
 
 it("says why one can't start, and starts none", async () => {
-  r.write({ grower: { entry: { picture: "grower.webp" } }, picker: { entry: { worksIn: [join(r.dir, "Nowhere")] } }, taster: { role: " " } });
+  r.write({ grower: { entry: { picture: "grower.webp" } }, picker: { entry: { worksIn: ["~/beds"] } }, taster: { role: " " } });
   const { agents } = await ask("GET /agents");
-  assert.deepEqual(agents.map(({ cant }: Json) => cant), [undefined, undefined, "Can't start. There is no project you may start Picker in.", "Can't start. Its role text is empty or longer than 100,000 characters."]);
+  const NONE = "Can't start. It works only in ~/beds. None of your projects has this folder: make a project with it.";
+  assert.deepEqual(agents.map(({ cant }: Json) => cant), [undefined, undefined, NONE, "Can't start. Its role text is empty or longer than 100,000 characters."]);
   await assert.rejects(start("taster"), { message: "Can't start. Its role text is empty or longer than 100,000 characters." });
+  const { agent } = await ask("GET /agents/:id", { params: { id: "picker" } });
+  assert.deepEqual([agent.cant, agent.facts[0]], [NONE, { title: "Works in", text: "~/beds (none of your projects)" }]);
+  await assert.rejects(start("picker"), { message: NONE });
+  r.write({ picker: { entry: { worksIn: [join(r.dir, "Desk")] } } });
   await assert.rejects(start("picker"), { message: "Picker can't start in that project. Nothing was started." });
   await assert.rejects(start("hermit"), /isn't offered any more/);
   r.write({ grower: { entry: { picture: "grower.webp" } } });

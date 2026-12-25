@@ -1,5 +1,6 @@
 // The agents as one person may see them.
 
+import { homedir } from "node:os";
 import { type Ctx, PI_WORKSPACE, type PiRoamPrincipal, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { Agent, Agents } from "./contract.ts";
 import type { Read, Saved, Thinking } from "./folder.ts";
@@ -16,6 +17,29 @@ const limitsOf = ({ starts, allowed }: Saved): string | null => {
   const can = allowed.includes("bash") ? "run commands" : allowed.includes("write") || allowed.includes("edit") ? "change files" : undefined;
   return can === undefined ? null : `It can ${can}, so these limits are rules, not walls.`;
 };
+
+/** `path` as an agent's file has it, `~` for the home folder. */
+const shortOf = (path: string) => (`${path}/`.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
+
+/**
+ * Where an agent works, `names` being the projects its reader sees, and why they can start it in none of them. Its folders
+ * are from its file, so only an `admin` is told them. A project they don't see is said to nobody: to them there is none.
+ */
+export function whereOf({ name, worksIn }: Pick<Saved, "name" | "worksIn">, names: readonly string[], admin: boolean): { readonly worksIn: string; readonly noProject: string } {
+  const noProject = `There is no project you may start ${name} in.`;
+  if (worksIn === "everywhere") return { worksIn: "Every project outside a closed one", noProject };
+  const [first, ...more] = admin ? worksIn : [];
+  if (names.length > 0) {
+    const seen = names.join(", ");
+    return { worksIn: seen, noProject: first === undefined ? noProject : `It works only in ${seen}, and you may not start sessions there: that takes the role Editor in the project.` };
+  }
+  if (first === undefined) return { worksIn: "None of your projects", noProject };
+  const folders = `${shortOf(first)}${more.length === 0 ? "" : ` and ${more.length} more folder${more.length === 1 ? "" : "s"}`}`;
+  return {
+    worksIn: `${folders} (none of your projects)`,
+    noProject: `It works only in ${folders}. None of your projects has ${more.length === 0 ? "this folder: make a project with it" : "one of them: make a project with one"}.`,
+  };
+}
 
 /** Whether they are Admin of Global: the files tell about their owner, so only they read them here. */
 const isAdmin = (host: Host, by: PiRoamPrincipal, ctx: Ctx): Promise<boolean> =>
@@ -52,9 +76,10 @@ export async function listFor(host: Host, { agents, problem }: Read, by: PiRoamP
     agents: seen.map((agent): Agent => {
       const { id, name, purpose, whenAgentStarts, tools, without, picture, chatStyle, cant, model, role, file } = agent;
       const { names, projects } = works.get(id)!;
+      const { worksIn, noProject } = whereOf(agent, names, admin);
       return {
-        id, name, purpose, whenAgentStarts, projects, picture, chatStyle, cant, tools: [...tools], limits: limitsOf(agent), without: [...without],
-        worksIn: agent.worksIn === "everywhere" ? "Every project outside a closed one" : names.length > 0 ? names.join(", ") : "None of your projects",
+        id, name, purpose, whenAgentStarts, projects, picture, chatStyle, tools: [...tools], limits: limitsOf(agent), without: [...without],
+        worksIn, cant: cant ?? (projects.length === 0 ? noProject : null),
         mayStart: agent.mayStart.flatMap((other) => (named.has(other) ? [{ id: other, name: named.get(other)! }] : [])),
         model: models.find((each) => each.id === model.id)?.name ?? model.id,
         thinking: model.id === "" ? "" : THINKING[model.thinking],

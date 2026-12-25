@@ -53,8 +53,6 @@ const worded = (route: Route): Route => async (request, ctx) => {
 const t = messages.in(undefined);
 /** The app names a picture by its bytes, and keeps it under that name. */
 const iconOf = ({ picture }: Pick<Agent, "picture">): { readonly icon?: Icon } => (picture === null ? {} : { icon: { kind: "image", assetId: `ia_${picture}` } });
-/** Why it can't be started from here; undefined: it can. */
-const cantOf = ({ name, cant, projects }: Agent) => (cant !== null ? t("cant", cant) : projects.length === 0 ? t("noProjects", name) : undefined);
 const list = (each: readonly string[]) => each.filter(Boolean).join(" · ");
 
 /** What an agent's page says of it, in order, as Pi Roam's own page does (`Facts` in `agent-view.tsx`). */
@@ -90,14 +88,13 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       const [{ agents, problem }, models] = await Promise.all([listFor(roam(), files, personOf(ctx), ctx), modelsIn(PI_WORKSPACE, ctx)]);
       const summary = (agent: Agent) => {
         const { model } = files.agents.find(({ id }) => id === agent.id)!;
-        const cant = cantOf(agent);
         return {
           id: agent.id, name: agent.name, ...iconOf(agent), status: "active",
           ...(agent.purpose === "" ? {} : { description: agent.purpose }),
           ...(agent.chatStyle === null ? {} : { chatStyle: agent.chatStyle }),
           ...(model.id === "" ? {} : { sessionDefaults: { model: models.find(({ id }) => id === model.id)?.shown ?? model.id, thinkingLevel: model.thinking } }),
           launchConstraints: { allowedWorkspaceIds: agent.projects.map(({ workspace }) => workspace) },
-          ...(cant === undefined ? {} : { cant }),
+          ...(agent.cant === null ? {} : { cant: t("cant", agent.cant) }),
           // The app shows none of these where nothing can be changed.
           version: 1, createdAt: 0, updatedAt: 0,
         };

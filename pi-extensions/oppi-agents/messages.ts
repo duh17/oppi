@@ -16,7 +16,6 @@ export const messages = agentsPlugin.messages({
     cant: (why: string) => `Can't start. ${why}`,
     gone: "This agent isn't here",
     goneMore: "It was removed, or it isn't offered to you.",
-    noProjects: (name: string) => `Can't start. There is no project you may start ${name} in.`,
     worksIn: "Works in",
     canDo: "Can do",
     without: "Starts without",

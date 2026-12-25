@@ -99,7 +99,7 @@ It is the format of Oppi's saved agents. What Pi Roam has no counterpart for, su
 | `picture`, `chatStyle` | The name of a file in `pictures/`; `chat` or `full` |
 | `plugins` | Beside `agents`: what a plugin in an agent's file is called in Pi Roam, by the namespaces of its tools. An agent with a tool list can't have `pi__control__plugins` or `pi__control__tools`: with them it could switch off what limits it |
 
-A change counts for the next session; one at work keeps what it began with. When something is wrong with an agent, or two have one name, it can't start and the page says why. When `roam.json` can't be read, no agent is offered.
+A change counts for the next session; one at work keeps what it began with. When something is wrong with an agent, or two have one name, it can't start and the page says why. So it does for one that works only in folders no project of yours has: it names the folder, and can start as soon as you make a project with it. When `roam.json` can't be read, no agent is offered.
 
 ## Starting
 
