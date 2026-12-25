@@ -16,6 +16,7 @@ import { ExtrasPart } from "./extras.tsx";
 import { PairPart } from "./pair.tsx";
 import styles from "./pairing.module.css";
 import { PhoneIcon } from "./phone-icon.tsx";
+import { WritingPart } from "./writing.tsx";
 
 export function pairingPage(self: FacetSelf): void {
   self.contribute(PiSettings, [{ slot: "this-pi", part: oppiMobile.id("setup"), order: 20, component: OppiRow }]);
@@ -77,6 +78,7 @@ function OppiView({ focus }: AppProps) {
             <DevicesPart />
             <PairPart />
             <AlertsPart />
+            <WritingPart />
             <ExtrasPart />
           </>
         ) : (

@@ -28,6 +28,7 @@ import { dropTouched, tellTouched } from "./touched.ts";
 import { checkLimit, inTime, requireAllowed, requireAnswerAllowed } from "./sharing.ts";
 import { allowed, answeringModels, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
+import { writtenOnPhone } from "./writing.ts";
 
 /** The commands a focused socket runs; the app hides what isn't here (`capabilities.sessionCommands`). */
 export const SESSION_COMMANDS = [
@@ -782,6 +783,7 @@ class Chat {
     const steers = command === "steer" || (command === "prompt" && frame.streamingBehavior === "steer");
     const whenBusy: WhenBusy = steers ? "steer" : "followUp";
     ack("accepted");
+    await writtenOnPhone(this.#asServer, this.#open);
     await send.submit({ parts, whenBusy, requestId: turn ?? uuidv7() }, this.#ctx);
     if (turn) markSent(this.#ctx, this.#open.id, this.#open.conversation, turn);
     consumeUploads(attachments);

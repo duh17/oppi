@@ -5,7 +5,7 @@
 // alone. Roam has no place for it on the project itself: a workspace kind's facts are its own plugin's to set, and a thing
 // in the project would come down to everything inside it and stand in every list of things there.
 
-import { allow, constant, contribute, type Ctx, deny, type FacetHost, forbidden, type PersonId, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, until, untilAborted, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { allow, constant, contribute, type Ctx, deny, type FacetHost, forbidden, type PersonId, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, sessionOf, until, untilAborted, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { isOneEmoji, type JsonRecord } from "../core/oppi.js";
@@ -14,6 +14,7 @@ import { messages } from "../phone/messages.ts";
 import { Extras } from "../pairing/extras.ts";
 import { refused } from "../phone/follow.ts";
 import { PhoneCapabilities } from "../phone/phones.ts";
+import { Writing } from "../phone/writing.ts";
 import { oppiMobile } from "../plugin.ts";
 import { Chosen, type ChosenIcons, composeChosen, NO_ICONS } from "./chosen.ts";
 import { type Icon, type IconRow, type PlainIcon, ProjectIcons } from "./contract.ts";
@@ -42,6 +43,7 @@ export function icons(host: FacetHost<PiRoamPrincipal>): void {
     implement: () => ({}),
     workspaceGone: async (project, ctx) => {
       await (await ctx.get(IconStore, {})).drop({ project }, ctx);
+      await (await ctx.get(Writing, {})).drop({ session: sessionOf(project) }, ctx);
     },
   });
 

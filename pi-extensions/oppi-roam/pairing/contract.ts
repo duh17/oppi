@@ -137,6 +137,16 @@ export const PhoneExtras = oppiMobile.remote("phone-extras", {
   methods: { choose: method(obj({ name: ExtraName, on: bool() })) },
 });
 
+/** "Write for the phone" (`phone/writing.ts`), for the whole Pi. */
+export const PhoneWriting = oppiMobile.remote("phone-writing", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: { on: bool() },
+  methods: { choose: method(obj({ on: bool() })) },
+});
+
 /**
  * What a link into the app needs (`open-in.tsx`). `server`: this Pi's fingerprint. Null for whoever can't use such a link:
  * anybody but the machine's owner, whom every phone paired here acts as, and the owner too while no phone is paired.

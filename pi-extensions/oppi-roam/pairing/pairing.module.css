@@ -257,3 +257,13 @@
   padding-block-end: var(--semantic-dimension-space-padding-small);
   text-align: center;
 }
+
+/* What agents are told, as they get it. */
+.told {
+  margin: 0;
+  margin-inline: var(--semantic-dimension-space-padding-small);
+  color: var(--semantic-color-text-secondary);
+  font: var(--semantic-typography-ui-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -14,6 +14,7 @@ The first release on npm.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
 - A chat you pin in the app is pinned in Pi Roam too, and the other way round.
 - Pin a document, a board or any other thing in the app, beside your pinned chats.
+- "Write for the phone": in the chats you write to from the phone, agents know what the app can draw, such as pictures, charts and tables. Off until you turn it on in Settings, Oppi, where you read what they are told.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
 - "Open in Oppi…" in Pi Roam: a code to scan and a link that open a chat, a document or a board on your phone.
 - A project's page ends with "Settings": all its agents get, each with whether it is on and which place sets it. Read instructions and skills, see the state of MCP servers, tools, models and plugins, and who has access.

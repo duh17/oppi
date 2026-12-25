@@ -17,6 +17,7 @@ import { settings } from "./pairing/settings.ts";
 import { PairDevice } from "./phone/pair-request.ts";
 import { phone } from "./phone/server.ts";
 import { phoneTool } from "./phone/tool-server.ts";
+import { writing } from "./phone/writing.ts";
 
 export default defineFacet((host, self) => {
   serveRequestTypes(self, [PairDevice, DevicePaired, Ask, SessionFailed]);
@@ -26,6 +27,7 @@ export default defineFacet((host, self) => {
   phone(host, self, fileReads);
   inbox(host);
   phoneTool(host);
+  writing(host);
   chats(host);
   questions(host, fileReads);
   icons(host);

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { type Browser, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
+import { WRITING_GUIDE } from "../phone/writing-guide.ts";
 import { certificate, httpsFront, namedFront } from "./front.ts";
 import { freePort, inviteIn, openPage, otherAdmin, otherOwner, type Pi, pi, scripted, state } from "./setup.ts";
 
@@ -104,6 +105,19 @@ describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
     await page.evaluate(`[...document.querySelectorAll('[data-oppi-unpair-ask] button')].at(-1).click()`);
     await page.wait(`document.querySelector('[data-oppi-device="Kitchen"]') === null`);
     await page.wait(`document.activeElement?.matches('[data-oppi-devices]')`);
+    await page.leave();
+    assert.deepEqual(page.errors, []);
+  });
+
+  it("shows what agents are told in chats from the phone, and switches it", async () => {
+    const page = await open();
+    const on = "document.querySelector('[data-oppi-writing-switch]')?.getAttribute('aria-checked')";
+    await page.wait(`${on} === "false"`);
+    assert.equal(await page.evaluate("document.querySelector('[data-oppi-told]').textContent"), WRITING_GUIDE);
+    await page.click("[data-oppi-writing-switch]");
+    await page.wait(`${on} === "true"`);
+    await page.click("[data-oppi-writing-switch]");
+    await page.wait(`${on} === "false"`);
     await page.leave();
     assert.deepEqual(page.errors, []);
   });

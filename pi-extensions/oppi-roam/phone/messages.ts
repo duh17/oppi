@@ -249,6 +249,11 @@ export const messages = oppiMobile.messages({
     alertsOwnText: "Only for an Oppi you built and signed yourself. The app from the App Store or TestFlight needs Oppi's own relay.",
     alertsOwnLabel: "Relay",
     alertsPlace: "https://push.example.com",
+    /** Write for the phone. */
+    writingTitle: "Chats from the phone",
+    writingSwitch: "Write for the phone",
+    writingWhat: "In each chat you write to from the phone, agents are told what the app can draw, such as pictures, charts and tables, from your first message there on. For the whole Pi. Other chats, subagents and scheduled sessions aren't told. Off, it is gone from a chat's next answer.",
+    writingText: "What agents are told",
     /** Extras. */
     extrasTitle: "Extras",
     extrasQuestions: "Agents' questions",

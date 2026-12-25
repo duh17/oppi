@@ -8,8 +8,9 @@ import { lasting } from "../inbox/lasting.ts";
 import { messages } from "../phone/messages.ts";
 import { Fingerprint } from "../phone/links.ts";
 import { PairedPhones } from "../phone/phones.ts";
+import { Writing } from "../phone/writing.ts";
 import { oppiMobile } from "../plugin.ts";
-import { PhoneAddress, PhoneAlerts, PhoneLinks, PhonePairing } from "./contract.ts";
+import { PhoneAddress, PhoneAlerts, PhoneLinks, PhonePairing, PhoneWriting } from "./contract.ts";
 import { addressFrom, addressNow, coreOf, fromOf, PairingCore, pairingCore, refusal } from "./core.ts";
 import { phoneExtras } from "./extras.ts";
 import { watchNotices } from "./notices.ts";
@@ -167,6 +168,19 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
   }, { admit: admitMachineOwner });
 
   phoneExtras(host, ownBrowser);
+
+  host.serve(PhoneWriting, (_params, _principal, _admitted, self) => {
+    const mine = ownBrowser(self);
+    const store = self.get(Writing, {});
+    return {
+      on: self.derive([store.on], ([on]) => on),
+      choose: async (choice, ctx) => {
+        mine(ctx);
+        await store.choose(choice, ctx);
+        return null;
+      },
+    };
+  }, { admit: admitMachineOwner });
 
   host.serve(PhoneLinks, (_params, principal, self) => {
     const owner = self.get(MachineOwner, {});

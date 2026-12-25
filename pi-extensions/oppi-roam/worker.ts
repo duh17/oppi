@@ -5,6 +5,7 @@ import { questionsWorker } from "./ask/worker.ts";
 import { setupHelpWorker } from "./pairing/help-worker.ts";
 import { phoneToolWorker } from "./phone/tool-worker.ts";
 import { commentsWorker, phoneWorker } from "./phone/worker.ts";
+import { writingWorker } from "./phone/writing-worker.ts";
 
 export default defineFacet((host, self) => {
   phoneWorker(host);
@@ -12,4 +13,5 @@ export default defineFacet((host, self) => {
   phoneToolWorker(host);
   questionsWorker(host);
   setupHelpWorker(host);
+  writingWorker(host, self);
 });

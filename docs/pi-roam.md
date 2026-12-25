@@ -61,6 +61,7 @@ Once the page says that your phone is paired, your projects and chats are in the
 - **Phones and iPads:** see your devices, rename or unpair one, and let a waiting one in. Unpair a lost phone here at once.
 - **Pair another device…:** a code for the next phone or tablet.
 - **Alerts:** turn on [alerts on your devices](notifications.md#on-pi-roam). They are off at first.
+- **Chats from the phone:** **Write for the phone**, off at first, tells agents what the app can draw, in the chats you write to from the phone. The page shows the text they get.
 - **Extras:** two things that change Pi Roam itself, both off at first. **Agents' questions** let agents ask with pictures, files and reasons, and give every agent two more tools and a line in its prompt. **Project icons** replace the folder in Pi Roam's sidebar and show in the app.
 
 Each newly paired device also stands in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out a browser doesn't unpair a device. A device that was not used for 30 days must pair again.

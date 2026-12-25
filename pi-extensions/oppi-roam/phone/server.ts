@@ -89,6 +89,7 @@ import { mended } from "./text.ts";
 import { sessionChanges, sessionDiff } from "./touched.ts";
 import { usageNow } from "./usage.ts";
 import { addFile, prepareAdd, saveText, WRITING } from "./write.ts";
+import { writtenOnPhone } from "./writing.ts";
 
 /** Oppi's HTTP protocol, as its server says it in `/health`. */
 const PROTOCOL = 2;
@@ -998,6 +999,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               const send = allowed(withTicks(opened.feed, "send"), "send to it");
               const attachments = (body.attachments as { id: string; name: string }[] | undefined) ?? [];
               const parts = await messageParts(ctx, opened, { message: prompt, uploads: mentionsOf(id, attachments) }, localMachine());
+              await writtenOnPhone(asServer(ctx), opened);
               await send.submit({ parts, whenBusy: "followUp", requestId: kept.requestId as never }, ctx);
               consumeUploads(attachments);
             }

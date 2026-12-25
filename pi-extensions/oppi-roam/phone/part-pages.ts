@@ -36,8 +36,8 @@ export type PhoneEntry = {
   /** Of the names in Oppi's `extension-surface-icons.ts`. */
   readonly icon: string;
   readonly order: number;
-  /** Where `/server/info` lists it: sidebar (default) or chat (`session:<id>` scope). */
-  readonly at?: "sidebar" | "chat";
+  /** Where `/server/info` lists it: sidebar (default), the app's page of this server's settings, or chat (`session:<id>` scope). */
+  readonly at?: "sidebar" | "settings" | "chat";
   /** Chat view options (`/server/info` `chat`). */
   readonly opens?: "drawer" | "pane";
   readonly size?: "narrow" | "regular" | "wide";
@@ -57,9 +57,10 @@ export const composeEntries = (table: RegistryTable<PhoneEntry>) => table.map(({
 
 /** The entries as `/server/info` lists them for `ctx`'s phone. */
 export const listed = (entries: readonly PhoneEntry[], ctx: Ctx) => {
+  // The app reads a settings row from the same list, and one from before `at` knows it by `settings`.
   const sidebar = entries
-    .filter((entry) => (entry.at ?? "sidebar") === "sidebar" && (entry.inSidebar?.(ctx) ?? true))
-    .map(({ id, title, icon, order }) => ({ id, title, icon, order, scopes: ["server"], at: "sidebar" }));
+    .filter((entry) => entry.at !== "chat" && (entry.inSidebar?.(ctx) ?? true))
+    .map(({ id, title, icon, order, at = "sidebar" }) => ({ id, title, icon, order, scopes: ["server"], at, ...(at === "settings" ? { settings: {} } : {}) }));
   const chat = entries
     .filter((entry) => entry.at === "chat")
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))

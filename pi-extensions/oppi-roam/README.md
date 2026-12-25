@@ -28,7 +28,7 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 ## Settings
 
-The phone's address, alerts, agents' questions and project icons are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer, are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+The phone's address, alerts, [Write for the phone](#write-for-the-phone), agents' questions and project icons are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer (but Write for the phone), are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
 
 | File | What it sets |
 | --- | --- |
@@ -58,6 +58,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - A chat's Outline: all it shows, in one list to search, and a tap that leads to any of it, to the first message too.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. An answer to an agent goes only to a model provider, and a host, that you allowed on that phone: else it isn't kept, and the app asks and then sends it. The same holds for a run your answer to a plugin starts, if the plugin [says which model it uses](#say-who-asks), as [`oppi-schedule`](https://www.npmjs.com/package/oppi-schedule) does for **Run again**. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - [Questions with more to them](#questions-from-agents), off until you tick them: formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
+- [Write for the phone](#write-for-the-phone), off until you turn it on: agents know what the app can draw.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
 - Why a session failed, by the first line of its error, wherever it is listed.
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
@@ -93,9 +94,10 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 2. **Pair a phone** shows a code. Install [Oppi](https://apps.apple.com/app/id6759307154), open it and scan the code. It is for one device and ten minutes, and whoever scans it can use this Pi as you. It goes from the page when it is used or runs out, and when you leave the page. A restart of Pi Roam or an update of this plugin ends an unused code: make a new one.
 3. **Phones and iPads** lists your devices: rename one here, or unpair it. A device that waits for a yes shows here too.
 4. **Alerts** are off until you turn them on.
-5. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
+5. **Chats from the phone** has [Write for the phone](#write-for-the-phone), off until you turn it on, with the text agents then get.
+6. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
 
-What your files say of the two comes first.
+What your files say of the two extras comes first.
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
 
@@ -246,6 +248,17 @@ Instead of the switch you can name the relay in a file, `oppi.mobile.alerts.json
 ### When a session fails
 
 It stands in your Inbox, on the phone and in Pi Roam, until it works again, you open it, or you press Seen. Pi Roam lets only you close such an entry, so this plugin answers "Seen" in your name.
+
+## Write for the phone
+
+Off until you turn it on, on the page [Oppi](#set-it-up) or in the app under Settings, your server, **Write for the Phone**. It holds for the whole Pi. Both show the text agents get, whole; it can't be changed yet.
+
+With it on, a chat's agent is told what the app can draw as soon as you send that chat a message from the phone: pictures and maps in place, charts, narrow tables, formulas. The chat keeps that text from then on, word for word, also when you go on at the computer and after an update of this plugin. A text that came and went with each message could make the provider read the whole chat anew each time. It is about 230 tokens long.
+
+- **Only chats you write to from the phone.** Any other has the prompt it had without this. Subagents aren't told: one that starts with a copy of such a chat has the text in what it copied, and loses it with its first request. Nor is a scheduled session or another agent's, until you write there from the phone.
+- **It asks only for what reads well in both places.** Pi Roam's own page draws Mermaid, tables and formulas as well. A picture or a map in place shows there as its words alone, so agents name the file beside it as they always do. Vega-Lite charts and `[[links]]`, which the app draws, are left out: the page shows them as typed.
+- **A picture shows in the app when its file is in the project's folder.** One elsewhere, as in a worktree the chat works in, doesn't, nor does one named by its absolute path.
+- **Turned off,** it is gone from each chat's next answer on, and comes back to the same chats with the switch. Each change can make the provider read the chat anew once.
 
 ## Your phone, for agents
 
@@ -451,7 +464,7 @@ For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam'
 
 Where a message goes is the `baseUrl` of `SessionModels`' definition of its model, unless a sign-in names another: `authorize` of the provider's kind says so. Of pi-ai's own providers only GitHub Copilot's does, which `phone/sharing.ts` names and `test/sharing.test.ts` checks, and Azure's settings. A provider with settings answers it only for a model and its revision, which a session's worker reads from `WorkerDefinitions`. Pi Roam doesn't export that either: `phone/sharing.ts` declares it again, to the letter, and the same test notices.
 
-And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
+And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins`, by which Write for the phone comes into the prompt too, and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 
 Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer, and lists it by its name alone.
 
