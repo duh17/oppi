@@ -102,6 +102,8 @@ describe("a fresh Pi", () => {
     const stranger = await httpsFront(certificate(), () => gate);
     const plain = createServer((socket) => void socket.on("error", () => {}).end("SSH-2.0-x\r\n")).listen(0, "127.0.0.1");
     await new Promise((resolve) => plain.once("listening", resolve));
+    // Pi Roam makes its page at the first request, which can take longer on a busy computer than a try waits.
+    await (await fetch(`http://127.0.0.1:${its.roam.server.port}/`)).text();
     const tried = (url: string) => its.page(async ({ address, ctx }) => address.check({ url, take: true }, ctx));
     // One after the other: each has its own time limit, which many at once on a busy computer could reach.
     const results: Record<string, { result: string }> = {};

@@ -191,7 +191,8 @@ function main(args: string[]): void {
     else if (arg.startsWith("-")) throw new Error(usage);
     else ref = arg;
   }
-  const sources = [...ROAM_PLUGINS.map(pluginFolder), "server", "protocol"];
+  // The example is packed nowhere: a test of oppi-roam runs it.
+  const sources = [...ROAM_PLUGINS.map(pluginFolder), "pi-extensions/example-recipes", "server", "protocol"];
   const uncommitted = ref ? "" : run(["git", "status", "--porcelain", "--", ...sources], ROOT);
   if (uncommitted) throw new Error(`Commit these first, or name the commit to pack:\n${uncommitted}`);
   const commit = run(["git", "rev-parse", "--verify", `${ref || "HEAD"}^{commit}`], ROOT).trim();
