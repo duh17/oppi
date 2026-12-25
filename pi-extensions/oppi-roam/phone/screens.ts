@@ -10,8 +10,9 @@ import { archiveAct, archiveScreen } from "./archive.ts";
 import { placeAct, placeScreen } from "./defaults.ts";
 import { CHAT_INDEX_ID, type PhoneEntry } from "./part-pages.ts";
 import { isGone, type Page } from "./follow.ts";
-import { itemPage, type Roam } from "./items.ts";
+import { itemPage } from "./items.ts";
 import { placePage, treePage } from "./places.ts";
+import { settingsScreen, textPage, type Texts } from "./project-settings.ts";
 import { renewalOf, sendFrame } from "./socket.ts";
 
 const VERSION = 1;
@@ -26,7 +27,7 @@ const FAILED_TRIES = 8;
 const SERVER_ONLY: ReadonlySet<unknown> = new Set(["oppi.places", "oppi.place", "oppi.place.page", "oppi.item"]);
 
 /** What the pages need of the plugin. */
-export type Screens = Roam & {
+export type Screens = Texts & {
   readonly host: Pick<Host<PiRoamPrincipal>, "root">;
   readonly entries: () => readonly PhoneEntry[];
   /** This Pi's fingerprint, for its links. */
@@ -96,10 +97,10 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = archiveScreen(page, screens.server()) ?? placeScreen(page, screens, draws);
+      const found = archiveScreen(page, screens.server()) ?? settingsScreen(page, screens) ?? placeScreen(page, screens, draws);
       return found ? { page: found } : { ended: "gone" };
     }
-    if (entryId === "oppi.item") return { page: itemPage(page, draws, screens) };
+    if (entryId === "oppi.item") return { page: textPage(page, draws, screens) ?? itemPage(page, draws, screens) };
     if (entryId === CHAT_INDEX_ID) return { ended: "unsupported" };
     const entry = entries.find(({ id }) => id === entryId);
     if (entry === undefined) return { ended: "gone" };

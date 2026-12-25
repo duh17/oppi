@@ -78,12 +78,12 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
-- **More**, the last row of a project's page: its instructions, tools and other settings. What the app can't show itself says "on computer" there, as everywhere.
+- **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
 - [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
 - A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
 
-Not yet: pins of files, folders, links and subagents' chats, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
+Not yet: pins of files, folders, links and subagents' chats, changing a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
 ## Set it up
 
@@ -175,6 +175,18 @@ A save replaces the version you opened. If the file changed on the computer mean
 A saved text keeps its owner, its group and its rights: who may read and change it, and whether it runs. One whose owner or group can't be kept is refused. Access lists and extended attributes aren't kept. This plugin puts it in place on the computer itself, for people who have Use there. What it can't rule out: a program that changes the file in the instant between the plugin's last look and the swap loses its change. For a file you add that instant is longer, since Pi Roam writes the whole file to the disk in it.
 
 Links, files outside the project's folder and files on a computer that is switched off can't be changed either.
+
+## What a project's agents get
+
+**Settings**, at the end of a project's page, lists what its agents get from the project itself and from the places above it: instructions and AGENTS.md files, skills, prompts, plugins, MCP servers, tools, models and providers, machines, and whatever else Pi Roam or a plugin has as a setting. It is what Pi Roam's own Settings of that project lists, and it follows changes while it is open. It is there to read: to change something, use Pi Roam on your computer. Only [Session defaults](#what-works) can be changed here, on their own page.
+
+- **Each row** says whether it is on, and "Set here" or "From" and the place, a folder for a file. What a nearer setting replaces isn't listed. What is disabled here has a list of its own, at the end. A long list shows its first rows, those set here before the others, and "All 12 skills" leads to the rest, with a search. The last row leads to what comes from above and is only a name here, such as the vault.
+- **A tap** opens the text of instructions, a skill, a prompt or an AGENTS.md file in the app's reader (of a skill and a prompt without the front matter, which the row says), and for the others a page: which tools are on, an MCP server's state and tools, a provider's models, a plugin's version. What the phone knows no more of than its name says "on your computer". With `"pages": true` that opens Pi Roam's own page, and every setting's page has a way there.
+- **You see what you may see in Pi Roam**, and no more: plugins are for owners.
+- **No secrets.** Of an MCP server's address you see the host, of its program the bare name. Keys, headers, variables, what a program is started with, and an error's own words stay on the computer, and a file that holds credentials isn't shown. The text of instructions and of such files comes as it was written, so a key somebody wrote into one shows, as it does to every agent there.
+- **An MCP server's page connects to it**, as in Pi Roam: a program starts, and ends once nobody uses it. The list starts none, so it doesn't say which servers can't connect.
+- **On another machine** the phone looks only when you ask: if new sessions of a project work there, Settings has a row such as "Skills on Attic", and opening that, or one of its texts, connects to the machine.
+- Skills, prompts and AGENTS.md files are those a new session of the project would get. A file you have open is read again when you open it again, or when the list of files changes.
 
 ## Links
 
@@ -298,7 +310,7 @@ It signs in by the owner's link and out again, also when it fails or is ended wi
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
 
-Of its settings, a place's page shows only Session defaults itself; the others are behind its last row, **More** (`<id>/more/0`). Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
+Of its settings, a place's page shows only Session defaults itself; all are behind its last row, **Settings** (`<id>/settings`, a section's whole list `<id>/settings/<section>`, one of them `<id>/setting/<thing>`). They are drawn from `inbox/effects.ts`, which has the words of Pi Roam's own kinds, and from the interface a kind implements: Pi Roam's agent tools, model providers and machines. A kind of yours stands there by its name, and with its place. A text there is an item of its own, `<what>.<place>.<key>`, that leads only to what the lists have at that moment. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
 
 **A link's thing.** `capabilities.things` (`{ "version": 1, "origins": […] }`) says that this Pi answers the two requests below, and under which web origins its own addresses may appear. Both answer 404 with the same words for whatever is gone, not the person's to see, or malformed.
 
@@ -422,15 +434,15 @@ const { found } = await host.root(async (ctx) => {
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-five objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-nine objects:
 
-- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`, `ShareList`.
+- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `ManagedThingsList`, `TargetNames`, `ShareList`, and `ControlPlugins` for the plugins.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, `SessionAccess`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
 - A failed session: `SessionHere`.
 - Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits or was paired, `Things` and `RequestOutcomeOf`.
-- What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
+- What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`. Pi Roam doesn't export that one, nor `SkillsList` and `AgentsFilesList`: `phone/found.ts` declares them again, to the letter, so compare them at each update (`test/composer.test.ts` and `test/project-settings.test.ts` notice).
 
 For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For **Open in Oppi…**, the page's registry `CodingRailActions`, a command, a modal route, and `~thing/<id>`, by which the Coding app's address names a thing open beside its chat; no contract has that, and without it the command would open the chat. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 
@@ -438,7 +450,7 @@ Where a message goes is the `baseUrl` of `SessionModels`' definition of its mode
 
 And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins` and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 
-Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer.
+Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer, and lists it by its name alone.
 
 ## Reach it from a phone
 

@@ -176,6 +176,7 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
     host: server.host,
     entries: () => server.host.usableRegistry(PhoneEntries)?.value ?? [],
     server: () => server.host.usableRegistry(Fingerprint)?.value,
+    local: () => ({ home: server.home, dataDir: server.dataDir }),
   };
   const raw = (words: string) => socket.emit("message", words);
   const say = (frame: JsonRecord) => raw(JSON.stringify(frame));

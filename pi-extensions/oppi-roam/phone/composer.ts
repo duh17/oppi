@@ -8,56 +8,30 @@ import {
   BACKGROUND_CONTEXT,
   type Ctx,
   idOf,
-  int,
-  KindName,
-  listOf,
-  obj,
-  oneOf,
-  opt,
-  ordered,
   pathBelow,
-  PLACED_PATH_PATTERN,
-  plugin,
-  Server,
-  str,
   ThingsList,
   until,
   type WorkspaceId,
   withTicks,
-  WorkspaceId as WorkspaceIdSchema,
 } from "@earendil-works/pi-roam/v1";
-import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type MentionPart, Mentions } from "@earendil-works/pi-roam/v1/mentions";
 import { TemplatesKind } from "@earendil-works/pi-roam/v1/prompt";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
-import { COMPACT_COMMAND, type SendPart } from "@earendil-works/pi-roam/v1/sessions";
+import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { type JsonRecord, type PromptContextItem, SEARCH_IGNORE_DIRS, SEARCH_ROOT_IGNORE_DIRS } from "../core/oppi.js";
 import { type Computers, failureResponse, type LocalMachine, type OpenedRoot, openRoot, parseSafeRelativePath, resolveProjectRoot, resolveSessionRoot, resolveTarget, workplaceOf } from "./browse.ts";
 import { commentParts, FILE_MENTION, pickedFiles } from "./carried.ts";
 import type { Comments } from "./comments.ts";
 import { type Folder, imageTypeOf } from "./entries.ts";
 import { refused } from "./follow.ts";
+import { isCommand, offered, TemplatesList } from "./found.ts";
 import { type OpenSession, parseChatId, sessionAt } from "./session.ts";
 
 /** What `work` gives within `ms`, else what `late` does: a computer that is off answers late or never. */
 const within = <T>(ms: number, work: Promise<T>, late: () => T): Promise<T> =>
   Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref()).then(late)]);
 
-/**
- * Roam's list of the prompt templates at a folder (`plugins/prompt/templates-list.ts`). Roam doesn't export its contract,
- * so it is declared again, to the letter: one that differs in anything is not served.
- */
-const TemplatesList = plugin("pi.prompt").remote("templates-list", {
-  version: 1,
-  params: { workspace: WorkspaceIdSchema, machine: MachineId, folder: str({ max: 4096, pattern: `^$|${PLACED_PATH_PATTERN}` }) },
-  hostAddress: () => Server(),
-  admission: obj({ kind: KindName, within: oneOf("machine", "place") }),
-  state: {
-    status: oneOf("reading", "failed", "found"),
-    templates: listOf(obj({ position: int(), name: str(), description: str(), argumentHint: opt(str()), path: str(), source: oneOf("user", "project") })),
-  },
-});
 const TEMPLATES_MS = 5000;
 
 /**
@@ -87,12 +61,9 @@ async function templatesOf(ctx: Ctx, chat: string): Promise<JsonRecord[]> {
     const on = { user: await until(switches.user, () => true, ctx), project: await until(switches.project, () => true, ctx) };
     const list = hold(await ctx.get(TemplatesList, { workspace, machine: at.machine, folder: at.folder }));
     if ((await until(list.status, (now) => now !== "reading", ctx)) === "failed") throw new Error("The computer this chat works on can't be reached now.");
-    const named = new Map<string, JsonRecord>();
     // The project's come first, and the first of a name counts.
-    for (const { name, description, argumentHint, source } of (await until(list.templates, () => true, ctx)).rows)
-      if (on[source] && !/\s/.test(name) && name !== COMPACT_COMMAND && !named.has(name))
-        named.set(name, { name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source });
-    return [...named.values()];
+    const { rows } = await until(list.templates, () => true, ctx);
+    return offered(rows.filter(({ name }) => isCommand(name)), on).offered.map(({ name, description, argumentHint, source }) => ({ name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source }));
   } catch (error) {
     // No right to look at this computer: Roam's own page offers nothing then either.
     if (refused(error)) return [];

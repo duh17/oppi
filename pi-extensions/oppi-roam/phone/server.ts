@@ -75,6 +75,7 @@ import { Checking } from "../pairing/reach.ts";
 import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
+import { textContent } from "./project-settings.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeSide, composeStreams, type GateNow, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities, PhoneSide } from "./phones.ts";
 import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
@@ -354,6 +355,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
       entries: () => parts.value,
       server: () => devices?.identity.fingerprint,
+      local: () => localMachine(),
     };
 
     /** Whether the Roam sign-in behind paired phone `device` still exists, read from Roam at the moment of asking. */
@@ -875,7 +877,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
         ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         ...Object.fromEntries(Object.entries(linkRoutes(screens, origins, screens.server)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
-        [at("GET", "/items/:item/content")]: route((request, ctx) => itemContent(request.params.item ?? "", screens, ctx)),
+        [at("GET", "/items/:item/content")]: route(async (request, ctx) => {
+          const item = request.params.item ?? "";
+          return (await textContent(item, screens, ctx)) ?? itemContent(item, screens, ctx);
+        }),
         [at("GET", "/workspaces")]: route((request, ctx) => workspacesNow(ctx, runtime.value.home, request.query.get("draws")?.split(",").includes(DRAWS_ICONS) ? icons.value : undefined)),
         // `capabilities.placeIcons`: a project's icon, as an `IconChoice` or a picture's bytes, and the picture it names.
         [at("PUT", "/workspaces/:workspace/icon")]: route((request, ctx) => chooseIcon(request, ctx)),

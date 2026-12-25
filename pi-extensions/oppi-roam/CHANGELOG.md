@@ -16,5 +16,5 @@ The first release on npm.
 - Pin a document, a board or any other thing in the app, beside your pinned chats.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
 - "Open in Oppi…" in Pi Roam: a code to scan and a link that open a chat, a document or a board on your phone.
-- A project's page ends with "More": its instructions, tools and other settings.
+- A project's page ends with "Settings": all its agents get, each with whether it is on and which place sets it. Read instructions and skills, and see the state of MCP servers, tools, models and plugins.
 - Other plugins can show their things in the app and give their messages a name.

@@ -29,6 +29,8 @@ const place = async (name: string, inside = GLOBAL, kind: string = Project.name)
 const thing = async (kind: string, name: string, inside: string, input: object = {}) =>
   (await pi.at(ann, inside, (held, ctx) => held.makeThing({ kind, name, input }, ctx))).thing;
 
+/** Global's own id, which its page goes by. */
+const globalIn = ({ places }: { places: { id: string; title: string }[] }) => places.find(({ title }) => title === "Global")!.id;
 /** The tree as indented titles. */
 const drawn = (tree: { places: { id: string; parent?: string; title: string; archived?: true }[] }) => {
   const under = (parent: string | undefined, depth: number): string[] =>
@@ -100,19 +102,17 @@ it("draws a place as rows: its first things and sessions, and what is inside it"
 
 it("ends a place's page with the way to its settings, which it leaves out itself", async () => {
   const phone = await pi.phone(ann);
-  const web = await pi.phone(ann, { webPages: changing(true) });
   const den = await place("Den");
   const page = phone.watch("oppi.place.page", den);
+  const row = (more: string) => ({ kind: "item", id: "settings", title: "Settings", subtitle: `What agents here get${more}`, symbol: "list.bullet", push: `${den}/settings` });
   // Its Session defaults have a row of their own.
-  await page.until(({ sections }) => sections?.at(-1)?.id === "defaults" && !sections.some(({ id }: { id: string }) => id === "more"));
+  const bare = await page.until(({ sections }) => sections?.at(-2)?.id === "defaults");
+  assert.deepEqual(bare.sections.at(-1), { id: "settings", rows: [row("")] });
   const rules = await thing("pi.prompt.instructions", "House rules", den, { text: "Be brief." });
   await thing(DOCUMENT, "Plan", den, { markdown: "# Plan" });
-  const { sections } = await page.until(({ sections }) => sections?.[0]?.id === "things" && sections.at(-1).id === "more" && sections.at(-2).id === "defaults");
-  assert.deepEqual([sections[0].rows.map(({ title }: { title: string }) => title), sections.at(-1).rows], [["Plan"], [{ kind: "item", id: "more", title: "More", subtitle: "1 thing", symbol: "list.bullet", push: `${den}/more/0` }]]);
-  const row = { kind: "item", id: rules, title: "House rules", subtitle: "Instructions · on computer", symbol: "doc", place: den, placeItem: rules };
-  const more = await phone.watch("oppi.place.page", `${den}/more/0`).until(({ sections }) => sections?.[0]?.rows.length);
-  assert.deepEqual(more, { title: "More", sections: [{ id: "more", rows: [row] }] });
-  await web.watch("oppi.place.page", `${den}/more/0`).until(({ sections }) => sections?.[0]?.rows[0]?.subtitle === "Instructions");
+  const { sections } = await page.until(({ sections }) => sections?.[0]?.id === "things" && sections.at(-1).rows[0].subtitle.endsWith("1 set here") && sections.at(-2).id === "defaults");
+  assert.deepEqual([sections[0].rows.map(({ title }: { title: string }) => title), sections.at(-1).rows], [["Plan"], [row(" · 1 set here")]]);
+  await phone.watch("oppi.place.page", globalIn(await phone.watch("oppi.places", "tree").until(({ places }) => places))).until(({ sections }) => sections?.at(-1)?.id === "settings");
   await phone.watch("oppi.item", rules).until(({ title, show }) => title === "House rules" && show === "elsewhere");
 });
 

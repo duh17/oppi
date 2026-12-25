@@ -437,8 +437,8 @@ type Held = {
   readonly place: Place;
   readonly places: ReadonlyMap<string, Place>;
   readonly items: readonly Item[];
-  /** What sets the place up, but its Session defaults, which its page shows itself. */
-  readonly settings: readonly Item[];
+  /** How many settings live here, besides its Session defaults, which its page shows itself. */
+  readonly settings: number;
   readonly sessions: readonly SelectionRow[];
   /** It has more sessions than these. */
   readonly older: boolean;
@@ -477,7 +477,7 @@ const holding =
       if (place?.here !== held.here) return undefined;
       const here = [...(things?.value.rows ?? [])].sort(compareNames);
       const items = here.flatMap((row) => itemOf(row, kinds) ?? []);
-      const settings = here.flatMap((row) => (row.kind === SessionDefaultsKind.name ? [] : (itemOf(row, kinds, true) ?? [])));
+      const settings = here.filter((row) => row.kind !== SessionDefaultsKind.name && itemOf(row, kinds, true)).length;
       const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
       return draw({ place, places, items, settings, sessions: await explained(sessions?.value.rows ?? [], ctx), older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
     }, tell);
@@ -508,8 +508,8 @@ const MAX_SESSION_PAGES = 20;
 const MAX_SESSIONS = MAX_SESSION_PAGES * ROAM_PAGE;
 
 /**
- * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/types/screens.ts`). `page` is the place's id, or
- * `<id>/things/<from>`, `<id>/more/<from>` or `<id>/sessions/<from>`: the part of that list from there on.
+ * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/types/screens.ts`). `page` is the place's id,
+ * `<id>/things/<from>` or `<id>/sessions/<from>`: the part of that list from there on.
  */
 export function placeRows(page: string, kinds: Roam, draws: readonly unknown[] = []): Page | undefined {
   const [id = "", list, from] = page.split("/");
@@ -520,7 +520,7 @@ export function placeRows(page: string, kinds: Roam, draws: readonly unknown[] =
   const pages = list === "sessions" ? Math.min(MAX_SESSION_PAGES, Math.ceil((at + PART) / ROAM_PAGE)) : 0;
   return holding(id, kinds, pages, (held) => {
     const { rows, next } = partOf(held, list as keyof typeof LISTS, at, PART);
-    return { title: list === "more" ? "More" : held.place.title, sections: [{ id: list, rows, ...(next ? { more: { title: "Load more", page: next } } : {}) }] };
+    return { title: held.place.title, sections: [{ id: list, rows, ...(next ? { more: { title: "Load more", page: next } } : {}) }] };
   });
 }
 
@@ -530,8 +530,6 @@ const rowsOf = (place: Place, items: readonly Item[]): JsonRecord[] =>
 /** The lists that go on in parts, whole. */
 const LISTS = {
   things: ({ place, items }: Held): JsonRecord[] => rowsOf(place, items),
-  /** What the page itself leaves out. */
-  more: ({ place, settings }: Held): JsonRecord[] => rowsOf(place, settings),
   /** Those with a mark stand above the rest, each group by what was used last. */
   sessions: ({ place, sessions, needing }: Held): JsonRecord[] => {
     const rows = sessions.map((row) => {
@@ -558,8 +556,8 @@ function partOf(held: Held, list: keyof typeof LISTS, from: number, count: numbe
   return { all, rows: all.slice(from, end), next: hasMore ? `${held.place.id}/${list}/${end}` : undefined };
 }
 
-/** The page's last section: the way to what it leaves out. */
-export const MORE = "more";
+/** The page's last section: the way to what agents here get (`project-settings.ts`). */
+export const SETTINGS = "settings";
 
 function pageOf(held: Held): JsonRecord {
   const things = partOf(held, "things", 0, FIRST_PART);
@@ -597,8 +595,8 @@ function pageOf(held: Held): JsonRecord {
       },
       ...(projects.length ? [{ id: "projects", header: "Projects", rows: projects }] : []),
       ...(held.foot.length ? [{ id: "foot", rows: held.foot }] : []),
-      ...(held.settings.length
-        ? [{ id: MORE, rows: [{ kind: "item", id: MORE, title: "More", subtitle: held.settings.length === 1 ? "1 thing" : `${held.settings.length} things`, symbol: "list.bullet", push: `${held.place.id}/more/0` }] }]
+      ...(held.place.here
+        ? [{ id: SETTINGS, rows: [{ kind: "item", id: SETTINGS, title: "Settings", subtitle: ["What agents here get", ...(held.settings ? [`${held.settings} set here`] : [])].join(" · "), symbol: "list.bullet", push: `${held.place.id}/settings` }] }]
         : []),
     ],
   };

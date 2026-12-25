@@ -23,6 +23,12 @@ export function refused(error: unknown): boolean {
   return details !== null && details?.message?.key !== "catchingUp";
 }
 
+/** `source`, followed as long as `ctx` lasts: Roam's lists have a value only while something follows them. */
+export async function followed<S extends NativeWatchable<unknown>>(source: S, ctx: Ctx): Promise<S> {
+  (await source.watch(ctx)).start(async () => {});
+  return source;
+}
+
 /**
  * A page of the app: tells its value now and at every change. It holds what it reads as `ctx`'s person and ends when it
  * must hold something else; `tries` counts the runs before this one that told nothing.

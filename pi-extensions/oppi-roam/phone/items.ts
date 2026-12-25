@@ -111,16 +111,21 @@ export function wordOf(kind: string, { displays }: Pick<Kinds, "displays">): str
   return displays.value.get(kind)?.value.type ?? word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+/** Whether the phone shows more of a thing of `kind` than where it opens. */
+export function opens(kind: string, { displays, webPages }: Pick<Roam, "displays" | "webPages">): boolean {
+  const display = displays.value.get(kind)?.value;
+  return display?.file !== undefined || display?.rows !== undefined || webPages();
+}
+
 /** A thing as its place's page has it, `setting` for the page of its settings; none for one of the other sort, or while its plugin is away. */
 export function itemOf(row: ThingListRow, roam: Roam, setting = false): Item | undefined {
-  const { kinds, displays, webPages } = roam;
+  const { kinds, displays } = roam;
   const kind = kinds.value.get(row.kind)?.value;
   const display = displays.value.get(row.kind)?.value;
   if (kind === undefined || (display === undefined && isSetting(kind)) !== setting) return undefined;
   const type = wordOf(row.kind, roam);
   // Said on the row, or a tap would lead nowhere.
-  const opens = display?.file !== undefined || display?.rows !== undefined || webPages();
-  return { id: row.thing, title: row.name, symbol: display?.symbol ?? "doc", type: opens ? type : `${type} · on computer` };
+  return { id: row.thing, title: row.name, symbol: display?.symbol ?? "doc", type: opens(row.kind, roam) ? type : `${type} · on computer` };
 }
 
 /** The largest file an item is shown as: it is read whole into memory, here and on the phone. */
@@ -128,9 +133,9 @@ const FILE_MAX = 20 * 1024 * 1024;
 
 /** How long a display's member may take: a plugin's method may never answer. */
 const READ_MS = 5000;
-class Late extends Error {}
+export class Late extends Error {}
 /** What `work` answers within `READ_MS`; past it, its context ends, so no call stays open. */
-const inTime = <T>(ctx: Ctx, work: (ctx: Ctx) => Promise<T>) =>
+export const inTime = <T>(ctx: Ctx, work: (ctx: Ctx) => Promise<T>) =>
   new Promise<T>((resolve, reject) => {
     const late = new AbortController();
     const timer = setTimeout(() => {
@@ -205,9 +210,13 @@ async function fileOf({ row, display, read }: Held): Promise<{ name: string; byt
   const content = await read(display.file.from);
   const bytes = typeof content === "string" ? Buffer.from(content) : content;
   if (!(bytes instanceof Uint8Array) || bytes.length > FILE_MAX) return undefined;
-  const ending = `.${display.file.extension}`;
-  const name = row.name.replaceAll(/[/\\\p{Cc}]/gu, "-").slice(0, 200) || "Untitled";
-  return { name: name.toLowerCase().endsWith(ending) ? name : name + ending, bytes };
+  return { name: fileName(row.name, display.file.extension), bytes };
+}
+/** The name of a file with a thing's or a text's `title`: the app's reader goes by its `extension`. */
+export function fileName(title: string, extension: string): string {
+  const ending = `.${extension}`;
+  const name = title.replaceAll(/[/\\\p{Cc}]/gu, "-").slice(0, 200) || "Untitled";
+  return name.toLowerCase().endsWith(ending) ? name : name + ending;
 }
 
 /** The held thing as a page of labelled values, when its display says so and each value is there. */
@@ -225,7 +234,7 @@ async function rowsOf({ row, display, read }: Held): Promise<JsonRecord | undefi
 /** Typing changes a document many times a second. */
 const TYPING: Pace = { quiet: 300, most: 1000 };
 /** Runs of a page a plugin's failing member is tried in before the item goes a step down. */
-const READ_TRIES = 4;
+export const READ_TRIES = 4;
 
 /** Entry `oppi.item`: item `id` at the highest step the app `draws` and this Pi can offer. */
 export const itemPage =
