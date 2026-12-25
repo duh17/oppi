@@ -1,9 +1,9 @@
 // The agents as one person may see them.
 
-import { type Ctx, PI_WORKSPACE, type PiRoamPrincipal, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
+import { type Ctx, PI_WORKSPACE, type PiRoamPrincipal, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { Agent, Agents } from "./contract.ts";
 import type { Read, Saved, Thinking } from "./folder.ts";
-import { inRoam, isForbidden, modelsAt, projectsOf, worksAt } from "./places.ts";
+import { inRoam, isForbidden, modelsAt, type Offered, projectsOf, worksAt } from "./places.ts";
 
 type Host = Parameters<typeof inRoam>[0];
 const THINKING: Readonly<Record<Thinking, string>> = {
@@ -63,4 +63,22 @@ export async function listFor(host: Host, { agents, problem }: Read, by: PiRoamP
       };
     }),
   };
+}
+
+/**
+ * The agents `by` may start now, with the model each gets, in those of `projects` they may start sessions in; undefined:
+ * in all of these. One whose model isn't offered there can't start, so it isn't in.
+ */
+export async function startableFor(host: Host, { agents }: Read, projects: readonly WorkspaceId[] | undefined, by: PiRoamPrincipal, ctx: Ctx): Promise<(readonly [WorkspaceId, Saved, Offered])[]> {
+  const theirs = (await inRoam(host, (own) => projectsOf(true, own), ctx, by)).map(({ workspace }) => workspace).filter((workspace) => projects?.includes(workspace) ?? true);
+  const able = agents.filter(({ cant }) => cant === null);
+  if (able.length === 0) return [];
+  return inRoam(host, async (root) =>
+    (await Promise.all(theirs.map(async (project) => {
+      const models = await modelsAt(project, "new", root);
+      return Promise.all(able.map(async (agent) => {
+        const model = models.find(({ id }) => id === agent.model.id);
+        return model !== undefined && (await worksAt(agent, project, root)) ? [[project, agent, model] as const] : [];
+      }));
+    }))).flat(2), ctx);
 }

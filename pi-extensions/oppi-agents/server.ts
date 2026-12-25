@@ -7,9 +7,10 @@ import { AgentsKind, Part } from "./contract.ts";
 import { Crew, type Mate } from "./crew.ts";
 import { serveFaces } from "./faces.server.ts";
 import type { Read, Saved as SavedAgent } from "./folder.ts";
+import { serveLaunch } from "./launch.ts";
 import { agentFor, listFor } from "./list.ts";
 import { servePhone } from "./phone.ts";
-import { AWAY, refusal } from "./refusal.ts";
+import { AWAY, NOT_OFFERED, refusal } from "./refusal.ts";
 import { Saved, serveSaved } from "./saved.ts";
 import { Leavings, serveReports } from "./reports.ts";
 import { serveStarter, Starter } from "./start.ts";
@@ -29,6 +30,7 @@ export default defineFacet((host, self) => {
   serveStore(host);
   serveSaved(host, self);
   serveStarter(host);
+  serveLaunch(host);
   serveReports(host);
   serveFaces(host);
   servePhone(host);
@@ -64,7 +66,7 @@ export default defineFacet((host, self) => {
         start: async ({ agent, project, request, about = "", model, thinking }, ctx) => {
           const by = personOf(caller, ctx);
           const found = await agentFor(runtime.value.host, await read(), agent, by, ctx as Ctx);
-          if (found === undefined) throw refusal("That agent isn't offered any more. Nothing was started.");
+          if (found === undefined) throw refusal(NOT_OFFERED);
           if (starter.value === undefined) throw refusal(AWAY);
           return starter.value.start(found, { project, request, about, task: "", model, thinking }, by, ctx as Ctx);
         },

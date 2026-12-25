@@ -46,7 +46,11 @@ export async function worksAt({ worksIn }: Pick<Saved, "worksIn">, project: Work
 export const projectsOf = async (sessions: boolean, own: Ctx) =>
   (await until((await own.get(RolePlaces, { under: PI_WORKSPACE, kind: Project.name, containers: false, makes: sessions ? SessionWorkspace.name : "", activity: false })).list, () => true, own)).rows;
 
-export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string };
+/**
+ * `name`: the model's. `shown`: what the Oppi plugin calls it to the app. `from`: the provider's name for people,
+ * "Anthropic", or "Work (Anthropic)" for one with a name of its own, or the name of one you added.
+ */
+export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string; readonly from: string };
 /**
  * The models new sessions in `workspace` may use, or those of session `workspace` itself, the nearest provider's first.
  * `id` is what an agent's file calls it, `anthropic/claude-…`: a provider Roam brings goes by its type, which nobody can
@@ -66,8 +70,9 @@ export async function modelsAt(workspace: WorkspaceId, agents: "new" | "own", ro
     const count = (names.get(plain) ?? 0) + 1;
     names.set(plain, count);
     const shown = count === 1 ? plain : `${plain}-${count}`;
-    const from = isBuiltIn(type) ? type : isBuiltIn(named) ? undefined : named;
-    return from === undefined ? [] : models.map(({ model, name }) => ({ id: `${from}/${model}`, provider, model, name, shown: `${shown}/${model}` }));
+    const before = isBuiltIn(type) ? type : isBuiltIn(named) ? undefined : named;
+    const from = isBuiltIn(type) && called.toLowerCase() !== providerName.toLowerCase() ? `${called} (${providerName})` : called;
+    return before === undefined ? [] : models.map(({ model, name }) => ({ id: `${before}/${model}`, provider, model, name, shown: `${shown}/${model}`, from }));
   });
 }
 const BUILT_IN = "pi.providers.";

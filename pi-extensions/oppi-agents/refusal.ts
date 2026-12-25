@@ -12,3 +12,5 @@ export function wordsOf(error: unknown): string | undefined {
   return texts?.in(undefined).render(message as never);
 }
 export const AWAY = "Agents is just being switched on or off. Try again.";
+/** Also said of an agent the asker may not see. */
+export const NOT_OFFERED = "That agent isn't offered any more. Nothing was started.";

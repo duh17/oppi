@@ -35,10 +35,14 @@ export type Asked = {
   readonly thinking?: Thinking | undefined;
   /** Refuses the model it would run on by throwing, before anything is made. */
   readonly mayGoTo?: ((model: Offered) => Promise<void>) | undefined;
+  /** Asked for by another plugin (`launch.ts`), whose requests are its own: what this one is for, beside the agent and the project. */
+  readonly launch?: readonly string[] | undefined;
 };
 export type Starting = {
   /** Whoever calls these has seen to it that `by` may start `agent` at all. */
   readonly start: (agent: SavedAgent, asked: Asked, by: PiRoamPrincipal, ctx: Ctx) => Promise<{ session: SessionId }>;
+  /** Puts away the session of another plugin's `request`, unless somebody has written in it. The request may then start another. */
+  readonly giveUp: (request: string, ctx: Ctx) => Promise<void>;
   readonly subagent: (agent: SavedAgent, asked: { readonly model?: ModelChoice | undefined; readonly thinking?: Thinking | undefined }, by: Worker, ctx: Ctx) => Promise<{ role: string; tools: string[]; model: ModelChoice }>;
 };
 export const Starter = agentsPlugin.registry<Starting, Starting | undefined>("starter", { version: 1 });
@@ -52,6 +56,8 @@ const oneLine = (text: string) => {
 };
 /** What it is told: its role, and what it runs on, which commit trailers ask for and it can't look up. */
 const roleOf = ({ role }: SavedAgent, model: string, thinking: Thinking) => `${role}\n\nYou run on ${model}, thinking ${thinking}.`;
+/** Without the person, whom `asked` has: a request that is somebody else's by now still finds what it had begun. */
+const launchKey = (request: string) => `launch:${request}`;
 const sessionIn = ({ session }: Pick<StartRow, "session">) => session as WorkspaceId & SessionId;
 
 export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
@@ -108,6 +114,14 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       await store.drop({ key: row.key }, ctx);
     };
 
+    /** `undo`, but for a session somebody has written in: that stays, and the answer is false. */
+    const undoUnwritten = async (row: StartRow, ctx: Ctx): Promise<boolean> => {
+      const session = await madeFor(row, ctx);
+      if (session !== undefined && (await asServer(async (root) => (await isLive(session, root)) && (await isWrittenIn(session, root)), ctx))) return false;
+      await undo(row, ctx);
+      return true;
+    };
+
     /** Sends the first message that is decided, once, unless a fence has come between the two since. */
     const deliver = async (row: StartRow, ctx: Ctx): Promise<void> => {
       const session = sessionIn(row);
@@ -130,15 +144,17 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
 
     const make = async (agent: SavedAgent, asked: Asked, key: string, by: PiRoamPrincipal, ctx: Ctx): Promise<{ session: SessionId }> => {
       const starter = by.kind === "worker" ? by.session : "";
-      const { project, about, task, model: chosen, thinking = agent.model.thinking, mayGoTo } = asked;
-      const digest = createHash("sha256").update(JSON.stringify([agent.id, project, task, ...(chosen || asked.thinking ? [chosen?.provider, chosen?.model, asked.thinking] : [])])).digest("base64url");
+      const { project, about, task, model: chosen, thinking = agent.model.thinking, mayGoTo, launch } = asked;
+      const digest = createHash("sha256").update(JSON.stringify([agent.id, project, task, ...(launch ?? []), ...(chosen || asked.thinking ? [chosen?.provider, chosen?.model, asked.thinking] : [])])).digest("base64url");
       const before = await store.one({ key }, ctx);
       if (before !== null && before.state !== "begun") {
-        if (before.asked !== digest) throw refusal("That request has started something else already. Take a new one.");
-        if (before.state === "sending") await deliver(before, ctx);
-        return { session: sessionIn(before) };
-      }
-      if (before !== null) await undo(before, ctx);
+        if (before.asked === digest) {
+          if (before.state === "sending") await deliver(before, ctx);
+          return { session: sessionIn(before) };
+        }
+        // Another plugin's was decided anew since.
+        if (launch === undefined || !(await undoUnwritten(before, ctx))) throw refusal("That request has started something else already. Take a new one.");
+      } else if (before !== null) await undo(before, ctx);
 
       // Whether they may start sessions there comes first: whoever may not learns nothing else of the project.
       const NOT_THERE = "You may not start sessions there: that takes the role Editor in the project. Nothing was started.";
@@ -160,7 +176,7 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       const { id, provider, model } = runsOn;
 
       const title = oneLine(about);
-      let row: StartRow = { key, asked: digest, start: randomUUID(), agent: agent.id, name: title === "" || (agent.lasting && starter === "") ? agent.name : `${agent.name}: ${title}`, project, starter, starterName, network, state: "begun", session: "", task, at: Date.now() as EpochMs };
+      let row: StartRow = { key, asked: digest, start: randomUUID(), agent: agent.id, name: title === "" || (agent.lasting && starter === "" && launch === undefined) ? agent.name : `${agent.name}: ${title}`, project, starter, starterName, network, state: "begun", session: "", task, at: Date.now() as EpochMs };
       await store.put(row, ctx);
       try {
         const { workspace: session } = (await asAsker((place, own) =>
@@ -216,9 +232,17 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
     own.contribute(Starter, {
       // A caller that stops waiting doesn't cut it off in the middle.
       start: (agent, asked, by, ctx) => {
-        const key = `${by.kind === "worker" ? `session:${by.session}` : by.kind === "person" ? `person:${by.person}` : by.kind}:${asked.request}`;
+        const key = asked.launch ? launchKey(asked.request) : `${by.kind === "worker" ? `session:${by.session}` : by.kind === "person" ? `person:${by.person}` : by.kind}:${asked.request}`;
         const lasting = withAbortSignal(life.value.signal, BACKGROUND_CONTEXT) as Ctx;
         return awaitWithContext(inTurn(key, () => make(agent, asked, key, by, lasting)), ctx);
+      },
+      giveUp: (request, ctx) => {
+        const lasting = withAbortSignal(life.value.signal, BACKGROUND_CONTEXT) as Ctx;
+        const key = launchKey(request);
+        return awaitWithContext(inTurn(key, async () => {
+          const row = await store.one({ key }, lasting);
+          if (row !== null) await undoUnwritten(row, lasting);
+        }), ctx);
       },
       subagent,
     });

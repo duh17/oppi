@@ -11,7 +11,7 @@ import { agentFor, listFor, seenBy } from "./list.ts";
 import { messages } from "./messages.ts";
 import { inRoam, modelsAt, type Offered } from "./places.ts";
 import { agentsPlugin } from "./plugin.ts";
-import { AWAY, refusal, wordsOf } from "./refusal.ts";
+import { AWAY, NOT_OFFERED, refusal, wordsOf } from "./refusal.ts";
 import { Saved, type SavedAgents } from "./saved.ts";
 import { Starter } from "./start.ts";
 import { Store } from "./store.ts";
@@ -133,7 +133,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         const { agents, summary } = await agentsNow(ctx);
         const agent = agents.find(({ id }) => id === params.id);
         const file = await agentFor(roam(), await read(), params.id ?? "", personOf(ctx), ctx);
-        if (agent === undefined || file === undefined) throw refusal("That agent isn't offered any more. Nothing was started.");
+        if (agent === undefined || file === undefined) throw refusal(NOT_OFFERED);
         // Its models are told only to somebody who may start sessions there.
         if (!agent.projects.some(({ workspace }) => workspace === project)) throw refusal(agent.cant === null ? `${agent.name} can't start in that project. Nothing was started.` : t("cant", agent.cant));
         if (starter.value === undefined) throw refusal(AWAY);
