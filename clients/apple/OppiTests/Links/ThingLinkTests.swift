@@ -95,6 +95,45 @@ struct ThingLinkTests {
         #expect(PaneEntries.state(of: state.entry, coordinator: rig.root.coordinator) == .missing(.server))
     }
 
+    /// A pin, a relaunch and the pane's menu go by the route: it names the thing the page shows now.
+    @Test func aScreenWhosePageMovedToAnotherThingKeepsItsPlaceUnderTheNewRoute() async throws {
+        let rig = try await Rig()
+        defer { rig.end() }
+        let (board, deep) = (PaneStackEntry(serverId: Rig.orchard, route: .thing("board")), PaneStackEntry(serverId: Rig.orchard, route: .thing("deep")))
+        let stack = ShellNavigationController(root: rig.root)
+        var moves: [PaneStackEntry] = []
+        stack.onEntryMoved = { old, now, _ in moves += [old, now] }
+        stack.setRoutes([.allSessions, .entry(board)])
+        let screen = try #require(stack.topViewController as? ServerItemViewController)
+        stack.follow(screen, to: deep)
+        #expect(moves == [board, deep])
+        stack.setRoutes([.allSessions, .entry(deep)])
+        #expect(stack.topViewController === screen)
+
+    }
+
+    /// The board, a chat, and the board again: the one on top moved.
+    @Test func theSameThingTwiceInAStackMovesOnlyWhereItMoved() async throws {
+        let rig = try await Rig()
+        defer { rig.end() }
+        let (board, deep) = (PaneStackEntry(serverId: Rig.orchard, route: .thing("board")), PaneStackEntry(serverId: Rig.orchard, route: .thing("deep")))
+        let chat = WorkspaceStackRouteElement.entry(PaneStackEntry(serverId: Rig.orchard, route: .session("s-1")))
+        let navigation = rig.root.navigation
+        let stack = ShellNavigationController(root: rig.root)
+        stack.onEntryMoved = { navigation.moveEntry($0, to: $1, under: $2) }
+        navigation.mainPaneRoute = PaneStack(place: .allSessions, stack: [.entry(board), chat, .entry(board)])
+        stack.setRoutes(navigation.mainPaneRoute.routes(split: false))
+        let screens = stack.viewControllers
+        #expect(screens.count == 4)
+
+        stack.follow(try #require(screens.last), to: deep)
+        #expect(navigation.mainPaneRoute.stack == [.entry(board), chat, .entry(deep)])
+        stack.follow(screens[1], to: deep)
+        #expect(navigation.mainPaneRoute.stack == [.entry(deep), chat, .entry(deep)])
+        stack.setRoutes(navigation.mainPaneRoute.routes(split: false))
+        #expect(stack.viewControllers == screens)
+    }
+
     // MARK: - Which server
 
     @Test func theNamedServerThenTheLinksOwnIsAskedAndNoOther() async throws {

@@ -32,6 +32,13 @@ extension SceneNavigation {
         }
     }
 
+    /// The screen of `old`, with `above` routes over it, shows `entry` now by itself (`ShellNavigationController.follow`).
+    func moveEntry(_ old: PaneStackEntry, to entry: PaneStackEntry, under above: Int) {
+        let before = workspaceStackRouteElements
+        guard mainPaneRoute.moveEntry(old, to: entry, under: above) else { return }
+        panes.mainEntryResolved(from: before, to: workspaceStackRouteElements)
+    }
+
     /// Close Pane on an entry's leaf state: the entry and what was above it
     /// go, and with them a restored chat's panel and position still waiting.
     func closePaneEntry(_ entry: PaneStackEntry) {

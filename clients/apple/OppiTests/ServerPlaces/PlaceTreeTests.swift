@@ -173,7 +173,7 @@ struct PlaceTreeTests {
             try Self.decode(PlaceItemPage.self, #require(contract.items[name])).step
         }
         #expect(try step("file") == .file(name: "Vent Schedule.md", rev: "7", bytes: 412))
-        #expect(try step("web") == .web(path: "/w/greenhouse?thing=beds"))
+        #expect(try step("dressed") == .dressed(try #require(ServerPageAddress("/at/w/p-greenhouse/t/i-beds?app=oppi.mobile.thing"))))
         #expect(try step("elsewhere") == .elsewhere(message: "Open it on the computer this server runs on."))
         guard case .page(let rows) = try step("page") else { Issue.record("not a page"); return }
         #expect(rows.sections.first?.rows.first?.label == "Tomato")

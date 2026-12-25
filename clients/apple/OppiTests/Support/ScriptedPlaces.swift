@@ -18,6 +18,9 @@ final class ScriptedPlaces {
     var isDown = false { didSet { if isDown { socket?.close() } } }
     private var stream: PluginScreenStream?
 
+    /// Pages by `entry/page` whose watch isn't answered yet.
+    var silent: Set<String> = []
+
     /// The pages somebody watches now.
     var watched: Set<String> { Set(watches.values) }
 
@@ -81,6 +84,7 @@ final class ScriptedPlaces {
         } else {
             nil
         }
+        guard !silent.contains(key) else { return }
         guard let value = pages[key] else { return end(entry, page) }
         send(["type": .string("value"), "watch": .string(watch), "value": value])
     }

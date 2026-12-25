@@ -37,4 +37,4 @@ When the pencil shows and how Auto-Save gates writes: [Document editing](../arch
 
 Gated by `ServerConnection.offersPlaces`. The server picks an item's step from `PlaceItemPage.draws`; never branch on its `type` or name. `FileBrowserContentSource.item` is one read-only file per `rev`; a new one replaces it in place, never through `.loading`.
 
-`WebPageViewController` gives each opening its own web view and in-memory store; never share a store, or log or save a page's address. `WebOrigin` alone decides main-frame loads, the certificate pin, and `piHost` senders. `WebPageBridge` is host bridge v1.
+`WebPageViewController` signs each opening and gives it its own web view and in-memory store; never share a store, or log or save an address. `WebOrigin` alone decides main-frame loads, the certificate pin, and `piHost` senders. A page never leaves its place.

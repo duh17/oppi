@@ -418,7 +418,11 @@ function placesContract() {
         ],
       },
     },
-    web: { title: "Bed Planner", show: "web", path: "/w/greenhouse?thing=beds" },
+    dressed: {
+      title: "Bed Planner",
+      show: "dressed",
+      path: "/at/w/p-greenhouse/t/i-beds?app=oppi.mobile.thing",
+    },
     elsewhere: {
       title: "Bed Planner",
       show: "elsewhere",
@@ -431,7 +435,7 @@ function placesContract() {
     watches: {
       tree: watch("oppi.places", "tree"),
       place: watch("oppi.place.page", "p-greenhouse"),
-      item: { ...watch("oppi.item", "i-vents"), draws: ["file", "page", "web"] },
+      item: { ...watch("oppi.item", "i-vents"), draws: ["file", "page", "dressed"] },
       treeWithIcons: { ...watch("oppi.places", "tree"), draws: ["icon"] },
       placeWithIcons: { ...watch("oppi.place.page", "p-greenhouse"), draws: ["icon"] },
     },

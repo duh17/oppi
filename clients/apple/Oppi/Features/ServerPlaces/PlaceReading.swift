@@ -16,10 +16,14 @@ final class PlaceReading<Value: Decodable & Equatable> {
     private let root: AppRootEnvironment
     private let gone: String
     private let since: Int
-    private let makeWatch: (ServerConnection) -> ScreenWatch<Value>
+    private var makeWatch: (ServerConnection) -> ScreenWatch<Value>
     /// The page and the tree on the server's connection; pairing again makes another connection.
     private var watch: ScreenWatch<Value>?
+    /// The page to show in place of `watch`'s, once it answers (`follow`).
+    private var next: ScreenWatch<Value>?
     private(set) var tree: ScreenWatch<PlaceTree>?
+    /// The page it says is still the one before, for the one it follows hasn't answered.
+    var isBetweenPages: Bool { next != nil }
 
     /// `gone`: what the person reads once the server has no such page. `since`: the first version of
     /// `capabilities.places` that answers it.
@@ -32,6 +36,14 @@ final class PlaceReading<Value: Decodable & Equatable> {
         self.gone = gone
         self.since = since
         makeWatch = watch
+    }
+
+    /// Watches another page from now on; what shows stays until that one answers.
+    func follow(_ watch: @escaping (ServerConnection) -> ScreenWatch<Value>) {
+        makeWatch = watch
+        next?.pause()
+        next = self.watch?.connection.map(watch)
+        next?.resume()
     }
 
     func read() -> Shown {
@@ -67,6 +79,13 @@ final class PlaceReading<Value: Decodable & Equatable> {
             watch = nil
             return .says(.failed(title: String(localized: "Update Oppi on Your Computer"), message: ServerPlaceWords.olderServer, retry: askAgain), isGone: false)
         }
+        if let next {
+            next.resume()
+            if next.connection !== connection || next.value != nil || next.end != nil {
+                watch?.pause()
+                (watch, self.next) = (next, nil)
+            }
+        }
         let watch = watch.flatMap { $0.connection === connection ? $0 : nil } ?? makeWatch(connection)
         self.watch = watch
         watch.resume()
@@ -95,7 +114,10 @@ final class PlaceReading<Value: Decodable & Equatable> {
         RetryAction { [weak self] in Task { await self?.retry() } }
     }
 
-    func pause() { watch?.pause() }
+    func pause() {
+        watch?.pause()
+        next?.pause()
+    }
 
     /// Watches anew, and asks the server for everything else it says.
     func retry() async {

@@ -1,42 +1,67 @@
 import UIKit
 import WebKit
 
-/// One of a server's own web pages in a web view of its own: what an item shows as when nothing of the
-/// app's own can draw it (`ServerItemViewController`).
+/// A thing's own page on its server, as a part of the app: what an item shows as when nothing of the app's
+/// own can draw it (`ServerItemViewController`). The page tells what it is (`WebPageSaid`), and the app says
+/// its title, its commands and its main button; the app tells it its look (`WebPageDress`).
 ///
-/// - Opening asks the server for a one-use link (`POST /web-pages/open`), which signs the web view
-///   in. Each opening, a Reload included, is a new web view over a new data store in memory, which
-///   goes with it: no sign-in is shared, logged, restored, or written to disk, and the device's own
-///   credentials never reach the page.
+/// - Each opening asks first whether the page may open where it is now (`clear`): its server is asked anew where
+///   the thing lives, and the lock there is looked at. Nothing is signed for a place not looked at.
+/// - Opening signs a challenge of the server's with this device's key (`APIClient.openWebPage`) for a
+///   one-use link, which signs the web view in. Each opening, a Reload included, is a new web view over a new
+///   data store in memory, which goes with it: no sign-in is shared, logged, restored, or written to disk,
+///   and the device's own credentials never reach the page.
+/// - The page moves from thing to thing inside the place it was opened in, and nowhere else: a link out of it
+///   comes to the app (`oppi.open`), which looks at its locks as for a link in that server's chat. So another
+///   place is another screen's page, never this web view again.
 /// - The main frame stays on the server's origin (`WebOrigin`); a web link elsewhere goes to the
 ///   app's opener once the person confirms it (`WebLinkConfirm`). The paired certificate rule answers for that origin alone.
-/// - A stroke inside the page is the page's: Back is the button, or a swipe from the very edge (`ContentPopHold`).
-/// - A cover hides the page until it says it is ready (`WebPageBridge`), or `coverLimit` after it
-///   started, for a page without the bridge.
-/// - A page that lost its sign-in, or whose web process ended, is opened again once, at the place it
-///   last named; again within `reopenInterval`, it says so, with Retry.
+/// - Back, the button and the swipe from the very edge alike, goes through the page's own places first, then
+///   out of the screen. Any other stroke inside the page is the page's (`ContentPopHold`).
+/// - A cover hides the page until it says it is ready (`WebPageBridge`) and what it shows. One that hasn't
+///   said that once `coverLimit` passes without any progress is an error with Retry.
+/// - A page that lost its sign-in, or whose web process ended, is opened again once, at the thing it
+///   last showed; again within `reopenInterval`, it says so, with Retry.
 final class WebPageViewController: UIViewController {
-    /// Where the page is on the server, as `POST /web-pages/open` takes it.
-    let path: String
+    /// Where the page was opened first.
+    let address: ServerPageAddress
     let connection: ServerConnection
     private let root: AppRootEnvironment
     private let coverLimit: Duration
+    private let clear: (ServerPageAddress) async -> ThingHomeReading.Clearance
 
     private enum State: Equatable {
         case closed, loading, showing
         case failed(title: String, message: String)
     }
 
-    private struct OpenRequest: Encodable { let path: String }
-    private struct OpenResponse: Decodable { let url: String }
+    /// The page's title or thing is another one now.
+    var onMove: (@MainActor () -> Void)?
+    /// The thing the page shows, or showed last.
+    private(set) var thing: String
+    /// The page's own word for it, once it said one.
+    private(set) var shownTitle: String?
 
     static let reopenInterval: Duration = .seconds(60)
 
     private var state = State.closed { didSet { applyState() } }
     private(set) var webView: WKWebView?
+    /// What the page now in the web view said last; nil before its first word.
+    private(set) var said: WebPageSaid?
+    private var isReady = false
+    /// The look the page has.
+    private var dressed: WebPageDress?
+    private(set) var foot: PageFootView?
+    private let backSwipe = WebPageBackSwipe()
+    /// The bar shows `ownBackItem`.
+    private var hasOwnBack = false
+    private var footDrawn: AnyHashable?
+    private var menuDrawn: [WebPageSaid.Command]?
+    private var observations: [NSKeyValueObservation] = []
     private var origin: WebOrigin?
     private var trust: PinnedServerTrustDelegate?
     private var bridge = WebPageBridge()
+    private var saidInsets: UIEdgeInsets?
     private var opening: Task<Void, Never>?
     private var limit: Task<Void, Never>?
     private var lastReopen: ContinuousClock.Instant?
@@ -44,11 +69,14 @@ final class WebPageViewController: UIViewController {
     private var contentPop = ContentPopHold()
     private let stateView = UIContentUnavailableView(loadState: .loading(nil))
 
-    init(title: String, path: String, connection: ServerConnection, root: AppRootEnvironment, coverLimit: Duration = .seconds(10)) {
-        self.path = path
+    init(title: String, address: ServerPageAddress, connection: ServerConnection, root: AppRootEnvironment, coverLimit: Duration = .seconds(15),
+         clear: @escaping (ServerPageAddress) async -> ThingHomeReading.Clearance) {
+        self.address = address
+        thing = address.thing
         self.connection = connection
         self.root = root
         self.coverLimit = coverLimit
+        self.clear = clear
         super.init(nibName: nil, bundle: nil)
         self.title = title
     }
@@ -56,7 +84,7 @@ final class WebPageViewController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    isolated deinit { close() }
+    isolated deinit { end() }
 
     // MARK: Screen
 
@@ -68,31 +96,57 @@ final class WebPageViewController: UIViewController {
         stateView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(stateView)
         applyState()
-
-        let reload = UIAction(title: String(localized: "Reload"), image: .icon(.actionReload)) { [weak self] _ in
-            self?.open()
-        }
-        reload.accessibilityIdentifier = "webPage.reload"
-        let menu = UIBarButtonItem(title: String(localized: "More"), image: .icon(.actionMore), menu: UIMenu(children: [reload]))
-        menu.accessibilityIdentifier = "webPage.menu"
-        pinnedRouteNavigationItem.rightBarButtonItem = menu
+        pinnedRouteNavigationItem.rightBarButtonItem = menuItem
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardCame), name: UIResponder.keyboardDidShowNotification, object: nil)
     }
+
+    /// A field at the page's end comes into sight. The page makes itself shorter for the keyboard, so WebKit finds
+    /// nothing covered, and would show the field only once something is typed.
+    @objc private func keyboardCame() {
+        guard state == .showing, viewIfLoaded?.window != nil else { return }
+        webView?.evaluateJavaScript("""
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const at = document.activeElement;
+          if (at && at !== document.body) at.scrollIntoView({ block: "nearest" });
+        })); 0
+        """, completionHandler: nil)
+    }
+
+    private lazy var ownBackItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            title: String(localized: "Back"), image: UINavigationBarAppearance().backIndicatorImage,
+            primaryAction: UIAction { [weak self] _ in self?.webView?.goToPreviousPlace() }
+        )
+        item.accessibilityLabel = String(localized: "Back")
+        item.accessibilityIdentifier = "webPage.back"
+        return item
+    }()
+
+    private lazy var menuItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: String(localized: "More"), image: .icon(.actionMore), menu: UIMenu())
+        item.accessibilityIdentifier = "webPage.menu"
+        return item
+    }()
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        if state == .closed { open() }
+        resume()
         contentPop.hold(navigationController)
+        applyBack()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         contentPop.hold(nil)
+        backSwipe.watch(webView, in: nil)
     }
 
     /// A parent that swaps this page out sends no appearance change.
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
-        if parent == nil { contentPop.hold(nil) }
+        guard parent == nil else { return }
+        contentPop.hold(nil)
+        backSwipe.watch(webView, in: nil)
     }
 
     override func updateProperties() {
@@ -100,11 +154,17 @@ final class WebPageViewController: UIViewController {
         // Observation tracking re-runs this when the theme changes.
         view.backgroundColor = root.themeStore.backgroundColor
         applyState()
+        dress()
     }
 
     private func applyState() {
         webView?.accessibilityElementsHidden = state != .showing
         stateView.isHidden = state == .showing
+        applyBack()
+        applyMenu()
+        applyFoot()
+        // The main button before the page, over whose end it lies.
+        viewIfLoaded?.accessibilityElements = state == .showing ? [foot, webView].compactMap(\.self) : [stateView]
         let shown: LoadState
         switch state {
         case .showing: return stateView.accessibilityValue = "page"
@@ -120,6 +180,74 @@ final class WebPageViewController: UIViewController {
         )
     }
 
+    // MARK: What the app says for the page
+
+    /// Back goes to the page's place before this one while there is one, and the edge swipe with it.
+    private func applyBack() {
+        let goesBack = state == .showing && webView?.previousPlace != nil
+        let item = pinnedRouteNavigationItem
+        // On a screen with nothing behind it there is no button to act anew.
+        let isRoot = navigationController?.viewControllers.first.map { $0 === self || $0 === parent } == true
+        if (goesBack && !isRoot) != (item.backAction != nil) {
+            item.backAction = goesBack && !isRoot ? UIAction(title: String(localized: "Back")) { [weak self] _ in
+                self?.webView?.goToPreviousPlace()
+            } : nil
+        }
+        if (goesBack && isRoot) != hasOwnBack {
+            hasOwnBack = goesBack && isRoot
+            item.setLeadingItems([], back: hasOwnBack ? ownBackItem : nil)
+        }
+        if viewIfLoaded?.window != nil { contentPop.hold(navigationController, edge: goesBack) }
+        backSwipe.watch(webView, in: viewIfLoaded?.window == nil ? nil : navigationController)
+    }
+
+    /// The page's commands, then Reload. Made anew only when they change: an open menu would close.
+    private func applyMenu() {
+        let commands = state == .showing ? said?.menu ?? [] : []
+        guard commands != menuDrawn else { return }
+        menuDrawn = commands
+        let reload = UIAction(title: String(localized: "Reload"), image: .icon(.actionReload)) { [weak self] _ in self?.open() }
+        reload.accessibilityIdentifier = "webPage.reload"
+        let actions = commands.map { command in
+            let action = UIAction(
+                title: command.title, image: command.symbol.flatMap { UIImage(systemName: $0) },
+                attributes: command.isDestructive ? .destructive : [], state: command.isOn == true ? .on : .off
+            ) { [weak self] _ in self?.press(["kind": "oppi.run", "id": command.id]) }
+            action.accessibilityIdentifier = "webPage.command"
+            return action
+        }
+        menuItem.menu = UIMenu(children: actions.isEmpty ? [reload] : [UIMenu(options: .displayInline, children: actions), reload])
+    }
+
+    /// The page's main button, floating over its end. A press names the thing it was meant for.
+    private func applyFoot() {
+        let main = state == .showing ? said?.main : nil
+        let next = AnyHashable([main, String(describing: root.themeStore.activeThemeID)])
+        guard let foot, next != footDrawn else { return }
+        footDrawn = next
+        foot.show(main.map { title in
+            PageButtonsView([PageButton(title: title, meaning: .main, identifier: "webPage.main") { [weak self] in
+                guard let self, let said, said.main != nil else { return }
+                press(["kind": "oppi.main", "thing": said.thing])
+            }], on: .floating, width: view.bounds.width - PageFootView.margin * 2, isLarge: false)
+        })
+    }
+
+    /// Has the page do what the person pressed in the app's part. The page gets the focus first, as from a tap in
+    /// it: else a field it then puts the cursor in shows no keyboard, and takes no tap afterwards.
+    private func press(_ message: [String: Any]) {
+        webView?.becomeFirstResponder()
+        send(message)
+    }
+
+    /// Hands the page the app's look, once it listens and whenever a value is another one.
+    private func dress() {
+        let look = WebPageDress(theme: root.themeStore.activeThemeID, traits: traitCollection)
+        guard said != nil, look != dressed else { return }
+        dressed = look
+        send(look.message)
+    }
+
     // MARK: Opening and closing
 
     /// Opens the page afresh, where it last was, as the person asked.
@@ -128,8 +256,15 @@ final class WebPageViewController: UIViewController {
         start()
     }
 
-    /// Opens the page afresh by itself, at most once per `reopenInterval`; else says why it ended.
+    /// Opens a page that was closed while nobody saw it.
+    func resume() {
+        if state == .closed { open() }
+    }
+
+    /// Opens the page afresh by itself, at most once per `reopenInterval`; else says why it ended. One nobody sees
+    /// only closes: it opens as it comes back into sight, past the locks.
     private func reopen(orFail message: String, title: String? = nil) {
+        guard viewIfLoaded?.window != nil else { return close() }
         let now = ContinuousClock.now
         if let lastReopen, now - lastReopen < Self.reopenInterval { return fail(message, title: title) }
         lastReopen = now
@@ -139,33 +274,68 @@ final class WebPageViewController: UIViewController {
     private func start() {
         close()
         state = .loading
-        opening = Task { [weak self, path = bridge.route ?? path] in
-            guard let api = self?.connection.apiClient else {
-                self?.fail(String(localized: "The server isn\u{2019}t connected."))
+        waitForProgress()
+        opening = Task { [weak self, clear, address = address.at(thing)] in
+            let clearance = await clear(address)
+            guard !Task.isCancelled else { return }
+            switch clearance {
+            case .open: break
+            // The screen says it.
+            case .locked, .gone: self?.close(); return
+            case .unreached: self?.fail(Self.unreached); return
+            case .elsewhere: self?.fail(Self.notShown); return
+            }
+            guard let connection = self?.connection, let api = connection.apiClient, let signer = connection.webPageSigner else {
+                self?.fail(Self.unreached)
                 return
             }
             do {
-                let link = try await api.post("/web-pages/open", body: OpenRequest(path: path), as: OpenResponse.self)
+                let link = try await api.openWebPage(address.path, as: signer)
                 guard !Task.isCancelled, let self else { return }
-                guard let origin = WebOrigin(api.baseURL), let url = origin.page(at: link.url) else {
+                guard let origin = WebOrigin(api.baseURL), let url = origin.page(at: link) else {
                     return fail(String(localized: "The server answered with an address that isn\u{2019}t its own."))
                 }
                 load(url, origin: origin, api: api)
             } catch {
                 guard !Task.isCancelled else { return }
-                // The server refused this place: Retry opens the page's first one.
-                if error is APIError { self?.bridge.route = nil }
-                self?.fail(error.localizedDescription)
+                // The server refused this thing: Retry opens the page's first one.
+                if error is APIError, let self { thing = self.address.thing }
+                self?.fail(Self.words(for: error))
             }
+        }
+    }
+
+    private static var unreached: String { String(localized: "Your computer can\u{2019}t be reached.") }
+    private static var late: String { String(localized: "Your computer took too long to answer.") }
+    private static var notShown: String { String(localized: "Your computer couldn\u{2019}t show this now.") }
+
+    /// Why the server gave no link.
+    static func words(for error: any Error) -> String {
+        switch error {
+        case is WebPageRefused:
+            String(localized: "Your computer didn\u{2019}t accept this device\u{2019}s signature. Try again, or pair this device again.")
+        case APIError.server(404, _), APIError.codedServer(404, _, _):
+            String(localized: "Your computer doesn\u{2019}t show its pages on this device now.")
+        case let error as URLError where error.code == .timedOut: late
+        case is URLError: unreached
+        default: error.localizedDescription
         }
     }
 
     /// Ends the page at once: its loading, its sockets, and its data store.
     func close() {
+        end()
+        (said, dressed, isReady) = (nil, nil, false)
+        state = .closed
+    }
+
+    private func end() {
         opening?.cancel()
         limit?.cancel()
         linkConfirm.beginLoad(preserveRefusal: true)
-        state = .closed
+        observations = []
+        foot?.removeFromSuperview()
+        (foot, footDrawn) = (nil, nil)
         guard let webView else { return }
         self.webView = nil
         webView.stopLoading()
@@ -191,6 +361,10 @@ final class WebPageViewController: UIViewController {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsLinkPreview = false
+        // Until the page draws, and under its end, no white.
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.underPageBackgroundColor = .clear
         // The page keeps out of the safe area itself, by the bridge's insets or `env()`.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -202,6 +376,15 @@ final class WebPageViewController: UIViewController {
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         self.webView = webView
+        let foot = PageFootView()
+        foot.install(in: view, over: webView.scrollView)
+        self.foot = foot
+        observations = [
+            webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.applyBack() } },
+            webView.observe(\.estimatedProgress) { [weak self] _, _ in
+                MainActor.assumeIsolated { if self?.state == .loading { self?.waitForProgress() } }
+            },
+        ]
         cover()
         webView.load(URLRequest(url: url))
     }
@@ -211,16 +394,32 @@ final class WebPageViewController: UIViewController {
         state = .failed(title: title ?? String(localized: "Can\u{2019}t Open \(self.title ?? "")"), message: message)
     }
 
-    /// Hides the page until its `ready`, or for `coverLimit`.
+    /// Hides the page until it is ready again.
     private func cover() {
+        isReady = false
         state = .loading
+        waitForProgress()
+    }
+
+    /// Shows the page once it is ready and names what it shows. One that only listens has nothing to show yet.
+    private func uncover() {
+        guard isReady, said?.thing.isEmpty == false else { return }
+        limit?.cancel()
+        state = .showing
+    }
+
+    /// Gives what loads another `coverLimit`. Then a page that said what it shows is shown, ready or not; under
+    /// any other there may be nothing but a blank one.
+    private func waitForProgress() {
         limit?.cancel()
         limit = Task { [weak self, coverLimit] in
             try? await Task.sleep(for: coverLimit)
-            guard !Task.isCancelled, let self, let webView else { return }
-            // Nothing arrived at all: there is no page to show.
-            if webView.backForwardList.currentItem == nil { return fail(String(localized: "The server took too long to answer.")) }
-            state = .showing
+            guard !Task.isCancelled, let self else { return }
+            if said?.thing.isEmpty == false {
+                state = .showing
+            } else {
+                fail(said == nil ? Self.late : Self.notShown)
+            }
         }
     }
 
@@ -228,16 +427,21 @@ final class WebPageViewController: UIViewController {
 
     /// The page starts below the bar and reaches the other edges.
     private var insets: UIEdgeInsets {
-        UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: view.safeAreaInsets.bottom, right: view.safeAreaInsets.right)
+        var insets = webView?.safeAreaInsets ?? .zero
+        insets.top = 0
+        return insets
     }
 
-    override func viewSafeAreaInsetsDidChange() {
-        super.viewSafeAreaInsetsDidChange()
-        if webView != nil, let values = bridge.values(insets: insets) { send(values) }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard webView != nil, insets != saidInsets, let values = bridge.values(insets: insets) else { return }
+        saidInsets = insets
+        send(values)
     }
 
     private func greet() {
         cover()
+        saidInsets = insets
         send(bridge.hello(insets: insets))
     }
 
@@ -253,15 +457,40 @@ final class WebPageViewController: UIViewController {
             greet()
         case .ready(let number):
             guard bridge.answersHello(number) else { return }
-            limit?.cancel()
-            state = .showing
+            isReady = true
+            uncover()
         case .bye:
             cover()
-        case .route(let key):
-            bridge.route = key
+        case .page(let now):
+            take(now)
+        case .open(let link):
+            open(link)
         case .signedOut(let number):
             if bridge.answersHello(number) { signInAgain() }
         }
+    }
+
+    /// What the page is now. It listens for the look from its first word on, and says that word again, empty,
+    /// after each load of its own.
+    private func take(_ now: WebPageSaid) {
+        if now.thing.isEmpty { dressed = nil }
+        let before = (thing, shownTitle)
+        said = now
+        if !now.title.isEmpty { shownTitle = now.title }
+        if !now.thing.isEmpty { thing = now.thing }
+        dress()
+        applyState()
+        uncover()
+        if before != (thing, shownTitle) { onMove?() }
+    }
+
+    /// Follows a link of the page's as one tapped in a chat of its server's: that server alone, through every
+    /// lock. A page nobody sees leads nowhere.
+    private func open(_ link: PaneLink) {
+        guard state == .showing, viewIfLoaded?.window != nil, let server = connection.currentServerId, link.server == server else { return }
+        // The thing it shows was moved: this screen follows that by itself.
+        if case .thing(thing) = link.route { return }
+        root.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: server))
     }
 
     private func signInAgain() {
@@ -332,8 +561,8 @@ extension WebPageViewController: WKNavigationDelegate, WKUIDelegate {
             return .cancel
         }
         if status >= 400 {
-            // Retry opens the page's first place, not the one that failed.
-            bridge.route = nil
+            // Retry opens the page's first thing, not the one that failed.
+            thing = address.thing
             fail(String(localized: "The server answered with error \(status)."))
             return .cancel
         }
@@ -352,6 +581,7 @@ extension WebPageViewController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        said = nil
         greet()
     }
 
@@ -383,5 +613,12 @@ extension WebPageViewController: WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
     ) async -> WKPermissionDecision {
         .deny
+    }
+
+    func webView(
+        _ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.deny)
     }
 }

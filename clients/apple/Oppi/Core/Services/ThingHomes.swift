@@ -17,8 +17,12 @@ final class ThingHomes {
     private var homes: [Key: ServerThing.Home] = [:]
 
     func learn(_ thing: ServerThing, id: String, on serverId: String) {
+        learn(thing.home, id: id, on: serverId)
+    }
+
+    func learn(_ home: ServerThing.Home, id: String, on serverId: String) {
         let key = Key(serverId: serverId, thingId: id)
-        if homes[key] != thing.home { homes[key] = thing.home }
+        if homes[key] != home { homes[key] = home }
     }
 
     /// The lock that holds the thing: its chat's, else its project's. One in a project the server does not list

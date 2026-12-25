@@ -49,6 +49,9 @@ class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
     /// A line of the page's own, ahead of one that says it may be old, and what a tap on it does.
     var ownLine: (says: String, tap: () -> Void)? { nil }
 
+    /// Whether the screen's line says `notice`; not where what draws the page says it itself.
+    func says(_ notice: PlaceNotice) -> Bool { true }
+
     // MARK: Lifecycle
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -99,6 +102,7 @@ class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
             drawnOn = connection
             draw(page, connection: connection)
         }
+        if let notice = old, !says(notice) { old = nil }
         show(line: content == nil ? nil : ownLine ?? old.map { notice in
             (notice.text(retry: String(localized: "Tap to retry.")), { [weak self] in self?.answer(notice) })
         })

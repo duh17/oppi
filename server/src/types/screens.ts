@@ -719,7 +719,7 @@ export interface PlaceItem {
 }
 
 /** A way to show an item that the app has, best first (`watch.draws`). @public */
-export type PlaceItemStep = "file" | "page" | "web";
+export type PlaceItemStep = "file" | "page" | "dressed";
 
 /** What an app draws of the tree and of a place's page besides what every app does (`watch.draws`). @public */
 export type PlaceDraws = "icon";
@@ -749,8 +749,12 @@ type PlaceItemShown =
    */
   | { title: string; show: "file"; name: string; rev: string; bytes: number }
   | { title: string; show: "page"; page: ScreenPage }
-  /** A web page of the host's, opened with `path` by `POST /web-pages/open`. */
-  | { title: string; show: "web"; path: string }
+  /**
+   * The thing's own page on the host, drawn as a part of the app: the app says its title, menu and main
+   * button. `path` is `/at/w/<place>/t/<thing>?app=<app>`, opened with a signature (`WebPageOpenRequest`).
+   * An app draws it from iOS 26.2 on, whose WebKit has what the page needs.
+   */
+  | { title: string; show: "dressed"; path: string }
   /** Nothing the app can draw: `message` says where it opens. */
   | { title: string; show: "elsewhere"; message: string };
 

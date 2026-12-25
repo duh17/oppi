@@ -55,7 +55,8 @@ struct WebPagePolicyTests {
         #expect(read(["kind": "ready", "sequence": 3]) == .ready(3))
         #expect(read(["kind": "signedOut", "sequence": 3]) == .signedOut(3))
         #expect(read(["kind": "bye"]) == .bye)
-        #expect(read(["kind": "route", "key": "/w/a?x=1", "title": "A", "entry": "push"]) == .route("/w/a?x=1"))
+        // Where the page is comes from `oppi.page` alone, never from an address of the bridge's.
+        #expect(read(["kind": "route", "key": "/w/a?x=1", "title": "A", "entry": "push"]) == nil)
         // Another version, an unknown kind or field, and values that do not fit.
         #expect(read(["kind": "hello", "appearance": "dark", "version": 2]) == nil)
         #expect(read(["kind": "bye", "version": true]) == nil)
@@ -64,14 +65,6 @@ struct WebPagePolicyTests {
         #expect(read(["kind": "hello", "appearance": "blue"]) == nil)
         for number in [0, 1.5, true, "1"] as [Any] { #expect(read(["kind": "ready", "sequence": number]) == nil) }
         #expect(WebPageBridge.read("ready") == nil)
-    }
-
-    @Test func aRouteNeverLeavesTheOrigin() {
-        #expect(WebPageBridge.isRouteKey("/"))
-        #expect(WebPageBridge.isRouteKey("/w/%C3%A9?modal=a/../b"))
-        for key in ["", "w", "//evil.example", "/a#b", "/a\\b", "/a/../b", "/a/%2e%2E", "/a/%5c", "/%zz", "/a\nb", "/" + String(repeating: "a", count: 2048)] {
-            #expect(!WebPageBridge.isRouteKey(key), "\(key.prefix(20))")
-        }
     }
 
     @Test func onlyAnAnswerToTheLatestHelloCounts() {
@@ -93,24 +86,35 @@ struct WebPagePolicyTests {
 @Suite("Web page screen", .serialized)
 @MainActor
 struct WebPageScreenTests {
-    private static let item = #"{"title":"Board","show":"web","path":"/board"}"#
-    private static let serverId = "sha256:web-page"
+    private static func item(_ thing: String = "board", place: String = "p", title: String = "Board") -> String {
+        #"{"title":"\#(title)","show":"dressed","path":"\#(path(thing, place: place))"}"#
+    }
+    private nonisolated static func path(_ thing: String, place: String = "p") -> String { "/at/w/\(place)/t/\(thing)?app=oppi.mobile.thing" }
+    fileprivate static let serverId = "sha256:web-page"
 
-    /// A page that speaks the bridge, says it is at `/board/deep`, and holds a stream open.
+    /// A thing's page as the server's plugin makes it: it listens, then says what it is, and holds a stream open.
+    /// `go` moves it to another thing as a tap inside it does.
     private static let bridged = """
     <script>
-    const host = webkit.messageHandlers.piHost;
+    const host = webkit.messageHandlers.piHost, heard = [];
+    const tell = (title, thing, menu = [], main = null) => host.postMessage({ kind: 'oppi.page', version: 1, title, thing, menu, main });
+    const names = { board: 'Board', deep: 'Deep', unheard: 'Unheard' };
+    const show = (thing) => tell(names[thing], thing, [{ id: 'pen@' + thing, title: 'Pen' }], { title: 'Share ' + names[thing] });
+    const go = (thing) => { history.pushState(thing, '', '/open?' + thing); show(thing); };
+    addEventListener('popstate', (event) => show(event.state ?? 'board'));
     addEventListener('pi-host', ({ detail }) => {
-      if (detail.kind !== 'hello') return;
-      host.postMessage({ kind: 'route', version: 1, key: '/board/deep', title: 'Deep', entry: 'replace' });
-      host.postMessage({ kind: 'ready', version: 1, sequence: detail.sequence });
+      heard.push(detail);
+      if (detail.kind === 'hello') host.postMessage({ kind: 'ready', version: 1, sequence: detail.sequence });
     });
     host.postMessage({ kind: 'hello', version: 1, appearance: 'system' });
+    tell('', '');
+    show('board');
     fetch('/stream');
     </script>
     """
     private static let signedOut = """
     <script>
+    webkit.messageHandlers.piHost.postMessage({ kind: 'oppi.page', version: 1, title: '', thing: '', menu: [], main: null });
     addEventListener('pi-host', ({ detail }) =>
       webkit.messageHandlers.piHost.postMessage({ kind: 'signedOut', version: 1, sequence: detail.sequence }));
     </script>
@@ -131,6 +135,7 @@ struct WebPageScreenTests {
         let asked: AskedPaths
 
         @MainActor var page: WebPageViewController? { route.content as? WebPageViewController }
+        @MainActor var main: UIButton? { page.flatMap { WebPageScreenTests.view("webPage.main", in: $0.view) } as? UIButton }
         @MainActor var state: String? { page.flatMap { WebPageScreenTests.view("webPage.state", in: $0.view) }?.accessibilityValue }
 
         @MainActor var alert: UIAlertController? { window.rootViewController?.presentedViewController as? UIAlertController }
@@ -138,8 +143,12 @@ struct WebPageScreenTests {
         @MainActor func end() {
             page?.close()
             hideTestWindow(window)
+            ScopedLockService.shared.forgetServer(WebPageScreenTests.serverId)
             scope.end()
         }
+
+        /// What a script in the page answers.
+        @MainActor func run(_ script: String) async throws -> Any? { try await #require(page?.webView).evaluateJavaScript(script) }
     }
 
     private final class AskedPaths: @unchecked Sendable {
@@ -147,6 +156,36 @@ struct WebPageScreenTests {
         private var paths: [String] = []
         var all: [String] { lock.withLock { paths } }
         func add(_ path: String) { lock.withLock { paths.append(path) } }
+
+        private var home = #"{"session":null,"workspace":"p"}"#
+        /// Where the server says its things live, as JSON.
+        var lives: String {
+            get { lock.withLock { home } }
+            set { lock.withLock { home = newValue } }
+        }
+
+        private var pins: [String] = []
+        /// What was sent to be pinned.
+        var pinned: [String] {
+            get { lock.withLock { pins } }
+            set { lock.withLock { pins = newValue } }
+        }
+
+        private var nonces: [String: String] = [:]
+        /// A challenge for `path`, usable once.
+        func challenge(_ path: String) -> String {
+            lock.withLock {
+                let nonce = "n-\(nonces.count + 1)"
+                nonces[nonce] = path
+                return nonce
+            }
+        }
+        func redeem(_ nonce: String, for path: String) -> Bool {
+            lock.withLock {
+                defer { nonces[nonce] = "" }
+                return nonces[nonce] == path
+            }
+        }
     }
 
     private static func view(_ identifier: String, in view: UIView) -> UIView? {
@@ -155,14 +194,34 @@ struct WebPageScreenTests {
     }
 
     /// The route's screen over `server`, whose links lead to `/open#code`.
-    private func show(_ server: PageServer, link: String = "/open#code", refusing refused: String? = nil) async throws -> Fixture {
+    private func show(
+        _ server: PageServer, link: String = "/open#code", refusing refused: String? = nil, locked: Bool = false,
+        before: (AskedPaths, ScriptedPlaces) throws -> Void = { _, _ in }
+    ) async throws -> Fixture {
         let port = Int(try #require(await server.ready()))
         let asked = AskedPaths()
         let scope = TestURLProtocol.routeScope { request in
-            guard request.url?.path == "/web-pages/open" else { return try mockJSONResponse(json: "{}", for: request) }
-            let body = try JSONSerialization.jsonObject(with: request.httpBodyStream.map(Self.read) ?? request.httpBody ?? Data())
-            let path = (body as? [String: String])?["path"] ?? ""
+            if let parts = request.url?.path.split(separator: "/"), parts.first == "things", let id = parts.last {
+                return try mockJSONResponse(json: #"{"id":"\#(id)","type":"Board","home":\#(asked.lives)}"#, for: request)
+            }
+            if request.url?.path == "/pins", request.httpMethod == "POST" {
+                let body = try JSONSerialization.jsonObject(with: request.httpBodyStream.map(ServerPageDoorTests.read) ?? request.httpBody ?? Data())
+                asked.pinned.append(((body as? [String: Any])?["target"] as? [String: Any])?["id"] as? String ?? "")
+            }
+            guard request.url?.path.hasPrefix("/web-pages/") == true else { return try mockJSONResponse(json: "{}", for: request) }
+            let body = try JSONSerialization.jsonObject(with: request.httpBodyStream.map(ServerPageDoorTests.read) ?? request.httpBody ?? Data()) as? [String: String]
+            let path = body?["path"] ?? ""
+            if request.url?.path == "/web-pages/challenge" {
+                return try mockJSONResponse(json: #"{"nonce":"\#(asked.challenge(path))","person":"person-1","expiresAt":0}"#, for: request)
+            }
             asked.add(path)
+            let nonce = body?["nonce"] ?? ""
+            let lines = "oppi-web-page-v1\nperson-1\ndev-1\nsha256:web-page\n\(path)\n\(nonce)"
+            let isRight = try DeviceKeyProvider.shared.loadOrCreate().publicKey
+                .verifies(body?["signature"] ?? "", of: Data(lines.utf8))
+            guard isRight, asked.redeem(nonce, for: path) else {
+                return try mockJSONResponse(status: 401, json: #"{"error":"The signature isn't right."}"#, for: request)
+            }
             if path == refused { return try mockJSONResponse(status: 400, json: #"{"error":"Bad path"}"#, for: request) }
             return try mockJSONResponse(json: #"{"url":"\#(link)"}"#, for: request)
         }
@@ -171,8 +230,13 @@ struct WebPageScreenTests {
         )])
         let connection = try #require(root.windowConnection)
         connection.setSplitStreamCapabilitiesForTesting()
+        connection.attachedDeviceId = "dev-1"
+        connection.serverCapabilities?.things = .init(version: 1, origins: [])
         let places = ScriptedPlaces(on: connection)
-        try places.set(ServerPlaces.itemEntry, "board", Self.item)
+        try places.set(ServerPlaces.itemEntry, "board", Self.item())
+        try places.set(ServerPlaces.itemEntry, "deep", Self.item("deep", title: "Deep"))
+        try before(asked, places)
+        if locked { ScopedLockService.shared.lock(.workspace(serverId: Self.serverId, workspaceId: "p")) }
         let route = ServerItemViewController(
             itemId: "board", title: "Board",
             in: ServerPlaceNavTarget(serverId: Self.serverId, placeId: "p"), root: root
@@ -186,28 +250,22 @@ struct WebPageScreenTests {
         return Fixture(root: root, route: route, places: places, opened: opened, window: window, scope: scope, asked: asked)
     }
 
-    private nonisolated static func read(_ stream: InputStream) -> Data {
-        stream.open()
-        defer { stream.close() }
-        var data = Data(), buffer = [UInt8](repeating: 0, count: 1024)
-        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
-        return data
-    }
-
-    @Test func aPageShowsOnItsReadyAndReloadComesBackToItsRouteInANewStore() async throws {
+    @Test func aPageShowsOnItsReadyAndReloadComesBackToItsThingInANewStore() async throws {
         let server = try PageServer(pages: ["/open": Self.bridged])
         let fixture = try await show(server)
         defer { fixture.end(); server.cancel() }
         #expect(await eventually { fixture.state == "page" })
         #expect(fixture.route.navigationItem.title == "Board")
-        #expect(fixture.asked.all == ["/board"])
+        #expect(fixture.asked.all == [Self.path("board")])
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { fixture.route.navigationItem.title == "Deep" })
         let store = try #require(fixture.page?.webView?.configuration.websiteDataStore)
         #expect(!store.isPersistent)
 
         fixture.page?.open()
         #expect(fixture.state == "loading")
         #expect(await eventually { fixture.state == "page" })
-        #expect(fixture.asked.all == ["/board", "/board/deep"])
+        #expect(fixture.asked.all == [Self.path("board"), Self.path("deep")])
         #expect(fixture.page?.webView?.configuration.websiteDataStore !== store)
     }
 
@@ -344,14 +402,16 @@ struct WebPageScreenTests {
 
     @Test func retryAfterARefusedRouteOpensTheFirstPlace() async throws {
         let server = try PageServer(pages: ["/open": Self.bridged])
-        let fixture = try await show(server, refusing: "/board/deep")
+        let fixture = try await show(server, refusing: Self.path("deep"))
         defer { fixture.end(); server.cancel() }
         #expect(await eventually { fixture.state == "page" })
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { fixture.page?.thing == "deep" })
         fixture.page?.open()
         #expect(await eventually { fixture.state == "failed" })
         fixture.page?.open()
         #expect(await eventually { fixture.state == "page" })
-        #expect(fixture.asked.all == ["/board", "/board/deep", "/board"])
+        #expect(fixture.asked.all == ["board", "deep", "board"].map { Self.path($0) })
     }
 
     @Test func aSignedOutPageAsksForOneNewLinkThenSaysSo() async throws {
@@ -359,22 +419,28 @@ struct WebPageScreenTests {
         let fixture = try await show(server)
         defer { fixture.end(); server.cancel() }
         #expect(await eventually { fixture.state == "failed" })
-        #expect(fixture.asked.all == ["/board", "/board"])
+        #expect(fixture.asked.all == [Self.path("board"), Self.path("board")])
         #expect(fixture.page?.webView == nil)
     }
 
-    @Test func aPageWithoutTheBridgeShowsOnceTheLimitPasses() async throws {
-        let server = try PageServer(pages: ["/open": "<p>Plain</p>"])
+    /// Ready or not: a page that says nothing, or only that it listens, may be blank.
+    @Test(arguments: ["", "tell('', '');"])
+    func aPageThatNeverSaysWhatItShowsFailsWithRetry(says: String) async throws {
+        let mute = Self.bridged.replacingOccurrences(of: "tell('', '');", with: says).replacingOccurrences(of: "show('board');", with: "")
+        let server = try PageServer(pages: ["/open": mute])
         let fixture = try await show(server)
         defer { fixture.end(); server.cancel() }
         let connection = try #require(fixture.root.windowConnection)
-        let plain = WebPageViewController(title: "Board", path: "/board", connection: connection, root: fixture.root, coverLimit: .seconds(6))
-        // Longer than WebKit takes to start on a busy machine: a page that has not come by then has failed.
-        fixture.window.rootViewController = plain
-        let state = { Self.view("webPage.state", in: plain.view)?.accessibilityValue }
+        let address = try #require(ServerPageAddress(Self.path("board")))
+        let page = WebPageViewController(title: "Board", address: address, connection: connection, root: fixture.root, coverLimit: .seconds(6)) { _ in .open }
+        fixture.window.rootViewController = page
+        let state = { Self.view("webPage.state", in: page.view)?.accessibilityValue }
         #expect(state() == "loading")
-        #expect(await eventually { state() == "page" }, "it says \(state() ?? "nothing")")
-        plain.close()
+        #expect(await eventually { state() == "failed" }, "it says \(state() ?? "nothing")")
+        #expect(page.webView == nil)
+        let words = ((Self.view("webPage.state", in: page.view) as? UIContentUnavailableView)?.configuration as? UIContentUnavailableConfiguration)?.secondaryText
+        #expect(words == (says.isEmpty ? "Your computer took too long to answer." : "Your computer couldn\u{2019}t show this now."))
+        page.close()
     }
 
     @Test func anErrorAnswerAndAForeignLinkFail() async throws {
@@ -397,14 +463,299 @@ struct WebPageScreenTests {
         let own = WebOrigin(page.webView?.url)
         // Numbered far above any `hello`, so only the sender decides.
         let ready: [String: Any] = ["kind": "ready", "version": 1, "sequence": 1000]
-        page.receive(ready, from: own, isMainFrame: false)
-        page.receive(ready, from: WebOrigin(scheme: "http", host: "127.0.0.1", port: 1), isMainFrame: true)
-        page.receive(ready, from: nil, isMainFrame: true)
-        #expect(fixture.state == "loading")
+        let says: [String: Any] = ["kind": "oppi.page", "version": 1, "title": "Forged", "thing": "deep", "menu": [Any](), "main": ["title": "Press"]]
+        let link: [String: Any] = ["kind": "oppi.open", "link": "oppi://thing/other?server=\(Self.serverId)"]
+        func send(from sender: WebOrigin?, isMainFrame: Bool) {
+            for message in [ready, says, link] { page.receive(message, from: sender, isMainFrame: isMainFrame) }
+        }
+        send(from: own, isMainFrame: false)
+        send(from: WebOrigin(scheme: "http", host: "127.0.0.1", port: 1), isMainFrame: true)
+        send(from: nil, isMainFrame: true)
+        #expect(fixture.state == "loading" && page.said == nil && fixture.route.title == "Board")
+        #expect(fixture.opened.requests.isEmpty)
         #expect(await eventually {
-            page.receive(ready, from: own, isMainFrame: true)
+            send(from: own, isMainFrame: true)
             return fixture.state == "page"
         })
+        #expect(fixture.route.title == "Forged" && !fixture.opened.requests.isEmpty)
+    }
+
+    // MARK: What page and app say to each other
+
+    @Test func thePageGetsTheAppsLookFirstAndAtEachChangeAndItsMenuAndButtonAreTheApps() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        let (mode, theme) = (fixture.root.themeStore.mode, fixture.root.themeStore.manualThemeID)
+        defer { (fixture.root.themeStore.manualThemeID, fixture.root.themeStore.mode) = (theme, mode) }
+        fixture.root.themeStore.selectedThemeID = .light
+        #expect(await eventually { fixture.state == "page" })
+        func looks() async throws -> [[String: Any]] {
+            let text = try await fixture.run("JSON.stringify(heard.filter(({ kind }) => kind === 'oppi.dress').map(({ values }) => values))") as? String
+            return try JSONSerialization.jsonObject(with: Data((text ?? "").utf8)) as? [[String: Any]] ?? []
+        }
+        let first = try #require(try await looks().last)
+        #expect(first["scheme"] as? String == "light")
+        #expect(first["background"] as? String == WebPageDress.hex(ThemeID.light.palette.ui.bg))
+        #expect((first["textSize"] as? Double ?? 0) >= 10)
+        let before = try await looks().count
+        fixture.root.themeStore.selectedThemeID = .night
+        var now: [[String: Any]] = []
+        for _ in 0..<100 where now.count <= before {
+            try await Task.sleep(for: .milliseconds(50))
+            now = try await looks()
+        }
+        #expect(now.count == before + 1, "sent once")
+        #expect(now.last?["scheme"] as? String == "dark")
+        #expect(now.last?["background"] as? String == WebPageDress.hex(ThemeID.night.palette.ui.bg))
+
+        let menu = try #require(fixture.route.navigationItem.rightBarButtonItem?.menu)
+        let commands = try #require((menu.children.first as? UIMenu)?.children as? [UIAction])
+        #expect(commands.map(\.title) == ["Pen"])
+        #expect((menu.children.last as? UIAction)?.accessibilityIdentifier == "webPage.reload")
+        commands.first?.performWithSender(nil, target: nil)
+        let button = try #require(fixture.main)
+        #expect(button.configuration?.title == "Share Board")
+        button.sendActions(for: .primaryActionTriggered)
+        var pressed = ""
+        for _ in 0..<100 where !pressed.contains("oppi.main") {
+            try await Task.sleep(for: .milliseconds(50))
+            pressed = try await fixture.run("JSON.stringify(heard.filter(({ kind }) => kind === 'oppi.run' || kind === 'oppi.main').map(({ kind, id, thing }) => [kind, id ?? thing]))") as? String ?? ""
+        }
+        #expect(pressed == #"[["oppi.run","pen@board"],["oppi.main","board"]]"#)
+        // The app's parts before the page.
+        #expect(fixture.page?.view.accessibilityElements?.first as? UIView === fixture.page?.foot)
+
+        _ = try await fixture.run("tell('Board', 'board'); 0")
+        #expect(await eventually { fixture.page?.foot?.isHidden == true && fixture.route.navigationItem.rightBarButtonItem?.menu?.children.count == 1 })
+    }
+
+    /// Also before the server has said anything of what the page went to.
+    @Test func pinIsForWhatThePageShowsNow() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        let connection = try #require(fixture.root.windowConnection)
+        connection.serverCapabilities?.pins = .init(version: 0, targets: ["thing"])
+        func pin() -> UIBarButtonItem? { fixture.route.navigationItem.pinnedTrailingGroup?.barButtonItems.first }
+        #expect(await eventually { fixture.state == "page" && pin()?.accessibilityIdentifier == "serverItem.pin" })
+        try fixture.places.set(ServerPlaces.itemEntry, "board", Self.item().replacing(#""show":"#, with: #""pinnable":false,"show":"#))
+        #expect(await eventually { pin() == nil }, "the board's own page says so")
+        fixture.places.silent = ["\(ServerPlaces.itemEntry)/unheard"]
+        _ = try await fixture.run("go('unheard')")
+        #expect(await eventually { fixture.route.itemId == "unheard" })
+        fixture.route.setNeedsUpdateProperties()
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { pin() != nil }, "the board's answer is not this one's")
+        let item = try #require(pin())
+        item.primaryAction?.performWithSender(item, target: nil)
+        #expect(await eventually { fixture.asked.pinned == ["unheard"] })
+    }
+
+    /// With a screen behind it the bar's own Back; at a pane's root, where the bar has none, one of the page's.
+    @Test(arguments: [false, true])
+    func backGoesThroughThePageFirstAndThenOutAndTheSwipeWithIt(isRoot: Bool) async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let stack = try #require(fixture.route.navigationController)
+        let item = fixture.route.navigationItem
+        func own() -> UIBarButtonItem? { item.leadingItemGroups.flatMap(\.barButtonItems).first { $0.accessibilityIdentifier == "webPage.back" } }
+        func back() -> UIAction? { isRoot ? own()?.primaryAction : item.backAction }
+        if !isRoot { stack.setViewControllers([UIViewController(), fixture.route], animated: false) }
+        #expect(own() == nil && item.backAction == nil && stack.interactivePopGestureRecognizer?.isEnabled == true)
+
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { back() != nil && fixture.route.title == "Deep" })
+        #expect(stack.interactivePopGestureRecognizer?.isEnabled == false, "the edge is the page's while it has a place to go back to")
+        // The page's scrolling waits for the swipe; the stack's own pop doesn't.
+        // A test can't swipe: that the page then hears a cancel is seen in the app alone.
+        let swipe = try #require(fixture.page?.webView?.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer }.first)
+        let scroll = try #require(fixture.page?.webView?.scrollView.panGestureRecognizer)
+        let pop = try #require(stack.interactivePopGestureRecognizer)
+        #expect(swipe.isEnabled)
+        #expect(swipe.delegate?.gestureRecognizer?(swipe, shouldBeRequiredToFailBy: scroll) == true)
+        #expect(swipe.delegate?.gestureRecognizer?(swipe, shouldBeRequiredToFailBy: pop) == false)
+        // What is open here is the thing the page shows now.
+        #expect(fixture.route.itemId == "deep")
+        #expect(await eventually { fixture.places.watched == ["oppi.item/deep"] })
+
+        #expect((own() == nil) == !isRoot && (item.backAction == nil) == isRoot)
+        #expect(own()?.accessibilityLabel == (isRoot ? "Back" : nil))
+        back()?.performWithSender(nil, target: nil)
+        #expect(await eventually { fixture.route.title == "Board" && fixture.route.itemId == "board" })
+        #expect(await eventually { back() == nil })
+        #expect(stack.interactivePopGestureRecognizer?.isEnabled == true)
+        #expect(stack.interactiveContentPopGestureRecognizer?.isEnabled == false)
+        #expect(fixture.asked.all.count == 1, "moving loads nothing anew")
+
+        // Left for another screen, the stack has both gestures again.
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { stack.interactivePopGestureRecognizer?.isEnabled == false })
+        stack.pushViewController(UIViewController(), animated: false)
+        #expect(await eventually {
+            stack.interactivePopGestureRecognizer?.isEnabled == true && stack.interactiveContentPopGestureRecognizer?.isEnabled == true
+        })
+    }
+
+    @Test func anotherPlaceIsAnotherWebViewAndAThingTheAppDrawsItselfStaysThePageUntilItIsOpenedAgain() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let first = try #require(fixture.page?.webView)
+        try fixture.places.set(ServerPlaces.itemEntry, "deep", #"{"title":"Deep","show":"file","name":"Deep.md","rev":"1","bytes":4}"#)
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { fixture.places.watched == ["oppi.item/deep"] })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { fixture.page?.webView === first })
+        // It moved to another place, which no lock holds.
+        fixture.asked.lives = #"{"session":null,"workspace":"q"}"#
+        try fixture.places.set(ServerPlaces.itemEntry, "deep", Self.item("deep", place: "q", title: "Deep"))
+        #expect(await eventually { fixture.page?.webView != nil && fixture.page?.webView !== first })
+        #expect(fixture.asked.all == [Self.path("board"), Self.path("deep", place: "q")])
+        fixture.places.end(ServerPlaces.itemEntry, "deep")
+        #expect(await eventually { fixture.page == nil })
+    }
+
+    enum Lock: CaseIterable {
+        case project, chat
+
+        /// The place the thing moves to, where its server says that is, and the lock that holds it.
+        var place: String { self == .project ? "q" : "chat-1" }
+        var home: String { self == .project ? #"{"session":null,"workspace":"q"}"# : #"{"session":"chat-1","workspace":"p"}"# }
+        @MainActor var scope: ScopedLockScope {
+            switch self {
+            case .project: .workspace(serverId: WebPageScreenTests.serverId, workspaceId: "q")
+            case .chat: .session(serverId: WebPageScreenTests.serverId, sessionId: "chat-1")
+            }
+        }
+    }
+
+    /// Opened from its project's list, it is moved on the computer to where a lock holds it. The app asks where it
+    /// lives before it signs for the new address, and says no more of it than that it is locked.
+    @Test(arguments: Lock.allCases, [false, true])
+    func aThingMovedBehindALockIsSignedForNowhere(_ lock: Lock, whileOpen: Bool) async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        ScopedLockService.shared.lock(lock.scope)
+        let fixture = try await show(server) { asked, places in
+            guard !whileOpen else { return }
+            asked.lives = lock.home
+            try places.set(ServerPlaces.itemEntry, "board", Self.item(place: lock.place))
+        }
+        defer { fixture.end(); server.cancel() }
+        if whileOpen {
+            #expect(await eventually { fixture.state == "page" && server.streams == 1 })
+            fixture.asked.lives = lock.home
+            try fixture.places.set(ServerPlaces.itemEntry, "board", Self.item(place: lock.place))
+        }
+        #expect(await eventually { fixture.route.content is ScopedLockCoverViewController && server.streams == 0 })
+        #expect((fixture.route.content as? ScopedLockCoverViewController)?.coverTitle == "Item")
+        #expect(fixture.asked.all == (whileOpen ? [Self.path("board")] : []))
+
+        ScopedLockService.shared.noteCreated(PaneEntries.lockTarget(PaneStackEntry(serverId: Self.serverId, route: .thing("board"))))
+        #expect(await eventually { fixture.state == "page" })
+        #expect(fixture.asked.all.last == Self.path("board", place: lock.place))
+    }
+
+    /// The address is from before the thing moved on. Whether its own place is locked nobody has said.
+    @Test func anAddressThatIsNotWhereTheThingLivesIsNotSignedForWhileAnythingIsLocked() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        ScopedLockService.shared.lock(.workspace(serverId: Self.serverId, workspaceId: "elsewhere"))
+        let fixture = try await show(server) { asked, _ in asked.lives = #"{"session":null,"workspace":"r"}"# }
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "failed" })
+        #expect(fixture.asked.all.isEmpty)
+    }
+
+    /// The chat it lives in has moved on the computer, and this device's row of the chat doesn't say so yet.
+    @Test func theProjectTheServerNamesCountsOverTheOneTheChatsRowStillHas() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let locks = ScopedLockService.shared, lookup = locks.sessionLookup
+        defer { locks.sessionLookup = lookup }
+        locks.sessionLookup = { _, id in id == "chat-1" ? makeTestSession(id: id, workspaceId: "p") : nil }
+        locks.lock(.workspace(serverId: Self.serverId, workspaceId: "q"))
+        let fixture = try await show(server) { asked, places in
+            asked.lives = #"{"session":"chat-1","workspace":"q"}"#
+            try places.set(ServerPlaces.itemEntry, "board", Self.item(place: "chat-1"))
+        }
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "failed" })
+        #expect(fixture.asked.all.isEmpty)
+    }
+
+    /// Any locked project may hold a place this device doesn't list; a locked chat holds none.
+    @Test(arguments: ["chat", "elsewhere", "hidden"])
+    func aThingInAPlaceNotListedOpensWhileNoProjectIsLocked(locked: String) async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        ScopedLockService.shared.lock(locked == "chat"
+            ? .session(serverId: Self.serverId, sessionId: locked) : .workspace(serverId: Self.serverId, workspaceId: locked))
+        let fixture = try await show(server) { asked, places in
+            asked.lives = #"{"session":null,"workspace":null}"#
+            try places.set(ServerPlaces.itemEntry, "board", Self.item(place: "hidden"))
+        }
+        defer { fixture.end(); server.cancel() }
+        guard locked != "chat" else {
+            #expect(await eventually { fixture.state == "page" })
+            return
+        }
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(800)) { fixture.state != "page" && fixture.asked.all.isEmpty })
+    }
+
+    @Test func aPageNobodySeesOnlyClosesAndOpensAsItComesBack() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let page = try #require(fixture.page)
+        let stack = try #require(fixture.route.navigationController)
+        stack.pushViewController(UIViewController(), animated: false)
+        #expect(await eventually { page.view.window == nil })
+        page.webViewWebContentProcessDidTerminate(try #require(page.webView))
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { page.webView == nil && fixture.asked.all.count == 1 })
+        stack.popViewController(animated: false)
+        #expect(await eventually { fixture.state == "page" && fixture.asked.all.count == 2 })
+    }
+
+    @Test func aLinkOfThePagesGoesToTheOpenerOnlyForItsServersChatsProjectsAndThings() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let own = "server=\(Self.serverId)"
+        for refused in [
+            "oppi://connect?v=3&invite=x", "oppi://workspace?path=/tmp&name=x&\(own)", "oppi://terminal/rex?session=1", "oppi://browser?url=https://outside.example&\(own)",
+            "oppi://file?host=1&path=/etc/hosts&\(own)", "oppi://sessions?\(own)", "oppi://pins", "https://outside.example/", "oppi://thing/other",
+            "oppi://thing/other?server=sha256:another", "oppi://session/s-1",
+            // The thing it shows, once that was moved: the screen follows it, and a second one would open beside.
+            "oppi://thing/board?\(own)",
+        ] {
+            _ = try await fixture.run("host.postMessage({ kind: 'oppi.open', link: '\(refused)' }); 0")
+        }
+        _ = try await fixture.run("host.postMessage({ kind: 'oppi.open', link: 'oppi://session/s-1?\(own)' }); alert('x'); 0")
+        #expect(await eventually { !fixture.opened.requests.isEmpty })
+        #expect(fixture.opened.requests == [.session(SessionOpen(serverId: Self.serverId, sessionId: "s-1", origin: .link))])
+        #expect(fixture.alert == nil)
+    }
+
+    @Test func aLockedPlaceAsksForNothingAndOneThatLocksEndsThePage() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server, locked: true)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.route.content is ScopedLockCoverViewController })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+            fixture.asked.all.isEmpty && fixture.places.watched.isEmpty && server.served.isEmpty
+        })
+        // What a device authentication records.
+        ScopedLockService.shared.noteCreated(.workspace(serverId: Self.serverId, workspaceId: "p"))
+        #expect(await eventually { fixture.state == "page" && server.streams == 1 })
+        _ = try await fixture.run("go('deep')")
+        #expect(await eventually { fixture.route.itemId == "deep" })
+
+        ScopedLockService.shared.forgetServer(Self.serverId)
+        ScopedLockService.shared.lock(.workspace(serverId: Self.serverId, workspaceId: "p"))
+        #expect(await eventually { fixture.route.content is ScopedLockCoverViewController && server.streams == 0 })
+        ScopedLockService.shared.noteCreated(.workspace(serverId: Self.serverId, workspaceId: "p"))
+        #expect(await eventually { fixture.page != nil && fixture.asked.all.last == Self.path("deep") })
     }
 
 }

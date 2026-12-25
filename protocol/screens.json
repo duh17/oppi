@@ -3993,7 +3993,7 @@
         "draws": [
           "file",
           "page",
-          "web"
+          "dressed"
         ]
       },
       "treeWithIcons": {
@@ -4356,10 +4356,10 @@
           ]
         }
       },
-      "web": {
+      "dressed": {
         "title": "Bed Planner",
-        "show": "web",
-        "path": "/w/greenhouse?thing=beds"
+        "show": "dressed",
+        "path": "/at/w/p-greenhouse/t/i-beds?app=oppi.mobile.thing"
       },
       "elsewhere": {
         "title": "Bed Planner",

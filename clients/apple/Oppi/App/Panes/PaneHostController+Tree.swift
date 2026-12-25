@@ -366,6 +366,7 @@ extension PaneHostController {
     private func makeLeaf(_ id: PaneID, root: AppRootEnvironment) -> ShellNavigationController {
         let controller = ShellNavigationController(root: root, leaf: id)
         controller.onRoutesPopped = { [weak self] remaining in self?.panes.pop(id, to: remaining) }
+        controller.onEntryMoved = { [weak self] old, entry, above in self?.panes.moveEntry(old, to: entry, under: above, in: id) }
         controller.onCloseRoot = { [weak self] in self?.closePane(id) }
         controller.sideActions = PaneSplitScreens.Actions(
             show: { [weak self] entry in self?.panes.show(entry, in: id) },

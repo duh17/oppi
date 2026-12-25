@@ -608,6 +608,12 @@ final class ScenePanes {
         setStack(stack, for: id)
     }
 
+    /// The leaf's screen of `old`, with `above` routes over it, shows `entry` now by itself.
+    func moveEntry(_ old: PaneStackEntry, to entry: PaneStackEntry, under above: Int, in id: PaneID) {
+        guard var stack = stacks[id], stack.moveEntry(old, to: entry, under: above) else { return }
+        setStack(stack, for: id)
+    }
+
     /// Close Pane on `entry`: a page over the leaf's root pops, and its root
     /// closes the pane.
     func close(_ entry: PaneStackEntry, in id: PaneID) {

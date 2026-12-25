@@ -66,6 +66,9 @@ final class ShellNavigationController: UINavigationController, UINavigationContr
     /// The user left routed screens; the argument is how many routes, root
     /// included, are still on the stack.
     var onRoutesPopped: ((Int) -> Void)?
+    /// A routed screen shows another entry by itself: the old one, the one now, and how many routes are over it
+    /// (`follow`), for the same entry may be in the stack twice.
+    var onEntryMoved: ((PaneStackEntry, PaneStackEntry, Int) -> Void)?
     /// A side leaf's root screen closed (Close Pane, a terminal's Back).
     var onCloseRoot: (() -> Void)?
 
@@ -220,6 +223,17 @@ final class ShellNavigationController: UINavigationController, UINavigationContr
 
     func isRouted(_ screen: UIViewController) -> Bool {
         routeByScreen[ObjectIdentifier(screen)] != nil
+    }
+
+    /// `screen` moved on to `entry` by itself: its route follows, and the screen stays. Nothing for a page
+    /// another screen pushed, which has no route.
+    func follow(_ screen: UIViewController, to entry: PaneStackEntry) {
+        guard let index = routedScreens.firstIndex(where: { $0.screen === screen }), case .entry(let old) = routedScreens[index].route,
+              old != entry, shownRoutes.indices.contains(index), shownRoutes[index] == .entry(old) else { return }
+        routeByScreen[ObjectIdentifier(screen)] = .entry(entry)
+        shownRoutes[index] = .entry(entry)
+        if routes.indices.contains(index), routes[index] == .entry(old) { routes[index] = .entry(entry) }
+        onEntryMoved?(old, entry, shownRoutes.count - 1 - index)
     }
 
     private var routedScreens: [(route: WorkspaceStackRouteElement, screen: UIViewController)] {

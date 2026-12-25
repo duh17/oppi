@@ -186,6 +186,7 @@ final class WorkspaceShellController: UIViewController {
         stack.onRoutesPopped = { remaining in
             navigation.popShownStack(toDepth: remaining - 1)
         }
+        stack.onEntryMoved = { navigation.moveEntry($0, to: $1, under: $2) }
         let host = PaneHostController(primary: stack, panes: navigation.panes)
         navigation.paneArea = host
         return WorkspacePaneArea(stack: stack, host: host)

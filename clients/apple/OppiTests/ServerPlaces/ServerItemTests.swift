@@ -79,7 +79,7 @@ struct ServerItemTests {
         try fixture.file("1", "# Plan")
         fixture.window.makeKeyAndVisible()
         #expect(await eventually { fixture.viewer?.shownTextContent == "# Plan" })
-        #expect(fixture.places.draws["oppi.item/i"] == ["file", "page", "web"])
+        #expect(fixture.places.draws["oppi.item/i"] == ["file", "page", "dressed"])
 
         try fixture.item(Self.page)
         #expect(await eventually { (fixture.screen.content as? PluginScreenViewController)?.content?.sections.count == 1 })
@@ -87,7 +87,7 @@ struct ServerItemTests {
         // The rows are this watch's: the screen that draws them watches nothing itself.
         #expect(fixture.places.watched == ["oppi.item/i"])
 
-        try fixture.item(#"{"title":"Board","show":"web","path":"/w/board"}"#)
+        try fixture.item(#"{"title":"Board","show":"dressed","path":"/at/w/p/t/i?app=oppi.mobile.thing"}"#)
         #expect(await eventually { fixture.screen.content is WebPageViewController })
 
         for (step, message) in [("elsewhere", "Open it on the desktop."), ("hologram", "")] {

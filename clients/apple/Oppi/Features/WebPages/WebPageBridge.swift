@@ -52,8 +52,9 @@ struct WebOrigin: Equatable {
 }
 
 /// The app's side of host bridge v1, which a page may speak: WebKit's message handler `piHost`
-/// from the page, the window event `pi-host` to it. Only `hello`, `values`, `ready`, `bye`,
-/// `route` and `signedOut` are read; any other message, version, or shape is ignored.
+/// from the page, the window event `pi-host` to it. Of the bridge's own, only `hello`, `ready`, `bye`
+/// and `signedOut` are read, and beside them what a server's page and this app say to each other: `oppi.page`
+/// and `oppi.open`. Any other message, version, or shape is ignored.
 struct WebPageBridge {
     static let handler = "piHost"
     /// Dispatches the argument `message` on the page's window.
@@ -63,20 +64,21 @@ struct WebPageBridge {
         case hello
         case ready(Int)
         case bye
-        case route(String)
         case signedOut(Int)
+        /// `oppi.page`: what the page is now.
+        case page(WebPageSaid)
+        /// `oppi.open`: the page leads to a chat, a project or a thing that lives elsewhere.
+        case open(PaneLink)
     }
 
     /// The number of the last values sent: grows, never restarts.
     private var sequence = 0
     private var lastHello: Int?
-    /// Where the page last said it is, for a new link to come back to.
-    var route: String?
 
     /// Asks the page for `ready` with these values.
     mutating func hello(insets: UIEdgeInsets) -> [String: Any] {
         var message = numbered("hello", insets)
-        message["capabilities"] = ["route", "signIn"]
+        message["capabilities"] = ["signIn"]
         lastHello = sequence
         return message
     }
@@ -109,7 +111,10 @@ struct WebPageBridge {
     // MARK: Reading
 
     static func read(_ body: Any) -> Message? {
-        guard let fields = body as? [String: Any], integer(fields["version"]) == 1, let kind = fields["kind"] as? String else { return nil }
+        guard let fields = body as? [String: Any], let kind = fields["kind"] as? String else { return nil }
+        if kind == "oppi.open" { return link(fields["link"]).map(Message.open) }
+        guard integer(fields["version"]) == 1 else { return nil }
+        if kind == "oppi.page" { return WebPageSaid(fields).map(Message.page) }
         let names = Set(fields.keys).subtracting(["kind", "version"])
         switch kind {
         case "hello":
@@ -120,11 +125,6 @@ struct WebPageBridge {
         case "ready", "signedOut":
             guard names == ["sequence"], let number = integer(fields["sequence"]), number >= 1 else { return nil }
             return kind == "ready" ? .ready(number) : .signedOut(number)
-        case "route":
-            guard names == ["key", "title", "entry"], let key = fields["key"] as? String, isRouteKey(key),
-                  let title = fields["title"] as? String, title.unicodeScalars.count <= 256,
-                  ["push", "replace"].contains(fields["entry"] as? String) else { return nil }
-            return .route(key)
         default:
             return nil
         }
@@ -136,14 +136,14 @@ struct WebPageBridge {
         return Int(exactly: number.doubleValue)
     }
 
-    /// A plain absolute path of the page's own origin with an optional query (the spec's `isRouteKey`).
-    static func isRouteKey(_ key: String) -> Bool {
-        let scalars = key.unicodeScalars
-        guard scalars.count <= 2048, key.hasPrefix("/"), !key.hasPrefix("//"),
-              !scalars.contains(where: { $0 == "\\" || $0 == "#" || $0.value < 0x20 || $0.value == 0x7F }) else { return false }
-        return key.prefix { $0 != "?" }.split(separator: "/").allSatisfy { segment in
-            guard let decoded = String(segment).removingPercentEncoding else { return false }
-            return decoded != "." && decoded != ".." && !decoded.contains("\\")
+    /// A link of a page's: to a chat, a project or a thing, and naming its server. No other link of the app's
+    /// comes from a page: none that pairs, makes, asks or runs something.
+    private static func link(_ value: Any?) -> PaneLink? {
+        guard let text = value as? String, text.utf8.count <= 512, let url = URL(string: text),
+              case .success(let link)? = PaneLinkCodec.decode(url), link.server != nil else { return nil }
+        switch link.route {
+        case .thing, .session, .sessions(_?): return link
+        default: return nil
         }
     }
 }

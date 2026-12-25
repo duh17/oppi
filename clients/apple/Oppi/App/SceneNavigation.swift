@@ -165,6 +165,14 @@ struct PaneStack: Equatable {
         }
     }
 
+    /// The entry `old` with `above` routes over it becomes `entry`; false when it isn't there.
+    mutating func moveEntry(_ old: PaneStackEntry, to entry: PaneStackEntry, under above: Int) -> Bool {
+        let index = stack.count - 1 - above
+        guard stack.indices.contains(index), stack[index] == .entry(old) else { return false }
+        stack[index] = .entry(entry)
+        return true
+    }
+
     /// Whether the sidebar shows beside the split shell's column, from the
     /// screen on top: hidden under a chat, a file, a terminal or a page of one, shown
     /// beside a list, a configuration, a utility or a server page.

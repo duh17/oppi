@@ -1342,12 +1342,32 @@ export interface SessionCommandsCapability {
 }
 
 /**
- * `POST /web-pages/open`: signs the app's web view in to the page of an item shown as `web`.
+ * `POST /web-pages/challenge`: what the device signs to open the page of an item shown as `dressed`.
+ * @public
+ */
+export interface WebPageChallengeRequest {
+  /** An absolute path on the server (`PlaceItemPage`). */
+  path: string;
+}
+
+/** For this device and this path, once, for a minute at most. @public */
+export interface WebPageChallengeResponse {
+  nonce: string;
+  person: string;
+  expiresAt: number;
+}
+
+/**
+ * `POST /web-pages/open`: signs the app's web view in to that page. `signature` is the key the device is
+ * paired by (P-256 with SHA-256, the raw 64 bytes in base64url) over these lines joined by `\n`:
+ * `oppi-web-page-v1`, person, device id, the server's fingerprint, path, nonce. A 401 has one answer for
+ * everything that was wrong; the nonce is then used up.
  * @public
  */
 export interface WebPageOpenRequest {
-  /** An absolute path on the server (`PlaceItemPage`). */
   path: string;
+  nonce: string;
+  signature: string;
 }
 
 /** @public */

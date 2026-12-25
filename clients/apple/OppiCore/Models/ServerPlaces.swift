@@ -198,14 +198,15 @@ struct PlaceItemPage: Decodable, Equatable, Sendable {
         /// The app's reader, by the file's `name`; another `rev` is another version of it.
         case file(name: String, rev: String, bytes: Int)
         case page(PluginScreenPage)
-        /// A web page of the server's, opened with its `path` (`WebPageViewController`).
-        case web(path: String)
+        /// The item's own page of the server's, as a part of the app (`WebPageViewController`).
+        case dressed(ServerPageAddress)
         /// Nothing the app draws: where it opens, in the server's words when it has them.
         case elsewhere(message: String?)
     }
 
-    /// The steps this app draws, best first, sent with an item's watch.
-    static let draws = ["file", "page", "web"]
+    /// The steps this app draws, best first, sent with an item's watch. A server's page needs the
+    /// Navigation API, which WebKit has from iOS 26.2 on.
+    static let draws: [String] = if #available(iOS 26.2, macOS 26.2, *) { ["file", "page", "dressed"] } else { ["file", "page"] }
 
     let title: String
     let step: Step
@@ -225,8 +226,33 @@ struct PlaceItemPage: Decodable, Equatable, Sendable {
             bytes: try item.decode(Int.self, forKey: .bytes)
         )
         case "page": .page(try item.decode(PluginScreenPage.self, forKey: .page))
-        case "web": .web(path: try item.decode(String.self, forKey: .path))
+        case "dressed":
+            if let address = ServerPageAddress(try item.decode(String.self, forKey: .path)) { .dressed(address) } else { .elsewhere(message: nil) }
         default: .elsewhere(message: try? item.decode(String.self, forKey: .message))
         }
     }
+}
+
+/// Where one thing's own page is on its server: `/at/w/<place>/t/<thing>?app=<app>`, exactly. The page may
+/// go from thing to thing inside its place; another place is another page.
+struct ServerPageAddress: Equatable, Sendable {
+    let place: String
+    let thing: String
+    private let app: String
+
+    init?(_ path: String) {
+        guard let match = path.wholeMatch(of: /\/at\/w\/([A-Za-z0-9_\-]{1,64})\/t\/([A-Za-z0-9_\-]{1,64})\?app=([a-z0-9.\-]{1,64})/) else { return nil }
+        (place, thing, app) = (String(match.1), String(match.2), String(match.3))
+    }
+
+    private init(place: String, thing: String, app: String) {
+        (self.place, self.thing, self.app) = (place, thing, app)
+    }
+
+    var path: String { "/at/w/\(place)/t/\(thing)?app=\(app)" }
+
+    /// Thing `id` of the same place.
+    func at(_ id: String) -> Self { Self(place: place, thing: id, app: app) }
+
+    func isSamePlace(as other: Self) -> Bool { place == other.place && app == other.app }
 }

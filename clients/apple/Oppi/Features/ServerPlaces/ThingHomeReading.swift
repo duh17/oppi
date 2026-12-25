@@ -3,7 +3,9 @@ import Observation
 import UIKit
 
 /// Where the thing on a `ServerItemViewController` lives, asked of its server each time the screen
-/// appears (`ThingHomes`): the screen then checks the lock there, and only after it asks for the thing.
+/// appears (`ThingHomes`): the screen then checks the lock there, and only after it asks for the thing. One
+/// opened from a place's list is taken to live there until the answer. Its own page is asked for each time it
+/// opens (`clear`), for it could have moved since.
 @MainActor @Observable
 final class ThingHomeReading {
     enum Shown {
@@ -18,16 +20,29 @@ final class ThingHomeReading {
         case failed(String?)
     }
 
-    private let id: String
+    /// Whether a page may open now.
+    enum Clearance {
+        case open
+        /// Behind a lock, or gone: this reading says so from now on.
+        case locked, gone
+        case unreached
+        /// It isn't where its address says, and a lock may hold that place.
+        case elsewhere
+    }
+
+    private var id: String
+    /// The place whose list it was opened from.
+    private let listedIn: ServerPlaceNavTarget?
     private let serverId: String
     @ObservationIgnored private let root: AppRootEnvironment
     private var answer: Answer?
     @ObservationIgnored private var ask: Task<Void, Never>?
     @ObservationIgnored private var wasConnected = false
 
-    init(_ id: String, on serverId: String, root: AppRootEnvironment) {
+    init(_ id: String, on serverId: String, listedIn: ServerPlaceNavTarget? = nil, root: AppRootEnvironment) {
         self.id = id
         self.serverId = serverId
+        self.listedIn = listedIn
         self.root = root
     }
 
@@ -40,8 +55,14 @@ final class ThingHomeReading {
         defer { wasConnected = isConnected }
         if isConnected, !wasConnected, case .failed? = answer { askAgain() }
         if case .at(let home)? = answer {
-            let lock = ThingHomes.lockTarget(home, on: serverId)
-            return .at(ServerPlaceNavTarget(serverId: serverId, placeId: home.workspace ?? "", ownLock: lock))
+            let place = ServerPlaceNavTarget(
+                serverId: serverId, placeId: home.workspace ?? "", ownLock: ThingHomes.lockTarget(home, on: serverId)
+            )
+            if let listedIn, listedIn.placeId == place.placeId, listedIn.lockTarget == place.lockTarget { return .at(listedIn) }
+            return .at(place)
+        }
+        if let listedIn {
+            guard case .gone? = answer else { return .at(listedIn) }
         }
         if let capabilities = connection.serverCapabilities, !capabilities.offersThings {
             return .says(.failed(
@@ -74,12 +95,56 @@ final class ThingHomeReading {
             guard let self, !Task.isCancelled else { return }
             switch found {
             case .found(let thing): answer = .at(thing.home)
-            case .notFound: answer = .gone
+            case .notFound:
+                // What a list opened may be no thing at all, as a text of a project's settings: its own page says
+                // when that is gone.
+                if listedIn != nil { guard case .at? = answer else { return } }
+                answer = .gone
             case .older, .unreachable:
                 if case .at? = answer { return }
                 answer = .failed(nil)
             }
         }
+    }
+
+    /// The thing's page went to thing `id` of the same place by itself. It lives where the last one does, and
+    /// its server is asked all the same.
+    func follow(to id: String) {
+        self.id = id
+        if case .at(let home)? = answer { ThingHomes.shared.learn(home, id: id, on: serverId) }
+        askAgain()
+    }
+
+    /// Whether the page at `address` may open: its server is asked now where the thing lives, whatever it said
+    /// before, and the lock there is looked at.
+    func clear(_ address: ServerPageAddress) async -> Clearance {
+        let found = await root.coordinator.lookupThing(address.thing, on: serverId)
+        guard !Task.isCancelled else { return .unreached }
+        let locks = ScopedLockService.shared
+        switch found {
+        case .found(let thing):
+            if address.thing == id { settle(.at(thing.home)) }
+            guard !locks.isLocked(ThingHomes.lockTarget(thing.home, on: serverId)) else { return .locked }
+            // Its server has just said the project. This device's row of the chat may still have the one before.
+            if let project = thing.home.workspace, locks.isLocked(.workspace(serverId: serverId, workspaceId: project)) { return .elsewhere }
+            // The address's own place is checked too: it could be from before the thing moved.
+            let said = thing.home.session ?? thing.home.workspace
+            // Said to be in a place this device doesn't list: only that place itself can have a lock.
+            let own: ScopedLockTarget = said == nil
+                ? .workspace(serverId: serverId, workspaceId: address.place) : .unknownHome(serverId: serverId)
+            return said == address.place || !locks.isLocked(own) ? .open : .elsewhere
+        case .notFound:
+            if address.thing == id { settle(.gone) }
+            return .gone
+        case .older, .unreachable:
+            return .unreached
+        }
+    }
+
+    /// Takes an answer newer than the one still asked for.
+    private func settle(_ now: Answer) {
+        ask?.cancel()
+        answer = now
     }
 
     private func retry() {
