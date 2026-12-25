@@ -76,10 +76,12 @@ done
 cd "$FOLDER/repo" || not_run "no folder $FOLDER/repo"
 # The machine's compile cache saves a few minutes and grows by gigabytes: it goes before the tests do, and a full run,
 # which takes about 11 GB with a new cache and 6 without, then makes none.
+SHARDS=2
 if [[ "$OWN_SLOTS" == 1 && "$(free_gb)" -lt $((FLOOR_GB + 8)) ]]; then
   echo "[app-run] emptying the compile cache: only $(free_gb) GB free"
   rm -rf "${OPPI_XCODE_CACHE_DIR:-$HOME/Library/Caches/oppi-xcode}"/*/cas/*
-  [[ "$(free_gb)" -ge $((FLOOR_GB + 12)) ]] || export OPPI_SIM_POOL_COMPILATION_CACHE=0
+  # Each simulator takes about 3 GB while tests run, so with little room there is one, and the run takes longer.
+  [[ "$(free_gb)" -ge $((FLOOR_GB + 12)) ]] || { export OPPI_SIM_POOL_COMPILATION_CACHE=0; SHARDS=1; }
 fi
 room "before the run"
 git checkout --quiet --detach --force "$SHA" && git clean -fdxq -e server/node_modules -e clients/apple/Vendor || not_run "could not check out $SHA"
@@ -87,7 +89,7 @@ same_tree() { [[ "$(git rev-parse 'HEAD^{tree}')" == "$TREE" && -z "$(git status
 same_tree || not_run "the checkout is not the tree $TREE before the run"
 node server/scripts/ensure-installed-deps.mjs || not_run "could not install the server dependencies"
 if [[ "$OWN_SLOTS" == 1 ]]; then
-  export OPPI_SIM_POOL_NAME=Oppi-App-Run OPPI_SIM_POOL_SLOT_START=14 OPPI_SIM_POOL_COUNT=2 OPPI_UNIT_SHARDS=2 OPPI_UI_SHARDS=2
+  export OPPI_SIM_POOL_NAME=Oppi-App-Run OPPI_SIM_POOL_SLOT_START=14 OPPI_SIM_POOL_COUNT=2 OPPI_UNIT_SHARDS="$SHARDS" OPPI_UI_SHARDS=2
   SIMULATORS=1
   delete_simulators # What a run that was cut off left behind.
 fi
