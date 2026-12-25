@@ -66,6 +66,9 @@ enum PaneRoute: Hashable, Sendable {
     case browser(URL)
     /// A live stream of the server in its viewer (`oppi://stream/<name>`).
     case stream(String)
+    /// One thing a server's places and chats hold, by id (`oppi://thing/<id>`). Its server says where
+    /// it lives, and so whose lock holds it (`ThingHomes`), before anything of it is shown.
+    case thing(String)
     case local(PaneLocalToken)
     /// A leaf kind from a newer layout file: kept and restored, never written.
     case unsupported(kind: String, raw: [String: JSONValue])
@@ -91,7 +94,7 @@ extension PaneRoute {
         case .files(let id, _), .git(let id, _), .commit(let id, _), .file(.workspace(let id, _), _, _): id
         case .panel(_, _, let id?, _): id
         case .session, .thread, .file(.session, _, _), .file(.host, _, _), .hostFiles, .panel, .read,
-             .browser, .stream, .local, .unsupported: nil
+             .browser, .stream, .thing, .local, .unsupported: nil
         }
     }
 }

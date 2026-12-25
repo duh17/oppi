@@ -35,6 +35,8 @@ enum PaneEntries {
             return PaneStackEntry(serverId: target.serverId, route: .sessions(workspace: target.workspace.id))
         case .session(let target):
             return PaneStackEntry(serverId: target.serverId, route: .session(target.sessionId))
+        case .utility(.serverPlace(let place)):
+            return PaneStackEntry(serverId: place.serverId, route: .sessions(workspace: place.placeId))
         case .fileBrowser(let target):
             switch target.scope {
             case .workspace(let workspaceId, nil):
@@ -130,6 +132,9 @@ enum PaneEntries {
             line.flatMap { SourceLineAnchor(startLine: $0, endLine: $0) }
         }
         switch entry.route {
+        case .sessions(let workspaceId?) where connection.hasPlaces:
+            // A place has a page of its own, which says itself when there is none.
+            return .utility(.serverPlace(ServerPlaceNavTarget(serverId: serverId, placeId: workspaceId)))
         case .sessions(let workspaceId?):
             return workspace(workspaceId).map { .workspace(WorkspaceNavTarget(serverId: serverId, workspace: $0)) }
         case .session(let id):
@@ -163,7 +168,7 @@ enum PaneEntries {
                 serverId: serverId, scope: .hostHome,
                 path: FileBrowserHostHomePath.directoryPath(rawPath: path ?? "~")
             ))
-        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .stream, .local, .unsupported:
+        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .stream, .thing, .local, .unsupported:
             return nil
         }
     }
@@ -233,6 +238,8 @@ enum PaneEntries {
         switch entry.route {
         case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _):
             return locks.sessionTarget(serverId: entry.serverId, sessionId: id)
+        case .thing(let id):
+            return ThingHomes.shared.lockTarget(id, on: entry.serverId, locks: locks)
         default:
             return entry.route.workspaceId.map { .workspace(serverId: entry.serverId, workspaceId: $0) }
                 ?? .server(entry.serverId)

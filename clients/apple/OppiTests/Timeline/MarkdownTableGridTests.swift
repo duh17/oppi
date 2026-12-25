@@ -332,7 +332,7 @@ struct MarkdownTableGridTests {
         #expect(element.accessibilityTraits.contains(.link))
         #expect(element.accessibilityActivate())
         let url = try #require(URL(string: "https://example.com/docs"))
-        #expect(recorder.requests == [.webLink(url)])
+        #expect(recorder.requests == [.webLink(url, sourceServerID: "server-1")])
     }
 
     // MARK: - Large grids tile

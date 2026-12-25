@@ -6,6 +6,8 @@ import Foundation
 struct PaneLink: Hashable, Sendable {
     var server: String?
     var route: PaneRoute
+    /// A session link's place in the chat (`at=<entry>`): the entry to open it at. Nil on every other link.
+    var at: Int?
 }
 
 enum PaneLinkError: Error, Hashable, Sendable {
@@ -28,11 +30,12 @@ enum PaneLinkError: Error, Hashable, Sendable {
 /// `terminal` links are not pane links and decode to nil.
 ///
 /// Every pane link only opens and takes an optional `server=`. On the pane
-/// links new in v1 (sessions, file, files, git, panel, read, browser, stream) an unknown or repeated
+/// links new in v1 (sessions, file, files, git, panel, read, browser, stream, thing) an unknown or repeated
 /// parameter, user-info or a port makes the link invalid; only a file link
 /// takes a fragment, `#L<line>`. Session and thread links keep their older
 /// rule and ignore everything but `server` (a `?workspaceId=` most of all: a
-/// URL never chooses a session's workspace). Route and parameter names are
+/// URL never chooses a session's workspace) and a session's `at=<entry>`, which
+/// is ignored too unless it is one positive integer. Route and parameter names are
 /// case-insensitive; encoding writes them lowercase. A browser link's `url`
 /// follows `PaneWebAddress`: http or https, no user-info, at most 2 KiB, not
 /// loopback; a page that breaks them has no link.
@@ -53,7 +56,7 @@ enum PaneLinkCodec {
         switch name {
         case "session", "thread":
             return decodeSession(name: name, path: path, query: query)
-        case "sessions", "file", "files", "git", "panel", "read", "browser", "stream":
+        case "sessions", "file", "files", "git", "panel", "read", "browser", "stream", "thing":
             if let component = [
                 ("user", components.user), ("password", components.password),
                 ("port", components.port.map(String.init)),
@@ -77,6 +80,7 @@ enum PaneLinkCodec {
             if let workspace { query.append(("workspace", workspace)) }
         case .session(let id):
             path = "session/" + escape(id, allowingSlash: false)
+            if let at = link.at { query.append(("at", String(at))) }
         case .thread(let id):
             path = "thread/" + escape(id, allowingSlash: false)
         case .file(let origin, let filePath, let line):
@@ -126,6 +130,9 @@ enum PaneLinkCodec {
         case .stream(let name):
             guard LiveStreamWire.isValidName(name) else { return nil }
             path = "stream/" + name
+        case .thing(let id):
+            guard isThingId(id) else { return nil }
+            path = "thing/" + id
         case .local, .unsupported:
             return nil
         }
@@ -149,8 +156,29 @@ enum PaneLinkCodec {
             guard server == nil else { return .failure(.duplicateParameter("server")) }
             server = item.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
-        let route: PaneRoute = name == "session" ? .session(id) : .thread(id)
-        return .success(PaneLink(server: server.flatMap { $0.isEmpty ? nil : $0 }, route: route))
+        if server?.isEmpty == true { server = nil }
+        guard name == "session" else { return .success(PaneLink(server: server, route: .thread(id))) }
+        return .success(PaneLink(server: server, route: .session(id), at: entry(in: query)))
+    }
+
+    /// The one `at=` of a session link, when it is a positive integer both sides count exactly.
+    private static func entry(in query: [URLQueryItem]) -> Int? {
+        let named = query.filter { $0.name.lowercased() == "at" }
+        guard named.count == 1, let digits = named[0].value, let first = digits.utf8.first, first != UInt8(ascii: "0"),
+              digits.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+              let entry = Int(digits), entry <= 9_007_199_254_740_991 else { return nil }
+        return entry
+    }
+
+    /// A thing's id as a link may name it: `[A-Za-z0-9_-]{1,64}`.
+    static func isThingId(_ id: String) -> Bool {
+        (1...64).contains(id.utf8.count) && id.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"), UInt8(ascii: "-"): true
+            default: false
+            }
+        }
     }
 
     private static func decodeStrict(
@@ -163,7 +191,7 @@ enum PaneLinkCodec {
         case "git": path.isEmpty ? ["workspace", "worktree"] : ["workspace"]
         case "browser": ["url"]
         case "read": ["session", "url"]
-        case "stream": []
+        case "stream", "thing": []
         default: ["session", "workspace", "id", "page"]
         }
         var values: [String: String] = [:]
@@ -209,6 +237,10 @@ enum PaneLinkCodec {
             guard path.count == 1 else { return .failure(.unexpectedPath) }
             guard LiveStreamWire.isValidName(path[0]) else { return .failure(.invalidValue("name")) }
             route = .success(.stream(path[0]))
+        case "thing":
+            guard path.count == 1 else { return .failure(.unexpectedPath) }
+            guard isThingId(path[0]) else { return .failure(.invalidValue("id")) }
+            route = .success(.thing(path[0]))
         case "browser":
             guard path.isEmpty else { return .failure(.unexpectedPath) }
             route = required("url").flatMap { value in

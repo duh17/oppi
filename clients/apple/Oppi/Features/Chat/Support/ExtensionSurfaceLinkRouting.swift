@@ -84,7 +84,7 @@ enum ExtensionSurfaceLinkRouting {
                 return "Opens the page in your browser"
             case .fileLink, .resourceReference, .sessionFile:
                 return "Opens the file"
-            case .invite, .createWorkspace, .terminal, .pane, .pinned:
+            case .invite, .createWorkspace, .terminal, .pane, .thing, .pinned:
                 return "Opens the link"
             case .invalidLink, .unsupportedLink:
                 return nil

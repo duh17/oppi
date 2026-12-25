@@ -9,6 +9,10 @@ enum ServerPlaceWords {
     static var archived: String { String(localized: "This project is in the Archive. Restore it to use it again.") }
     static var projectGone: String { String(localized: "This project was deleted, or you can no longer see it.") }
     static var olderServer: String { String(localized: "This page needs a newer version of Oppi there.") }
+    /// A thing whose kind or name may not be said.
+    static var thing: String { String(localized: "Item") }
+    static var thingNotThere: String { String(localized: "This isn\u{2019}t there, or you can\u{2019}t see it.") }
+    static func updateForThing(on server: String) -> String { String(localized: "Update Oppi on \(server) to open this link.") }
     static var thingGone: String { String(localized: "This thing no longer exists.") }
 
     static func mark(_ mark: SessionMark) -> String {

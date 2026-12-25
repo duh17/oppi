@@ -615,8 +615,11 @@ extension PaneHostController {
 
     /// A cell's title: its front screen's, else what its route names.
     func cellTitle(_ id: PaneID) -> String {
+        // A screen out of sight keeps its title when its lock closes.
+        let entry = panes.topEntry(of: id)
+        if case .thing = entry.route, ScopedLockService.shared.isLocked(PaneEntries.lockTarget(entry)) { return Self.title(of: entry) }
         let screen = frontScreen(ofCell: id)
-        return screen?.navigationItem.title ?? screen?.title ?? Self.title(of: panes.topEntry(of: id))
+        return screen?.navigationItem.title ?? screen?.title ?? Self.title(of: entry)
     }
 
     /// A pane's name for its grip when its screen has no title of its own.
@@ -627,6 +630,7 @@ extension PaneHostController {
         case .hostFiles(let path): path.map { ($0 as NSString).lastPathComponent } ?? String(localized: "Home")
         case .git, .commit: String(localized: "Git")
         case .file(_, let path, _): (path as NSString).lastPathComponent
+        case .thing: ServerPlaceWords.thing
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .terminal?: String(localized: "Terminal")
@@ -717,8 +721,7 @@ extension PaneHostController {
                 title: String(localized: "Hidden Panes"), symbol: "eye.slash",
                 actionName: String(localized: "Hidden Panes"), identifier: "pane.menu.hidden",
                 children: hidden.map { hiddenID in
-                    let screen = frontScreen(ofCell: hiddenID)
-                    let title = screen?.navigationItem.title ?? screen?.title ?? String(localized: "Pane")
+                    let title = cellTitle(hiddenID)
                     return PaneMenuItem(
                         title: title, symbol: "rectangle", actionName: String(localized: "Show \(title)"),
                         identifier: "pane.menu.hidden.\(hiddenID.raw)",

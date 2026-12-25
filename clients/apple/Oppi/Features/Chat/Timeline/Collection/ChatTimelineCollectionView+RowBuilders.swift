@@ -978,6 +978,6 @@ extension PromptContextItem {
                 visibleLabel: placeTitle
             ))
         }
-        return url.flatMap(URL.init(string:)).map(AppOpenRequest.webLink)
+        return url.flatMap(URL.init(string:)).map { .webLink($0, sourceServerID: serverID) }
     }
 }

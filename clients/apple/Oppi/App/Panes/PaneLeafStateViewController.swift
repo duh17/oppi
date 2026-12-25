@@ -323,6 +323,7 @@ final class PaneLeafStateViewController: UIViewController {
         case .git, .commit: String(localized: "Git")
         case .browser: String(localized: "Web Page")
         case .stream: String(localized: "Live Stream")
+        case .thing: ServerPlaceWords.thing
         case .local, .unsupported: String(localized: "Pane")
         }
     }

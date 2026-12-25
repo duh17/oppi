@@ -24,7 +24,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     case git
     /// A live stream's viewer.
     case stream
-    /// A plugin view's page beside no chat (`oppi://panel` without `session`).
+    /// A plugin view's page beside no chat (`oppi://panel` without `session`), or a server's thing.
     case view
 
     /// The New Panes setting that picks this kind's side.
@@ -59,7 +59,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
         case .sessions: self = .sessions
         case .git, .commit: self = .git
         case .stream: self = .stream
-        case .panel(nil, _, _, _): self = .view
+        case .panel(nil, _, _, _), .thing: self = .view
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .browser?: self = .webPage

@@ -112,6 +112,8 @@ final class ScenePanes {
     /// the screen that applies it.
     private struct ChatHandoff {
         var panel: (sessionId: String, route: PaneRoute)?
+        /// The entry a link opens the session's chat at.
+        var entry: (sessionId: String, id: Int)?
         var scroll: PaneChatScroll?
         var panelFocused = false
         var panelZoomed = false
@@ -539,6 +541,8 @@ final class ScenePanes {
             if case .workspace(let workspaceId, _) = target.scope { (target.serverId, workspaceId) } else { nil }
         case .entry(let entry):
             workspaceId(of: entry).map { (entry.serverId, $0) }
+        case .utility(.serverPlace(let place)):
+            (place.serverId, place.placeId)
         case .terminal(let target):
             // The opener's own server, not the leaf's: a terminal beside a
             // chat of another server works in that server's workspace.
@@ -742,6 +746,25 @@ final class ScenePanes {
         return route
     }
 
+    /// A session link's open: its chat shows `entry` once it has the history to (`ChatViewController+Entry`),
+    /// replacing one still waiting; nil forgets that.
+    func openChat(_ sessionId: String, at entry: Int?) {
+        handoff.entry = entry.map { (sessionId, $0) }
+    }
+
+    /// The entry this session's chat is to show; reading it observes it.
+    func pendingEntry(for sessionId: String) -> Int? {
+        guard let entry = handoff.entry, entry.sessionId == sessionId else { return nil }
+        return entry.id
+    }
+
+    /// The entry this session's chat is to show, once.
+    func takePendingEntry(for sessionId: String) -> Int? {
+        guard let entry = pendingEntry(for: sessionId) else { return nil }
+        handoff.entry = nil
+        return entry
+    }
+
     /// The reading position a restored chat starts at, once.
     func takeRestoredScroll(for sessionId: String) -> PaneChatScroll? {
         guard let scroll = handoff.scroll, scroll.sessionId == sessionId else { return nil }
@@ -850,9 +873,13 @@ final class ScenePanes {
         // get later ones. An older tree names it only by being first.
         let unattached = layout.leaves.filter { $0.attachedTo == nil }
         guard let main = unattached.first(where: { $0.id == Self.leafID(1) }) ?? unattached.first else { return }
-        let place: NavigationPlace = if case .workspace(let target)? = main.stack.first.flatMap({
+        let place: NavigationPlace = switch main.stack.first.flatMap({
             PaneEntries.element(for: $0, coordinator: coordinator)
-        }) { .sessions(target) } else { .allSessions }
+        }) {
+        case .workspace(let target)?: .sessions(target)
+        case .utility(.serverPlace(let target))?: .utility(.serverPlace(target))
+        default: .allSessions
+        }
         var routes: [PaneID: PaneStack] = [:]
         for leaf in unattached {
             let elements = leaf.stack.map { restoredElement($0, coordinator: coordinator) }

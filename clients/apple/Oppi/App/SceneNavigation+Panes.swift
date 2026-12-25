@@ -10,12 +10,17 @@ extension SceneNavigation {
     func restoreMainRoute(_ route: PaneStack) { mainPaneRoute = route }
 
     /// The entry's content can open: its screen takes the entry's place. A
-    /// workspace's session list is a place, not a pushed screen, so it opens
-    /// as the workspace does.
+    /// workspace's session list, or a project's page, is a place, not a pushed
+    /// screen, so it opens as the workspace does.
     func resolvePaneEntry(_ entry: PaneStackEntry, with element: WorkspaceStackRouteElement) {
         if case .workspace(let target) = element {
             closePaneEntry(entry)
             open(.place(.sessions(target)))
+            return
+        }
+        if case .utility(.serverPlace(let target)) = element {
+            closePaneEntry(entry)
+            open(.place(.utility(.serverPlace(target))))
             return
         }
         guard let index = mainPaneRoute.stack.firstIndex(of: .entry(entry)) else { return }

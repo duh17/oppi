@@ -5,11 +5,13 @@ import UIKit
 /// that may be out of date it says so, in a line that asks again.
 class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
     let root: AppRootEnvironment
-    let place: ServerPlaceNavTarget
+    var place: ServerPlaceNavTarget { reading.place }
     let reading: PlaceReading<Value>
     /// What draws the page, or the lock's cover; none while the screen says something itself.
     private(set) var content: UIViewController?
     private(set) var isOnScreen = false
+    /// The lock the cover, when it is what shows, asks for.
+    private var coveredBy: ScopedLockTarget?
     /// The connection `content` was made with.
     private weak var drawnOn: ServerConnection?
     private var line: (says: String, theme: ThemeID, view: LargeFileNoteView)?
@@ -21,7 +23,6 @@ class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
         watch: @escaping (ServerConnection) -> ScreenWatch<Value>
     ) {
         self.root = root
-        self.place = place
         reading = PlaceReading(in: place, root: root, gone: gone, since: since, watch: watch)
         super.init(nibName: nil, bundle: nil)
         traitOverrides.appRootEnvironment = root
@@ -36,6 +37,11 @@ class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
 
     /// Hands `page` to what draws it now, or shows what does.
     func draw(_ page: Value, connection: ServerConnection) {}
+    /// What to say while the screen does not know which place it is in, so not whose lock holds it, and
+    /// asks for no page; `isGone` as `PlaceReading.Shown` has it. Nil: `place` is where it is.
+    func placeUnknown() -> (state: LoadState, isGone: Bool)? { nil }
+    /// What the lock's cover names.
+    var coverTitle: String { title ?? "" }
     /// There is no page to draw now.
     func pageWent() {}
     /// `content` is about to be replaced or taken away.
@@ -69,12 +75,20 @@ class PlaceScreenController<Value: Decodable & Equatable>: UIViewController {
         super.updateProperties()
         view.backgroundColor = root.themeStore.backgroundColor
         guard isOnScreen else { return }
+        if let (state, isGone) = placeUnknown() {
+            reading.pause()
+            pageWent()
+            say(state, offersWayBack: isGone)
+            return show(line: nil)
+        }
         var old: PlaceNotice?
         switch reading.read() {
         case .locked:
             pageWent()
-            if !(content is ScopedLockCoverViewController) {
-                show(ScopedLockCoverViewController(target: place.lockTarget, title: title ?? ""))
+            // A thing that moved under another lock is behind that one.
+            if !(content is ScopedLockCoverViewController) || coveredBy != place.lockTarget {
+                coveredBy = place.lockTarget
+                show(ScopedLockCoverViewController(target: place.lockTarget, title: coverTitle))
             }
         case .says(let state, let isGone):
             pageWent()

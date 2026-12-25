@@ -580,7 +580,7 @@ enum MarkdownLinkInteractionSupport {
             )
         }
         if scheme == "http" || scheme == "https" {
-            return .webLink(normalizedURL)
+            return .webLink(normalizedURL, sourceServerID: serverID)
         }
         if scheme == ResourceReferenceURL.scheme,
            let reference = ResourceReferenceURL.parse(normalizedURL),
@@ -624,14 +624,14 @@ enum MarkdownLinkInteractionSupport {
     }
 
     /// What a link in a row without a chat's context (tool output, thinking,
-    /// a user message, a notebook cell) opens in Oppi: a web page, an agent's
-    /// internal URL, which no other app opens, or a link Oppi says it cannot
-    /// open. Nil keeps UIKit's default: any other `oppi://` link comes back
+    /// a user message, a notebook cell) opens in Oppi: a web page, a server's
+    /// thing, an agent's internal URL, which no other app opens, or a link Oppi
+    /// says it cannot open. Nil keeps UIKit's default: any other `oppi://` link comes back
     /// through the system as a scene URL, and `mailto:` goes to its app.
     static func contextFreeRequest(for url: URL) -> AppOpenRequest? {
         let request = classify(url, workspaceID: nil)
         switch request {
-        case .webLink, .sessionPrefix, .unsupportedLink:
+        case .webLink, .thing, .sessionPrefix, .unsupportedLink:
             return request
         default:
             return nil
@@ -648,8 +648,14 @@ enum MarkdownLinkInteractionSupport {
         guard let request else { return defaultAction }
         return UIAction { [weak view] _ in
             guard let view else { return }
-            AppRootEnvironment.near(view)?.opener.follow(request)
+            AppRootEnvironment.near(view)?.opener.follow(sourced(request, by: view))
         }
+    }
+
+    /// `request` with the server of the chat `view` is in, for a row that does not know its chat's.
+    private static func sourced(_ request: AppOpenRequest, by view: UIView) -> AppOpenRequest {
+        let chat = sequence(first: view.nearestViewController, next: { $0?.parent }).first { $0 == nil || $0 is ChatViewController }
+        return request.sourced(from: (chat as? ChatViewController)?.connection.currentServerId)
     }
 
     static func menuConfiguration(
@@ -658,7 +664,7 @@ enum MarkdownLinkInteractionSupport {
         textView: UITextView,
         shareWebLink: @escaping (_ url: URL, _ sourceView: UITextView?) -> Void
     ) -> UITextItem.MenuConfiguration? {
-        guard let request, case .webLink(let normalizedURL) = request else {
+        guard let request, case .webLink(let normalizedURL, _) = request else {
             return UITextItem.MenuConfiguration(menu: addingLinkItems(to: defaultMenu, for: request, textView: textView))
         }
 
@@ -674,7 +680,7 @@ enum MarkdownLinkInteractionSupport {
             image: UIImage(systemName: "safari")
         ) { [weak textView] _ in
             guard let textView else { return }
-            AppRootEnvironment.near(textView)?.opener.follow(.webLink(normalizedURL))
+            AppRootEnvironment.near(textView)?.opener.follow(sourced(request, by: textView))
         }
 
         let shareAction = UIAction(
@@ -711,7 +717,7 @@ enum MarkdownLinkInteractionSupport {
                         opener.follow(request, from: .here)
                         return
                     }
-                    PaneOpenMenu.place(placement, from: textView) { await opener.paneContent(for: request) }
+                    PaneOpenMenu.place(placement, from: textView) { await opener.paneContent(for: sourced(request, by: textView)) }
                 }
             ) {
                 items.append(section)

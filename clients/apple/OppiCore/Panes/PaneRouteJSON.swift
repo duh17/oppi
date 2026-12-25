@@ -4,9 +4,10 @@ import Foundation
 /// `oppi://` links to and a pin stores (`protocol/pins-http.json`):
 /// `{ "kind": "git", "workspace": "ws-1", "worktree": null }`. Every field
 /// of a kind is written, `null` where the link leaves it out. A `.local` or
-/// `.unsupported` route has no link and does not encode.
+/// `.unsupported` route has no link and does not encode, nor does a `.thing`,
+/// which no pin names yet.
 extension PaneRoute: Codable {
-    /// The route's `kind` in that shape; nil for one with no link.
+    /// The route's `kind` in that shape; nil for one with no link, or that no pin names.
     var kind: String? {
         switch self {
         case .sessions: "sessions"
@@ -20,7 +21,7 @@ extension PaneRoute: Codable {
         case .read: "read"
         case .browser: "browser"
         case .stream: "stream"
-        case .local, .unsupported: nil
+        case .thing, .local, .unsupported: nil
         }
     }
 
@@ -118,7 +119,7 @@ extension PaneRoute: Codable {
             try c.encode(url.absoluteString, forKey: .url)
         case .stream(let name):
             try c.encode(name, forKey: .name)
-        case .local, .unsupported:
+        case .thing, .local, .unsupported:
             break
         }
     }

@@ -249,6 +249,11 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// draws them, and `PUT|DELETE /workspaces/{id}/icon`. It goes while the server has them turned off.
         var placeIcons: CapabilityVersion? = nil
 
+        /// Things open by their id alone (`GET /things/<id>`, `oppi://thing/<id>`), and the web origins the
+        /// host's own addresses appear under (`POST /links/resolve`). Missing: the host has no thing links.
+        var things: ThingsCapability? = nil
+        var offersThings: Bool { things?.version ?? 0 >= 1 }
+
         /// Git by the folder each session works in: a chat names itself in every Git request it makes
         /// (`ServerConnection.gitSession`). Such a host pushes no `git_status`.
         var sessionGit: CapabilityVersion? = nil
@@ -410,6 +415,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
                 engines: sessionEngines.engines
             )
         }
+    }
+
+    struct ThingsCapability: Codable, Sendable, Equatable {
+        let version: Int
+        /// Scheme, host and port, as `URL.origin` writes them.
+        let origins: [String]
     }
 
     struct SessionEnginesCapability: Codable, Sendable, Equatable {

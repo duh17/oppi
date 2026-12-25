@@ -8,14 +8,15 @@ import type { PinRoute } from "./types.js";
  * open it: an extension surface's tile names its target this way.
  *
  * Every pane link only opens and takes an optional `server=`. Session and thread links ignore
- * every other parameter; the rest refuse an unknown or repeated parameter, user-info, and a port,
+ * every other parameter, but for a session's `at=<entry>`, one positive integer; the rest refuse an unknown or repeated parameter, user-info, and a port,
  * and only a file link takes a fragment, `#L<line>`. Route and parameter names are
  * case-insensitive. Pairing (`connect`), `workspace`, and `terminal` links are not pane links.
  */
 
-/** A route as a link decodes to it: a pin's route, or a workspace's Git or a commit. */
+/** A route as a link decodes to it: a pin's route, a workspace's Git, a commit, or a thing. */
 export type PaneRoute =
   | PinRoute
+  | { kind: "thing"; id: string }
   | { kind: "git"; workspace: string; worktree: string | null }
   | { kind: "commit"; workspace: string; sha: string };
 
@@ -23,6 +24,8 @@ export interface PaneLink {
   /** An identity fingerprint, or null for the server the link came from. */
   server: string | null;
   route: PaneRoute;
+  /** The entry a session link opens its chat at; absent on every other link. */
+  at?: number;
 }
 
 export type PaneLinkErrorCode =
@@ -50,7 +53,11 @@ const STRICT_ROUTES = new Set([
   "read",
   "browser",
   "stream",
+  "thing",
 ]);
+
+/** A thing's id, as the app's codec takes it. */
+const THING_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 function fail(code: PaneLinkErrorCode, detail?: string): PaneLinkResult {
   return { ok: false, error: detail === undefined ? { code } : { code, detail } };
@@ -148,7 +155,7 @@ export function pinLinkProblem(link: string): string | undefined {
   }
   if (decoded.link.server !== null) return "link names a server; a tile opens on its own";
   const route = decoded.link.route;
-  if (route.kind === "git" || route.kind === "commit")
+  if (route.kind === "git" || route.kind === "commit" || route.kind === "thing")
     return "link names a route a pin cannot name";
   try {
     validatePinRoute(route);
@@ -194,7 +201,23 @@ function decodeSession(
     if (server !== undefined) return fail("duplicateParameter", "server");
     server = item.value.trim();
   }
-  return { ok: true, link: { server: server || null, route: { kind: name, id } } };
+  const at = name === "session" ? entryIn(query) : undefined;
+  return {
+    ok: true,
+    link: {
+      server: server || null,
+      route: { kind: name, id },
+      ...(at === undefined ? {} : { at }),
+    },
+  };
+}
+
+/** The one `at=` of a session link, when it is a positive integer; anything else is ignored. */
+function entryIn(query: { name: string; value: string }[]): number | undefined {
+  const named = query.filter((item) => item.name.toLowerCase() === "at");
+  const value = named.length === 1 ? (named[0]?.value ?? "") : "";
+  const entry = /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(entry) ? entry : undefined;
 }
 
 const ALLOWED: Record<string, readonly string[]> = {
@@ -253,6 +276,11 @@ function decodeStrict(
     return LIVE_STREAM_NAME_PATTERN.test(stream)
       ? ok({ kind: "stream", name: stream })
       : fail("invalidValue", "name");
+  }
+  if (name === "thing") {
+    const [id] = path;
+    if (path.length !== 1 || id === undefined) return fail("unexpectedPath");
+    return THING_ID_PATTERN.test(id) ? ok({ kind: "thing", id }) : fail("invalidValue", "id");
   }
   if (path.length > 0) return fail("unexpectedPath");
   switch (name) {

@@ -73,15 +73,17 @@ struct PaneOpenContent {
         screenServerId = serverId
     }
 
-    /// What the item shows as in the main pane: a workspace's sessions is that
-    /// place, a file, folder or terminal its page, anything else the entry's
-    /// leaf state, which turns into the content when it can.
+    /// What the item shows as in the main pane: a workspace's sessions, or a
+    /// project's page, is that place, a file, folder or terminal its page,
+    /// anything else the entry's leaf state, which turns into the content when
+    /// it can.
     @MainActor
     func mainPaneDestination(coordinator: ConnectionCoordinator) -> NavigationDestination {
         if case .session(let chat) = route { return .chat(chat) }
         guard case .entry(let entry) = route else { return .page(route) }
         return switch PaneEntries.element(for: entry, coordinator: coordinator) {
         case .workspace(let target)?: .place(.sessions(target))
+        case .utility(.serverPlace(let target))?: .place(.utility(.serverPlace(target)))
         case .linkedFile(let target)?: .page(.linkedFile(target))
         case .fileBrowser(let target)?: .page(.fileBrowser(target))
         default: .page(.entry(entry))
@@ -142,14 +144,14 @@ struct PaneOpenChoices: Equatable {
     var targets: [Target]
 
     /// Whether a pane showing `route` takes a file in place of what it shows.
-    /// A web page, a live stream, a terminal, Rex or a game is a live surface of
-    /// its own, not somewhere a file goes.
+    /// A web page, a live stream, a server's thing, a terminal, Rex or a game is a
+    /// surface of its own, not somewhere a file goes.
     static func takesFile(_ route: WorkspaceStackRouteElement?) -> Bool {
         switch route {
         case .terminal?: false
         case .entry(let entry)?:
             switch entry.route {
-            case .browser, .stream: false
+            case .browser, .stream, .thing: false
             case .local(let token):
                 switch PaneLocalScreen(token) {
                 case .terminal?, .rex?, .browser?: false

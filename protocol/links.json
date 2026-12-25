@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "oppi:// pane links. Each vector gives an input link, then either the route and server it decodes to with its canonical re-encoding, the error that makes it invalid, or notPaneLink for links another owner parses. A server value is an identity fingerprint; whether this device has paired it is decided when the link opens, not here.",
+  "description": "oppi:// pane links. Each vector gives an input link, then either the route and server it decodes to with its canonical re-encoding, the error that makes it invalid, or notPaneLink for links another owner parses. A session link may name one entry of its chat, given as at beside the server; at is left out where the link has none, or one that is ignored. A server value is an identity fingerprint; whether this device has paired it is decided when the link opens, not here.",
   "vectors": [
     {
       "name": "session link",
@@ -52,6 +52,42 @@
       "canonical": "oppi://session/run:42"
     },
     {
+      "name": "session link at an entry of its chat",
+      "input": "oppi://session/2f6c1a9e-session?server=sha256:9f86d081884c7d65&at=412",
+      "server": "sha256:9f86d081884c7d65",
+      "at": 412,
+      "route": { "kind": "session", "id": "2f6c1a9e-session" },
+      "canonical": "oppi://session/2f6c1a9e-session?at=412&server=sha256:9f86d081884c7d65"
+    },
+    {
+      "name": "session link at entry zero opens the chat",
+      "input": "oppi://session/2f6c1a9e-session?at=0",
+      "server": null,
+      "route": { "kind": "session", "id": "2f6c1a9e-session" },
+      "canonical": "oppi://session/2f6c1a9e-session"
+    },
+    {
+      "name": "session link at something that is no positive integer opens the chat",
+      "input": "oppi://session/2f6c1a9e-session?at=-4.5e2",
+      "server": null,
+      "route": { "kind": "session", "id": "2f6c1a9e-session" },
+      "canonical": "oppi://session/2f6c1a9e-session"
+    },
+    {
+      "name": "session link at an integer past 2^53 opens the chat",
+      "input": "oppi://session/2f6c1a9e-session?at=9007199254740992",
+      "server": null,
+      "route": { "kind": "session", "id": "2f6c1a9e-session" },
+      "canonical": "oppi://session/2f6c1a9e-session"
+    },
+    {
+      "name": "session link at two entries opens the chat",
+      "input": "oppi://session/2f6c1a9e-session?at=4&at=5",
+      "server": null,
+      "route": { "kind": "session", "id": "2f6c1a9e-session" },
+      "canonical": "oppi://session/2f6c1a9e-session"
+    },
+    {
       "name": "session link with two path parts",
       "input": "oppi://session/2f6c1a9e-session/extra",
       "error": { "code": "unexpectedPath" }
@@ -72,6 +108,13 @@
       "server": "sha256:9f86d081884c7d65",
       "route": { "kind": "thread", "id": "7d1e-root" },
       "canonical": "oppi://thread/7d1e-root?server=sha256:9f86d081884c7d65"
+    },
+    {
+      "name": "thread link has no place in a chat",
+      "input": "oppi://thread/7d1e-root?at=412",
+      "server": null,
+      "route": { "kind": "thread", "id": "7d1e-root" },
+      "canonical": "oppi://thread/7d1e-root"
     },
     {
       "name": "thread link ignores workspaceId",
@@ -475,6 +518,60 @@
       "name": "stream link with an unknown parameter",
       "input": "oppi://stream/sim?title=Simulator",
       "error": { "code": "unknownParameter", "detail": "title" }
+    },
+    {
+      "name": "thing link names its server",
+      "input": "oppi://thing/0197c2e4_Board-7?server=sha256:9f86d081884c7d65",
+      "server": "sha256:9f86d081884c7d65",
+      "route": { "kind": "thing", "id": "0197c2e4_Board-7" },
+      "canonical": "oppi://thing/0197c2e4_Board-7?server=sha256:9f86d081884c7d65"
+    },
+    {
+      "name": "thing link without a server",
+      "input": "oppi://thing/0197c2e4_Board-7",
+      "server": null,
+      "route": { "kind": "thing", "id": "0197c2e4_Board-7" },
+      "canonical": "oppi://thing/0197c2e4_Board-7"
+    },
+    {
+      "name": "thing link with no id",
+      "input": "oppi://thing",
+      "error": { "code": "unexpectedPath" }
+    },
+    {
+      "name": "thing link with two path parts",
+      "input": "oppi://thing/0197c2e4/settings",
+      "error": { "code": "unexpectedPath" }
+    },
+    {
+      "name": "thing link to an id with a slash in it",
+      "input": "oppi://thing/0197c2e4%2Fsettings",
+      "error": { "code": "invalidValue", "detail": "id" }
+    },
+    {
+      "name": "thing link to an id over 64 characters",
+      "input": "oppi://thing/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "error": { "code": "invalidValue", "detail": "id" }
+    },
+    {
+      "name": "thing link with an unknown parameter",
+      "input": "oppi://thing/0197c2e4?action=approve",
+      "error": { "code": "unknownParameter", "detail": "action" }
+    },
+    {
+      "name": "thing link with server twice",
+      "input": "oppi://thing/0197c2e4?server=sha256:aa&server=sha256:bb",
+      "error": { "code": "duplicateParameter", "detail": "server" }
+    },
+    {
+      "name": "thing link with a fragment",
+      "input": "oppi://thing/0197c2e4#top",
+      "error": { "code": "unexpectedComponent", "detail": "fragment" }
+    },
+    {
+      "name": "thing link with user-info",
+      "input": "oppi://ann@thing/0197c2e4",
+      "error": { "code": "unexpectedComponent", "detail": "user" }
     },
     {
       "name": "terminal links keep their own parser",

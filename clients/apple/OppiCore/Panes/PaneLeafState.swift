@@ -119,8 +119,8 @@ enum PaneLeafState: Hashable, Sendable {
         case .sessions, .files, .git, .commit: .workspace
         // A browser leaf shows its page whatever its server's state, so it
         // never asks; nor do screens with no content to miss. A stream's viewer
-        // says itself when its stream is gone.
-        case .browser, .stream, .local, .unsupported: .session
+        // and a thing's screen say themselves when it is gone.
+        case .browser, .stream, .thing, .local, .unsupported: .session
         }
     }
 }

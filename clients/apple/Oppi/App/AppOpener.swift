@@ -25,6 +25,8 @@ enum AppOpenRequest: Equatable, Sendable {
     case createWorkspace(WorkspaceDeepLink.Payload)
     /// `oppi://terminal/rex?session=&block=`: opens one Rex pane. Open-only.
     case terminal(TerminalOpen)
+    /// `oppi://thing/<id>`: a thing of a server's places and chats.
+    case thing(ThingOpen)
     /// `oppi://sessions`, `file`, `files`, `git`, `panel` or `browser` (`PaneLinkCodec`):
     /// opens the place it names. `sourceServerID` is an in-app link's server.
     case pane(PaneLink, sourceServerID: String?)
@@ -41,8 +43,9 @@ enum AppOpenRequest: Equatable, Sendable {
     case pinned
     /// `oppi://connect`, or the older `oppi://pair`.
     case invite(URL)
-    /// http(s): the browser preference decides in-app or system.
-    case webLink(URL)
+    /// http(s): a server's own address opens the link it stands for, any other the page, in-app or in the
+    /// system by the browser preference. `sourceServerID` is the server whose text it was in.
+    case webLink(URL, sourceServerID: String? = nil)
     /// A page the person consented to open in an Ask card (an MCP server's URL-mode question).
     /// It must be a browser Oppi cannot read, so it never takes Oppi's browser pane: Safari's
     /// sheet, whatever the Browser setting says.
@@ -87,7 +90,7 @@ enum AppOpenRequest: Equatable, Sendable {
         } else if let reference = ResourceReferenceURL.parse(url) {
             self = .resourceReference(reference)
         } else if scheme == "http" || scheme == "https" {
-            self = .webLink(url)
+            self = .webLink(url, sourceServerID: sourceServerID)
         } else {
             self = .system(url)
         }
@@ -101,7 +104,11 @@ enum AppOpenRequest: Equatable, Sendable {
         let serverId = link.server ?? sourceServerID
         switch link.route {
         case .session(let id):
-            self = .session(SessionOpen(serverId: serverId, sessionId: id, origin: origin))
+            self = .session(SessionOpen(serverId: serverId, sessionId: id, origin: origin, entry: link.at))
+        case .thing(let id):
+            self = .thing(ThingOpen(
+                serverId: link.server, sourceServerID: sourceServerID, thingId: id, isFromOutside: origin == .external
+            ))
         case .thread(let id):
             self = .thread(SessionOpen(serverId: serverId, sessionId: id, origin: origin))
         default:
@@ -139,19 +146,23 @@ struct SessionOpen: Equatable, Sendable {
     /// Siri "Start Session": the durable receipt to consume once its server is
     /// up (the created row and any unsent prompt).
     var startedSessionRequestID: Int?
+    /// The entry of the chat it opens at; nil, or one that isn't there, opens it as ever.
+    var entry: Int?
 
     init(
         serverId: String? = nil,
         sessionId: String,
         workspaceId: String? = nil,
         origin: OpenOrigin,
-        startedSessionRequestID: Int? = nil
+        startedSessionRequestID: Int? = nil,
+        entry: Int? = nil
     ) {
         self.serverId = serverId
         self.sessionId = sessionId
         self.workspaceId = workspaceId
         self.origin = origin
         self.startedSessionRequestID = startedSessionRequestID
+        self.entry = entry
     }
 
 }
@@ -309,6 +320,7 @@ final class AppOpener {
     @ObservationIgnored var onInvitePairingWaitChange: @MainActor (PairingWait?) -> Void = { _ in }
     /// A `[[link]]` that matched more than one resource. The root asks which.
     var pendingResourceReferenceChoice: PendingResourceReferenceChoice?
+    let outsideQuestion = OutsideQuestion()
 
     @ObservationIgnored private var hasFinishedLaunch = false
     /// The one parked request: App Lock, launch, an invite bootstrap, or an
@@ -414,6 +426,10 @@ final class AppOpener {
             denyPairing(serverId: serverId, approvalId: approvalId)
             return
         }
+        if case .thing(let open) = request, open.isFromOutside, activeRequest == request {
+            // It is being asked about: the same link again makes no second question.
+            return outsideQuestion.remind()
+        }
         supersede()
         followOrigin = origin
         let generation = generation
@@ -490,6 +506,7 @@ final class AppOpener {
         // The older `[[link]]` choice is over; its sheet must not answer for
         // (or cancel) this request.
         pendingResourceReferenceChoice = nil
+        outsideQuestion.withdraw()
         currentTask?.cancel()
         currentTask = nil
         postOpenTask = nil
@@ -586,6 +603,8 @@ final class AppOpener {
             return payload.resolvedServerId
         case .pane(let link, let sourceServerID):
             return link.server ?? sourceServerID
+        case .thing(let open):
+            return open.serverId ?? open.sourceServerID
         default:
             return nil
         }
@@ -678,9 +697,8 @@ final class AppOpener {
             outcome = .finished
         case .serverExtensions(let serverId):
             outcome = await performServerExtensions(serverId: serverId, generation: generation)
-        case .webLink(let url):
-            presentWebLink(url)
-            outcome = .finished
+        case .webLink(let url, let sourceServerID):
+            outcome = await performWebLink(url, sourceServerID: sourceServerID, generation: generation)
         case .consentLink(let url):
             presentConsentLink(url)
             outcome = .finished
@@ -695,6 +713,8 @@ final class AppOpener {
             outcome = await handleFileLink(payload, generation: generation)
         case .pane(let link, let sourceServerID):
             outcome = await performPane(link, sourceServerID: sourceServerID, generation: generation)
+        case .thing(let open):
+            outcome = await performThing(open, generation: generation)
         case .invalidLink:
             toast(String(localized: "This Oppi link isn\u{2019}t valid"))
             outcome = .finished
@@ -863,6 +883,7 @@ final class AppOpener {
         // preparation.
         if open.origin == .link,
            coordinator.connection(for: serverId)?.isFocusedSession(open.sessionId) == true {
+            navigation.panes.openChat(open.sessionId, at: open.entry)
             return .finished
         }
 
@@ -896,6 +917,7 @@ final class AppOpener {
             origin: open.origin,
             previousServerId: previousServerId,
             generation: generation,
+            entry: open.entry,
             timer: timer
         )
     }
@@ -914,6 +936,7 @@ final class AppOpener {
         origin: OpenOrigin,
         previousServerId: String?,
         generation: UInt64,
+        entry: Int? = nil,
         timer: LinkOpenTimer? = nil
     ) async -> AppOpenOutcome {
         let timer = timer ?? LinkOpenTimer(kind: "session", origin: origin)
@@ -934,6 +957,7 @@ final class AppOpener {
                 origin: origin,
                 previousServerId: previousServerId,
                 generation: generation,
+                entry: entry,
                 timer: timer
             )
         }
@@ -1014,6 +1038,7 @@ final class AppOpener {
             restoreServer(previousServerId, after: serverId)
             return .finished
         }
+        navigation.panes.openChat(sessionId, at: entry)
         timer.time("pushMs") {
             _ = navigation.open(
                 .chat(WorkspaceSessionNavTarget(
@@ -1053,6 +1078,7 @@ final class AppOpener {
         origin: OpenOrigin,
         previousServerId: String?,
         generation: UInt64,
+        entry: Int?,
         timer: LinkOpenTimer
     ) async -> AppOpenOutcome {
         timer.path = .cached
@@ -1070,6 +1096,7 @@ final class AppOpener {
         timer.time("prepareMs") {
             connection.beginExternalSessionOpen(sessionId: sessionId, workspaceIdHint: workspaceIdHint)
         }
+        navigation.panes.openChat(sessionId, at: entry)
         timer.time("pushMs") {
             _ = navigation.open(
                 .chat(WorkspaceSessionNavTarget(

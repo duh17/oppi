@@ -1436,7 +1436,7 @@ struct AssistantTimelineRowContentViewTests {
         let url = testUnwrap(URL(string: "https://example.com/docs"))
 
         let action = markdownView.textLinkDelegate.classifyLink(url)
-        guard case .webLink(let routed) = action else {
+        guard case .webLink(let routed, _) = action else {
             Issue.record("Expected .webLink, got \(action)")
             return
         }
@@ -1836,7 +1836,7 @@ struct NativeTableMarkdownLinkRoutingTests {
         try expectTableRequest(
             on: makeClipTable(linkURL: url.absoluteString),
             url: url,
-            expected: .webLink(url)
+            expected: .webLink(url, sourceServerID: "server-1")
         )
     }
 
@@ -1845,7 +1845,7 @@ struct NativeTableMarkdownLinkRoutingTests {
         try expectTableRequest(
             on: makeWrapTable(linkURL: url.absoluteString),
             url: url,
-            expected: .webLink(url)
+            expected: .webLink(url, sourceServerID: "server-1")
         )
     }
 
@@ -1909,7 +1909,7 @@ struct NativeTableMarkdownLinkRoutingTests {
         try expectTableRequest(
             on: makeClipTable(linkURL: rawURL.absoluteString),
             url: rawURL,
-            expected: .webLink(normalizedURL)
+            expected: .webLink(normalizedURL, sourceServerID: "server-1")
         )
     }
 

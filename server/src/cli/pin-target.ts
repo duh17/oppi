@@ -97,6 +97,8 @@ function linkRoute(link: string): PinRoute {
     case "git":
     case "commit":
       throw targetError("Git and commit links open only; a pin never names them");
+    case "thing":
+      throw targetError("A thing's link opens only; a pin does not name it yet");
     case "file":
       return { ...route, line: null };
     case "files":

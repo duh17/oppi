@@ -73,8 +73,8 @@ extension AppOpener {
                 generation: generation
             )
         }
-        // A workspace's Git or a commit (`PaneGitScreens`), a
-        // workspace's sessions, a folder or a file is side content; anything
+        // A workspace's Git or a commit (`PaneGitScreens`), a workspace's
+        // sessions or a project's page, a folder or a file is side content; anything
         // else, or what the stores do not know yet, is the entry's leaf state.
         let kind: PaneContentKind? = switch link.route {
         case .git, .commit: .git
@@ -82,7 +82,7 @@ extension AppOpener {
         case .panel(nil, _, _, _): .view
         default:
             switch PaneEntries.element(for: entry, coordinator: coordinator) {
-            case .workspace?: .sessions
+            case .workspace?, .utility(.serverPlace)?: .sessions
             case .fileBrowser?: .folder
             case .linkedFile?: .file
             default: nil

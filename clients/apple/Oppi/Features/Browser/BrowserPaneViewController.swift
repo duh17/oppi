@@ -462,9 +462,9 @@ extension BrowserPaneViewController: WKNavigationDelegate, WKUIDelegate {
             return (.allow, preferences)
         }
         // Another scheme (mail, an app, an Oppi link) opens only from a tap,
-        // through the opener every other link takes.
+        // through the opener every other link takes; the page is not Oppi's.
         if action.navigationType == .linkActivated {
-            root?.opener.follow(AppOpenRequest(url: target, origin: .link))
+            root?.opener.follow(AppOpenRequest(url: target, origin: .link).fromOutside())
         }
         return (.cancel, preferences)
     }

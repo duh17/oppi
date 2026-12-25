@@ -561,7 +561,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     func openURL(_ text: String) {
         guard let url = URL(string: text), ["http", "https"].contains(url.scheme) else { return }
-        root.opener.follow(.webLink(url))
+        root.opener.follow(.webLink(url, sourceServerID: connection?.currentServerId))
     }
 
     /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.

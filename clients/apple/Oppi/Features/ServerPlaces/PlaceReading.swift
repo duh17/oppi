@@ -11,7 +11,8 @@ final class PlaceReading<Value: Decodable & Equatable> {
         case page(Value, on: ServerConnection, PlaceNotice?)
     }
 
-    private let place: ServerPlaceNavTarget
+    /// Where the page is: a thing opened by its id learns it from the server (`ThingHomeReading`).
+    var place: ServerPlaceNavTarget
     private let root: AppRootEnvironment
     private let gone: String
     private let since: Int

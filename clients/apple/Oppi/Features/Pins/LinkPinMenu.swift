@@ -79,7 +79,7 @@ enum LinkPinMenu {
         opener: AppOpener
     ) async -> (route: PaneRoute, serverId: String)? {
         switch request {
-        case .webLink(let url):
+        case .webLink(let url, _):
             return opener.windowServerId.map { (.browser(url), $0) }
         case .session(let open):
             return (open.serverId ?? opener.windowServerId).map { (.session(open.sessionId), $0) }

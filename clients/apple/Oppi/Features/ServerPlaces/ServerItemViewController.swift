@@ -6,13 +6,69 @@ import UIKit
 /// the screen follows, and only an item that is gone leaves it.
 final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, PinnedServerRouting {
     private let itemId: String
+    /// Where the item lives, for one opened by its id alone: asked before anything of the item is.
+    private let home: ThingHomeReading?
+    /// The lock `hideNameWhenLocked` follows.
+    private var followedLock: ScopedLockTarget?
 
     init(itemId: String, title: String, in place: ServerPlaceNavTarget, root: AppRootEnvironment) {
         self.itemId = itemId
+        home = nil
         super.init(in: place, root: root, gone: ServerPlaceWords.thingGone) {
             ScreenWatch(entry: ServerPlaces.itemEntry, page: itemId, draws: { _ in PlaceItemPage.draws }, connection: $0)
         }
         self.title = title
+    }
+
+    /// The thing `id` of `serverId`, by its link (`oppi://thing/<id>`). It has no name until its server
+    /// said where it lives, and the lock there allows.
+    init(thing id: String, on serverId: String, root: AppRootEnvironment) {
+        itemId = id
+        home = ThingHomeReading(id, on: serverId, root: root)
+        super.init(
+            in: ServerPlaceNavTarget(serverId: serverId, placeId: "", ownLock: .unknownHome(serverId: serverId)),
+            root: root, gone: ServerPlaceWords.thingNotThere
+        ) {
+            ScreenWatch(entry: ServerPlaces.itemEntry, page: id, draws: { _ in PlaceItemPage.draws }, connection: $0)
+        }
+        title = ServerPlaceWords.thing
+    }
+
+    override func placeUnknown() -> (state: LoadState, isGone: Bool)? {
+        guard let home else { return nil }
+        switch home.read() {
+        case .says(let state, let isGone): return (state, isGone)
+        case .at(let place):
+            if reading.place != place { reading.place = place }
+            return nil
+        }
+    }
+
+    override var coverTitle: String { home == nil ? super.coverTitle : ServerPlaceWords.thing }
+
+    /// The name goes with the page: behind a lock the bar and the pane's title would still say it.
+    override func pageWent() {
+        if home != nil, title != ServerPlaceWords.thing { title = ServerPlaceWords.thing }
+    }
+
+    /// Follows the lock from the moment the name shows. A screen pushed above this one takes it out of the
+    /// window and its property passes stop, while the Back menu still says its title.
+    private func hideNameWhenLocked() {
+        guard home != nil else { return }
+        let lock = place.lockTarget
+        followedLock = lock
+        let isLocked = withObservationTracking {
+            ScopedLockService.shared.isLocked(lock)
+        } onChange: { [weak self] in
+            // Before the change lands; read again on the next turn.
+            Task { @MainActor in
+                guard let self, self.followedLock == lock else { return }
+                self.hideNameWhenLocked()
+            }
+        }
+        guard isLocked else { return }
+        pageWent()
+        navigationItem.title = title
     }
 
     /// The web page and the page of rows write their bar into this screen's.
@@ -25,6 +81,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        home?.askAgain()
         navigationController?.setToolbarHidden(true, animated: animated)
     }
 
@@ -42,6 +99,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     /// Hands the item to what already draws it, or puts what draws it now in its place.
     override func draw(_ page: PlaceItemPage, connection: ServerConnection) {
         title = page.title
+        if followedLock != place.lockTarget { hideNameWhenLocked() }
         switch (page.step, content) {
         case let (.file(name, rev, bytes), viewer as FileViewerViewController)
             where (viewer.currentFilePath as NSString).pathExtension == (name as NSString).pathExtension:

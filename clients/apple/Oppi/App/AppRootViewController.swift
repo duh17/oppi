@@ -28,6 +28,8 @@ final class AppRootViewController: UIViewController {
     private var pairingWaitWindow: UIWindow?
     private weak var resourceChoiceAlert: UIAlertController?
     private var resourceChoiceShown: [String]?
+    private weak var outsideQuestionAlert: UIAlertController?
+    private var outsideQuestionShown: OutsideQuestion.Asked?
     /// Workspace creation the shell starts (`oppi://workspace`, the guided first workspace):
     /// exists while the shell shows, so its state starts over with the next shell.
     private let workspaceCreation = WorkspaceCreationIntakeHolder()
@@ -84,6 +86,7 @@ final class AppRootViewController: UIViewController {
         }
         PairingApprovalController.shared.startSyncing(coordinator: root.coordinator)
         root.opener.onInvitePairingWaitChange = { [weak self] in self?.showPairingWait($0) }
+        root.opener.outsideQuestion.onChange = { [weak self] in self?.showOutsideQuestion($0) }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -95,6 +98,7 @@ final class AppRootViewController: UIViewController {
         modals.anchorDidAppear()
         // So does a pairing that waited before this root was there to show it.
         if pairingWaitWindow == nil, let wait = root.opener.invitePairingWait { showPairingWait(wait) }
+        showOutsideQuestion(root.opener.outsideQuestion.asked)
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -291,6 +295,38 @@ final class AppRootViewController: UIViewController {
         })
         resourceChoiceAlert = alert
         AlertAnchor.present(alert, from: self, anchor: nil)
+    }
+
+    // MARK: Question from outside
+
+    /// A link from outside the app asks before it opens anything (`OutsideQuestion`).
+    private func showOutsideQuestion(_ asked: OutsideQuestion.Asked?) {
+        // Not in a window yet: `viewDidAppear` shows it. Under a full-screen modal the modal is.
+        let isCovered = view.window == nil
+        guard asked != outsideQuestionShown, asked == nil || !isCovered || presentedViewController != nil else { return }
+        let isSame = asked?.id == outsideQuestionShown?.id
+        outsideQuestionShown = asked
+        // Still up, or waiting for another screen to come or go.
+        if isSame, outsideQuestionAlert != nil { return }
+        outsideQuestionAlert?.dismiss(animated: true)
+        outsideQuestionAlert = nil
+        guard let asked else { return }
+        let question = root.opener.outsideQuestion
+        outsideQuestionAlert = Confirmation(
+            title: asked.title, actionTitle: String(localized: "Open"), style: .alert, isDestructive: false,
+            prefersAction: true, actionIdentifier: "outsideLink.open", cancelIdentifier: "outsideLink.cancel"
+        ).present(
+            from: isCovered ? Router.topPresenter(from: self) : self, anchor: nil,
+            onConfirm: { [weak question] in question?.answer(asked.id, opens: true) },
+            onCancel: { [weak question] in question?.answer(asked.id, opens: false) },
+            // Withdrawn while it waited.
+            onPresented: { [weak self] in
+                guard let self, outsideQuestionShown?.id != asked.id,
+                      let stale = Router.topPresenter(from: self) as? UIAlertController, stale.title == asked.title else { return }
+                stale.dismiss(animated: true)
+            },
+            onUnableToPresent: { [weak question] in question?.answer(asked.id, opens: false) }
+        )
     }
 }
 

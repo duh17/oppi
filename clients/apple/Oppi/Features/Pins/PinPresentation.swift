@@ -18,7 +18,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         case .panel, .read: self = .panels
         case .files, .hostFiles: self = .folders
         case .file: self = .files
-        case .git, .commit, .local, .unsupported: return nil
+        case .git, .commit, .thing, .local, .unsupported: return nil
         }
     }
 
@@ -48,8 +48,8 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
 
 extension PaneRoute {
     /// Whether a pin may name this route: it has a link (a web page only
-    /// under the link rules) and is not a workspace's Git or a commit,
-    /// which open from links only.
+    /// under the link rules) and is not a workspace's Git, a commit or a
+    /// thing, which open from links only.
     var isPinnable: Bool {
         PinKind(self) != nil && PaneLinkCodec.encode(PaneLink(server: nil, route: self)) != nil
     }
@@ -118,6 +118,7 @@ extension PaneRoute {
         case .read(let session, let url): "read:\(session):\(url)"
         case .browser(let url): "browser:\(url.absoluteString)"
         case .stream(let name): "stream:\(name)"
+        case .thing(let id): "thing:\(id)"
         case .local(let token): "local:\(token.raw)"
         case .unsupported(let kind, _): "unsupported:\(kind)"
         }
@@ -244,6 +245,7 @@ extension PaneRoute {
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
         case .stream(let name): return name
+        case .thing: return ServerPlaceWords.thing
         case .git, .commit, .local, .unsupported: return ""
         }
     }

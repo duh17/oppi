@@ -261,9 +261,11 @@ enum WorkspaceUtilityNavTarget: Hashable {
 struct ServerPlaceNavTarget: Hashable {
     let serverId: String
     let placeId: String
+    /// The lock of something in the place that has one of its own: a thing's chat's.
+    var ownLock: ScopedLockTarget?
 
-    /// The lock that holds the place: its workspace's.
-    var lockTarget: ScopedLockTarget { .workspace(serverId: serverId, workspaceId: placeId) }
+    /// The lock that holds it: its own, else its workspace's.
+    var lockTarget: ScopedLockTarget { ownLock ?? .workspace(serverId: serverId, workspaceId: placeId) }
 }
 
 struct WorkspaceCreateSheetContext: Identifiable {

@@ -21,10 +21,22 @@ struct PaneLinkCodecTests {
         let name: String
         let input: String
         let server: String?
-        let route: PaneRoute?
+        let at: Int?
+        let route: Route?
         let canonical: String?
         let error: Failure?
         let notPaneLink: Bool?
+    }
+
+    /// A vector's route: what a pin stores (`PaneRouteJSON`), or a thing, which no pin names yet.
+    struct Route: Decodable {
+        let value: PaneRoute
+
+        init(from decoder: any Decoder) throws {
+            struct Thing: Decodable { let kind: String; let id: String? }
+            let thing = try Thing(from: decoder)
+            value = if thing.kind == "thing", let id = thing.id { .thing(id) } else { try PaneRoute(from: decoder) }
+        }
     }
 
     static func fixture() throws -> Fixture {
@@ -42,7 +54,7 @@ struct PaneLinkCodecTests {
             } else if let failure = vector.error {
                 #expect(decoded == .failure(try Self.error(failure)), "\(vector.name)")
             } else {
-                let expected = PaneLink(server: vector.server, route: try #require(vector.route, "\(vector.name)"))
+                let expected = PaneLink(server: vector.server, route: try #require(vector.route, "\(vector.name)").value, at: vector.at)
                 #expect(decoded == .success(expected), "\(vector.name)")
                 let canonical = try #require(vector.canonical, "\(vector.name): no canonical form")
                 #expect(PaneLinkCodec.encode(expected)?.absoluteString == canonical, "\(vector.name)")

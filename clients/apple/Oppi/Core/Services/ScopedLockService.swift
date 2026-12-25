@@ -31,6 +31,15 @@ struct ScopedLockTarget: Hashable, Sendable {
     /// The session, or one above it, was first seen after its locked parent was deleted and has no
     /// flag of its own yet. Only `ScopedLockService` sets it, each time it resolves the target.
     var inheritsDeletedLock = false
+    /// Something on `serverId` whose place there the server has not said yet: locked while anything of
+    /// that server may be, and no unlock opens it until its home is known.
+    private(set) var isHomeUnknown = false
+
+    static func unknownHome(serverId: String) -> Self {
+        var target = Self.server(serverId)
+        target.isHomeUnknown = true
+        return target
+    }
 
     static func server(_ serverId: String) -> Self {
         Self(serverId: serverId, workspaceId: nil, parentSessionIds: [], sessionId: nil, isIncognito: false)
@@ -137,6 +146,10 @@ struct ScopedLockPolicy: Equatable, Sendable {
 
     /// Whether `target`'s content may be shown now.
     func access(_ target: ScopedLockTarget) -> ScopedLockState {
+        // App Lock alone holds Incognito sessions, and this may live in one.
+        if target.isHomeUnknown {
+            return appLockEnabled || flags.contains { $0.serverId == target.serverId } ? .locked : .none
+        }
         let chain = target.chain
         var sawGate = false
         var covered = false
@@ -597,6 +610,7 @@ final class ScopedLockService {
         let target = resolve(target)
         let current = policy
         guard current.access(target) == .locked else { return true }
+        guard !target.isHomeUnknown else { return false }
         // One prompt at a time. A request that arrives while a prompt is up
         // (several loaders for one screen) waits for it and opens only if
         // that unlock covers it.

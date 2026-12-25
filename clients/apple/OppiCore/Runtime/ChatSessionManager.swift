@@ -2430,7 +2430,7 @@ final class ChatSessionManager {
     /// after `loadOlderTracePage` returns false, to tell the user instead of doing nothing.
     @ObservationIgnored private(set) var olderHistoryLoadFailed = false
 
-    private func loadOlderHistoryPage(jump: Bool) async -> Bool {
+    func loadOlderHistoryPage(jump: Bool) async -> Bool {
         if let inFlight = olderHistoryLoad {
             return await inFlight.value
         }
