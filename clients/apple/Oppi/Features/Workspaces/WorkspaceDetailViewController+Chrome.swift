@@ -379,7 +379,8 @@ final class WorkspaceTitleButton: UIButton {
     }
 }
 
-private extension ScopedLockState {
+extension ScopedLockState {
+    /// Beside a page's name.
     var symbolName: String? {
         switch self {
         case .none: nil

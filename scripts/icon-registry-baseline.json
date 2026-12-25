@@ -196,7 +196,7 @@
     "clients/apple/Oppi/Features/Servers/ServerWireGuardViewController.swift": 1,
     "clients/apple/Oppi/Features/Servers/SessionListServerSwitcher.swift": 1,
     "clients/apple/Oppi/Features/Servers/UnpairedServerState.swift": 1,
-    "clients/apple/Oppi/Features/Sessions/SessionListCollection.swift": 18,
+    "clients/apple/Oppi/Features/Sessions/SessionListCollection.swift": 16,
     "clients/apple/Oppi/Features/Sessions/SessionRowStyle.swift": 2,
     "clients/apple/Oppi/Features/Sessions/SessionRowView.swift": 4,
     "clients/apple/Oppi/Features/Settings/BarCustomizeViewController.swift": 1,

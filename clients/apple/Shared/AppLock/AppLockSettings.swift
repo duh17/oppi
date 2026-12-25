@@ -150,7 +150,7 @@ enum DeviceOwnerAuthentication {
             case .faceID: "faceid"
             case .touchID: "touchid"
             case .opticID: "opticid"
-            case .passcode: "lock.open"
+            case .passcode: IconRole.actionUnlock.appleName
             }
         }
     }

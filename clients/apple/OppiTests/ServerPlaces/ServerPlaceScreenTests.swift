@@ -264,7 +264,7 @@ struct ServerPlaceScreenTests {
         #expect(await eventually { screen.navigationItem.titleView?.accessibilityLabel == "Glasshouse, inside Website" && things().count == 2 })
         #expect(screen.content === drawn, "a new value is drawn in place")
         try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"{"places":[{"id":"g","title":"Glasshouse"}]}"#)
-        #expect(await eventually { screen.navigationItem.titleView == nil && screen.navigationItem.title == "Glasshouse" })
+        #expect(await eventually { screen.navigationItem.titleView?.accessibilityLabel == "Glasshouse" && screen.navigationItem.title == "Glasshouse" })
 
         fixture.places.end(ServerPlaces.placeEntry, "g")
         #expect(await eventually {

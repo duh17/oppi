@@ -54,7 +54,16 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
 
     override func updateProperties() {
         super.updateProperties()
-        if title == nil { title = reading.tree?.value?[place.placeId]?.title }
+        // Locked, it watches nothing itself; the sidebar's tree has the name.
+        let connection = PaneEntries.connection(place.serverId, root.coordinator)
+        if title == nil { title = connection?.heldPlaceTree?.value?[place.placeId]?.title }
+        if let cover = content as? ScopedLockCoverViewController {
+            let name = title ?? String(localized: "Project")
+            cover.coverTitle = name
+            showTitle(name, above: [], menu: [])
+        } else if bars == nil {
+            navigationItem.titleView = nil
+        }
     }
 
     override func draw(_ page: PluginScreenPage, connection: ServerConnection) {
@@ -74,23 +83,17 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     override func pageWent() {
         guard bars != nil else { return }
         bars = nil
-        navigationItem.titleView = nil
         navigationItem.trailingItemGroups = []
         setToolbar([])
     }
 
     // MARK: Bars
 
-    /// The name, over the places it is inside; a tap on it goes up to one of them, or chooses the
-    /// project's icon.
+    /// The name, over the places it is inside; a tap on it goes up to one of them, chooses the project's
+    /// icon, or locks it.
     private func showTitle(_ name: String, _ connection: ServerConnection) {
         let above = reading.tree?.value?.ancestors(of: place.placeId) ?? []
         let offersIcon = ProjectIcons.offersChoice(of: place.placeId, on: connection)
-        guard !above.isEmpty || offersIcon else { return navigationItem.titleView = nil }
-        titleButton.configure(
-            name: name, worktreeName: above.map(\.title).joined(separator: " › "), lockSymbol: nil,
-            showsChevron: true, palette: root.themeStore.activeThemeID.palette
-        )
         var items: [UIMenuElement] = above.reversed().map { up in
             UIAction(
                 title: up.title, image: ServerPlaceRows.image(up.icon, symbol: up.symbol, assets: connection.iconAssetCache)
@@ -107,9 +110,23 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
             choose.accessibilityIdentifier = "serverPlace.icon"
             items = [UIMenu(options: .displayInline, children: items), choose]
         }
-        titleButton.menu = UIMenu(children: items)
+        showTitle(name, above: above, menu: items)
+    }
+
+    /// `menu` over the lock's items; behind the cover those alone.
+    private func showTitle(_ name: String, above: [PlaceTree.Node], menu: [UIMenuElement]) {
+        let lock = ScopedLockService.shared.badge(place.lockTarget)
+        titleButton.configure(
+            name: name, worktreeName: above.map(\.title).joined(separator: " › "), lockSymbol: lock.symbolName,
+            showsChevron: true, palette: root.themeStore.activeThemeID.palette
+        )
+        let lockItems = ProjectLock.items(place).map(\.element)
+        titleButton.menu = UIMenu(children: [
+            UIMenu(options: .displayInline, children: menu), UIMenu(options: .displayInline, children: lockItems),
+        ])
         titleButton.accessibilityLabel = above.isEmpty
             ? name : String(localized: "\(name), inside \(above.map(\.title).joined(separator: ", "))")
+        titleButton.accessibilityValue = lock.accessibilityWord
         titleButton.accessibilityIdentifier = "serverPlace.title"
         navigationItem.titleView = titleButton
     }

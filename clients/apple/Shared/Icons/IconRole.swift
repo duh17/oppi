@@ -86,6 +86,10 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionEdit = "action.edit"
     case actionRemove = "action.remove"
     case actionRename = "action.rename"
+    /// Putting this device's lock on a chat or a project.
+    case actionLock = "action.lock"
+    /// Taking it off, and opening what a passcode locks.
+    case actionUnlock = "action.unlock"
     case actionSignIn = "action.signIn"
     case actionSignOut = "action.signOut"
     /// Give permission that was withdrawn or never given.

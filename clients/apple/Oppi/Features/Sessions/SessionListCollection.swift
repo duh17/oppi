@@ -1010,11 +1010,11 @@ enum SessionListRowMenus {
     private static func lockAction(_ target: ScopedLockTarget, sessionId: String, locks: ScopedLockService) -> UIAction {
         let scope = target.scope
         if locks.isFlagged(scope) {
-            return menuAction("Unlock", symbol: "lock.open", id: "session.unlock.\(sessionId)") {
+            return menuAction("Unlock", symbol: IconRole.actionUnlock.appleName, id: "session.unlock.\(sessionId)") {
                 Task { _ = await locks.removeLock(scope) }
             }
         }
-        return menuAction("Lock", symbol: "lock", id: "session.lock.\(sessionId)") {
+        return menuAction("Lock", symbol: IconRole.actionLock.appleName, id: "session.lock.\(sessionId)") {
             locks.lock(scope, workspaceId: target.workspaceId)
         }
     }

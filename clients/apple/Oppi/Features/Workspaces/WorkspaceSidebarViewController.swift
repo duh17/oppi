@@ -118,6 +118,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let textSize: UIContentSizeCategory
         /// What a chosen picture is read from.
         let pictures: ObjectIdentifier?
+        let lockBadge: ScopedLockState
     }
 
     /// Everything the cells draw, built in `updateProperties()`.
@@ -440,7 +441,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                     row: row, parent: ProjectLevel.namesParent(row.depth) ? tree.parent(of: id)?.title : nil,
                     isSelected: id == open, holdsSelection: id == holder, isArchived: tree.isArchived(id),
                     textSize: traitCollection.preferredContentSizeCategory,
-                    pictures: connection.iconAssetCache.map(ObjectIdentifier.init)
+                    pictures: connection.iconAssetCache.map(ObjectIdentifier.init),
+                    lockBadge: ScopedLockService.shared.badge(.workspace(serverId: server.id, workspaceId: id))
                 )
                 model.mainItems.append(.project(id))
             }
@@ -689,11 +691,12 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let isLarge = project.textSize.isAccessibilityCategory
         let isOnPath = project.isSelected || project.holdsSelection
         cell.contentConfiguration = WorkspaceSidebarRowConfiguration(
-            project: row.node.title, icon: ProjectIcons.icon(of: row.node),
+            project: row.node.title, id: id, icon: ProjectIcons.icon(of: row.node),
             .init(
                 parent: project.parent, indent: ProjectLevel.indent(row.depth, isLarge: isLarge),
                 nameColor: isOnPath ? palette.ui.blue : project.isArchived ? palette.ui.comment : nil, isLarge: isLarge
             ),
+            lockBadge: project.lockBadge,
             themeID: appliedThemeID ?? root.themeStore.activeThemeID,
             iconAssetCache: root.windowConnectionOrStandIn.iconAssetCache
         )
@@ -717,6 +720,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             row.hasPlacesInside ? (row.isFolded ? String(localized: "Collapsed") : String(localized: "Expanded")) : nil,
             row.depth > 0 ? ServerPlaceWords.level(row.depth + 1) : nil,
             project.parent.map(ServerPlaceWords.inside),
+            project.lockBadge == .none ? nil : project.lockBadge.accessibilityWord,
         ].compactMap(\.self).joined(separator: ", ")
         if project.isSelected { cell.element.accessibilityTraits.insert(.selected) }
     }
@@ -862,7 +866,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         }
     }
 
-    /// A project's menu: a pane for it, and its icon where the server keeps them.
+    /// A project's menu: a pane for it, its icon where the server keeps them, and its lock.
     private func projectItems(_ id: String) -> [PaneMenuItem] {
         guard let server = model.server, let place = place(of: id) else { return [] }
         var items = placePaneItems(place)
@@ -876,7 +880,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 }
             ))
         }
-        return items
+        return items + ProjectLock.items(.init(serverId: server.id, placeId: id))
     }
 
     // MARK: Actions

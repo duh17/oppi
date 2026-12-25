@@ -182,7 +182,7 @@ struct SidebarRowTests {
     }
 
     private func projectRow(_ name: String, _ project: WorkspaceSidebarRowConfiguration.Project = .init()) -> WorkspaceSidebarRowConfiguration {
-        .init(project: name, icon: nil, project, themeID: .dark, iconAssetCache: nil)
+        .init(project: name, id: "p", icon: nil, project, lockBadge: .none, themeID: .dark, iconAssetCache: nil)
     }
 
     /// An Oppi server's workspace: its name on one line, level with the icon's top.

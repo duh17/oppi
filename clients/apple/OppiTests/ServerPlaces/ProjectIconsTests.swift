@@ -241,7 +241,7 @@ struct ProjectIconsTests {
         #expect(refused?.localizedDescription == "This project isn’t there any more, or you may not change it.")
     }
 
-    /// A project at the top has no way up, so its name is a menu only for its icon.
+    /// A project at the top has no way up, so its name's menu has only its icon and its lock.
     @Test func aProjectsPageOffersItsIconWhereTheServerKeepsThem() async throws {
         let fixture = try await open()
         for id in ["o", "h", "g"] {
@@ -264,14 +264,14 @@ struct ProjectIconsTests {
             #expect(await eventually { screen.navigationItem.title == "P" }, "\(id) is drawn")
             return titles((screen.navigationItem.titleView as? UIButton)?.menu)
         }
-        #expect(await offered("o") == ["Icon…"])
-        #expect(await offered("h") == ["Orchard", "Icon…"])
-        #expect(await offered("g").isEmpty)
+        #expect(await offered("o") == ["Icon…", "Lock"])
+        #expect(await offered("h") == ["Orchard", "Icon…", "Lock"])
+        #expect(await offered("g") == ["Lock"])
         #expect(fixture.places.draws["\(ServerPlaces.placeEntry)/h"] == ["icon"])
 
         fixture.connection.serverCapabilities?.placeIcons = nil
-        #expect(await offered("o").isEmpty)
-        #expect(await offered("h") == ["Orchard"])
+        #expect(await offered("o") == ["Lock"])
+        #expect(await offered("h") == ["Orchard", "Lock"])
         #expect(fixture.places.draws["\(ServerPlaces.placeEntry)/h"] == nil)
     }
 }

@@ -290,11 +290,16 @@ struct WorkspaceSidebarRowConfiguration: UIContentConfiguration {
         self.iconAssetCache = iconAssetCache
     }
 
-    init(project name: String, icon: IconChoice?, _ project: Project, themeID: ThemeID, iconAssetCache: IconAssetCache?) {
+    init(
+        project name: String, id: String, icon: IconChoice?, _ project: Project, lockBadge: ScopedLockState,
+        themeID: ThemeID, iconAssetCache: IconAssetCache?
+    ) {
         self.icon = .entity(.project(icon))
         self.name = name
         detail = project.parent.map(ServerPlaceWords.inside)
         self.project = project
+        self.lockBadge = lockBadge
+        lockKey = id
         self.themeID = themeID
         self.iconAssetCache = iconAssetCache
     }

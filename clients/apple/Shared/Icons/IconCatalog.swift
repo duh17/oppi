@@ -56,6 +56,8 @@ extension IconRole {
         case .actionEdit: "pencil"
         case .actionRemove: "trash"
         case .actionRename: "pencil"
+        case .actionLock: "lock"
+        case .actionUnlock: "lock.open"
         case .actionSignIn: "person.badge.key"
         case .actionSignOut: "rectangle.portrait.and.arrow.right"
         case .actionAllow: "checkmark.shield.fill"
