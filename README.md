@@ -29,6 +29,8 @@ Then open **Settings → Oppi** in Pi Roam, which says what is still missing and
 
 ## Oppi server
 
+**Using Pi Roam? You don't need this:** install `npm:oppi-roam` there, as above.
+
 Oppi also has a server of its own. If you run one, it goes on working and gets fixes: [update it](docs/server-admin.md#update) and carry on. [I have an Oppi server](docs/pi-roam.md#i-have-an-oppi-server) says what changes when you add Pi Roam (nothing in your server) and what doesn't come along.
 
 `oppi-server` runs on your Mac or Linux machine and embeds the [Pi](https://github.com/earendil-works/pi) SDK, which executes tools, streams events, and serves standard Pi extension UI. Pi still owns extension behavior, tools, providers, and session files. The app connects over authenticated HTTPS/WSS (Tailscale supported), shows Pi's messages and tool calls, and draws extension prompts, confirmations, editor requests, status, widgets, and plugin views as native cards, sheets, and drawers. The [`oppi-mirror`](docs/oppi-mirror.md) extension mirrors a Pi session you run in a terminal into Oppi.
