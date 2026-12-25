@@ -152,7 +152,7 @@
     "clients/apple/Oppi/Features/ObjectScan/ObjectScanViewController.swift": 2,
     "clients/apple/Oppi/Features/Onboarding/OnboardingViewController.swift": 3,
     "clients/apple/Oppi/Features/Onboarding/QRScannerView.swift": 2,
-    "clients/apple/Oppi/Features/Onboarding/WhatsNewView.swift": 3,
+    "clients/apple/Oppi/Features/Onboarding/WhatsNewView.swift": 2,
     "clients/apple/Oppi/Features/PhoneTools/SettingsPhoneToolsViewController.swift": 2,
     "clients/apple/Oppi/Features/Pins/PinTileView.swift": 4,
     "clients/apple/Oppi/Features/PluginScreen/PluginScreenSectionHeader.swift": 3,

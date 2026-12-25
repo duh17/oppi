@@ -8,7 +8,7 @@ enum WhatsNewManager {
     /// once to a user upgrading from an earlier build; later TestFlight builds
     /// that keep the same page do not show it again. `scripts/release/preflight.ts`
     /// checks it against `release/intent.json`.
-    static let releaseBuild = 65
+    static let releaseBuild = 66
 
     /// Current marketing version plus build number from the bundle.
     static var currentVersion: String {
@@ -76,7 +76,7 @@ enum WhatsNewManager {
 
 private struct WhatsNewFeature {
     enum Icon {
-        case symbol(String)
+        case icon(IconRef)
         /// The Git logo, the one the chat's Git top-bar button draws.
         case gitLogo
         /// The Pi mark the chat's Pi avatar draws, in the row's color.
@@ -116,28 +116,42 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 65 · Changes since Build 63.
+    /// Build 66 · Changes since Build 65.
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "dictation",
-            icon: .symbol("waveform.circle"),
+            id: "piRoam",
+            icon: .piMark,
+            iconColor: \.fg,
+            title: String(localized: "Pi Roam"),
+            description: String(localized: "Oppi now also shows your projects and chats from Pi Roam 1.10 or later. On your computer, write in a Pi Roam chat: “\(OnboardingRoamCard.sentence)” When it shows a code for your phone, go to App Settings > Add Server here and tap Scan the Code from Pi Roam.")
+        ),
+        WhatsNewFeature(
+            id: "dictationServer",
+            icon: .icon(.role(.actionDictate)),
             iconColor: \.purple,
-            title: String(localized: "Dictation"),
-            description: String(localized: "Cohere Nano re-reads each phrase when you pause, keeps live text soft grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise. The mic is ready sooner after you tap it.")
+            title: String(localized: "Your Own Dictation Server"),
+            description: String(localized: "Dictate straight to a server you choose: your own computer or a company’s service that speaks OpenAI’s transcription API. Set it up in App Settings > Voice & Dictation > Dictation Server. Oppi asks before the first recording goes there.")
         ),
         WhatsNewFeature(
-            id: "chats",
-            icon: .symbol("bubble.left.and.text.bubble.right"),
+            id: "scanObject",
+            icon: .icon(.symbol("cube.transparent")),
             iconColor: \.blue,
-            title: String(localized: "Chats and Sessions"),
-            description: String(localized: "The session list fits more rows, photos you send line up with your bubble in the Chat style, jump to bottom reaches the end of long chats, and plugins can add their own slash commands.")
+            title: String(localized: "Scan an Object"),
+            description: String(localized: "On an iPhone or iPad with LiDAR, tap + in a chat, then Scan Object. Oppi builds a 3D model on the device and attaches it to your message.")
         ),
         WhatsNewFeature(
-            id: "fixes",
-            icon: .symbol("checkmark.shield"),
+            id: "activityMaps",
+            icon: .icon(.symbol("map")),
+            iconColor: \.cyan,
+            title: String(localized: "Activity Files as Maps"),
+            description: String(localized: "GPX, KML, TCX and FIT files open as maps. A recorded activity also shows its distance, pace, climb and splits, with charts for heart rate, elevation and more where the file has them.")
+        ),
+        WhatsNewFeature(
+            id: "askingFirst",
+            icon: .icon(.role(.actionAllow)),
             iconColor: \.green,
-            title: String(localized: "Improvements and Fixes"),
-            description: String(localized: "Pair over Tailscale without the Tailscale app, Pi 1.10, and fixes for pull-to-refresh in chat drawers, Agent pictures in the session list, Rex panes asking for Face ID and questions from code mode. Most of this needs oppi-server 0.60.0.")
+            title: String(localized: "Asking First"),
+            description: String(localized: "Oppi now also asks before your server’s voice service first reads a message aloud. With oppi-server 0.61.0 or Pi Roam, it names the host an AI provider uses, asks again when that host changes, and asks when you switch a chat to a provider you have not allowed.")
         ),
     ]
 
@@ -405,8 +419,9 @@ private final class FeatureRow: UIView {
     func apply(colors: ComposerThemeColors) {
         let color = colors[keyPath: feature.iconColor]
         icon.image = switch feature.icon {
-        case .symbol(let name):
-            UIImage.scaledSymbol(name, style: .title3, weight: .semibold, color: color)
+        case .icon(let icon):
+            UIImage.icon(icon, UIImage.SymbolConfiguration(font: .scaled(.title3, .semibold)))?
+                .withTintColor(color, renderingMode: .alwaysOriginal)
         case .gitLogo:
             GitLogoImage.image(textStyle: .title3)?.withTintColor(color, renderingMode: .alwaysOriginal)
         case .piMark:

@@ -441,6 +441,16 @@
         }
       }
     },
+    "Activity Files as Maps" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "活动文件变成地图"
+          }
+        }
+      }
+    },
     "Add a workspace that matches the required runtime, or choose Any runtime." : {
 
     },
@@ -661,6 +671,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行前询问"
+          }
+        }
+      }
+    },
+    "Asking First" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先征求同意"
           }
         }
       }
@@ -1425,6 +1445,16 @@
     "Deselect these paths before saving, or restore them on the server." : {
 
     },
+    "Dictate straight to a server you choose: your own computer or a company’s service that speaks OpenAI’s transcription API. Set it up in App Settings > Voice & Dictation > Dictation Server. Oppi asks before the first recording goes there." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接用你选择的服务器听写：可以是你自己的电脑，也可以是某家公司的服务，只要支持 OpenAI 的转写 API。在 App Settings > Voice & Dictation > Dictation Server 中设置。首次把录音发送过去之前，Oppi 会征求你的同意。"
+          }
+        }
+      }
+    },
     "Dictionary" : {
 
     },
@@ -1732,6 +1762,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Git 状态"
+          }
+        }
+      }
+    },
+    "GPX, KML, TCX and FIT files open as maps. A recorded activity also shows its distance, pace, climb and splits, with charts for heart rate, elevation and more where the file has them." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPX、KML、TCX 和 FIT 文件会以地图打开。活动记录还会显示距离、配速、爬升和分段；如果文件中有心率、海拔等数据，也会显示相应图表。"
           }
         }
       }
@@ -2333,6 +2373,16 @@
     "Only enabled servers load here. Web servers are called from your server, only to Allowed Hosts, and their sign-in stays there. Command servers run inside the VM, where the agent can read their settings; ones that use host secrets are blocked. A workspace Tools list hides MCP servers." : {
 
     },
+    "On an iPhone or iPad with LiDAR, tap + in a chat, then Scan Object. Oppi builds a 3D model on the device and attaches it to your message." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在配备 LiDAR 的 iPhone 或 iPad 上，在聊天中点按 +，然后选择 Scan Object。Oppi 会在设备上生成 3D 模型，并附加到你的消息中。"
+          }
+        }
+      }
+    },
     "Open a file to select text, stage comments, and revise it in an Oppi session." : {
 
     },
@@ -2374,6 +2424,26 @@
     },
     "Oppi downloads it from your servers again when needed." : {
 
+    },
+    "Oppi now also asks before your server’s voice service first reads a message aloud. With oppi-server 0.61.0 or Pi Roam, it names the host an AI provider uses, asks again when that host changes, and asks when you switch a chat to a provider you have not allowed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在服务器的语音服务首次朗读消息之前，Oppi 现在也会先询问。使用 oppi-server 0.61.0 或 Pi Roam 时，Oppi 还会说明 AI 提供商使用的主机，在主机变更后再次询问，并在你把聊天切换到尚未允许的提供商时询问。"
+          }
+        }
+      }
+    },
+    "Oppi now also shows your projects and chats from Pi Roam 1.10 or later. On your computer, write in a Pi Roam chat: “%@” When it shows a code for your phone, go to App Settings > Add Server here and tap Scan the Code from Pi Roam." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppi 现在也能显示 Pi Roam（1.10 或更高版本）中的项目和聊天。在电脑上的 Pi Roam 聊天中输入：“%@”它显示手机配对码后，在本应用中前往 App Settings > 添加服务器，点按“扫描 Pi Roam 的配对码”。"
+          }
+        }
+      }
     },
     "Oppi pairs with an Oppi server you run yourself on a Mac or Linux machine. Install the server, then pair this phone." : {
 
@@ -2544,6 +2614,16 @@
     },
     "Pi Extensions" : {
 
+    },
+    "Pi Roam" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi Roam"
+          }
+        }
+      }
     },
     "Pi Roam: under Settings, Oppi, make a code, then choose Can’t scan? to copy its link. It works once, for ten minutes.\n\nOppi server: run oppi pair and paste the oppi://connect link, or the whole output of oppi pair --json. It works once and expires after 90 seconds unless you set --ttl.\n\nAway from the computer’s network, this %@ reaches it only through Tailscale or a public HTTPS address." : {
       "localizations" : {
@@ -3043,6 +3123,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仅当你的电脑或另一台设备显示此代码时，才在上面同意。"
+          }
+        }
+      }
+    },
+    "Scan an Object" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫描物体"
           }
         }
       }
@@ -3858,6 +3948,16 @@
     "Uses your iOS Display & Brightness setting, including Apple's automatic schedule." : {
 
     },
+    "Version %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %@"
+          }
+        }
+      }
+    },
     "View %@ details" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3922,13 +4022,22 @@
         }
       }
     },
-    "What's New" : {
-      "extractionState" : "stale",
+    "What’s New in Oppi" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新功能"
+            "value" : "Oppi 新功能"
+          }
+        }
+      }
+    },
+    "What’s new in this version" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的新功能"
           }
         }
       }
@@ -4009,6 +4118,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的新设备不显示代码。仅当它显示正在等待批准时才批准。"
+          }
+        }
+      }
+    },
+    "Your Own Dictation Server" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你自己的听写服务器"
           }
         }
       }
