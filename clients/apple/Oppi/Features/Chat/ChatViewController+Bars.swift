@@ -644,7 +644,7 @@ final class ChatBarItems {
                 ? UIAction(title: "Pi Settings", image: UIImage(systemName: "gearshape")) { [weak chat] _ in
                     chat?.openSessionAgentPage()
                 }
-                : UIAction(title: "Edit Agent", image: UIImage(systemName: "person.crop.circle")) { [weak chat] _ in
+                : UIAction(title: chat.connection.changesAgents ? "Edit Agent" : "Show Agent", image: UIImage(systemName: "person.crop.circle")) { [weak chat] _ in
                     chat?.openSessionAgentPage()
                 })
         }

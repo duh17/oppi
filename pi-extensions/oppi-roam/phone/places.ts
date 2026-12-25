@@ -20,6 +20,7 @@ import { orArchived } from "../archived/rights.ts";
 import type { ChosenIcons } from "../icons/chosen.ts";
 import type { Icon } from "../icons/contract.ts";
 import { SURE_SYMBOLS } from "../icons/symbols.ts";
+import { lastAgent } from "./agents.ts";
 import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
@@ -305,6 +306,7 @@ export function sessionView(row: SessionRow, places: ReadonlyMap<string, Place>,
     messageCount: summary?.answeredAt ? 1 : 0,
     ...lastTotals(ctx, row.row),
     ...lastTouched(ctx, row.row),
+    ...lastAgent(ctx, row.row),
     runtime: "oppi",
     engine: "durable",
   };

@@ -7,6 +7,7 @@ import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type
 import type { LocalMachine } from "./browse.ts";
 import { chatFolders, messageParts, slashCommands } from "./composer.ts";
 import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readAiSharing, readPromptContext, sharingRefusal } from "../core/oppi.js";
+import { type Agents, followAgents } from "./agents.ts";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
@@ -20,7 +21,7 @@ import { openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
 import { tellPins } from "./pins.ts";
-import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionView } from "./places.ts";
+import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionReader, sessionView } from "./places.ts";
 import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
@@ -95,7 +96,7 @@ export function renewalOf(raw: unknown): string | undefined {
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Rows as they change, for the app's lists. */
-export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, ctx: Ctx): Promise<void> {
+export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, ctx: Ctx, agents: Agents): Promise<void> {
   const send = (event: JsonRecord) => sendFrame(socket, event);
   if (socket.readyState !== socket.OPEN) return;
   const [sessionList, placeList, inbox] = await Promise.all([openSessions(ctx), openPlaces(ctx), openInbox(ctx)]);
@@ -144,11 +145,27 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     due = true;
     await phone.next(compareAsked);
   };
+  const summarized = (row: Parameters<typeof sessionView>[0]) => ({ type: "session_summary", sessionId: row.row, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
+  const askAgents = followAgents(socket, agents, {
+    listed: () => [...known.keys()],
+    tell: async (ids) => {
+      const older = ids.filter((id) => !known.has(id));
+      for (const row of await explained(ids.flatMap((id) => known.get(id) ?? []), ctx)) if (known.has(row.row)) send(summarized(row));
+      if (older.length === 0) return;
+      const read = await sessionReader(ctx);
+      for (const id of older) {
+        // One that went meanwhile has no row.
+        const summary = await read(id).catch(() => undefined);
+        if (summary) send({ type: "session_summary", sessionId: id, workspaceId: summary.workspaceId, emittedAt: Date.now(), summary });
+      }
+    },
+  }, ctx);
   sessions.start(async (call) => {
     if (call.kind !== "value") return;
     const now = new Map(call.value.rows.map((row) => [row.row as string, row]));
     const emittedAt = Date.now();
-    for (const row of await explained([...now.values()].filter((row) => known.get(row.row) !== row), ctx)) {
+    const changed = [...now.values()].filter((row) => known.get(row.row) !== row);
+    for (const row of await explained(changed, ctx)) {
       const type = known.has(row.row) ? "session_summary" : "session_created";
       send({ type, sessionId: row.row, workspaceId: row.parent, emittedAt, summary: sessionView(row, places, needing, ctx) });
     }
@@ -161,6 +178,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
           send({ type: "session_deleted", sessionId, workspaceId: row.parent, emittedAt });
         }
     known = now;
+    askAgents(changed.map(({ row }) => row));
   });
   requests.start(async (call) => {
     if (call.kind !== "value") return;
@@ -168,7 +186,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     // Refused only while the socket closes.
     needing = await sessionsAsking(inbox, ctx).catch(() => before);
     for (const row of await explained([...known.values()].filter((row) => before.has(row.row) !== needing.has(row.row)), ctx))
-      send({ type: "session_summary", sessionId: row.row, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
+      send(summarized(row));
     void tellAsked().catch(() => {});
   });
   tree.start(async (call) => {
@@ -185,6 +203,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
   asked = new Map((await settledLately(inbox, ctx)).map(({ id, session }) => [id, session]));
   if (socket.readyState !== socket.OPEN) return stop();
   send({ type: "app_events_connected", serverTime: Date.now(), snapshotRequired: true });
+  askAgents([...known.keys()]);
   await tellAsked();
 }
 

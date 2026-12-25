@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.crew",
+  "version": "0.1.0",
+  "title": "Crew",
+  "description": "A made-up plugin for Oppi's tests: one with saved agents and a picture."
+}

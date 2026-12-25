@@ -46,11 +46,12 @@ export async function worksAt({ worksIn }: Pick<Saved, "worksIn">, project: Work
 export const projectsOf = async (sessions: boolean, own: Ctx) =>
   (await until((await own.get(RolePlaces, { under: PI_WORKSPACE, kind: Project.name, containers: false, makes: sessions ? SessionWorkspace.name : "", activity: false })).list, () => true, own)).rows;
 
-export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string };
+export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string };
 /**
  * The models new sessions in `workspace` may use, or those of session `workspace` itself, the nearest provider's first.
  * `id` is what an agent's file calls it, `anthropic/claude-…`: a provider Roam brings goes by its type, which nobody can
- * give another, and any other by its name, unless that is the type of one Roam brings.
+ * give another, and any other by its name, unless that is the type of one Roam brings. `shown` is what the Oppi plugin
+ * calls it to the app: by its provider's name, and the nearest of two with one name has it plain.
  */
 export async function modelsAt(workspace: WorkspaceId, agents: "new" | "own", root: Ctx): Promise<Offered[]> {
   const [offers, things] = await Promise.all([root.get(SessionModels, { workspace, agents }), root.get(Things, {})]);
@@ -58,11 +59,15 @@ export async function modelsAt(workspace: WorkspaceId, agents: "new" | "own", ro
   if (listing === undefined) return [];
   await until(listing.complete, (complete) => complete, root);
   const rows = await Promise.all((await listing.list({}, root)).toReversed().map(async (row) => ({ row, kind: await things.kindOf({ thing: row.provider as never }, root) })));
-  return rows.flatMap(({ row: { provider, name: called, models }, kind }) => {
+  const names = new Map<string, number>();
+  return rows.flatMap(({ row: { provider, name: called, providerName, models }, kind }) => {
     const type = kind?.startsWith(BUILT_IN) ? kind.slice(BUILT_IN.length) : "";
-    const named = called.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
+    const [named, plain] = [called, providerName].map((each) => each.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")) as [string, string];
+    const count = (names.get(plain) ?? 0) + 1;
+    names.set(plain, count);
+    const shown = count === 1 ? plain : `${plain}-${count}`;
     const from = isBuiltIn(type) ? type : isBuiltIn(named) ? undefined : named;
-    return from === undefined ? [] : models.map(({ model, name }) => ({ id: `${from}/${model}`, provider, model, name }));
+    return from === undefined ? [] : models.map(({ model, name }) => ({ id: `${from}/${model}`, provider, model, name, shown: `${shown}/${model}` }));
   });
 }
 const BUILT_IN = "pi.providers.";

@@ -118,7 +118,7 @@ extension ChatViewController {
         switch assistantIdentityPresentation {
         case .agent:
             guard let agentId = session?.launch?.agentId, !agentId.isEmpty else { return }
-            Router.push(AgentDetailViewController(root: root, agentId: agentId) { _ in }, from: screen)
+            Router.push(AgentPages.page(root: root, agentId: agentId) { _ in }, from: screen)
         case .globalAvatar:
             Router.push(PiAgentDetailViewController(root: root), from: screen)
         }

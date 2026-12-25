@@ -20,7 +20,7 @@ import { placesNow, sessionNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { openPush, registration, standInRelay } from "./relay.ts";
-import { changing, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
+import { changing, GLOBAL, heldRun, LOCAL, NO_AGENTS, type Roam, roam } from "./roam.ts";
 
 // Agents that give work to other sessions, as a crew does: what the person hears of it, and who is woken when one fails.
 
@@ -334,9 +334,9 @@ it("tells an app that opened a subagent when that is done", async () => {
     const rows = (of: typeof app) => of.frames.flatMap(({ type, summary }) => (type === "session_summary" && (summary as JsonRecord).id === id ? [(summary as JsonRecord).mark] : []));
     const asServer = (work: (root: Ctx) => Promise<unknown>) => pi.server.host.root((root) => work(root as Ctx), context);
     await pi.as({ ...ann, signIn: "phone-2" } as never, async (theirs) => {
-      await appEvents(other.socket as never, {} as never, theirs as Ctx);
+      await appEvents(other.socket as never, {} as never, theirs as Ctx, NO_AGENTS);
       await pi.as({ ...ann, signIn: "phone-1" } as never, async (ctx) => {
-        await appEvents(app.socket as never, {} as never, ctx as Ctx);
+        await appEvents(app.socket as never, {} as never, ctx as Ctx, NO_AGENTS);
         await sessionSocket(chat.socket as never, { params: { session: id } } as never, ctx as Ctx, "epoch", asServer as never, LOCAL);
         await until("its row", () => rows(app).at(-1) === "working");
         // The chat is left while it works.

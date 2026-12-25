@@ -322,7 +322,7 @@ extension QuickSessionModel {
         }
         do {
             let agents = try await api.listAgents()
-                .filter { $0.status == .active }
+                .filter { $0.status == .active && $0.cant == nil }
                 .sorted {
                     $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
                 }

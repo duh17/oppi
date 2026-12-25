@@ -8,3 +8,4 @@ The first release on npm.
 - Start one by name from the page **Agents**, in any project you allow it. It gets a chat of its own there.
 - Let an agent start others you name. It hears of their results and failures by itself.
 - **Working now** shows who started whom, and who works, needs you, failed or is done.
+- With `oppi-roam`, the Oppi app on iPhone and iPad lists your agents and starts sessions with them.

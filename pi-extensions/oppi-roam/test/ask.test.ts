@@ -27,7 +27,7 @@ import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { Extras } from "../pairing/extras.ts";
 import { BASE } from "../plugin.ts";
-import { beforeTicks, LOCAL, GLOBAL, type Roam, roam, switchable } from "./roam.ts";
+import { beforeTicks, LOCAL, GLOBAL, NO_AGENTS, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -441,7 +441,7 @@ it("counts a question as known once the phone answers on the stream that brought
     const stream = async (ping: (pong: () => void) => void) => {
       const frames: JsonRecord[] = [];
       const socket: EventEmitter & { readyState: number } = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void frames.push(JSON.parse(words) as JsonRecord), ping: () => ping(() => socket.emit("pong")) });
-      const opened = appEvents(socket as never, undefined as never, ctx);
+      const opened = appEvents(socket as never, undefined as never, ctx, NO_AGENTS);
       await wait("the question by the stream", () => frames.find((frame) => frame.id === id));
       return { opened, end: () => { socket.readyState = 3; socket.emit("close"); } };
     };

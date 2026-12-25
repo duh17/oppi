@@ -1243,7 +1243,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         guard let root = AppRootEnvironment.near(self) else { return }
         switch control {
         case .agent(let agentId):
-            Router.push(AgentDetailViewController(root: root, agentId: agentId) { _ in }, from: self)
+            Router.push(AgentPages.page(root: root, agentId: agentId) { _ in }, from: self)
         case .pi:
             Router.push(PiAgentDetailViewController(root: root), from: self)
         case .extensions(let name):

@@ -9,6 +9,9 @@ import UIKit
 /// sets, in the column a session row uses (`SessionRowIdentity`), so this list
 /// shows how an Agent's icon really looks in the session list.
 ///
+/// Where the app changes no Agents (`ServerConnection.changesAgents`) the list is the saved Agents
+/// alone: no Pi, no composer, no versions.
+///
 /// A `ListScreenController`: the base owns the list, the loading and failure
 /// row, and the load on appearance and pull to refresh. This page keeps its
 /// rows and its composer.
@@ -27,6 +30,11 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     private let composer: GuidedControlComposerController
 
     private var agents: [AgentDefinitionSummary] = [] {
+        didSet { setNeedsUpdateProperties() }
+    }
+
+    /// What the server says is wrong with the Agents' files.
+    private var problem: String? {
         didSet { setNeedsUpdateProperties() }
     }
 
@@ -56,6 +64,7 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     required init?(coder: NSCoder) { nil }
 
     private var palette: ThemePalette { root.themeStore.activeThemeID.palette }
+    private var changesAgents: Bool { root.windowConnectionOrStandIn.changesAgents }
 
     /// The circle Settings › Icon Size sets now: the side each row draws its
     /// icon at, and how far past it the text starts.
@@ -93,6 +102,11 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         composer.insetContent(of: collectionView)
     }
 
+    override func updateProperties() {
+        super.updateProperties()
+        composer.setHidden(!changesAgents)
+    }
+
     override var loadPolicy: LoadPolicy { .eachAppearance }
 
     /// The server and the client serving it: a connection that comes up, drops,
@@ -106,7 +120,10 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     }
 
     /// Agents of another server never stay up while this server loads.
-    override func subjectDidChange() { agents = [] }
+    override func subjectDidChange() {
+        agents = []
+        problem = nil
+    }
 
     /// The active server's connection: the base reloads the page by itself when it
     /// installs an API client again after a rebuild.
@@ -117,7 +134,7 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     override func sections() -> [ListSection<Section, Item>] {
         // A diffable list traps on a repeated item; a repeated agent id shows once.
         var shown = Set<Item>()
-        let items = AgentManagementPresentation.rows(savedAgents: agents).map { row in
+        let items = AgentManagementPresentation.rows(savedAgents: agents, showsPi: changesAgents).map { row in
             switch row {
             case .pi: Item.pi
             case .saved(let agent): Item.saved(agent.id)
@@ -125,8 +142,8 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         }.filter { shown.insert($0).inserted }
         var sections: [ListSection<Section, Item>] = [ListSection(
             .agents,
-            header: "Agents",
-            footer: "Pi uses the server's global Pi configuration. Saved Agents add reusable instructions, resources, and session defaults.",
+            header: items.isEmpty ? nil : "Agents",
+            footer: changesAgents ? "Pi uses the server's global Pi configuration. Saved Agents add reusable instructions, resources, and session defaults." : items.isEmpty ? nil : problem,
             items: items
         )]
         sections.append(ListSection(.status, items: []))
@@ -145,6 +162,14 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     override func stateSection() -> Section? { .status }
 
     override func hasContent() -> Bool { !agents.isEmpty }
+
+    override func emptyState() -> LoadState? {
+        changesAgents ? nil : .empty(
+            title: String(localized: "No Agents Yet"),
+            systemImage: IconRole.statusAgentsWorking.appleName,
+            message: problem ?? String(localized: "Agents you may start show here.")
+        )
+    }
 
     override func loadingCaption() -> String? { String(localized: "Loading saved Agents…") }
 
@@ -168,6 +193,7 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
             AnyHashable(agent.name), AnyHashable(agent.version), AnyHashable(agent.description),
             AnyHashable(agent.icon), AnyHashable(agent.updatedAt.relativeString()),
             AnyHashable(EntityIcon.loadGeneration), AnyHashable(identity.side),
+            AnyHashable(agent.cant), AnyHashable(changesAgents), AnyHashable(traitCollection.preferredContentSizeCategory),
         ])
     }
 
@@ -199,17 +225,31 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
             cell.accessories = [.disclosureIndicator()]
         case .saved(let id):
             guard let agent = agents.first(where: { $0.id == id }) else { return }
-            let description = agent.description.flatMap { $0.isEmpty ? nil : $0 } ?? "No description"
+            let changes = changesAgents
+            let description = agent.cant ?? agent.description.flatMap { $0.isEmpty ? nil : $0 } ?? "No description"
             ListScreen.buttonRow(
                 cell,
                 identifier: "agents.row.\(agent.id)",
-                label: "\(agent.name), v\(agent.version)",
+                label: changes ? "\(agent.name), v\(agent.version)" : agent.name,
                 value: description
             ) { [weak self] in
                 self?.openAgent(agent.id)
             }
             let assets = root.windowConnectionOrStandIn.iconAssetCache
+            let isLarge = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             cell.contentConfiguration = ControlViewContent(insets: Self.rowInsets) {
+                guard changes else {
+                    return Self.row(
+                        identity: identity,
+                        icon: Self.icon(.choice(agent.icon, purpose: .agent, sandbox: false), size: identity.side, assets: assets),
+                        title: agent.name,
+                        badge: nil,
+                        subtitle: description,
+                        trailing: nil,
+                        palette: palette,
+                        wraps: isLarge || agent.cant != nil
+                    )
+                }
                 let badge = ControlStatusPill()
                 badge.apply(
                     text: "v\(agent.version)",
@@ -239,7 +279,7 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     }
 
     /// An icon, a headline (with an optional badge) over a caption, and an
-    /// optional trailing view. The text starts as far past the icon as it does
+    /// optional trailing view. `wraps`: nothing of either text is cut. The text starts as far past the icon as it does
     /// in a session row, so both lists put the same Agent's icon on the same
     /// circle with the same room around it.
     private static func row(
@@ -249,11 +289,12 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         badge: UIView?,
         subtitle: String,
         trailing: UIView?,
-        palette: ThemePalette
+        palette: ThemePalette,
+        wraps: Bool = false
     ) -> UIView {
-        let titleLabel = ControlRowViews.label(title, style: .headline, color: palette.ui.fg, lines: 1)
+        let titleLabel = ControlRowViews.label(title, style: .headline, color: palette.ui.fg, lines: wraps ? 0 : 1)
         let titleRow = ControlRowViews.stack([titleLabel] + (badge.map { [$0] } ?? []), axis: .horizontal, spacing: 8, alignment: .center)
-        let caption = ControlRowViews.label(subtitle, style: .caption1, color: palette.ui.comment, lines: 2)
+        let caption = ControlRowViews.label(subtitle, style: .caption1, color: palette.ui.comment, lines: wraps ? 0 : 2)
         let text = ControlRowViews.stack([titleRow, caption], spacing: 4, alignment: .leading)
         var views: [UIView] = [icon, text, ControlRowViews.spacer()]
         if let trailing { views.append(trailing) }
@@ -289,10 +330,9 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     /// The pushed detail reports edits here; the list shows them when it is
     /// back on screen.
     private func openAgent(_ agentId: String) {
-        let detail = AgentDetailViewController(root: root, agentId: agentId) { [weak self] updated in
+        Router.push(AgentPages.page(root: root, agentId: agentId) { [weak self] updated in
             self?.agentUpdated(updated)
-        }
-        Router.push(detail, from: self)
+        }, from: self)
     }
 
     private func agentUpdated(_ updated: StoredAgentDefinition) {
@@ -317,10 +357,11 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     /// changes. Throws the reason the list's state row shows.
     override func load() async throws {
         let apiClient = try requireAPIClient()
-        let loaded = try await apiClient.listAgents()
+        let loaded = try await apiClient.agentList()
         // A load the page cancelled (it left, or another subject's load replaced
         // it) never replaces what this one shows.
         guard !Task.isCancelled else { return }
-        agents = loaded
+        agents = loaded.agents
+        problem = loaded.problem
     }
 }

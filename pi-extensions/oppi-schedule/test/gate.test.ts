@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { plugin } from "@earendil-works/pi-roam/v1";
 import { OPPI, paired, skip } from "./paired.ts";
 import { eventually, roam, type Roam, type Schedule } from "./roam.ts";
 
@@ -48,6 +49,16 @@ describe("an old run on a paired phone", { skip }, () => {
     return { schedule, old };
   };
   const reopen = (schedule: Schedule, run: string) => ask("POST", `/schedules/${schedule.thing}/runs/${run}/open`, {});
+
+  it("leaves the list of saved agents to an Oppi plugin that takes them", async () => {
+    const routes = plugin("oppi.mobile").registry<unknown, { served: readonly { plugin: string; steps: readonly string[] }[] }>("routes", { version: 1 });
+    // Longer than it looks for one.
+    await new Promise((resolve) => setTimeout(resolve, 11_000));
+    const { served } = r.server.host.usableRegistry(routes)!.value;
+    assert.ok(served.some(({ steps }) => steps[1] === "schedules"));
+    assert.deepEqual(served.filter(({ steps }) => steps[1] === "agents"), []);
+    assert.deepEqual(await ask("GET", "/agents"), { status: 200, json: { agents: [] } });
+  });
 
   it("can be read as soon as the answer came, and its chat has what was said", async () => {
     const { schedule, old } = await oldRuns("reopened", 5);

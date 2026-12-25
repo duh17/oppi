@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { type IncomingHttpHeaders, request } from "node:http";
 import { type AddressInfo, createServer } from "node:net";
@@ -10,6 +10,7 @@ import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ARCHIVED } from "../archived/chat.ts";
+import { composeRoutes } from "../phone/routes.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
 
@@ -297,6 +298,48 @@ it("tells an open app when a part comes or goes, once each, and nothing of a plu
     assert.equal(await turn("acme.shelf", "/schedules", true), 1);
   } finally {
     app.close();
+  }
+});
+
+it("offers Agents, to show and start only, while a plugin serves them, with their pictures, and none otherwise", async () => {
+  const { plugins } = (await pi.server.host.registry(ServerRuntime, context)).value;
+  const offered = async () => {
+    const { capabilities } = (await get("/server/info")).json;
+    return [capabilities.readOnlyAgents, capabilities.surfaces.agents];
+  };
+  const picture = `/icon-assets/ia_${createHash("sha256").update(Buffer.concat([Buffer.from("RIFF\x04\0\0\0WEBP", "latin1"), Buffer.from("rose")])).digest("base64url")}`;
+  // The app's schedule editor asks for them wherever it is.
+  const nobody = async () => {
+    assert.deepEqual(await offered(), [undefined, false]);
+    assert.deepEqual((await get("/agents")).json, { agents: [] });
+    for (const path of ["/agents/gardener", picture]) assert.deepEqual([(await get(path)).status, (await get(path)).json], [404, { error: "Not found" }]);
+  };
+  await nobody();
+  cpSync(join(import.meta.dirname, "plugins/crew"), join(pi.server.userRoot, "crew"), { recursive: true });
+  await pi.server.apply(context);
+  await until("the agents", async () => (await offered())[0]);
+  assert.deepEqual(await offered(), [{ version: 1 }, false]);
+  assert.deepEqual((await get("/agents?draws=readOnlyAgents")).json, { agents: [{ id: "gardener" }] });
+  // An app from before it knew them would start plain Pi in their place.
+  for (const path of ["/agents", "/agents?includeArchived=true", "/agents?draws=icon"]) assert.deepEqual((await get(path)).json, { agents: [] });
+  const { status, headers } = await get(picture);
+  assert.deepEqual([status, headers["content-type"]], [200, "image/webp"]);
+  // One nobody has answers as one that isn't theirs, and as an agent that isn't there.
+  for (const path of [`/icon-assets/ia_${"a".repeat(43)}`, "/agents/gardener"]) assert.deepEqual([(await get(path)).status, (await get(path)).json], [404, { error: "Not found" }]);
+  assert.equal((await ask("GET", picture, { bearer: "" })).status, 401);
+  assert.equal((await plugins.change({ kind: "switch", request: { plugins: ["acme.crew"], on: false } }, context)).kind, "delivered");
+  await until("their end", async () => (await offered())[0] === undefined);
+  await nobody();
+});
+
+it("gives a route to the plugin whose part of the app it is in, whichever comes first", async () => {
+  const older = { plugin: "schedule", value: { feature: "schedules", routes: { "GET /schedules": async () => ({}), "GET /agents": async () => ({ agents: [] }) } } };
+  const crew = { plugin: "crew", value: { feature: "agents", routes: { "GET /agents": async () => ({ agents: [{ id: "gardener" }] }) } } };
+  for (const table of [[older, crew], [crew, older]]) {
+    const said: unknown[] = [];
+    const { served, features } = composeRoutes(table as never, { report: (each: unknown) => void said.push(each) } as never);
+    assert.deepEqual(served.filter(({ steps }) => steps[1] === "agents").map(({ plugin }) => plugin), ["crew"]);
+    assert.deepEqual([features, said], [new Set(["agents", "schedules"]), []]);
   }
 });
 

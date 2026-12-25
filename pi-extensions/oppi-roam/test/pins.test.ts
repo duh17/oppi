@@ -10,7 +10,7 @@ import { PinPlace, pinRoutes } from "../phone/pins.ts";
 import { placesNow, Sessions } from "../phone/places.ts";
 import { archive, openSession } from "../phone/session.ts";
 import { appEvents } from "../phone/socket.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { NO_AGENTS, GLOBAL, type Roam, roam } from "./roam.ts";
 
 // Pinned chats on a real Pi Roam with a second, switched-off computer. The computer's side is Roam's own mark and list,
 // as its Coding app sets and reads them.
@@ -173,7 +173,7 @@ it("tells an open app of a change from the computer, and another person's nothin
   const listen = async (ctx: Ctx) => {
     const events: JsonRecord[] = [];
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord), close: () => events.push({ type: "closed" }) });
-    await appEvents(socket as never, undefined as never, ctx);
+    await appEvents(socket as never, undefined as never, ctx, NO_AGENTS);
     return events;
   };
   const changes = (events: JsonRecord[]) => events.filter(({ type }) => type === "pins_changed" || type === "closed");

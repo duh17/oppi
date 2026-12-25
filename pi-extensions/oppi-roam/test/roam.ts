@@ -12,6 +12,7 @@ import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam
 import type { JsonRecord } from "../core/oppi.js";
 import { Chosen } from "../icons/chosen.ts";
 import { Extras } from "../pairing/extras.ts";
+import type { Agents } from "../phone/agents.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { Fingerprint } from "../phone/links.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
@@ -134,6 +135,8 @@ export function heldRun() {
 }
 export type Roam = Awaited<ReturnType<typeof roam>>;
 export const GLOBAL: string = PI_WORKSPACE;
+/** An app event stream's `Agents` where no plugin has any. */
+export const NO_AGENTS: Agents = { host: { root: () => Promise.reject(new Error("nobody to ask")) }, given: () => [] };
 /** A chat's `LocalMachine` where a test reads no files of it. */
 export const LOCAL = { home: "/none", dataDir: "/none" };
 

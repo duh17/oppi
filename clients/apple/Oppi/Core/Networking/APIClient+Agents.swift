@@ -23,10 +23,15 @@ extension APIClient {
     // what they return to `AgentShortcutPhrases`, which keeps Siri's Agent names current.
 
     func listAgents(includeArchived: Bool = false) async throws -> [AgentDefinitionSummary] {
-        let suffix = includeArchived ? "?includeArchived=true" : ""
-        let agents = try await get("/agents\(suffix)", as: AgentListResponse.self).agents
-        AgentShortcutPhrases.shared.saw(agents.map(AgentShortcutPhrases.Sighting.init))
-        return agents
+        try await agentList(includeArchived: includeArchived).agents
+    }
+
+    func agentList(includeArchived: Bool = false) async throws -> AgentListResponse {
+        // A server with `capabilities.readOnlyAgents` tells of its agents only an app that says it knows them.
+        let suffix = includeArchived ? "&includeArchived=true" : ""
+        let list = try await get("/agents?draws=readOnlyAgents\(suffix)", as: AgentListResponse.self)
+        AgentShortcutPhrases.shared.saw(list.agents.map(AgentShortcutPhrases.Sighting.init))
+        return list
     }
 
     func getAgent(_ agentId: String) async throws -> StoredAgentDefinition {
@@ -256,6 +261,45 @@ extension APIClient {
         }
         try checkStatus(response, data: data)
         return try JSONDecoder().decode(AgentSessionLaunchResponse.self, from: data)
+    }
+
+    /// Starts an Agent on a server with `capabilities.readOnlyAgents`. The session comes without a message: the
+    /// chat sends the first one. Asked again with one `request`, the same session comes back. `about` is what the
+    /// person wrote, which names the session.
+    func startReadOnlyAgent(
+        agentId: String,
+        about: String,
+        workspaceId: String,
+        model: String?,
+        thinkingLevel: ThinkingLevel?,
+        request key: String
+    ) async throws -> AgentSessionLaunchResponse {
+        struct Target: Encodable { let workspaceId: String }
+        struct Overrides: Encodable {
+            let model: String?
+            let thinkingLevel: ThinkingLevel?
+        }
+        struct Body: Encodable {
+            let target: Target
+            let overrides: Overrides
+            let about: String
+            let idempotencyKey: String
+            let sharing: AISharing
+        }
+        let encodedAgentId = try percentEncodePathSegment(agentId)
+        return try await AISharingGate.sending(with: aiSharing) {
+            try await post(
+                "/agents/\(encodedAgentId)/sessions",
+                body: Body(
+                    target: Target(workspaceId: workspaceId),
+                    overrides: Overrides(model: model, thinkingLevel: thinkingLevel),
+                    about: String(about.prefix(1_000)),
+                    idempotencyKey: key,
+                    sharing: sharingToSend()
+                ),
+                as: AgentSessionLaunchResponse.self
+            )
+        }
     }
 
     func listAgentSchedules(status: AgentScheduleStatus? = nil) async throws -> [AgentScheduleSummary] {

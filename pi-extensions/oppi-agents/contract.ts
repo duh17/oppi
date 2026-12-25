@@ -2,7 +2,8 @@
 // page lists them. Data only. What a session's own agents may do is in `crew.ts`.
 
 import { arr, bytes, EpochMs, method, nul, obj, oneOf, opt, SessionId, type Static, str, union, viewer, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
+import { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { messages } from "./messages.ts";
 import { agentsPlugin } from "./plugin.ts";
 
@@ -39,7 +40,7 @@ export const Agent = obj({
   /** Its role text, and where its file is; null for a reader who isn't Admin of Global. */
   instructions: union([str(), nul()]),
   file: union([str(), nul()]),
-  /** Changes with the picture's bytes, which `picture` gives; null: it has none. */
+  /** The SHA-256 of the picture's bytes, which `picture` gives, in base64url; null: it has none. */
   picture: union([str(), nul()]),
   chatStyle: union([oneOf("chat", "full"), nul()]),
   /** Why it can't start, in whole sentences; null: it can. */
@@ -68,6 +69,9 @@ export const Start = obj({
   request: str({ min: 1, max: 100 }),
   /** What the person wrote, or its beginning, only to name the session: "Lead: Fix the stamps". */
   about: opt(str({ max: 2_000 })),
+  /** What the person chose instead of the agent's own; one that isn't offered in the project is refused. */
+  model: opt(obj({ provider: ProviderId, model: ModelId })),
+  thinking: opt(ThinkingLevel),
 });
 export type Start = Static<typeof Start>;
 

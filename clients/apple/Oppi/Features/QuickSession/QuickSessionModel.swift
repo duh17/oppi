@@ -147,8 +147,11 @@ final class QuickSessionModel {
     var error: String? {
         didSet {
             if error != oldValue, error != nil { restoreStoredDraftAfterLiveVoiceStart() }
+            offersTryAgain = false
         }
     }
+    /// `error` is why an Agent the app only starts didn't start; its text and files are still here.
+    var offersTryAgain = false
     var launchFailure: AgentLaunchFailureResponse?
 
     @ObservationIgnored var slashCommandTask: (key: QuickSessionSlashCommandLoadKey, task: Task<Void, Never>)?
@@ -465,7 +468,10 @@ final class QuickSessionModel {
         selectedWorkspace = nil
         selectedWorkspaceSelectionSource = "agent_constraint_required"
         resetWorktreeSelection()
-        error = "Choose a workspace compatible with \(selectedAgent?.name ?? "this Agent")."
+        // An Agent the app only starts always names its projects: the open menu of those says enough.
+        if selectedServerConnection()?.changesAgents != false {
+            error = "Choose a workspace compatible with \(selectedAgent?.name ?? "this Agent")."
+        }
         showWorkspacePicker = true
         showWorktreePicker = false
     }

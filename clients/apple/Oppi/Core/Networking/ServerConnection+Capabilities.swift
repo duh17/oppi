@@ -102,6 +102,9 @@ extension ServerConnection {
     }
     /// Whether this server supports saved Agents (`capabilities.surfaces.agents`).
     var offersAgents: Bool { serverCapabilities?.offersAgents ?? !hasPlaces }
+    /// Whether the app changes Agents here, and Pi beside them; else it only shows and starts them
+    /// (`capabilities.readOnlyAgents`).
+    var changesAgents: Bool { serverCapabilities?.hasReadOnlyAgents != true }
     /// Whether this server exposes server-managed Extensions (`capabilities.surfaces.extensions`).
     var offersExtensions: Bool { serverCapabilities?.offersExtensions ?? !hasPlaces }
     /// Whether this server supports pairing approvals (`capabilities.surfaces.pairingApprovals`).

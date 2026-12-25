@@ -13,6 +13,7 @@ extension QuickSessionViewController {
             message: error,
             offersChooseWorkspace: model.offersChooseCompatibleWorkspace,
             offersOpenAgents: model.offersOpenAgents,
+            offersTryAgain: model.offersTryAgain && !model.isCreating,
             colors: colors
         )
         errorPanel.setHiddenIfChanged(false)

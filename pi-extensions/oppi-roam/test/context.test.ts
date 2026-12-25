@@ -15,7 +15,7 @@ import type { Entry, JsonRecord } from "../core/oppi.js";
 import { type Model, type OpenSession, openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { partsOf } from "../phone/worker.ts";
-import { LOCAL } from "./roam.ts";
+import { LOCAL, NO_AGENTS } from "./roam.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const usage = (input: number, cost = 0) => ({ input, output: 10, cacheRead: 5, cacheWrite: 0, totalTokens: input + 15, cost: { total: cost } });
@@ -151,7 +151,7 @@ async function openedOn(server: TestServer, dir: string) {
   const over = new Promise<void>((resolve) => void (hangUp = resolve));
   const talk = server.host.root(
     async (ctx) => {
-      await appEvents(list.socket as never, {} as never, ctx as never);
+      await appEvents(list.socket as never, {} as never, ctx as never, NO_AGENTS);
       await sessionSocket(chat.socket as never, { params: { session } } as never, ctx as never, "test", asServer, LOCAL);
       await over;
     },
@@ -283,7 +283,7 @@ describe("the Context panel of a session in a real Pi Roam", () => {
     const hers = phone();
     let leave = () => {};
     const gone = new Promise<void>((resolve) => void (leave = resolve));
-    const listening = server.host.root(async (ctx) => (await appEvents(hers.socket as never, {} as never, ctx as never), gone), context, { principal: kim });
+    const listening = server.host.root(async (ctx) => (await appEvents(hers.socket as never, {} as never, ctx as never, NO_AGENTS), gone), context, { principal: kim });
     await hers.heard((frame) => frame.type === "app_events_connected");
     await ask("set_session_name", { name: "Roses" });
     const renamed = (frame: any) => frame.type === "session_summary" && frame.summary.name === "Roses";

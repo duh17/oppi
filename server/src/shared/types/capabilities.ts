@@ -123,3 +123,25 @@ export interface PinsCapability {
 export interface PlaceIconsCapability {
   version: 1;
 }
+
+/**
+ * The app may list, show and start saved Agents, and change none (`capabilities.readOnlyAgents`). It counts whatever
+ * `surfaces.agents` says, which such a host leaves `false`: an app from before this then offers no Agents, instead of an
+ * editor that can't save.
+ * - `GET /agents` needs `?draws=readOnlyAgents`: any other app is told of none. An Oppi server ignores it.
+ *   Beside `agents` it may say a `problem` with them, in whole sentences for whoever may put it right.
+ * - `GET /agents` and `GET /agents/{id}` answer as an Oppi server does, with `cant` for one that can't be started: why, in
+ *   whole sentences. `launchConstraints.allowedWorkspaceIds` are the places this person may start it in. `version` and the
+ *   times mean nothing. The one Agent also has `facts`, the rows of its page in order (`{ title, text?, note?, agents? }`,
+ *   `agents` being `{ id, name, icon? }` with pages of their own), and `file` (`{ path, note? }`), where it is changed.
+ * - `POST /agents/{id}/sessions` takes `{ target: { workspaceId }, overrides: { model?, thinkingLevel? }, about,
+ *   idempotencyKey, sharing }` and makes the session without a message: the chat sends the first one. `about` is what the
+ *   person wrote, only to name the session. `sharing` is checked for the model it will run on before anything is made. The
+ *   same key gives the same session.
+ * - A session's `agentId` and `agentIcon` may come with a later `session_summary` of the same row.
+ * Oppi servers have none.
+ * @public
+ */
+export interface ReadOnlyAgentsCapability {
+  version: 1;
+}

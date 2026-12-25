@@ -71,6 +71,19 @@ extension QuickSessionModel {
 
     private static let workspaceDefaultsWait: Duration = .seconds(2)
 
+    /// The launch of `key` that waits for its answer, or a new one.
+    private func agentAttempt(for key: AgentQuickSessionSubmitKey) -> AgentQuickSessionSubmitAttempt {
+        if let agentSubmitAttempt, agentSubmitAttempt.key == key { return agentSubmitAttempt }
+        let id = UUID().uuidString
+        let attempt = AgentQuickSessionSubmitAttempt(
+            key: key,
+            launchIdempotencyKey: "ios-agent-launch-\(id)",
+            clientTurnId: "quick-agent-\(id)"
+        )
+        agentSubmitAttempt = attempt
+        return attempt
+    }
+
     private func launch(startsLiveVoice: Bool) {
         guard !isCreating else { return }
         // A saved Agent may still be resolving; sending now would launch it as a plain session.
@@ -163,6 +176,7 @@ extension QuickSessionModel {
         let hasAttachments = !pendingAttachments.isEmpty
         let hasRepoRefs = !pendingRepoPointers.isEmpty
         let hasAgent = selectedAgentId != nil
+        let startsReadOnlyAgent = hasAgent && !consentConnection.changesAgents
         let isMainWorktree = plan.worktreeId == WorkspaceWorktree.mainId
         let workspaceSelection = selectedWorkspaceSelectionSource
         let launchedIncognito = launchesIncognito
@@ -250,17 +264,25 @@ extension QuickSessionModel {
                         thinkingLevel: agentThinking,
                         engine: launchEngine
                     )
-                    var attempt: AgentQuickSessionSubmitAttempt
-                    if let pending = agentSubmitAttempt, pending.key == submitKey {
-                        attempt = pending
-                    } else {
-                        let attemptId = UUID().uuidString
-                        attempt = AgentQuickSessionSubmitAttempt(
-                            key: submitKey,
-                            launchIdempotencyKey: "ios-agent-launch-\(attemptId)",
-                            clientTurnId: "quick-agent-\(attemptId)"
+                    var attempt = agentAttempt(for: submitKey)
+
+                    if startsReadOnlyAgent {
+                        // The server makes the session with what the Agent is and may do. What was typed goes
+                        // from the chat as it opens, as a plain session's does, and stays there if it is refused.
+                        let response = try await api.startReadOnlyAgent(
+                            agentId: agentId,
+                            about: trimmed,
+                            workspaceId: workspace.id,
+                            model: modelId,
+                            thinkingLevel: agentThinking,
+                            request: attempt.launchIdempotencyKey
                         )
-                        agentSubmitAttempt = attempt
+                        guard let started = response.session else { throw APIError.invalidResponse }
+                        session = started
+                        agentSubmitAttempt = nil
+                        autoSendMessage = plan.prompt.isEmpty ? nil : plan.prompt
+                        autoSendAttachments = attachments
+                        break
                     }
 
                     let launchedSessionId: String
@@ -363,6 +385,7 @@ extension QuickSessionModel {
                 }
                 recordCreate(workspaceId: workspace.id, failure: error)
                 self.error = error.localizedDescription
+                offersTryAgain = startsReadOnlyAgent
                 isCreating = false
                 logger.error("Quick session creation failed: \(error.localizedDescription, privacy: .public)")
             }

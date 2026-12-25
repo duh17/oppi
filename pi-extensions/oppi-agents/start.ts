@@ -30,6 +30,11 @@ export type Asked = {
   readonly about: string;
   /** Its first message; "": the person's page sends it. */
   readonly task: string;
+  /** Another than the agent's own: a person's choice only, so whoever lets an agent ask passes neither on. */
+  readonly model?: Pick<ModelChoice, "provider" | "model"> | undefined;
+  readonly thinking?: Thinking | undefined;
+  /** Refuses the model it would run on by throwing, before anything is made. */
+  readonly mayGoTo?: ((model: Offered) => Promise<void>) | undefined;
 };
 export type Starting = {
   /** Whoever calls these has seen to it that `by` may start `agent` at all. */
@@ -67,12 +72,13 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       return turn;
     };
 
-    const offered = async (agent: SavedAgent, at: WorkspaceId, whose: "new" | "own", ctx: Ctx): Promise<readonly [Offered, readonly Offered[]]> => {
-      const models = await asServer((root) => modelsAt(at, whose, root), ctx);
-      const model = models.find(({ id }) => id === agent.model.id);
+    const offered = async (agent: SavedAgent, at: WorkspaceId, chosen: Asked["model"], ctx: Ctx): Promise<Offered> => {
+      const models = await asServer((root) => modelsAt(at, "new", root), ctx);
+      const model = models.find(({ id, provider, model }) => (chosen === undefined ? id === agent.model.id : provider === chosen.provider && model === chosen.model));
+      if (model === undefined && chosen !== undefined) throw refusal(`The model ${chosen.model} isn't offered there. Nothing was started.`);
       // Never another one instead: where its words may go is a part of what it is.
       if (model === undefined) throw refusal(`${agent.name} runs on ${agent.model.id}, which isn't offered there. Nothing was started.`);
-      return [model, models];
+      return model;
     };
     /** Refuses where its entry doesn't let it work. */
     const mayWork = async (agent: SavedAgent, project: WorkspaceId, ctx: Ctx) => {
@@ -124,8 +130,8 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
 
     const make = async (agent: SavedAgent, asked: Asked, key: string, by: PiRoamPrincipal, ctx: Ctx): Promise<{ session: SessionId }> => {
       const starter = by.kind === "worker" ? by.session : "";
-      const { project, about, task } = asked;
-      const digest = createHash("sha256").update(JSON.stringify([agent.id, project, task])).digest("base64url");
+      const { project, about, task, model: chosen, thinking = agent.model.thinking, mayGoTo } = asked;
+      const digest = createHash("sha256").update(JSON.stringify([agent.id, project, task, ...(chosen || asked.thinking ? [chosen?.provider, chosen?.model, asked.thinking] : [])])).digest("base64url");
       const before = await store.one({ key }, ctx);
       if (before !== null && before.state !== "begun") {
         if (before.asked !== digest) throw refusal("That request has started something else already. Take a new one.");
@@ -149,20 +155,22 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       if (starter !== "" && (network === "" || network !== (await networkOf(project, ctx)))) throw refusal(APART);
       const starterName = starter === "" ? "" : await asServer(async (root) => (await root.get(Workspace, { workspace: starter as WorkspaceId })).info.value.name, ctx);
       await mayWork(agent, project, ctx);
-      const [{ provider, model }] = await offered(agent, project, "new", ctx);
+      const runsOn = await offered(agent, project, chosen, ctx);
+      await mayGoTo?.(runsOn);
+      const { id, provider, model } = runsOn;
 
       const title = oneLine(about);
       let row: StartRow = { key, asked: digest, start: randomUUID(), agent: agent.id, name: title === "" || (agent.lasting && starter === "") ? agent.name : `${agent.name}: ${title}`, project, starter, starterName, network, state: "begun", session: "", task, at: Date.now() as EpochMs };
       await store.put(row, ctx);
       try {
         const { workspace: session } = (await asAsker((place, own) =>
-          place.makeWorkspace({ kind: SessionWorkspace.name, name: markOf(row), input: { model: { provider, model, thinking: agent.model.thinking } } }, own))) as { workspace: WorkspaceId };
+          place.makeWorkspace({ kind: SessionWorkspace.name, name: markOf(row), input: { model: { provider, model, thinking } } }, own))) as { workspace: WorkspaceId };
         row = { ...row, session };
         await store.put(row, ctx);
         await asServer(async (root) => {
           // Roam takes the tools that start and message others from every agent with a list, so one that starts others has none.
           if (!agent.starts) await withTicks(await agentOf(session, root), "spawn")!.setTools({ conversation: ROOT_MAIN, tools: [...agent.allowed] }, root);
-          await (await root.get(Role, { session: sessionOf(session) })).give({ text: roleOf(agent, agent.model.id, agent.model.thinking) }, root);
+          await (await root.get(Role, { session: sessionOf(session) })).give({ text: roleOf(agent, id, thinking) }, root);
           await withTicks(await root.get(Workspace, { workspace: session }), "rename")!.setName({ name: row.name }, root);
         }, ctx);
         row = { ...row, state: task === "" ? "started" : "sending" };

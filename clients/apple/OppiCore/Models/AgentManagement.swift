@@ -238,6 +238,27 @@ struct AgentDefinition: Codable, Sendable, Equatable {
     }
 }
 
+/// One thing the server says of an Agent the app doesn't change: a text, or the Agents it names.
+struct AgentFact: Codable, Sendable, Equatable {
+    struct Mention: Codable, Sendable, Equatable, Identifiable {
+        let id: String
+        var name: String
+        var icon: IconChoice?
+    }
+
+    var title: String
+    var text: String?
+    /// Said under `text`, quieter.
+    var note: String?
+    var agents: [Mention]?
+}
+
+/// Where such an Agent is changed instead.
+struct AgentSourceFile: Codable, Sendable, Equatable {
+    var path: String
+    var note: String?
+}
+
 struct AgentDefinitionSummary: Identifiable, Sendable, Equatable {
     let id: String
     var name: String
@@ -252,6 +273,8 @@ struct AgentDefinitionSummary: Identifiable, Sendable, Equatable {
     var createdAt: Date
     var updatedAt: Date
     var archivedAt: Date?
+    /// Why it can't be started, in a whole sentence.
+    var cant: String? = nil
 }
 
 struct StoredAgentDefinition: Identifiable, Sendable, Equatable {
@@ -265,11 +288,15 @@ struct StoredAgentDefinition: Identifiable, Sendable, Equatable {
     var createdAt: Date
     var updatedAt: Date
     var archivedAt: Date?
+    /// These three only from a server with `capabilities.readOnlyAgents`.
+    var cant: String? = nil
+    var facts: [AgentFact]? = nil
+    var file: AgentSourceFile? = nil
 }
 
 extension AgentDefinitionSummary: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, icon, description, launchConstraints, sessionDefaults, chatStyle, status, version, createdAt, updatedAt, archivedAt
+        case id, name, icon, description, launchConstraints, sessionDefaults, chatStyle, status, version, createdAt, updatedAt, archivedAt, cant
     }
 
     init(from decoder: Decoder) throws {
@@ -286,6 +313,7 @@ extension AgentDefinitionSummary: Codable {
         createdAt = try c.decodeUnixMilliseconds(forKey: .createdAt)
         updatedAt = try c.decodeUnixMilliseconds(forKey: .updatedAt)
         archivedAt = try c.decodeUnixMillisecondsIfPresent(forKey: .archivedAt)
+        cant = try c.decodeIfPresent(String.self, forKey: .cant)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -302,12 +330,13 @@ extension AgentDefinitionSummary: Codable {
         try c.encodeUnixMilliseconds(createdAt, forKey: .createdAt)
         try c.encodeUnixMilliseconds(updatedAt, forKey: .updatedAt)
         try c.encodeUnixMillisecondsIfPresent(archivedAt, forKey: .archivedAt)
+        try c.encodeIfPresent(cant, forKey: .cant)
     }
 }
 
 extension StoredAgentDefinition: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, icon, description, status, version, definition, createdAt, updatedAt, archivedAt
+        case id, name, icon, description, status, version, definition, createdAt, updatedAt, archivedAt, cant, facts, file
     }
 
     init(from decoder: Decoder) throws {
@@ -322,6 +351,9 @@ extension StoredAgentDefinition: Codable {
         createdAt = try c.decodeUnixMilliseconds(forKey: .createdAt)
         updatedAt = try c.decodeUnixMilliseconds(forKey: .updatedAt)
         archivedAt = try c.decodeUnixMillisecondsIfPresent(forKey: .archivedAt)
+        cant = try c.decodeIfPresent(String.self, forKey: .cant)
+        facts = try c.decodeIfPresent([AgentFact].self, forKey: .facts)
+        file = try c.decodeIfPresent(AgentSourceFile.self, forKey: .file)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -336,11 +368,16 @@ extension StoredAgentDefinition: Codable {
         try c.encodeUnixMilliseconds(createdAt, forKey: .createdAt)
         try c.encodeUnixMilliseconds(updatedAt, forKey: .updatedAt)
         try c.encodeUnixMillisecondsIfPresent(archivedAt, forKey: .archivedAt)
+        try c.encodeIfPresent(cant, forKey: .cant)
+        try c.encodeIfPresent(facts, forKey: .facts)
+        try c.encodeIfPresent(file, forKey: .file)
     }
 }
 
 struct AgentListResponse: Decodable, Sendable, Equatable {
     let agents: [AgentDefinitionSummary]
+    /// What is wrong with the Agents' files, in the server's words; only with `capabilities.readOnlyAgents`.
+    var problem: String? = nil
 }
 
 struct AgentResponse: Decodable, Sendable, Equatable {

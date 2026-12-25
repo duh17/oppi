@@ -188,7 +188,7 @@ async function readAll(folder: string): Promise<Omit<Read, "revision">> {
       if (typeof picture === "string") {
         const shown = await pictureIn(folder, picture);
         if (typeof shown === "string") problems.push(`The picture of ${said?.name ?? id}: ${shown}.`);
-        else version = createHash("sha256").update(shown.bytes).digest("base64url").slice(0, 16);
+        else version = createHash("sha256").update(shown.bytes).digest("base64url");
       }
       return {
         id, name: said?.name ?? nameOf(id) ?? id, purpose: said?.purpose ?? "", role: said?.role ?? "", file: paths[0] === undefined ? "" : join(folder, paths[0]), cant,

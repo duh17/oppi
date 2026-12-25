@@ -88,6 +88,8 @@ export const Store = agentsPlugin.local("store", {
     starts: queries(StartRow, { of: obj({ session: str({ min: 1 }) }) }),
     one: method(obj({ key: str() }), union([StartRow, nul()])),
     of: method(obj({ session: str({ min: 1 }) }), union([StartRow, nul()])),
+    /** The starts of `sessions`, as far as those are started ones. */
+    among: method(obj({ sessions: arr(str()) }), arr(StartRow)),
     /** Those a stop may have cut off. */
     open: method(obj({}), arr(StartRow)),
     put: method(StartRow),
@@ -127,6 +129,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
       starts: self.queries(starts, { map: (row) => row as StartRow, reads: COLUMNS }, { of: ofSession }),
       one: ({ key }, ctx) => self.tx(async (tx) => ((await tx.get(starts, { key })) as StartRow | undefined) ?? null, ctx),
       of: (asked, ctx) => self.tx(async (tx) => ((await tx.page(starts, ofSession(asked), 1)).items[0] as StartRow | undefined) ?? null, ctx),
+      among: ({ sessions }, ctx) => self.tx(async (tx) => {
+        const rows: StartRow[] = [];
+        for await (const row of tx.rows(starts, query(Starts).where((each) => inArray(each.session, sessions)))) rows.push(row as StartRow);
+        return rows;
+      }, ctx),
       open: (_args, ctx) => self.tx(async (tx) => {
         const rows: StartRow[] = [];
         for await (const row of tx.rows(starts, query(Starts).where((each) => inArray(each.state, ["begun", "sending"])))) rows.push(row as StartRow);

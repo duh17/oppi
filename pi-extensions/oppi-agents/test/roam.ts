@@ -3,7 +3,7 @@
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, PI_WORKSPACE, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, PI_WORKSPACE, plugin, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, ROOT_MAIN, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
@@ -29,8 +29,18 @@ export const copyPlugin = (to: string) => cpSync(ROOT, to, { recursive: true, fi
 /** The role texts of the made-up agents in a request, as the model got it. */
 export const rolesIn = ({ system }: Asked) => [...system.matchAll(/ROLE-[A-Z]+/g)].map(([role]) => role);
 
-/** `plugins`: more of them, by their folder in `test/plugins`; they are off until `switched` turns them on. */
-export async function roam({ plugins = [] as string[] } = {}) {
+/** In place of the Oppi plugin: it keeps what this one gives it, by registry. */
+const oppiWith = (...registries: string[]) => `import { defineFacet, plugin } from "@earendil-works/pi-roam/v1";
+const oppi = plugin("oppi.mobile");
+export default defineFacet((host) => {
+  for (const name of ${JSON.stringify(registries)}) host.serve(oppi.registry(name, { version: 1 }), { compose: (table) => table[0]?.value });
+});
+`;
+/**
+ * `plugins`: more of them, by their folder in `test/plugins`; they are off until `switched` turns them on. `oppi`: with a
+ * stand-in for the Oppi plugin; "older": for one from before it took agents.
+ */
+export async function roam({ plugins = [], oppi = false }: { plugins?: string[]; oppi?: boolean | "older" } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "oppi-agents-test-")));
   const [data, folder, shared] = ["data", "agents", "shared"].map((name) => join(dir, name)) as [string, string, string];
   for (const made of [data, folder, shared]) mkdirSync(made, { mode: 0o700 });
@@ -48,7 +58,17 @@ export async function roam({ plugins = [] as string[] } = {}) {
     if (/ agents: /.test(String(args[0]))) reported.push(String(args[0]));
     error(...args);
   };
-  const server: TestServer = await testServer({ plugins: [], dataDir: data, sharedRoot: shared }, context);
+  const stand = join(dir, "oppi");
+  if (oppi) {
+    mkdirSync(stand);
+    writeFileSync(join(stand, "plugin.json"), JSON.stringify({ name: "oppi.mobile", version: "0.1.0", title: "Oppi", description: "A stand-in for the Oppi plugin." }));
+    writeFileSync(join(stand, "package.json"), JSON.stringify({ name: "stand", version: "0.1.0", type: "module", peerDependencies: { "@earendil-works/pi-roam": "^1.11.0" } }));
+    writeFileSync(join(stand, "server.ts"), oppi === "older" ? oppiWith("routes") : oppiWith("routes", "agents"));
+  }
+  const server: TestServer = await testServer({ plugins: oppi ? [stand] : [], dataDir: data, sharedRoot: shared }, context).catch((error: unknown) => {
+    model.close();
+    throw error;
+  });
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
   const place = <T>(workspace: string, work: (place: any, ctx: Ctx<PiRoamPrincipal>) => Promise<T>, by: PagePerson = ann) => as(by, async (ctx) => work(await ctx.get(Workspace, { workspace: workspace as WorkspaceId }), ctx));
@@ -82,6 +102,8 @@ export async function roam({ plugins = [] as string[] } = {}) {
         const thing = idOf(AgentsKind, (await until(list, ({ rows }) => rows.length > 0, ctx)).rows[0]!)!;
         return work(await ctx.get(AgentsKind.contract, { workspace: workspace as WorkspaceId, thing }), ctx);
       }),
+    /** What this plugin gave registry `name` of the Oppi plugin. */
+    phone: (name: string): unknown => server.host.usableRegistry(plugin("oppi.mobile").registry<unknown, unknown>(name, { version: 1 }))?.value,
     list: (by: PagePerson = ann, workspace?: string): Promise<Agents> => self.page((agents, ctx) => agents.list({}, ctx), by, workspace),
     /** Starts as a person does on the page: the session first, then their own message. */
     start: async (agent: string, project: string, message = "Hello.", more: Partial<Start> = {}, by: PagePerson = ann): Promise<string> => {
@@ -116,8 +138,14 @@ export async function roam({ plugins = [] as string[] } = {}) {
       const change = await plugins.change({ kind: "switch", request: { plugins: [plugin as never], on } }, context);
       if (change.kind === "refused") throw new Error(`The switch was refused: ${JSON.stringify(change)}`);
     },
-    /** What Roam and the plugin reported in the background. */
-    errors: (): unknown[] => [...server.errors.map((each) => (each.kind === "host" ? each.error : each)), ...reported],
+    /** What Roam and the plugin reported in the background; not that nobody takes what is for the Oppi plugin, where that isn't there. */
+    errors: (): unknown[] => [
+      ...server.errors.flatMap((each): unknown[] => {
+        const error: { readonly kind?: string; readonly registry?: string } = each.kind === "host" ? each.error : (each as object);
+        return !oppi && error.kind === "registry_undeclared" && error.registry?.startsWith("oppi.mobile.") ? [] : [error];
+      }),
+      ...reported,
+    ],
     close: async () => {
       console.error = error;
       model.close();

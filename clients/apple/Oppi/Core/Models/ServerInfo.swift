@@ -248,6 +248,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// The places have icons people choose: `icon` in the tree and on a place's page for a watch that
         /// draws them, and `PUT|DELETE /workspaces/{id}/icon`. It goes while the server has them turned off.
         var placeIcons: CapabilityVersion? = nil
+        /// The app lists, shows and starts saved Agents here, and changes none (`ReadOnlyAgentsCapability` in
+        /// `server/src/shared/types/protocol.ts`). It offers Agents whatever `surfaces.agents` says, which stays
+        /// false for an app from before this.
+        var readOnlyAgents: CapabilityVersion? = nil
 
         /// Things open by their id alone (`GET /things/<id>`, `oppi://thing/<id>`), and the web origins the
         /// host's own addresses appear under (`POST /links/resolve`). Missing: the host has no thing links.
@@ -283,9 +287,11 @@ struct ServerInfo: Codable, Sendable, Equatable {
             uploadProtocol != nil
         }
 
+        var hasReadOnlyAgents: Bool { readOnlyAgents?.version ?? 0 >= 1 }
+
         /// Whether the server supports saved Agents (`capabilities.surfaces.agents`; defaults on).
         var offersAgents: Bool {
-            surfaces?.agents ?? true
+            hasReadOnlyAgents || surfaces?.agents ?? true
         }
 
         /// Whether the server exposes server-managed Extensions (`capabilities.surfaces.extensions`; defaults on).

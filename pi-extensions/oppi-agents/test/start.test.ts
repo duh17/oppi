@@ -49,6 +49,21 @@ describe("a person's start", () => {
     await assert.rejects(r.start("picker", orchard, "", { request: "same" }), /started something else already/);
   });
 
+  it("runs on the model and thinking level a person chose instead, and tells the agent which", async () => {
+    const { provider } = await r.mainModel(await r.start("picker", orchard, ""));
+    const session = await r.start("picker", orchard, "chosen-pear", { request: "chosen", model: { provider, model: "pear" } as never, thinking: "low" });
+    const request = await r.first("chosen-pear");
+    assert.deepEqual([request.model, request.thinking], ["pear", "low"]);
+    assert.match(request.system, /You run on orchard\/pear, thinking low\./);
+    // The limits stay the agent's.
+    assert.deepEqual(request.tools.toSorted(), ["bash", "codemode", "edit", "read"]);
+    assert.equal(await r.start("picker", orchard, "", { request: "chosen", model: { provider, model: "pear" } as never, thinking: "low" }), session);
+    await assert.rejects(r.start("picker", orchard, "", { request: "chosen" }), /started something else already/);
+    const before = (await r.sessions(orchard)).length;
+    await assert.rejects(r.start("picker", orchard, "", { model: { provider, model: "plum" } as never }), /The model plum isn't offered there/);
+    assert.equal((await r.sessions(orchard)).length, before);
+  });
+
   it("makes nothing for somebody who may not start sessions there, and shows them no agent", async () => {
     const ben = await person(r.server, { name: "Ben", in: [orchard as never], role: "participant" } as never, context);
     const before = (await r.sessions(orchard)).length;

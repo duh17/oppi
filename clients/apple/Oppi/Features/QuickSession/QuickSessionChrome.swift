@@ -208,11 +208,13 @@ final class QuickSessionPillButton: UIButton {
 final class QuickSessionErrorPanel: UIView {
     var onChooseWorkspace: (() -> Void)?
     var onOpenAgents: (() -> Void)?
+    var onTryAgain: (() -> Void)?
 
     private let iconView = UIImageView()
     private let messageLabel = UILabel()
     private let chooseWorkspaceButton = UIButton(configuration: .bordered())
     private let openAgentsButton = UIButton(configuration: .bordered())
+    private let tryAgainButton = UIButton(configuration: .bordered())
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -233,11 +235,14 @@ final class QuickSessionErrorPanel: UIView {
         chooseWorkspaceButton.addAction(UIAction { [weak self] _ in self?.onChooseWorkspace?() }, for: .primaryActionTriggered)
         openAgentsButton.configuration?.title = "Open Agents"
         openAgentsButton.addAction(UIAction { [weak self] _ in self?.onOpenAgents?() }, for: .primaryActionTriggered)
-        for button in [chooseWorkspaceButton, openAgentsButton] {
+        tryAgainButton.configuration?.title = String(localized: "Try Again")
+        tryAgainButton.accessibilityIdentifier = "quickSession.tryAgain"
+        tryAgainButton.addAction(UIAction { [weak self] _ in self?.onTryAgain?() }, for: .primaryActionTriggered)
+        for button in [chooseWorkspaceButton, openAgentsButton, tryAgainButton] {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         }
 
-        let stack = UIStackView(arrangedSubviews: [messageRow, chooseWorkspaceButton, openAgentsButton])
+        let stack = UIStackView(arrangedSubviews: [messageRow, chooseWorkspaceButton, openAgentsButton, tryAgainButton])
         stack.axis = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -258,6 +263,7 @@ final class QuickSessionErrorPanel: UIView {
         message: String,
         offersChooseWorkspace: Bool,
         offersOpenAgents: Bool,
+        offersTryAgain: Bool,
         colors: ComposerThemeColors
     ) {
         backgroundColor = colors.red.withAlphaComponent(0.08)
@@ -267,7 +273,8 @@ final class QuickSessionErrorPanel: UIView {
         messageLabel.superview?.accessibilityLabel = message
         chooseWorkspaceButton.setHiddenIfChanged(!offersChooseWorkspace)
         openAgentsButton.setHiddenIfChanged(!offersOpenAgents)
-        for button in [chooseWorkspaceButton, openAgentsButton] {
+        tryAgainButton.setHiddenIfChanged(!offersTryAgain)
+        for button in [chooseWorkspaceButton, openAgentsButton, tryAgainButton] {
             button.configuration?.baseForegroundColor = colors.blue
         }
     }

@@ -28,6 +28,24 @@ const create = async (body: unknown, more: Asked = {}): Promise<string> => (awai
 const refusal = (asked: Promise<unknown>) => asked.then(() => assert.fail("it was not refused"), (error: Error) => error.message);
 const inProject = async (project: string) => (await r.schedules()).filter(({ place }) => place === project);
 
+describe("saved agents, asked for by the app's editor of schedules", () => {
+  it("are none for an Oppi plugin from before it took any", async () => {
+    const answer = await eventually("the route", async () => r.server.host.usableRegistry(Routes)!.value.routes["GET /agents"] && phone("GET /agents"));
+    assert.deepEqual(answer, { agents: [] });
+  });
+
+  it("are refused in a schedule, a new one and one there is, which stays as it was", async () => {
+    const project = await r.project();
+    const words = "A schedule can't start a saved agent in Pi Roam yet, so choose none and save again.";
+    assert.equal(await refusal(create(wanted(project, "with an agent", { agentId: "gardener" }))), words);
+    assert.deepEqual(await inProject(project), []);
+    const id = await create(wanted(project, "without"));
+    const change = { action: { type: "new_session", workspaceId: project, prompt: "Dig.", agentId: "gardener" } };
+    assert.equal(await refusal(phone("PATCH /schedules/:id", { params: { id }, body: change })), words);
+    assert.equal((await phone("GET /schedules/:id", { params: { id } })).schedule.action.prompt, "[without] Go.");
+  });
+});
+
 describe("a schedule asked for twice from the phone", () => {
   it("is made once, one after the other and at the same moment", async () => {
     const project = await r.project();

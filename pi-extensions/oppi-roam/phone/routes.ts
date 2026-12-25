@@ -28,7 +28,7 @@ export type PhoneRoute = (request: PhoneRequest, ctx: Ctx) => Promise<unknown>;
  * The parts of the app a plugin may show, as `/server/info` names them, which is also the first step of their paths. Not
  * those that change who may do what.
  */
-const FEATURES = ["schedules"] as const;
+const FEATURES = ["agents", "schedules"] as const;
 export type RoutesOf = {
   /** The part of the app these routes serve, shown while they are here. */
   readonly feature?: (typeof FEATURES)[number];
@@ -36,7 +36,7 @@ export type RoutesOf = {
   readonly routes: Readonly<Record<string, PhoneRoute>>;
 };
 /** A route by its steps (`["", "schedules", ":id"]`). */
-type Served = { readonly plugin: string; readonly method: string; readonly steps: readonly string[]; readonly answer: PhoneRoute };
+type Served = { readonly plugin: string; readonly method: string; readonly steps: readonly string[]; readonly answer: PhoneRoute; /** Its plugin declares the feature it is under. */ readonly own: boolean };
 /** `served`: those with fewer parameters first. */
 export type Routes = { readonly features: ReadonlySet<string>; readonly served: readonly Served[] };
 
@@ -44,6 +44,10 @@ export type Routes = { readonly features: ReadonlySet<string>; readonly served: 
 const OURS = new Set(["app", "auth", "files", "health", "host", "icon-assets", "items", "links", "me", "models", "pair", "provider-auth", "requests", "screens", "server", "sessions", "skills", "things", "web-pages", "workspaces"]);
 const ROUTE = /^(GET|POST|PUT|PATCH|DELETE) ((?:\/(?::[a-zA-Z]+|[a-z0-9][a-z0-9-]*))+)$/;
 const LONGEST_MS = 15_000;
+/** What a path answers while no plugin serves it: the app's schedule editor lists saved agents. */
+const NOBODY: Readonly<Record<string, unknown>> = { "GET /agents": { agents: [] } };
+/** What an app says in `GET /agents?draws=` when it knows `readOnlyAgents`. Any other is told of none: it would offer them in Shortcuts, and then start plain Pi. */
+const DRAWS_AGENTS = "readOnlyAgents";
 
 export const PhoneRoutes = oppiMobile.registry<RoutesOf, Routes>("routes", { version: 1 });
 
@@ -68,6 +72,7 @@ export function composeRoutes(table: RegistryTable<RoutesOf>, { report }: Compos
       return { routes, names: Object.keys(routes) };
     });
     if (given === undefined) continue;
+    const part = reading("the part of the app its phone routes serve", () => ({ feature: value.feature }));
     /** The first steps of the routes it keeps. */
     const serves = new Set<string>();
     for (const name of given.names) {
@@ -87,20 +92,20 @@ export function composeRoutes(table: RegistryTable<RoutesOf>, { report }: Compos
         continue;
       }
       const shape = name.replace(/:[a-zA-Z]+/g, ":");
+      const own = first === part?.feature;
       const taken = served.get(shape);
-      if (taken !== undefined) {
-        report({ message: `phone route ${JSON.stringify(name)} is given twice`, plugins: [taken.plugin, plugin] });
+      // The plugin whose part of the app it is has it, whichever comes first.
+      if (taken !== undefined && (taken.own || !own)) {
+        if (taken.own === own) report({ message: `phone route ${JSON.stringify(name)} is given twice`, plugins: [taken.plugin, plugin] });
         continue;
       }
-      served.set(shape, { plugin, method, steps, answer });
+      served.set(shape, { plugin, method, steps, answer, own });
       serves.add(first);
     }
-    reading("the part of the app its phone routes serve", () => {
-      const { feature } = value;
-      if (feature === undefined) return;
-      if (!FEATURES.includes(feature)) refuse(`there is no part ${JSON.stringify(feature)} of the app to show`);
-      else if (serves.has(feature)) features.add(feature);
-    });
+    const feature = part?.feature;
+    if (feature === undefined) continue;
+    if (!FEATURES.includes(feature)) refuse(`there is no part ${JSON.stringify(feature)} of the app to show`);
+    else if (serves.has(feature)) features.add(feature);
   }
   const open = ({ steps }: Served) => steps.filter((step) => step.startsWith(":")).length;
   return { features, served: [...served.values()].sort((a, b) => open(a) - open(b)) };
@@ -123,16 +128,18 @@ function match(names: readonly string[], steps: readonly string[]): Record<strin
   return params;
 }
 
-/** Asks the plugin that serves `path`; undefined when none does. A path with words wins over one with a parameter. */
+/** Asks the plugin that serves `path`; undefined, or what `NOBODY` has, when none does. A path with words wins over one with a parameter. */
 export async function answerRoute({ served }: Routes, request: HttpRequest, path: string, host: Pick<Host<PiRoamPrincipal>, "root">, ctx: Ctx): Promise<unknown> {
   const { method } = request;
   const steps = path.split("/");
   let params: Record<string, string> | undefined;
   const route = served.find((each) => each.method === method && (params = match(each.steps, steps)) !== undefined)?.answer;
-  if (route === undefined || params === undefined) return undefined;
+  const query = new URLSearchParams(request.query);
+  const isOlder = method === "GET" && path === "/agents" && !query.get("draws")?.split(",").includes(DRAWS_AGENTS);
+  if (route === undefined || params === undefined || isOlder) return NOBODY[`${method} ${path}`];
   const limit = AbortSignal.timeout(LONGEST_MS);
   const late = new Promise<never>((_, reject) => limit.addEventListener("abort", () => reject(new Error(method === "GET" ? "This took too long. Try again." : "This took too long. Look whether it was done before you try again.")), { once: true }));
-  const asked = { method, path, params, query: new URLSearchParams(request.query), json: () => request.json() };
+  const asked = { method, path, params, query, json: () => request.json() };
   const checks = (own: Ctx): PhoneRequest["requireAllowed"] => async (sharing, to) => {
     const given = readAiSharing(sharing);
     if (given === undefined) return;

@@ -28,12 +28,16 @@ type RoutesOf = { readonly feature: string; readonly routes: Readonly<Record<str
 const PhoneRoutes = plugin("oppi.mobile").registry<RoutesOf, unknown>("routes", { version: 1 });
 type Asked = { readonly session: string; readonly messages: readonly { readonly id: number; readonly text: string }[] };
 type SendersOf = { readonly names: (asked: Asked, ctx: Ctx) => Promise<Record<number, { name: string; symbol: string }>> };
+/** What only an Oppi plugin that takes saved agents has: from then on it answers `GET /agents` itself where nobody else does. */
+const PhoneAgents = plugin("oppi.mobile").registry<unknown, unknown>("agents", { version: 1 });
 const PhoneSenders = plugin("oppi.mobile").registry<SendersOf, unknown>("senders", { version: 1 });
 
 const RUNS = 2_000;
 const UPCOMING = 200;
 /** How long the answer to "Run now" waits for the run's session, for the app to link to it at once. */
 const SESSION_MS = 5_000;
+/** How often it is seen which Oppi plugin is there. */
+const LOOK_MS = 5_000;
 /** How soon after the first Resume of a moved schedule another is the same tap, and not a yes to what it said. */
 const DOUBLE_TAP_MS = 2_000;
 /** The app shows what a route throws word for word: only what was written for a person leaves here. */
@@ -47,6 +51,10 @@ const worded = (route: Route): Route => async (request, ctx) => {
     if (words === undefined && !ctx.abortSignal?.aborted) reportError("schedule: a route of the phone", error, ctx);
     throw new Refusal(words ?? "Something went wrong in Pi Roam. Try again.");
   }
+};
+/** The app may offer the saved agents of another plugin for a schedule. Left out unsaid, it would run as plain Pi. */
+const refuseAgent = (action: Json | undefined) => {
+  if (action?.agentId) throw new Refusal("A schedule can't start a saved agent in Pi Roam yet, so choose none and save again.");
 };
 /** What the app is told went wrong, in words. */
 const wrong = (run: Run) => {
@@ -236,6 +244,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       "POST /schedules": async (request, ctx) => {
         const { name, trigger, action } = (await request.json()) as Json;
         if (action?.type !== "new_session") throw new Refusal("In Pi Roam a schedule starts a new session each time.");
+        refuseAgent(action);
         const workspace = action.workspaceId as WorkspaceId;
         // First whether they may see it: what models it has is told to nobody else.
         await ctx.get(Workspace, { workspace });
@@ -284,6 +293,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         const entry = await find(request, ctx);
         if (entry === undefined) return undefined;
         const body = (await request.json()) as Json;
+        refuseAgent(body.action);
         const { definition, workspace }: { definition: Definition; workspace: WorkspaceId } = entry;
         if (body.action?.workspaceId && body.action.workspaceId !== workspace) throw new Refusal("Move a schedule to another project in Pi Roam on your computer.");
         const version = Number(request.query.get("expectedVersion") ?? definition.version);
@@ -343,8 +353,6 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       "POST /schedules/:id/archive": setStatus("archived"),
       // The app's button says "Restore and Activate".
       "POST /schedules/:id/restore": setStatus("active"),
-      // The app's editor asks for saved agents, which Pi Roam has none of: there a project is the agent.
-      "GET /agents": async () => ({ agents: [] }),
     };
     own.contribute(PhoneSenders, {
       // What the app shows a run's message as from; its agent only ever reads "Schedules". The name of now, for who may see the schedule.
@@ -357,6 +365,20 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         return name === "" ? {} : Object.fromEntries(runs.map(({ id }) => [id, { name, symbol: "calendar" }]));
       },
     });
-    own.contribute(PhoneRoutes, { feature: "schedules", routes: Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, worded(route)])) });
+    const all: RoutesOf = { feature: "schedules", routes: Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, worded(route)])) };
+    // The app's editor asks for saved agents, which an Oppi plugin from before it took any has no answer for.
+    const forOlder: RoutesOf = { ...all, routes: { ...all.routes, "GET /agents": async () => ({ agents: [] }) } };
+    const given = own.writable(all);
+    own.contribute(PhoneRoutes, given);
+    own.onLive(async (ctx) => {
+      const { host } = runtime.value;
+      const isThere = (registry: typeof PhoneRoutes | typeof PhoneAgents) => host.registry(registry, ctx, { readyTimeout: LOOK_MS }).then(() => true, () => false);
+      while (!ctx.abortSignal?.aborted) {
+        const takesAgents = await isThere(PhoneAgents);
+        const now = !takesAgents && (await isThere(PhoneRoutes)) ? forOlder : all;
+        if (now !== given.value) given.set(now);
+        if (takesAgents) await sleep(LOOK_MS, ctx);
+      }
+    });
   });
 }

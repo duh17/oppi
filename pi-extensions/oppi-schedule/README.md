@@ -91,6 +91,8 @@ In a run's chat, the Oppi app shows the schedule's name above what it was told, 
 
 A tap on an old run in the Oppi app brings its archived session back for good, as **Restore** does on the Mac, and opens it. The app offers that only if you may restore sessions in that project.
 
+A schedule can't start a saved agent yet. If the app offers you one, choose none: a schedule that names an agent is refused, and nothing is saved.
+
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 
 **Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.

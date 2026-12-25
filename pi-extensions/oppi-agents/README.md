@@ -131,6 +131,10 @@ The page begins with **Working now**: each session started with an agent, below 
 
 A session of an agent has that agent's picture in Pi Roam's sidebar. The row stays Pi Roam's, with Pin and its menu; when another plugin draws these rows, ours adds nothing. A subagent started by name is called after its agent, "Picker: row 7", since Pi Roam has no place for a picture there.
 
+## On the phone
+
+With the Oppi plugin (`oppi-roam`) beside it, the Oppi app lists the same agents, shows each one's page and starts sessions with them, from the Agent button too. There a person may choose another model or thinking level for a session; whichever it is, the app asks first if they haven't allowed its provider yet. Nothing about an agent can be changed there.
+
 ## What is a wall, and what is not
 
 - The tool list of an agent that starts nobody is kept by Pi Roam and holds without this plugin. An agent that may start others has no list, because Pi Roam takes the tools for it from every agent with one. It can also start subagents without a name, and change a subagent's tools and model afterwards.

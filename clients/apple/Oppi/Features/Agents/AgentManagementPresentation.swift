@@ -44,8 +44,9 @@ enum AgentManagementPresentation {
     static let piOptionalToolsFooter =
         "Pi and its extensions register these tools off; turning one on adds it to Pi's defaultTools. MCP servers can still turn on codemode or tool_search when their exposure needs it."
 
-    static func rows(savedAgents: [AgentDefinitionSummary]) -> [AgentManagementRow] {
-        [.pi] + savedAgents.map(AgentManagementRow.saved)
+    /// `showsPi`: Pi's own settings have a page on this server.
+    static func rows(savedAgents: [AgentDefinitionSummary], showsPi: Bool = true) -> [AgentManagementRow] {
+        (showsPi ? [.pi] : []) + savedAgents.map(AgentManagementRow.saved)
     }
 
     static func piSystemPromptAccessibilityLabel(source: PiSystemPromptSnapshot.Source) -> String {

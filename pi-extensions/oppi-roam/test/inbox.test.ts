@@ -15,7 +15,7 @@ import { entryView } from "../phone/entries.ts";
 import { placesNow, sessionNow, sessionsNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { appEvents } from "../phone/socket.ts";
-import { GLOBAL, heldRun, type Roam, roam } from "./roam.ts";
+import { GLOBAL, heldRun, NO_AGENTS, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -306,7 +306,7 @@ it("marks a session as Roam does, live in its place, in the app's events and in 
   await pi.as(ann, async (ctx) => {
     const events: JsonRecord[] = [];
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord) });
-    await appEvents(socket as never, undefined as never, ctx as Ctx);
+    await appEvents(socket as never, undefined as never, ctx as Ctx, NO_AGENTS);
     const held = heldRun();
     const session = await working("Tidy up", asks({ question: "Now?" }), "I asked.", "Not now, then.", held.call, "And again.");
     /** Waits until the page, the events and the list all say `mark`. */
@@ -385,7 +385,7 @@ it("tells the app of a question in a chat it never opened, until it is settled a
   const connect = async (ctx: Ctx) => {
     const events: JsonRecord[] = [];
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord) });
-    await appEvents(socket as never, undefined as never, ctx);
+    await appEvents(socket as never, undefined as never, ctx, NO_AGENTS);
     const of = (type: string, session: string) => events.find((event) => event.type === type && event.sessionId === session);
     return {
       until: async (type: string, session: string) => {

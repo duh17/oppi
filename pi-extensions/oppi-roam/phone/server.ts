@@ -51,6 +51,7 @@ import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts"
 import { Chosen } from "../icons/chosen.ts";
 import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
+import { agentPicture, type Agents, agentsChanged, composeAgents, PhoneAgents, sentRows } from "./agents.ts";
 import { approvalRoutes } from "./approvals.ts";
 import { type Computers, currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
 import { filePaths, messageParts } from "./composer.ts";
@@ -186,6 +187,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
   host.serve(PhoneRoutes, { compose: composeRoutes });
   host.serve(PhoneSenders, { compose: composeSenders });
+  host.serve(PhoneAgents, { compose: composeAgents });
   host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
   host.serve(PhoneSide, { compose: composeSide });
@@ -293,6 +295,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const others = own.registry(PhoneRoutes);
     const plugins = pluginsOf(runtime, own.registry(PhoneSenders));
     const icons = own.registry(Chosen);
+    const saved = own.registry(PhoneAgents);
+    const agents: Agents = { host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) }, given: () => saved.value };
+    own.on(saved, agentsChanged);
     let told = "";
     own.on(others, ({ value: { features } }) => {
       const now = [...features].join();
@@ -689,7 +694,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           handle.once("close", () => apps.delete(handle));
           const device = devices!.access(tokenOf(request))?.device ?? "";
           for (const opened of streams.value) opened({ socket: handle, device, as: ctx.principal as never, alive: (its) => alive(device, its) });
-          return appEvents(handle, request, ctx);
+          return appEvents(handle, request, ctx, agents);
         }),
         [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
         [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins)),
@@ -831,6 +836,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
               askAnswers: { version: 1 },
+              ...(others.value.features.has("agents") ? { readOnlyAgents: { version: 1 } } : {}),
               ...entries.capability,
               ...capabilities.value,
               surfaces: {
@@ -872,7 +878,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         // `capabilities.placeIcons`: a project's icon, as an `IconChoice` or a picture's bytes, and the picture it names.
         [at("PUT", "/workspaces/:workspace/icon")]: route((request, ctx) => chooseIcon(request, ctx)),
         [at("DELETE", "/workspaces/:workspace/icon")]: route((request, ctx) => chooseIcon(request, ctx)),
-        [at("GET", "/icon-assets/:asset")]: route((request, ctx) => pictureOf(request.params.asset ?? "", ctx)),
+        [at("GET", "/icon-assets/:asset")]: route(async (request, ctx) => {
+          const asset = request.params.asset ?? "";
+          const project = await pictureOf(asset, ctx).catch((error: unknown) => {
+            if (isGone(error) || refused(error)) return undefined;
+            throw error;
+          });
+          return project ?? agentPicture(agents, asset, ctx);
+        }),
         [at("POST", "/workspaces")]: route(async (request, ctx) => {
           const { name, hostMount } = await bodyOf(request);
           return json({ workspace: await (await Folders.open(ctx, asServer(ctx))).project(String(name ?? ""), String(hostMount ?? "")) }, 201);
@@ -885,11 +898,11 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("POST", "/host/path/create")]: route(async (request, ctx) => (await Folders.open(ctx, asServer(ctx))).make(String((await bodyOf(request)).path ?? ""))),
         [at("GET", "/sessions/search")]: route((request, ctx) => searchSessions(request.query, ctx)),
         [at("GET", "/sessions/recent")]: route(async (_request, ctx) => ({ sessions: await sessionsNow(ctx) })),
-        [at("GET", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => ({
-          serverNow: Date.now(),
-          workspaceId: request.params.workspace,
-          sessions: await sessionsNow(ctx, placeIn(request)),
-        })),
+        [at("GET", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
+          const sessions = await sessionsNow(ctx, placeIn(request));
+          sentRows(sessions.map(({ id }) => String(id)), ctx);
+          return { serverNow: Date.now(), workspaceId: request.params.workspace, sessions };
+        }),
         [at("GET", "/workspaces/:workspace/session-buckets")]: route(async (request) => ({
           workspaceId: request.params.workspace,
           status: "stopped",
@@ -1001,7 +1014,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             at("GET", path),
             route(async (request, ctx) => {
               try {
-                return { session: await sessionNow(ctx, request.params.session ?? "") };
+                const session = await sessionNow(ctx, request.params.session ?? "");
+                sentRows([String(session.id)], ctx);
+                return { session };
               } catch (error) {
                 // Gone, archived or not the person's to see: Roam refuses all in one way.
                 if (isGone(error) || refused(error)) return undefined;

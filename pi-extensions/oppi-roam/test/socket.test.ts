@@ -15,7 +15,7 @@ import { placesNow } from "../phone/places.ts";
 import { closeSocket } from "../phone/server.ts";
 import { type AsServer, createSession, modelsIn, openSession } from "../phone/session.ts";
 import { appEvents, sendFrame, SESSION_COMMANDS, sessionSocket } from "../phone/socket.ts";
-import { heldRun, LOCAL, type Roam, roam } from "./roam.ts";
+import { heldRun, LOCAL, NO_AGENTS, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -237,7 +237,7 @@ it("stops all watches and never sends when an appEvents socket closes during han
       },
     });
 
-    await appEvents(socket as never, {} as never, ctx);
+    await appEvents(socket as never, {} as never, ctx, NO_AGENTS);
     assert.equal(sentWhileClosed, 0);
     assert.equal(activeWatches, 0, "all three Chord watches must be stopped when socket closes mid-handshake");
   });
@@ -422,7 +422,7 @@ it("terminates sessionSocket and appEvents sockets when unsent data passes the l
 
     // appEvents: once bufferedAmount exceeds 4 MB, the next event terminates instead of sending.
     const events = makeSocket();
-    await appEvents(events.socket as never, {} as never, ctx);
+    await appEvents(events.socket as never, {} as never, ctx, NO_AGENTS);
     const beforeEvents = events.frames.length;
     events.socket.bufferedAmount = 4 * 1024 * 1024 + 1;
     await createSession(ctx, PI_WORKSPACE, { name: "Trigger backpressure" });
@@ -574,7 +574,7 @@ it("closes sessionSocket and appEvents when a watch ends unexpectedly", async ()
         eventsSocket.emit("close");
       },
     });
-    await appEvents(eventsSocket as never, {} as never, eventsCtx);
+    await appEvents(eventsSocket as never, {} as never, eventsCtx, NO_AGENTS);
     endOneWatch!({ kind: "ended" });
     await waitState("appEvents closed on watch end", () => eventsClosedWith !== undefined);
     assert.equal(eventsClosedWith?.[0], 1011);

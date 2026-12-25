@@ -159,8 +159,9 @@ final class ScheduleEditDraft {
         targetSessionId = connection.sessionStore.listProjectionSessions(workspaceId: id).first?.id ?? ""
     }
 
+    /// None where the app only shows and starts Agents (`ServerConnection.changesAgents`): a schedule can't name one there.
     func loadAgents(apiClient: APIClient?) async {
-        guard let apiClient else { return }
+        guard let apiClient, connection.changesAgents else { return }
         do {
             agents = try await apiClient.listAgents()
         } catch {

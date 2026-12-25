@@ -943,7 +943,7 @@ it("gives another plugin's route the same check, which tells no address to one w
     await check(((await json()) as { sharing?: object }).sharing, { place: farm, model: { provider, model: name } });
     return { sent: true };
   };
-  const routes = { features: new Set<string>(), served: [{ plugin: "acme.shelf", method: "POST", steps: ["", "shelf"], answer }] };
+  const routes = { features: new Set<string>(), served: [{ plugin: "acme.shelf", method: "POST", steps: ["", "shelf"], answer, own: false }] };
   const ask = (who: PagePerson, sharing?: object) =>
     patiently("", () => pi.as(who, (ctx) => answerRoute(routes, { method: "POST", query: "", json: async () => ({ sharing }) } as never, "/shelf", pi.server.host, ctx as Ctx)).catch((error: unknown) => error), String);
   const no = await ask(ann, NOTHING);

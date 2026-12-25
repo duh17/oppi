@@ -8,7 +8,8 @@ import { Crew, type Mate } from "./crew.ts";
 import { serveFaces } from "./faces.server.ts";
 import type { Read, Saved as SavedAgent } from "./folder.ts";
 import { agentFor, listFor } from "./list.ts";
-import { refusal } from "./refusal.ts";
+import { servePhone } from "./phone.ts";
+import { AWAY, refusal } from "./refusal.ts";
 import { Saved, serveSaved } from "./saved.ts";
 import { Leavings, serveReports } from "./reports.ts";
 import { serveStarter, Starter } from "./start.ts";
@@ -17,7 +18,6 @@ import { workFor } from "./working.ts";
 
 /** Another at each start, so that nobody can try out what a revision is made of. */
 const SALT = randomUUID();
-const AWAY = "Agents is just being switched on or off. Try again.";
 
 /** Those the agent of a start may start; that one itself can't, if its files went since. */
 const matesOf = (row: StartRow | undefined, { agents }: Pick<Read, "agents">): readonly SavedAgent[] => {
@@ -31,6 +31,7 @@ export default defineFacet((host, self) => {
   serveStarter(host);
   serveReports(host);
   serveFaces(host);
+  servePhone(host);
 
   thingInterface(host, Part);
   thingServer(host, AgentsKind, {
@@ -60,12 +61,12 @@ export default defineFacet((host, self) => {
           if (picture === undefined || typeof picture === "string") throw refusal("There is no such picture.");
           return picture;
         },
-        start: async ({ agent, project, request, about = "" }, ctx) => {
+        start: async ({ agent, project, request, about = "", model, thinking }, ctx) => {
           const by = personOf(caller, ctx);
           const found = await agentFor(runtime.value.host, await read(), agent, by, ctx as Ctx);
           if (found === undefined) throw refusal("That agent isn't offered any more. Nothing was started.");
           if (starter.value === undefined) throw refusal(AWAY);
-          return starter.value.start(found, { project, request, about, task: "" }, by, ctx as Ctx);
+          return starter.value.start(found, { project, request, about, task: "", model, thinking }, by, ctx as Ctx);
         },
       };
     },

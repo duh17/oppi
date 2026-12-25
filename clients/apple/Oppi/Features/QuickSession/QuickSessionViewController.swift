@@ -278,6 +278,7 @@ final class QuickSessionViewController: UIViewController {
 
         errorPanel.isHidden = true
         errorPanel.onChooseWorkspace = { [weak self] in self?.model.showWorkspacePicker = true }
+        errorPanel.onTryAgain = { [weak self] in self?.model.handleSend() }
         errorPanel.onOpenAgents = { [weak self] in
             guard let self else { return }
             self.close()

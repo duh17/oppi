@@ -97,6 +97,8 @@ pi-roam plugin install npm:oppi-agents
 
 Your agents are files in a folder of yours. Until you name that folder in Pi Roam's config folder, the page **Agents** is empty. The plugin brings three examples, and [its first step](../pi-extensions/oppi-agents/README.md#install) copies them. A role is a request, not a wall: an agent that may run commands can do on this computer what you can.
 
+In the app, **Agents** in the sidebar lists the agents you may start. Open one to read what it may do and to start a session with it, or use the Agent button in a new session.
+
 **[Other chats](../pi-extensions/oppi-chats/README.md)** lets agents find, list and read your other chats, archived ones too. It needs `oppi-roam` in the same Pi; no phone has to be paired:
 
 ```sh
