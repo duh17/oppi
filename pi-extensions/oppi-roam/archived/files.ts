@@ -10,6 +10,13 @@ import { pathToFileURL } from "node:url";
 
 /** A file isn't there, is being closed, or has another shape than the one known here. */
 export class Unreadable extends Error {}
+/** Why a file can't be read while Pi Roam closes it, as it does with a chat just archived: a moment later it can be. */
+export const CLOSING = "being closed";
+/**
+ * SQLite's codes for that: busy, while the last of its log goes into the file, and can't open, when its `-shm` went after
+ * we looked. Its `-shm` goes first and its `-wal` after, so one without the other is that moment too.
+ */
+const CLOSING_CODES = [5, 14];
 
 /** The tables and columns read, by file. */
 const SHAPES = {
@@ -23,15 +30,16 @@ const INDEX_VERSION = 1;
 
 /**
  * Reads `file` and makes nothing beside it: one that Pi Roam has open is read through that, a closed one as one that
- * doesn't change. A connection lasts one read, so a file that comes back to use is never held.
+ * doesn't change. A connection lasts one read, so a file that comes back to use is never held. It waits for no lock:
+ * after the wait the file can be a closed one, beside which SQLite would then make a `-wal`. `reader.ts` asks again.
  */
 function reading<T>(file: string, shape: keyof typeof SHAPES, work: (db: DatabaseSync) => T): T {
   if (!existsSync(file)) throw new Unreadable("missing");
   const open = existsSync(`${file}-shm`);
-  if (!open && (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0) throw new Unreadable("not closed");
+  if (!open && (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0) throw new Unreadable(CLOSING);
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(`${pathToFileURL(file).href}?mode=ro&${open ? "readonly_shm=1" : "immutable=1"}`, { readOnly: true, timeout: 2_000 });
+    db = new DatabaseSync(`${pathToFileURL(file).href}?mode=ro&${open ? "readonly_shm=1" : "immutable=1"}`, { readOnly: true });
     for (const [table, columns] of Object.entries(SHAPES[shape])) {
       const has = new Set((db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as { name: string }[]).map(({ name }) => name));
       if ((columns as readonly string[]).some((column) => column !== "rowid" && !has.has(column))) throw new Unreadable("another shape");
@@ -39,7 +47,9 @@ function reading<T>(file: string, shape: keyof typeof SHAPES, work: (db: Databas
     if (shape === "index" && db.prepare("PRAGMA user_version").get()?.user_version !== INDEX_VERSION) throw new Unreadable("another shape");
     return work(db);
   } catch (error) {
-    throw error instanceof Unreadable ? error : new Unreadable((error as { code?: string }).code ?? "unreadable");
+    if (error instanceof Unreadable) throw error;
+    const { code, errcode = 0 } = error as { code?: string; errcode?: number };
+    throw new Unreadable(open && CLOSING_CODES.includes(errcode & 0xff) ? CLOSING : (code ?? "unreadable"));
   } finally {
     db?.close();
   }

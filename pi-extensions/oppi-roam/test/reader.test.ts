@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { ask, openReader } from "../archived/reader.ts";
+import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { ask, CantRead, openReader } from "../archived/reader.ts";
 
 const HANGS = "00000000-0000-4000-8000-000000000001";
 let dir: string;
@@ -57,4 +57,108 @@ it("ends in the middle of a read when the plugin does", async () => {
   close();
   assert.deepEqual((await both).map(({ status }) => status), ["rejected", "rejected"]);
   await ended();
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+let chats = 0;
+/** A chat's file as Pi Roam has it open, its one entry in its log, and where a second one goes that a test brings into a state. */
+const chat = () => {
+  const [open, closing] = [0, 1].map(() => `00000000-0000-4000-9000-${String((chats += 1)).padStart(12, "0")}`) as [string, string];
+  const file = (session: string) => join(dir, "workers", session, "store.sqlite");
+  for (const session of [open, closing]) mkdirSync(join(dir, "workers", session));
+  const db = new DatabaseSync(file(open));
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+    CREATE TABLE "pi.harness.durable:entries" (id, conversation_id, record); CREATE TABLE "pi.harness.durable:conversations" (id, record);
+    INSERT INTO "pi.harness.durable:conversations" VALUES (1, '{}'); INSERT INTO "pi.harness.durable:entries" VALUES (1, 1, '{"id":1,"kind":"said"}')`);
+  const page = (session: string, own = context) => ask("page", { session, conversation: "1", before: 9, limit: 9, bytes: 999 }, own).then(({ entries }) => entries.map(({ id }) => id));
+  return { db, from: file(open), to: file(closing), page: (own = context) => page(closing, own), pageOfOpen: () => page(open) };
+};
+/** The states a file goes through as SQLite closes it, each as `enter` makes it, and how each ends. */
+const MOMENTS: { what: string; enter(at: ReturnType<typeof chat>): () => void }[] = [
+  {
+    what: "its -shm is gone, its -wal not yet",
+    enter: ({ db, from, to }) => {
+      db.exec("PRAGMA wal_checkpoint(FULL)");
+      for (const end of ["", "-wal"]) copyFileSync(`${from}${end}`, `${to}${end}`);
+      return () => rmSync(`${to}-wal`);
+    },
+  },
+  {
+    // A look finds this -shm and no open does, as when it goes between the two.
+    what: "its -shm goes after the look",
+    enter: ({ db, from, to }) => {
+      db.exec("PRAGMA wal_checkpoint(FULL)");
+      for (const end of ["", "-wal"]) copyFileSync(`${from}${end}`, `${to}${end}`);
+      writeFileSync(`${to}-shm`, "");
+      chmodSync(`${to}-shm`, 0);
+      return () => ["-shm", "-wal"].forEach((end) => rmSync(`${to}${end}`));
+    },
+  },
+  {
+    what: "its log still goes into it, under a lock",
+    enter: ({ db, from, to }) => {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      copyFileSync(from, to);
+      const closes = new DatabaseSync(to);
+      closes.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+      writeFileSync(`${to}-shm`, "");
+      return () => {
+        // As SQLite does it: the lock goes last.
+        rmSync(`${to}-shm`);
+        closes.exec("COMMIT");
+        closes.close();
+      };
+    },
+  },
+];
+for (const { what, enter } of MOMENTS)
+  it(`reads a file that is just being closed: ${what}`, async () => {
+    const close = openReader(dir);
+    const at = chat();
+    try {
+      const leave = enter(at);
+      const read = at.page().catch((error: Error) => error);
+      await wait(400);
+      leave();
+      assert.deepEqual(await read, [1]);
+      assert.deepEqual(readdirSync(join(at.to, "..")), ["store.sqlite"]);
+      // Beside it, one that is open is read with its log.
+      assert.deepEqual(await at.pageOfOpen(), [1]);
+    } finally {
+      at.db.close();
+      close();
+    }
+  });
+
+it("answers at once for a file that is missing or of another shape, and in bounds for one that is never closed", async () => {
+  const close = openReader(dir);
+  const at = chat();
+  const took = async (work: () => Promise<unknown>) => {
+    const began = performance.now();
+    await assert.rejects(work(), CantRead);
+    return performance.now() - began;
+  };
+  try {
+    await at.pageOfOpen();
+    assert.ok((await took(() => at.page())) < 2_500);
+    new DatabaseSync(at.to).close();
+    assert.ok((await took(() => at.page())) < 2_500);
+    for (const end of ["", "-wal"]) copyFileSync(`${at.from}${end}`, `${at.to}${end}`);
+    const long = await took(() => at.page());
+    assert.ok(long >= 3_000 && long < 8_000, `${long}`);
+    // Nobody waits any more: the next question has its answer without that wait.
+    const gone = new AbortController();
+    const read = at.page(withAbortSignal(gone.signal, context));
+    const next = at.pageOfOpen();
+    await wait(200);
+    const began = performance.now();
+    gone.abort();
+    await assert.rejects(read);
+    assert.deepEqual(await next, [1]);
+    assert.ok(performance.now() - began < 2_500);
+    assert.deepEqual(readdirSync(join(at.to, "..")), ["store.sqlite", "store.sqlite-wal"]);
+  } finally {
+    at.db.close();
+    close();
+  }
 });

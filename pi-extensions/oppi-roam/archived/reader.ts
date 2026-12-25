@@ -5,10 +5,10 @@
 // is killed when a read takes too long or the plugin ends.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { awaitWithContext, type Context, reportError } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Context, reportError, sleep } from "@earendil-works/pi-roam/v1";
 import { child as code } from "../core/child.js";
 import type { Told } from "./child.ts";
-import type { Reads } from "./files.ts";
+import { CLOSING, type Reads } from "./files.ts";
 
 /** Said to the person when a file of an archived chat can't be read: it still comes back by Restore. */
 export const CANT_READ = "This archived chat can't be read here right now. Restore it to read it.";
@@ -19,6 +19,9 @@ export class ReadFailed extends Error {}
 
 /** How long a read may take, the start of its process included: the app waits 15 seconds. */
 const LONGEST_MS = 10_000;
+/** How long a file that Pi Roam is closing is asked for again, and how often. One it left so when it crashed stays so. */
+const CLOSING_MS = 3_000;
+const AGAIN_MS = 50;
 /** How long a process stays after its last read. */
 const IDLE_MS = 3 * 60_000;
 
@@ -88,16 +91,12 @@ class Line {
   /** What `read` answers. One whose asker is gone before its turn never runs. */
   ask<K extends keyof Reads>(read: K, args: Parameters<Reads[K]>[0], context: Context): Promise<ReturnType<Reads[K]>> {
     const mine = this.#turn.then(async () => {
-      context.abortSignal?.throwIfAborted();
-      if (this.#closed) throw new CantRead(CANT_READ);
-      clearTimeout(this.#idle);
-      if (this.#child === undefined || this.#child.ended) this.#child = new Child();
-      const child = this.#child;
-      const stop = () => child.end("nobody waits for it");
-      if (this.#stops) context.abortSignal?.addEventListener("abort", stop);
-      const { value, unreadable, failed } = await child.ask((this.#ids += 1), { dataDir: this.#dataDir, read, args }, this.#longest);
-      context.abortSignal?.removeEventListener("abort", stop);
-      this.#idle = setTimeout(() => child.end("idle"), IDLE_MS).unref();
+      let told = await this.#once(read, args, context);
+      for (const until = performance.now() + CLOSING_MS; told.unreadable === CLOSING && performance.now() < until; ) {
+        await sleep(AGAIN_MS, context);
+        told = await this.#once(read, args, context);
+      }
+      const { value, unreadable, failed } = told;
       if (failed !== undefined) throw new ReadFailed("This archived chat couldn't be read. Try again.", { cause: failed });
       if (unreadable === undefined) return value as ReturnType<Reads[K]>;
       report(read, unreadable, context);
@@ -105,6 +104,20 @@ class Line {
     });
     this.#turn = mine.catch(() => {});
     return awaitWithContext(mine, context);
+  }
+
+  async #once(read: keyof Reads, args: unknown, context: Context): Promise<Told> {
+    context.abortSignal?.throwIfAborted();
+    if (this.#closed) throw new CantRead(CANT_READ);
+    clearTimeout(this.#idle);
+    if (this.#child === undefined || this.#child.ended) this.#child = new Child();
+    const child = this.#child;
+    const stop = () => child.end("nobody waits for it");
+    if (this.#stops) context.abortSignal?.addEventListener("abort", stop);
+    const told = await child.ask((this.#ids += 1), { dataDir: this.#dataDir, read, args }, this.#longest);
+    context.abortSignal?.removeEventListener("abort", stop);
+    this.#idle = setTimeout(() => child.end("idle"), IDLE_MS).unref();
+    return told;
   }
 
   close(): void {
