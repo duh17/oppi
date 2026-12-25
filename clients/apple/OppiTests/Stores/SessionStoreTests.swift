@@ -45,6 +45,46 @@ struct SessionStorePartitioningTests {
         #expect(store.session(id: "child")?.status == .busy)
     }
 
+    /// A subagent the server shows inside its session: opening its chat gives the app its record and then
+    /// its summaries. The chat has them, and the list gets no row.
+    @Test func anUnlistedSessionIsFollowedWithoutARow() throws {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        store.upsertManySummaries([SessionSummary(from: makeTestSession(id: "lead", workspaceId: "w1", status: .busy))])
+        let json = Data(#"{"id":"lead.2","workspaceId":"w1","parentSessionId":"lead","unlisted":true,"status":"busy","createdAt":0,"lastActivity":1000,"messageCount":1,"tokens":{"input":0,"output":0},"cost":0}"#.utf8)
+        let worker = try JSONDecoder().decode(Session.self, from: json)
+        let summary = try JSONDecoder().decode(SessionSummary.self, from: JSONEncoder().encode(SessionSummary(from: worker)))
+
+        store.upsert(worker)
+        store.applySummary(summary)
+        #expect(store.session(id: "lead.2")?.status == .busy)
+
+        // A sparse update must not make a row of it.
+        store.upsert(makeTestSession(id: "lead.2", workspaceId: "w1", status: .ready))
+        #expect(store.session(id: "lead.2")?.status == .ready)
+        #expect(store.listProjectionSessions.map(\.id) == ["lead"])
+
+        // Nor a whole new set of sessions, as a cached list gives.
+        store.sessions = store.sessions
+        #expect(store.session(id: "lead.2") != nil)
+        #expect(store.listProjectionSessions.map(\.id) == ["lead"])
+    }
+
+    /// A row from before the server said so goes as soon as it does, whichever way the record comes.
+    @Test func aRowLeavesOnceItsSessionIsUnlisted() {
+        for caches in [true, false] {
+            let store = SessionStore()
+            store.switchServer(to: "srv1")
+            var worker = makeTestSession(id: "lead.2", workspaceId: "w1", status: .busy)
+            store.upsert(worker)
+            #expect(store.listProjectionSessions.count == 1)
+            worker.isUnlisted = true
+            _ = caches ? store.cacheSessionForNavigation(worker) : store.upsert(worker)
+            #expect(store.session(id: "lead.2")?.isUnlisted == true)
+            #expect(store.listProjectionSessions.isEmpty)
+        }
+    }
+
     @Test func sessionsForSpecificServer() {
         let store = SessionStore()
         store.switchServer(to: "srv1")

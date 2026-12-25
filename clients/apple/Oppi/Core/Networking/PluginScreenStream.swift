@@ -244,7 +244,9 @@ final class PluginScreenStream {
     /// and a result still due fails as on a lost connection. A page that waited too long for its
     /// value asks for this.
     func reconnect() {
-        ClientLog.info("PluginScreenStream", "Reconnecting on request", metadata: ["hadSocket": String(socket != nil)])
+        ClientLog.info("PluginScreenStream", "Reconnecting on request", metadata: [
+            "hadSocket": String(socket != nil), "suspended": String(suspended), "watches": String(watches.count),
+        ])
         closeSocket()
         startIfNeeded()
     }
@@ -485,6 +487,7 @@ final class PluginScreenStream {
     /// One connection on the endpoint that is current now: every watch sent again, then frames
     /// until it closes. True once a frame came.
     private func runOnce() async -> Bool {
+        let started = ContinuousClock.now
         guard let endpoint = endpoint() else {
             logFailure("Plugin screen stream has no route", endpoint: nil)
             return false
@@ -565,6 +568,11 @@ final class PluginScreenStream {
                 if !opened {
                     opened = true
                     health.isLost = false
+                    // How long the pages and counts of this server waited for their first word.
+                    log("Plugin screen stream opened", endpoint: endpoint, level: .info, metadata: [
+                        "firstFrameMs": String(Int((ContinuousClock.now - started) / .milliseconds(1))),
+                        "watches": String(watches.count),
+                    ])
                     if attemptLog.record(opened: true) == .recovered {
                         log("Plugin screen stream recovered", endpoint: endpoint, level: .info)
                     }

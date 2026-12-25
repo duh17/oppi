@@ -1306,6 +1306,41 @@ struct ConnectionCoordinatorTests {
         #expect(opens == 1)
     }
 
+    /// The phone comes back on one server while another's route is still being rebuilt, and the person
+    /// opens that one before any recovery ends: its watched pages hear again once its route commits.
+    @Test(.timeLimit(.minutes(1)))
+    func foregroundResumesTheScreensOfAServerWithoutARouteThatIsOpenedNext() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let routes = installInactiveRecoveryRoutes()
+        defer { routes.end() }
+        coordinator._apiClientFactoryForTesting = { _, _ in makeTestURLProtocolClient(host: "localhost") }
+        let selected = makeServer(id: "sha256:fg-screens-selected", name: "Selected")
+        let other = makeServer(id: "sha256:fg-screens-other", name: "Other")
+        coordinator.serverStore.addOrUpdate(selected)
+        coordinator.serverStore.addOrUpdate(other)
+        await coordinator.switchToTestServer(other)
+        let connection = coordinator.activeConnection
+        let factory = ScriptedScreenSocketFactory(pings: [])
+        connection._pluginScreenWebSocketFactoryForTesting = factory.makeTransport
+        let stream = try #require(PluginScreenStream.shared(for: connection))
+        let watch = stream.watch(entry: "test.entry", scope: "server", page: "list") { _ in }
+        defer { stream.unwatch(watch) }
+        _ = try await factory.socket(0)
+        await coordinator.switchToTestServer(selected)
+
+        coordinator.prepareAllForBackground()
+        _ = connection.tearDownForRouteRebuild()
+        coordinator.sceneDidBecomeActive()
+        defer { coordinator.sceneDidResignActive() }
+        #expect(connection.apiClient == nil)
+        await coordinator.switchToTestServer(other)
+        #expect(connection.apiClient != nil)
+
+        let resumed = try await factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { resumed.watched == ["list"] },
+                "\(resumed.sent) sockets \(factory.sockets.count)")
+    }
+
     @Test func foregroundRecoveryRefreshesInactiveBusyServer() async {
         let (coordinator, _) = makeCoordinator()
         let routes = installInactiveRecoveryRoutes()

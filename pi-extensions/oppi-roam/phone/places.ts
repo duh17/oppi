@@ -189,6 +189,8 @@ async function readSession(id: string, { places, waiting, needing, newest, rowsI
       workspaceId: parent,
       workspaceName: places.get(parent)?.title ?? "",
       parentSessionId: target.session,
+      // Its session shows it (`oppi.subagents`), as in Pi Roam: no row in the app's lists.
+      unlisted: true,
       name,
       ...subagentState(row, asking),
       createdAt: madeAt(target.session),

@@ -53,7 +53,7 @@ export function archivedRow(ctx: Ctx, id: string, titleOf: (place: string) => st
       id,
       workspaceId: parent,
       workspaceName: titleOf(parent),
-      ...(target.kind === "subagent" ? { parentSessionId: target.session } : {}),
+      ...(target.kind === "subagent" ? { parentSessionId: target.session, unlisted: true } : {}),
       name: `${name.trim() || "New session"} · Archived`,
       // Not "stopped": of such a chat the app opens no socket, and it would offer to resume it.
       status: "ready",

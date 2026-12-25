@@ -343,6 +343,9 @@ it("tells an app that opened a subagent when that is done", async () => {
         chat.end();
         held.release();
         await until("its end", () => rows(app).at(-1) === null);
+        const told = app.frames.filter(({ type, sessionId }) => type === "session_summary" && sessionId === id);
+        assert.ok(told.every(({ summary }) => (summary as JsonRecord).unlisted === true), "it takes no row in the app's lists");
+        assert.equal("unlisted" in (await sessionNow(ctx as Ctx, boss)), false);
         app.end();
       });
       assert.deepEqual(rows(other), []);

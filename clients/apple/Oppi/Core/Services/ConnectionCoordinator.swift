@@ -1536,7 +1536,14 @@ final class ConnectionCoordinator {
     /// The scene is active: resume the waits that going inactive stopped.
     func sceneDidBecomeActive() {
         sceneIsActive = true
-        for connection in connections.values { connection.route.sceneIsActive = true }
+        for connection in connections.values {
+            connection.route.sceneIsActive = true
+            // Backgrounding suspended every server's plugin screens stream. All resume here, before
+            // the recovery waits for any server, and also one with no route yet: a stream left
+            // suspended ignores the route's later commit, and its screens, on whichever server is
+            // opened next, hear nothing until another foreground.
+            connection.resumePluginScreenStream()
+        }
         for serverId in initialSetupRetries.keys { armInitialSetupRetry(serverId) }
         // Tunnels stopped when the app closed its connections; bound servers
         // start theirs again by setting up.
@@ -1690,7 +1697,6 @@ final class ConnectionCoordinator {
             // stopped lost no events. Without a stream (not offered, or no route), nothing
             // else tells these lists the app returned.
             let streamReopened = connection.resumeAppEventStreamIfStopped()
-            connection.resumePluginScreenStream()
             if !streamReopened {
                 await connection.refreshWorkspaceAndSessionLists(force: !connection.appEventStreamAvailable)
             }

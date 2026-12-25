@@ -288,6 +288,7 @@ it("reads an archived session's subagents, each by its name", async () => {
   });
   const found = results.find(({ sessionId }) => sessionId !== session)!;
   assert.deepEqual([found.title, found.session.parentSessionId, found.workspaceId, found.snippet], ["scout · Archived", session, shop, "The <b>zinc</b> is <b>worn</b>."]);
+  assert.equal(found.session.unlisted, true);
   await chatting(ann, found.sessionId, async (chat) => {
     await chat.ask({ type: "attach" });
     const entries = JSON.stringify((await chat.next(({ type }) => type === "snapshot")).entries);

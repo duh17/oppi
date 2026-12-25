@@ -277,6 +277,9 @@ struct Session: Identifiable, Sendable, Equatable {
     var launch: SessionLaunchMetadata? = nil
     /// Launching session; the inbox groups session threads by this edge.
     var parentSessionId: String? = nil
+    /// The server keeps this session out of its lists (`unlisted`): a subagent it shows inside its
+    /// session. The app opens and follows it, and gives it no row of its own.
+    var isUnlisted = false
 
     // Privacy / persistence
     var ephemeral: Bool?
@@ -394,6 +397,7 @@ struct SessionSummary: Sendable, Equatable {
     var agentId: String? = nil
     var agentIcon: IconChoice? = nil
     var parentSessionId: String? = nil
+    var isUnlisted = false
     var ephemeral: Bool?
     var engine: SessionEngine = .classic
     var pendingAskCount: Int {
@@ -433,6 +437,7 @@ struct SessionSummary: Sendable, Equatable {
             mirror: mirror,
             launch: agentId.map { SessionLaunchMetadata(agentId: $0, agentIcon: agentIcon) },
             parentSessionId: parentSessionId,
+            isUnlisted: isUnlisted,
             ephemeral: ephemeral,
             engine: engine
         )
@@ -468,6 +473,7 @@ extension SessionSummary {
         self.agentId = session.launch?.agentId
         self.agentIcon = session.launch?.agentIcon
         self.parentSessionId = session.parentSessionId
+        self.isUnlisted = session.isUnlisted
         self.ephemeral = session.ephemeral
         self.engine = session.engine
         self.pendingAskCount = 0
@@ -481,7 +487,7 @@ private enum SessionWireCodingKeys: String, CodingKey {
     case programStatus, mark, reason
     case model, messageCount, tokens, cost, changeStats
     case contextTokens, contextWindow, firstMessage, lastMessage
-    case thinkingLevel, runtime, mirror, launch, agentId, agentIcon, parentSessionId, ephemeral, warnings
+    case thinkingLevel, runtime, mirror, launch, agentId, agentIcon, parentSessionId, unlisted, ephemeral, warnings
     case pendingAskCount
     case engine, serverDurable
 }
@@ -519,6 +525,7 @@ private struct DecodedSessionWireFields {
     let agentId: String?
     let agentIcon: IconChoice?
     let parentSessionId: String?
+    let isUnlisted: Bool
     let ephemeral: Bool?
     let warnings: [String]?
     let engine: SessionEngine
@@ -556,6 +563,7 @@ private struct DecodedSessionWireFields {
         // (connected/state) carry it under `launch`.
         parentSessionId = try container.decodeIfPresent(String.self, forKey: .parentSessionId)
             ?? container.decodeIfPresent(LaunchParentWire.self, forKey: .launch)?.parentSessionId
+        isUnlisted = try container.decodeIfPresent(Bool.self, forKey: .unlisted) ?? false
         ephemeral = try container.decodeIfPresent(Bool.self, forKey: .ephemeral)
         warnings = try container.decodeIfPresent([String].self, forKey: .warnings)
         let serverDurable = try container.decodeIfPresent([String: JSONValue].self, forKey: .serverDurable)
@@ -603,6 +611,7 @@ private extension DecodedSessionWireFields {
             mirror: mirror,
             launch: presentationLaunch,
             parentSessionId: parentSessionId,
+            isUnlisted: isUnlisted,
             ephemeral: ephemeral,
             warnings: warnings,
             engine: engine
@@ -687,6 +696,7 @@ extension SessionSummary: Codable {
         try c.encodeIfPresent(agentId, forKey: .agentId)
         try c.encodeIfPresent(agentIcon, forKey: .agentIcon)
         try c.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
+        if isUnlisted { try c.encode(true, forKey: .unlisted) }
         try c.encodeIfPresent(ephemeral, forKey: .ephemeral)
         if hasPendingAskCount {
             try c.encode(pendingAskCount, forKey: .pendingAskCount)
@@ -740,6 +750,7 @@ extension Session: Codable {
         try c.encodeIfPresent(mirror, forKey: .mirror)
         try c.encodeIfPresent(launch, forKey: .launch)
         try c.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
+        if isUnlisted { try c.encode(true, forKey: .unlisted) }
         try c.encodeIfPresent(ephemeral, forKey: .ephemeral)
         try c.encodeIfPresent(warnings, forKey: .warnings)
         if engine == .durable {
