@@ -1,35 +1,27 @@
-// Development only: every state of the page "Oppi" in Pi's Settings with made-up data, as pictures. A real Pi Roam in this
+// Development only: every state of the page "Oppi" in Pi's Settings and of the card in a chat with made-up data, as pictures. A real Pi Roam in this
 // process, a made-up Tailscale, and a browser (CHROMIUM_BIN):
 //   PI_ROAM_BROWSER_TESTS=1 CHROMIUM_BIN=… node --import ./test/home.ts --import @earendil-works/pi-roam/v1/testing/register scripts/dev-setup.ts <folder> [pattern of the states wanted]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import tls from "node:tls";
-import { syncBuiltinESMExports } from "node:module";
-import { Person, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
-import type { Browser, Viewport } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as context, Person, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { type Browser, person, type Viewport } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectIcons } from "../icons/contract.ts";
+import { OPEN_TOOL } from "../pairing/help-contract.ts";
+import { certificate, httpsFront, names, serving } from "../test/front.ts";
 import { GLOBAL } from "../test/roam.ts";
-import { certificate, httpsFront, serving } from "../test/front.ts";
-import { freePort, openPage, oppiPair, type Pi, pi, scripted, state, wait } from "../test/setup.ts";
+import { calls, chat, freePort, openPage, oppiPair, type Pi, pi, scripted, state, until, wait } from "../test/setup.ts";
 
 const [folder = "/tmp/oppi-setup", only = ""] = process.argv.slice(2);
 mkdirSync(folder, { recursive: true });
 const NAME = "orchard-mac.example.ts.net";
+const OTHER = "pi.orchard.example";
 const DESK: Viewport = { width: 1280, height: 900, phone: false };
 const HAND: Viewport = { width: 390, height: 844, phone: true };
-/** What stands for the names of a made-up tailnet: the front, whatever port the address has. */
-const names = new Map<string, number>();
-const connect = tls.connect.bind(tls) as (...all: any[]) => tls.TLSSocket;
-(tls as { connect: unknown }).connect = (...all: any[]) => {
-  const [options] = all;
-  const port = names.get(options?.host) ?? names.get(options?.servername);
-  return port === undefined ? connect(...all) : connect({ ...options, host: "127.0.0.1", port }, ...all.slice(1));
-};
-syncBuiltinESMExports();
 
 type Look = { readonly pi: Pi; readonly page: Browser; readonly gate: number };
-type State = { readonly files?: Parameters<typeof pi>[0]; before?(look: Omit<Look, "page">): Promise<void>; readonly path?: string; readonly provider?: string; see?(look: Look): Promise<void>; readonly shows: string };
+/** `card`: in a chat whose agent opened the card. `guest`: as somebody else who reads that. */
+type State = { readonly card?: boolean; readonly guest?: boolean; readonly files?: Parameters<typeof pi>[0]; before?(look: Omit<Look, "page">): Promise<void>; readonly path?: string; readonly provider?: string; see?(look: Look): Promise<void>; readonly shows: string };
 const has = (words: string) => `document.body.textContent.replaceAll('\\u202f', ' ').includes(${JSON.stringify(words)})`;
 const tailscale = (more?: object) => async ({ pi }: Omit<Look, "page">) => {
   pi.tailscale.there(true);
@@ -39,7 +31,7 @@ const tailscale = (more?: object) => async ({ pi }: Omit<Look, "page">) => {
 const reached = async ({ pi, gate }: Omit<Look, "page">) => {
   pi.tailscale.there(true);
   pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${gate}` }));
-  const tried = await pi.page(({ address, ctx }) => address.check({ url: `https://${NAME}:8443` }, ctx));
+  const tried = await pi.page(({ address, ctx }) => address.check({ url: `https://${NAME}:8443`, take: true }, ctx));
   if (tried.result !== "here") throw new Error(`the made-up address: ${tried.result}`);
   await state(pi, "address", "now", ({ url }) => url);
 };
@@ -62,6 +54,24 @@ const typed = (url: string) => async ({ page }: Look) => {
   await page.enter();
 };
 const RELAY = "https://push.example.com";
+/** A chat as it goes: what is missing, a yes, the card. */
+const talks = async ({ pi, gate }: Omit<Look, "page">) => {
+  const command = `tailscale serve --bg --https=8443 http://127.0.0.1:${gate}`;
+  const talk = await chat(pi, "Set up my phone", [`Oppi is installed. Your phone reaches this Pi through Tailscale, which runs here as orchard-mac. One command is missing. Shall I run it?\n\n\`\`\`sh\n${command}\n\`\`\``, calls(OPEN_TOOL), "The card is above. It checks the address by itself. Then press Show code there and scan it with your iPhone."]);
+  await talk.say("Install the plugin npm:oppi-roam and set up Oppi on my phone.");
+  await until("the first answer", async () => (await talk.entries()).length > 1);
+  await wait(300);
+  await talk.say("Yes.");
+  await talk.came();
+  return talk;
+};
+/** Shows the code in the card, and answers its link. */
+const codeInCard = async (look: Look) => {
+  await code(look);
+  await look.page.evaluate("void (navigator.clipboard.writeText = async (text) => void (globalThis.copied = text))");
+  for (const button of ["stuck", "link", "stuck"]) await look.page.evaluate(`new Promise((done) => { document.querySelector("[data-oppi-${button}]").click(); setTimeout(done, 100); })`);
+  return look.page.evaluate<string>("globalThis.copied");
+};
 const code = async ({ page }: Look) => {
   await page.wait("document.querySelector('[data-oppi-new-code]')?.disabled === false");
   await page.click("[data-oppi-new-code]");
@@ -107,6 +117,8 @@ const STATES: Record<string, State> = {
   "15-own-elsewhere": { see: async (look) => typed(`https://localhost:${elsewhere.port}`)(look), shows: "leads somewhere else" },
   "16-own-nothing-behind": { see: async (look) => typed(`https://localhost:${nothing.port}`)(look), shows: "nothing runs where it leads" },
   "17-own-no-https": { see: async ({ page }) => { await page.click("[data-oppi-own]"); await page.type("[data-oppi-address]", "http://pi.example.com"); await page.enter(); }, shows: "must begin with https" },
+  "18-own-only-on-this-computer": { see: async (look) => typed(onlyHere.url)(look), shows: "it works only on this computer" },
+  "19-leads-here-not-in-use": { before: async (look) => { await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` })); }, shows: "Use this address" },
   "20-reached-nobody-paired": { before: reached, shows: "None yet." },
   "21-code": { before: reached, see: code, shows: "Valid for" },
   "22-code-cant-scan": { before: reached, see: async (look) => { await code(look); await look.page.click("[data-oppi-stuck]"); }, shows: "Copy link" },
@@ -117,12 +129,12 @@ const STATES: Record<string, State> = {
   "27-rename": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-rename]"), shows: "Only this page shows it" },
   "28-unpair": { before: withPhones, see: async ({ page }) => { await page.click("[data-oppi-unpair]"); await page.wait("document.querySelector('[data-oppi-unpair-ask]') !== null"); }, shows: "It is disconnected at once" },
   "30-change": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-change]"), shows: "For a reverse proxy" },
-  "31-change-ask": { before: withPhones, see: async ({ page }) => { await page.click("[data-oppi-change]"); await page.type("[data-oppi-address]", `https://localhost:${second.port}`); await page.enter(); await page.wait("document.querySelector('[data-oppi-save]') !== null"); await page.click("[data-oppi-save]"); await page.wait("document.querySelector('[data-oppi-keeps]') !== null"); }, shows: "keep the old address" },
+  "31-change-ask": { before: withPhones, see: async ({ page }) => { await page.click("[data-oppi-change]"); await page.type("[data-oppi-address]", `https://${OTHER}:${second.port}`); await page.enter(); await page.wait("document.querySelector('[data-oppi-save]') !== null"); await page.click("[data-oppi-save]"); await page.wait("document.querySelector('[data-oppi-keeps]') !== null"); }, shows: "keep the old address" },
   "32-open-to-the-internet": { before: async (look) => { await withPhones(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` }, [8443])); }, shows: "so can the whole internet" },
   "33-port-taken": { before: async ({ gate }) => void (taken = createServer().listen(gate, "127.0.0.1")), shows: "Another program" },
   "34-address-broken": { before: async (look) => { await withPhones(look); names.set(NAME, 9); }, see: async ({ page }) => page.click("[data-oppi-check]"), shows: "Nothing answers at" },
   "35-older-mapping": { before: async (look) => { await withPhones(look); names.set(NAME, older.port); look.pi.tailscale.serve(serving({ 8443: "http://127.0.0.1:8795" })); }, see: async ({ page }) => page.click("[data-oppi-check]"), shows: "Tailscale sends it to port 8795" },
-  "36-tailscale-beside-own": { before: async (look) => { await look.pi.page(({ address, ctx }) => address.check({ url: `https://localhost:${second.port}` }, ctx)); await state(look.pi, "address", "now", ({ url }) => url); await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` })); }, see: async ({ page }) => { await page.click("[data-oppi-change]"); await page.wait("document.querySelector('[data-oppi-found]') !== null"); }, shows: "leads to this Pi too" },
+  "36-tailscale-beside-own": { before: async (look) => { await look.pi.page(({ address, ctx }) => address.check({ url: `https://${OTHER}:${second.port}`, take: true }, ctx)); await state(look.pi, "address", "now", ({ url }) => url); await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` })); }, see: async ({ page }) => { await page.click("[data-oppi-change]"); await page.wait("document.querySelector('[data-oppi-found]') !== null"); }, shows: "leads to this Pi too" },
   "40-by-files": { files: { mobile: { url: `https://${NAME}:8443` }, alerts: { relay: RELAY } }, before: async (look) => { names.set(NAME, front.port); await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` })); }, shows: "From your file oppi.mobile.alerts.json" },
   "41-chosen-over-files": { files: { mobile: { url: "https://pi.example.com" }, alerts: { relay: RELAY } }, before: async (look) => { await reached(look); await look.pi.page(({ address, ctx }) => address.save({ url: `https://${NAME}:8443` }, ctx)); await look.pi.page(({ alerts, ctx }) => alerts.choose({ relay: null }, ctx)); }, shows: "Turned off here" },
   "42-alerts-on": { before: async (look) => { await withPhones(look); await look.pi.page(({ alerts, ctx }) => alerts.choose({ relay: "https://push.oppi.chaosdonkey.dev" }, ctx)); }, shows: "One thing is left" },
@@ -133,8 +145,23 @@ const STATES: Record<string, State> = {
   "47-sidebar-icons-off": { before: gardens(false), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },
   "48-sidebar-icons-on": { before: gardens(true), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },
   "50-settings-row": { before: withPhones, path: "/-/~settings?app=pi.coding.app", see: async ({ page }) => { await page.wait("document.querySelector('[data-oppi-row]') !== null"); await page.evaluate("document.querySelector('[data-oppi-row]').scrollIntoView({ block: 'center' })"); }, shows: "2 devices" },
-  "51-inbox-notice": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", shows: "Not you? Unpair it." },
-  "52-inbox-notice-open": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", see: async ({ page }) => { await page.wait(has("Not you? Unpair it.")); await page.evaluate("document.querySelector('[data-coding-inbox-row]').click()"); }, shows: "It's mine" },
+  "51-inbox-notice": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", shows: "“Ann's iPhone”." },
+  "52-inbox-notice-open": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", see: async ({ page }) => { await page.wait(has("“Ann's iPhone”.")); await page.evaluate("document.querySelector('[data-coding-inbox-row]').click()"); }, shows: "It's mine" },
+  "37-first-open-to-the-internet": { before: async (look) => { await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` }, [8443])); }, shows: "So it isn't in use yet." },
+  "60-card-no-tailscale": { card: true, shows: "Tailscale isn't on this computer." },
+  "61-card-one-command": { card: true, before: tailscale(), shows: "One command is missing. " },
+  "73-card-use-this-address": { card: true, before: async (look) => { await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` })); }, shows: "Use this address" },
+  "62-card-show-code": { card: true, before: reached, shows: "Show code" },
+  "63-card-code": { card: true, before: reached, see: code, shows: "Only you see this code" },
+  "64-card-cant-scan": { card: true, before: reached, see: async (look) => { await code(look); await look.page.evaluate("document.querySelector('[data-oppi-stuck]').click()"); }, shows: "Copy link" },
+  "65-card-paired": { card: true, before: reached, see: async (look) => { await pairs(look, "Ann's iPhone", await codeInCard(look)); }, shows: "Turn on Alerts in Settings, Oppi." },
+  "66-card-waits": { card: true, before: withPhones, see: async (look) => { await scripted(look.pi, "Ben's iPhone", { showsApprovalCode: true }).pair(await codeInCard(look)); }, shows: "only if your new device shows" },
+  "67-card-code-in-another-tab": { card: true, before: async (look) => { await reached(look); await oppiPair(look.pi); }, shows: "it can't be shown again" },
+  "68-card-address-broken": { card: true, before: async (look) => { await withPhones(look); names.set(NAME, 9); }, shows: "Nothing answers at" },
+  "69-card-open-to-the-internet": { card: true, before: async (look) => { await tailscale()(look); look.pi.tailscale.serve(serving({ 8443: `http://127.0.0.1:${look.gate}` }, [8443])); }, shows: "So it isn't in use yet." },
+  "72-card-reached-again": { card: true, before: async (look) => { await withPhones(look); }, see: async ({ pi, page }) => { names.set(NAME, 9); await pi.page(({ address, ctx }) => address.check({}, ctx)); await page.wait(has("Nothing answers at")); names.set(NAME, front.port); }, shows: "Your phone can reach this Pi again." },
+  "70-card-somebody-else": { card: true, guest: true, before: withPhones, shows: "Only the person this Pi was set up for can do this." },
+  "71-card-inside-the-app": { card: true, before: withPhones, provider: "oppi.mobile", shows: "inside the Oppi app can't" },
   "53-inside-the-app": { before: withPhones, provider: "oppi.mobile", shows: "inside the Oppi app can't" },
 };
 
@@ -146,15 +173,20 @@ let taken: ReturnType<typeof createServer> | undefined;
 const says = (head: string) => `HTTP/1.1 ${head}\r\nConnection: close\r\n\r\n`;
 const named = certificate(NAME);
 named.trust();
+const other = certificate(OTHER);
+other.trust();
 const [front, second, stranger, toRoam, elsewhere, nothing, older] = await Promise.all([
   httpsFront(named, () => gateNow),
-  httpsFront(cert, () => gateNow),
+  httpsFront(other, () => gateNow),
   httpsFront(certificate(), () => gateNow),
   httpsFront(cert, () => roamPort),
   httpsFront(cert, () => `${says("200 OK")}hello`),
   httpsFront(cert, () => says("502 Bad Gateway")),
   httpsFront(named, () => says("502 Bad Gateway")),
 ]);
+
+names.set(OTHER, second.port);
+const onlyHere = await httpsFront(cert, () => gateNow);
 
 let failed = 0;
 for (const [name, its] of Object.entries(STATES)) {
@@ -167,9 +199,12 @@ for (const [name, its] of Object.entries(STATES)) {
   try {
     await made.roam.as(made.ann, async (ctx) => withTicks(await ctx.get(Person, { person: made.ann.person }), "rename")?.renamePerson({ name: "Ann" }, ctx));
     await its.before?.(look);
+    const talk = its.card ? await talks(look) : undefined;
+    const path = talk?.path ?? its.path;
+    const who = its.guest && talk ? await person(made.roam.server, { name: "Ben", in: [talk.project as never], role: "admin" }, context) : undefined;
     for (const [where, size] of [["1280", DESK], ["390", HAND]] as const) {
-      const page = await openPage(made, { size, ...(its.path ? { path: its.path } : {}), ...(its.provider ? { provider: its.provider } : {}) });
-      await page.wait(its.path ? "document.body.textContent.length > 100" : "document.querySelector('[data-oppi-page]') !== null");
+      const page = await openPage(made, { size, ...(who ? { who } : {}), ...(path ? { path } : {}), ...(its.provider ? { provider: its.provider } : {}) });
+      await page.wait(talk ? "document.querySelector('[data-oppi-card]') !== null" : its.path ? "document.body.textContent.length > 100" : "document.querySelector('[data-oppi-page]') !== null");
       // What was found out moves what is below it: a click before that may miss.
       if (!its.path) {
         await page.wait("!document.querySelector('[data-oppi-status=wait]')");
@@ -180,7 +215,7 @@ for (const [name, its] of Object.entries(STATES)) {
       if (!seen) failed += 1;
       await wait(400);
       const tall = Math.min(2400, Math.max(size.height, await page.evaluate<number>("Math.max(document.documentElement.scrollHeight, (document.querySelector('[data-oppi-page]')?.getBoundingClientRect().bottom ?? 0) + scrollY + 40)")));
-      await page.size({ ...size, height: Math.ceil(tall) });
+      if (!talk) await page.size({ ...size, height: Math.ceil(tall) });
       for (const scheme of ["light", "dark"] as const) {
         await page.colorScheme(scheme);
         await wait(350);

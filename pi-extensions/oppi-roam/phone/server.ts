@@ -13,6 +13,7 @@ import {
   PI_WORKSPACE,
   type PiRoamPrincipal,
   reportError,
+  type RequestId,
   type SignInId,
   TOKEN_PROTOCOL,
   until,
@@ -205,6 +206,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     };
     /** Asks the owner at the desktop too, whose phones may all be lost; undefined while this part isn't running. */
     let askDesktop: ((approval: PairingApproval) => void) | undefined;
+    /** The open request about each device that waits, by its approval. */
+    const asked = new Map<string, RequestId>();
     let reconcileMissing: (() => Promise<void>) | undefined;
     let devices: Devices | undefined;
     /** The parts of this plugin that hear what the app's event stream does (`PhoneSide`). */
@@ -432,6 +435,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     own.contribute(PhoneSide, {
       gate: gateNow,
       waiting: () => (devices?.pairing.list() ?? []).map(withShows),
+      asked: (approval) => asked.get(approval),
       everPaired: () => devicesNow().everPaired,
       invite: (at) => devicesNow().invite(at, "Pi Roam"),
       hear: (listener) => {
@@ -460,8 +464,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           },
           root,
         );
+        asked.set(approval.id, request);
         const { outcome } = await root.get(RequestOutcomeOf, { request });
-        const { kind } = await until(outcome, (now) => now.kind !== "open", root);
+        const { kind } = await until(outcome, (now) => now.kind !== "open", root).finally(() => asked.delete(approval.id));
         if (kind === "resolved") devices?.approveAtDesktop(approval);
         else if (kind === "declined") devices?.pairing.deny(approval.id, "desktop");
       };

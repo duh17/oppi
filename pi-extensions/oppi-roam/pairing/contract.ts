@@ -1,7 +1,7 @@
-// What the page "Oppi" in Pi's Settings asks of the server, in three objects a card elsewhere could hold as well: the
-// address phones come by and its check, a phone's pairing with the devices there are, and the relay of alerts. Each is the
-// owner's alone, and what they do is refused to a page a phone opened (`ownBrowser` in `server.ts`). Data only: the page and
-// the server load it.
+// What the page "Oppi" in Pi's Settings and the card in a chat (`card.tsx`) ask of the server, in three objects: the address
+// phones come by and its check, a phone's pairing with the devices there are, and the relay of alerts. Each is the owner's
+// alone, and what they do is refused to a page a phone opened (`ownBrowser` in `server.ts`). Data only: the page and the
+// server load it.
 
 import { arr, bool, int, method, nul, obj, oneOf, opt, Server, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { oppiMobile } from "../plugin.ts";
@@ -11,8 +11,11 @@ const Url = str({ max: 1024 });
 const From = oneOf("file", "page", "none");
 
 export const Reached = oneOf("here", "name", "unreachable", "slow", "certificate", "noHttps", "nothing", "roam", "elsewhere");
-/** One try of an address. `port`: ours is closed, for another program has it. */
-export const Checked = obj({ url: Url, result: union([Reached, oneOf("port")]), at: int() });
+/**
+ * One try of an address. `port`: ours is closed, for another program has it. `open`, of one that leads here while none is in
+ * use: the whole internet reaches it by Tailscale Funnel, or that can't be found out. It isn't saved before the owner says so.
+ */
+export const Checked = obj({ url: Url, result: union([Reached, oneOf("port")]), at: int(), open: opt(oneOf("yes", "unknown")) });
 export type Checked = Static<typeof Checked>;
 
 /** Tailscale here (`tailscale.ts`). */
@@ -40,6 +43,9 @@ export const AddressNow = obj({
 });
 export type AddressNow = Static<typeof AddressNow>;
 
+/** The page itself, an app no list of apps offers. */
+export const OppiPage = oppiMobile.app("setup");
+
 export const PhoneAddress = oppiMobile.remote("phone-address", {
   version: 1,
   params: {},
@@ -50,8 +56,12 @@ export const PhoneAddress = oppiMobile.remote("phone-address", {
   methods: {
     /** Asks Tailscale. Nothing runs between two calls. */
     look: method(nul(), Tailscale),
-    /** Tries an address, the one in force when none is named. The first that leads here is saved; another waits for `save`. */
-    check: method(obj({ url: opt(Url) }), Checked),
+    /**
+     * Tries an address, the one in force when none is named. `take`: saves it when it leads here, none was in use when the
+     * try began, and it is neither `open` nor good on this computer alone. A page says so only for what its owner is doing:
+     * a press, or the missing step it showed and then saw done. Any other waits for `save`.
+     */
+    check: method(obj({ url: opt(Url), take: opt(bool()) }), Checked),
     /** Saves an address `check` found to lead here just now. */
     save: method(obj({ url: Url })),
     /** Goes back to what the file says. */

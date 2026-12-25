@@ -9,18 +9,18 @@ import { messages } from "../phone/messages.ts";
 import { oppiMobile } from "../plugin.ts";
 import { AddressPart } from "./address.tsx";
 import { AlertsPart } from "./alerts.tsx";
-import { PhoneAddress, PhonePairing } from "./contract.ts";
+import { card } from "./card.tsx";
+import { OppiPage, PhoneAddress, PhonePairing } from "./contract.ts";
 import { DevicesPart } from "./devices.tsx";
 import { ExtrasPart } from "./extras.tsx";
 import { PairPart } from "./pair.tsx";
 import styles from "./pairing.module.css";
 import { PhoneIcon } from "./phone-icon.tsx";
 
-const OppiPage = oppiMobile.app("setup");
-
 export function pairingPage(self: FacetSelf): void {
   self.contribute(PiSettings, [{ slot: "this-pi", part: oppiMobile.id("setup"), order: 20, component: OppiRow }]);
   appView(self, { id: OppiPage, title: messages.message("oppiTitle"), icon: PhoneIcon, component: OppiView, listed: false });
+  card(self);
 }
 
 const NOW = ["now"] as const;
@@ -60,8 +60,8 @@ function OppiView({ focus }: AppProps) {
   if (focus !== null || me === null || me === undefined) return null;
   if (!owner) return <NotAvailable />;
   if (theirs.kind === "loading") return null;
-  /** An owner, but not the one phones act as. */
-  const why = theirs.kind === "unavailable" ? (theirs.why ?? t("machineOwnerOnly")) : undefined;
+  /** An owner, but not the one phones act as; without a reason, Oppi isn't there now. */
+  const why = theirs.kind === "unavailable" ? (theirs.why ?? t("oppiGone")) : undefined;
   return (
     <div className={styles.app}>
       <div className={styles.page} data-oppi-page="">
@@ -73,7 +73,7 @@ function OppiView({ focus }: AppProps) {
           <Text data-oppi-not-yours="">{why}</Text>
         ) : refused === undefined ? (
           <>
-            <AddressPart onRefused={setRefused} />
+            <AddressPart onAnswer={setRefused} />
             <DevicesPart />
             <PairPart />
             <AlertsPart />

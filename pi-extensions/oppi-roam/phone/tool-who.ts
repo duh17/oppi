@@ -20,7 +20,8 @@ export const SessionInbox = plugin("pi.agent-to-agent").remote("inbox", {
 /** How long to wait for it: a Pi that serves it has it at once. */
 const INBOX_MS = 5_000;
 
-const partiesIn = async (session: string, ctx: Ctx) =>
+/** Who has a role in `session`, and from where. */
+export const partiesIn = async (session: string, ctx: Ctx) =>
   (await until((await ctx.get(ShareList, { workspace: session as WorkspaceId, thing: "" as never })).list, () => true, ctx)).rows;
 
 /** The only person let in to `session`; undefined when anybody else is, a group or another owner of the Pi too. */

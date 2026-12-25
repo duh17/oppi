@@ -774,10 +774,11 @@ it("takes the tools away by the setting, and gives them back", async () => {
 
 it("gives a running chat's agent the tools by the tick, from its next turn, and the answer to a question still open without them", async () => {
   const extras = (name: "choose" | "decide", args: object) => pi.server.host.root(async (ctx) => ((await ctx.get(Extras, {})) as any)[name](args, ctx), context);
-  const looks = callAnswer("codemode", { code: 'try { return await api("oppi__question") } catch (error) { return error.message }' });
+  // Without them Roam may answer with what else is named so.
+  const looks = callAnswer("codemode", { code: 'try { return "looked: " + JSON.stringify(await api("oppi__question")) } catch (error) { return "looked: " + error.message }' });
   const note = join(folder, "request.txt");
   const reading = callAnswer("codemode", { code: `return await tools.oppi__question__read({ request: (await tools.bash({ command: "cat '${note}'" })).output.trim() })` });
-  const lookups = async (session: string) => (await heard(session)).filter((text) => /oppi__question/.test(text) && !/"next"/.test(text));
+  const lookups = async (session: string) => (await heard(session)).filter((text) => /looked: /.test(text));
   // A new install.
   await extras("decide", { before: false });
   const session = await working(looks, "Looked.", looks, "Looked.", asks(water), "Asked.", looks, "Looked.", reading, "Noted.");
@@ -796,7 +797,7 @@ it("gives a running chat's agent the tools by the tick, from its next turn, and 
   assert.deepEqual(await has(3), [false, true]);
   // The same after a restart, and another chat has none.
   await pi.restart();
-  assert.match(await hears(await working(looks, "Looked."), /oppi__question/), /no namespace or tool/);
+  assert.doesNotMatch(await hears(await working(looks, "Looked."), /looked: /), /oppi__question__(ask|read)/);
   writeFileSync(note, String(id));
   await cardAnswer(session, id, { q0: "Yes, 10 minutes" });
   await hears(session, /"picked":\["Yes, 10 minutes"\]/);

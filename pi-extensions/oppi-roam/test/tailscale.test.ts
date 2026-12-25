@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AddressNow, Checked } from "../pairing/contract.ts";
-import { connectionOf, HELP, stepsOf } from "../pairing/connection.ts";
+import { connectionOf, HELP, isOnlyHere, nextOf, stepsOf } from "../pairing/connection.ts";
 import { inForce } from "../pairing/settings.ts";
 import { Questions } from "../pairing/reach.ts";
 import { servedOf, statusOf } from "../pairing/tailscale.ts";
@@ -54,6 +54,10 @@ it("says one thing to do at a time, to a person and in the same words to an agen
   const ready = connectionOf(now, { kind: "ready", name: NAME, offer }, null);
   const [step] = stepsOf(ready, 0, 0, false);
   assert.deepEqual([step?.command, step?.words], [offer.command, `Tailscale runs here as ${NAME}. One command is missing. It gives this Pi an address that only devices in your tailnet can reach.`]);
+  // One that leads here already is no step anybody just did: it waits for a press, and an agent says so.
+  const left = connectionOf(now, { kind: "ready", name: NAME, served: { url, open: false } }, here(url));
+  assert.deepEqual([left.tone, left.use, left.wants], ["todo", url, undefined]);
+  assert.match(nextOf(left, 0, 0), /presses Use this address/);
   const inUse = { ...now, url, from: "page" as const };
   assert.deepEqual(stepsOf(connectionOf(inUse, undefined, here(url)), 2, 0, true).map(({ state, words }) => [state, words]), [["done", "Your phone can reach this Pi"], ["done", "2 devices are paired."], ["done", "Alerts are on for this Pi."]]);
   assert.equal(stepsOf(connectionOf(inUse, undefined, here(url)), 1, 1, true)[1]?.state, "next");
@@ -64,6 +68,7 @@ it("says one thing to do at a time, to a person and in the same words to an agen
   const open = connectionOf(inUse, { kind: "ready", name: NAME, served: { url, open: true }, offer }, here(url));
   assert.deepEqual([open.tone, open.command, open.help], ["bad", offer.command, "funnel"]);
   for (const result of ["name", "unreachable", "slow", "certificate", "noHttps", "nothing", "roam", "elsewhere", "port"] as const) assert.ok(stepsOf(connectionOf(inUse, undefined, here(url, result)), 0, 0, false)[0]?.words.length, result);
+  assert.deepEqual(["https://localhost.", "https://a.localhost:1", "https://127.0.0.1", "https://localhost.example"].map(isOnlyHere), [true, true, true, false]);
   assert.ok(Object.values(HELP).every((each) => each.startsWith("https://")));
 });
 

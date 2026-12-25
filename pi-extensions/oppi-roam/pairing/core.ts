@@ -2,7 +2,7 @@
 // and the gate's door while one goes on. Nothing here asks who calls: `server.ts` does.
 
 import { createServer } from "node:net";
-import { type Context, type FacetHost, invalid, type JsonValue, type MessageData, type NativeWatchable, type PiRoamPrincipal, reportError, type RegistryTable, type Writable, contribute, untilAborted, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { type Context, type FacetHost, invalid, type JsonValue, type MessageData, type NativeWatchable, type PiRoamPrincipal, reportError, type RegistryTable, type RequestId, type Writable, contribute, untilAborted, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRequest, ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { canonicalJson, type JsonRecord } from "../core/oppi.js";
 import { lasting } from "../inbox/lasting.ts";
@@ -12,10 +12,11 @@ import { messages } from "../phone/messages.ts";
 import { codeIn } from "../phone/pair-request.ts";
 import { PairedPhones, PhoneSide } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
-import type { Checked, CodeNow, Tailscale, Waiting } from "./contract.ts";
+import { isOnlyHere } from "./connection.ts";
+import type { AddressNow, Checked, CodeNow, Tailscale, Waiting } from "./contract.ts";
 import { Extras } from "./extras.ts";
 import { Checking, composeChecking, Questions, reach } from "./reach.ts";
-import { filesOf, isAddress, Settings, SettingsStore } from "./settings.ts";
+import { type Field, filesOf, isAddress, type PhoneSettings, Settings, SettingsStore } from "./settings.ts";
 import { tailscaleNow } from "./tailscale.ts";
 
 /** How long a found address can be saved. */
@@ -33,12 +34,28 @@ export const refusal = (key: Key) => invalid("args", `oppi.mobile: ${key}`, { me
 export function addressFrom(typed: string): string {
   const text = typed.trim();
   const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
-  if (url === null || url.hostname === "") throw refusal("addressNone");
+  // "pi.example.com." is the same name, spelled out.
+  const host = url?.hostname.replace(/\.+$/, "");
+  if (url === null || !host) throw refusal("addressNone");
   if (url.protocol !== "https:") throw refusal("addressHttps");
   if (url.username || url.password || url.search || url.hash || url.pathname !== "/") throw refusal("addressPlain");
-  return url.origin;
+  return `https://${host}${url.port ? `:${url.port}` : ""}`;
 }
 export const originOf = ({ url }: Address): string => new URL(url).origin;
+
+/** Where a setting in force comes from. */
+export const fromOf = (now: PhoneSettings, field: Field, value: unknown) => (now.chosen.includes(field) ? "page" : value === undefined ? "none" : "file");
+
+/** The address in force. `roam`: Pi Roam's own port. */
+export const addressNow = (now: PhoneSettings | undefined, core: Core | undefined, roam: number | undefined): AddressNow => ({
+  url: now?.address ? originOf(now.address) : null,
+  from: now ? fromOf(now, "address", now.address) : "none",
+  file: now?.file.address ? originOf(now.file.address) : null,
+  port: now?.port ?? 0,
+  roam: roam ?? 0,
+  portTaken: core?.portTaken ?? false,
+  pages: now?.pages ?? false,
+});
 
 export type Core = {
   readonly checked: Checked | null;
@@ -49,13 +66,19 @@ export type Core = {
   /** A new invite for one phone; the one before stops working. The only way there is one, for the page and `oppi-pair`. */
   newInvite(): Promise<{ readonly code: string; readonly link: string; readonly until: number }>;
   look(): Promise<Tailscale>;
+  /** The request in Pi Roam's Inbox about the device that waits as `approval`, once it stands there. */
+  asked(approval: string): RequestId | undefined;
   /** `visitor`: the page that asks. Without a saved address the gate is open during the try, and closes at once when it leaves. */
-  check(visitor: object, url: string | undefined, ctx: Context): Promise<Checked>;
+  check(visitor: object, asked: { readonly url?: string | undefined; readonly take?: boolean | undefined }, ctx: Context): Promise<Checked>;
   leave(visitor: object): void;
   save(url: string, ctx: Context): Promise<void>;
   otherPort(ctx: Context): Promise<void>;
 };
 export const PairingCore = oppiMobile.registry<Core, Core | undefined>("pairing-core", { version: 1 });
+export const coreOf = (value: Core | undefined): Core => {
+  if (value === undefined) throw refusal("notReady");
+  return value;
+};
 const composeCore = (table: RegistryTable<Core>) => table[0]?.value;
 
 const isFree = (port: number) =>
@@ -110,9 +133,19 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
       if (asking.size === 0) checking.set(0);
     };
 
-    /** Tries `address` with the gate open. */
-    const tryIt = async (visitor: object, address: Address, ctx: Context): Promise<Checked> => {
+    /** Whether the whole internet reaches `url`, which leads here. Only names of a tailnet can be opened so. */
+    const openTo = async (url: string): Promise<Checked["open"]> => {
+      const now = await tailscaleNow(settingsNow().port, url);
+      const served = now.kind === "ready" ? now.served : undefined;
+      if (served?.url === url) return served.open ? "yes" : undefined;
+      return new URL(url).hostname.endsWith(".ts.net") ? "unknown" : undefined;
+    };
+
+    /** Tries `address` with the gate open. `take`: the caller's owner is at it, so a first one is saved. */
+    const tryIt = async (visitor: object, address: Address, take: boolean, ctx: Context): Promise<Checked> => {
       const mark = new AbortController();
+      // One that goes during the try was taken away on purpose.
+      const first = take && settingsNow().address === undefined;
       try {
         const { port } = settingsNow();
         const { gate } = sideNow();
@@ -125,12 +158,13 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
         const url = originOf(address);
         const inUse = settingsNow().address;
         const result = gate.value?.port === port && gate.value.open ? await reach(address, questions, runtime.value.listening()?.port, mark.signal) : ("port" as const);
-        const checked: Checked = { url, result, at: Date.now() };
+        // Only the first address is saved without a press, so only there it matters who else reaches it.
+        const open = result === "here" && inUse === undefined ? await openTo(url) : undefined;
+        const checked: Checked = { url, result, at: Date.now(), ...(open ? { open } : {}) };
         // Left meanwhile: nothing is saved behind anybody's back.
         if (result === "here" && asking.has(mark)) {
           found.set(url, checked.at);
-          // The first address needs no second press; one that takes another's place does.
-          if (settingsNow().address === undefined) await core.value.save(url, ctx);
+          if (first && settingsNow().address === undefined && !open && !isOnlyHere(url)) await core.value.save(url, ctx);
         }
         // What another address came to says nothing about the one in use: only who asked is told.
         core.set({ ...core.value, ...(inUse === undefined || originOf(inUse) === url ? { checked } : {}), portTaken: result === "port" });
@@ -165,6 +199,7 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
         core.set({ ...core.value, code: { code: invite.code, state: "open", name: "" } });
         return { code: invite.code, link: made.url, until: made.expiresAt };
       },
+      asked: (approval) => side.value?.asked(approval),
       look: () =>
         (looking ??= (async () => {
           const { port, address } = settingsNow();
@@ -176,14 +211,15 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
         })().finally(() => {
           looking = undefined;
         })),
-      check: async (visitor, typed, ctx) => {
+      check: async (visitor, { url: typed, take = false }, ctx) => {
         const { address, file } = settingsNow();
         const url = typed === undefined ? undefined : addressFrom(typed);
         // One the file names keeps its certificate's pin.
         const target = [address, file.address].find((each) => each !== undefined && (url === undefined || originOf(each) === url)) ?? (url === undefined ? undefined : { url });
         if (target === undefined) throw refusal("addressNone");
-        const key = originOf(target);
-        const running = trying.get(key) ?? tryIt(visitor, target, ctx).finally(() => trying.delete(key));
+        // A press never joins a try that saves nothing.
+        const key = `${take} ${originOf(target)}`;
+        const running = trying.get(key) ?? tryIt(visitor, target, take, ctx).finally(() => trying.delete(key));
         trying.set(key, running);
         return running;
       },

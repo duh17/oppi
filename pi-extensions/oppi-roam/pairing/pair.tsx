@@ -1,38 +1,58 @@
 // "Pair a phone": the code to scan, made at the press and kept nowhere but in this component. It goes at once when a device
 // used it, when it ran out, when another took its place, and with the page.
 
-import { Button, ButtonLink, CopyButton, Text } from "@earendil-works/elanor-react";
+import { Button, CopyButton, Link, Text } from "@earendil-works/elanor-react";
 import { ErrorLine, type Held, PageConnection, plugin, useAction, useHeld, useMessages, usePageSlot, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { QrCode } from "@earendil-works/pi-roam/v1/web/things";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { messages } from "../phone/messages.ts";
 import { APP_STORE, PhoneAddress, PhonePairing } from "./contract.ts";
 import styles from "./pairing.module.css";
 
-/** Which code this page showed last, by its number, never the code: when Oppi starts anew under it, the page can say that it is gone. */
-const Shown = plugin("oppi.mobile").pageSlot<string>("code-shown", { initial: "" });
+/** Which code was shown last and where, by its number, never the code: when Oppi starts anew under it, that place can say that it is gone. */
+const Shown = plugin("oppi.mobile").pageSlot<{ readonly where: string; readonly code: string }>("code-shown", { initial: { where: "", code: "" } });
 
 const READ = ["devices", "code"] as const;
 const NOW = ["now"] as const;
 type PairingHeld = Held<typeof PhonePairing, typeof READ>;
 
 export function PairPart() {
+  const { t } = useMessages(messages);
   const address = useHeld(PhoneAddress, {}, NOW);
   const hold = useHeld(PhonePairing, {}, READ);
   if (address.kind !== "ready" || hold.kind !== "ready") return null;
-  return <Pair held={hold.held} ready={address.held.data.now.url !== null} />;
+  const more = Boolean(hold.held.data.devices?.length);
+  return <Pair again={t("pairNew")} first={t(more ? "pairShowMore" : "pairShow")} held={hold.held} notYou={t("pairUsed")} ready={address.held.data.now.url !== null} />;
 }
 
 type Made = { readonly code: string; readonly link: string; readonly until: number };
+type PairProps = {
+  readonly held: PairingHeld;
+  /** Whether there is an address for a code. */
+  readonly ready: boolean;
+  /** The button's words before there was a code, and after. */
+  readonly first: string;
+  readonly again: string;
+  /** What to do about a paired device that isn't theirs. */
+  readonly notYou: string;
+  /** The session of the card in a chat. What became of a code is told by the card that showed it alone: the next one is about something else. */
+  readonly session?: string;
+  /** What stands under a code while it shows, and once a device is paired by it. */
+  readonly note?: string;
+  readonly after?: ReactNode;
+};
 
-function Pair({ held, ready }: { readonly held: PairingHeld; readonly ready: boolean }) {
+export function Pair({ held, ready, first, again, notYou, session, note, after }: PairProps) {
   const { t } = useMessages(messages);
   const action = useAction(held);
   const { code: now, devices } = held.data;
   const [made, setMade] = useState<Made>();
   const [seen, setSeen] = useState("");
   const [ranOut, setRanOut] = useState(false);
-  const [before, setBefore] = usePageSlot(Shown);
+  const where = session ?? "page";
+  const [slot, setSlot] = usePageSlot(Shown);
+  const before = slot.where === where ? slot.code : "";
+  const setBefore = (code: string) => setSlot({ where, code });
   const connection = useRegistry(PageConnection);
   const online = connection === undefined || connection === "connected";
   const live = made !== undefined && now?.code === made.code && now.state === "open";
@@ -57,17 +77,16 @@ function Pair({ held, ready }: { readonly held: PairingHeld; readonly ready: boo
     setBefore("");
   };
   const shows = live && online && made.link !== "" && !ranOut;
+  /** What the code shown here came to; on the page it stays true once that was drawn anew. */
+  const its = shows || now === null || now.code !== (made?.code ?? (session === undefined ? before : undefined)) ? undefined : now;
   const words = (() => {
     if (shows) return undefined;
     if (!online) return before === "" ? undefined : t("pairOffline");
     if (ranOut) return t("pairExpired");
-    // What a code came to stays true once this page was drawn anew.
-    if (now !== null && now.code === (made?.code ?? before)) {
-      if (now.state === "waiting") return t("pairWaits", now.name);
-      if (now.state === "paired") return `${t("pairDone", now.name)} ${t("pairUsed")}`;
-      if (now.state === "declined") return t("pairDeclined", now.name);
-      if (now.state === "gone") return t("pairExpired");
-    }
+    if (its?.state === "waiting") return t("pairWaits", its.name);
+    if (its?.state === "paired") return `${t("pairDone", its.name)} ${notYou}`;
+    if (its?.state === "declined") return t("pairDeclined", its.name);
+    if (its?.state === "gone") return t("pairExpired");
     if (before !== "" && before !== now?.code) return t("pairGone");
     // Made in another tab, or here before the page was loaded again.
     return now?.state === "open" ? t("pairElsewhere") : undefined;
@@ -75,10 +94,12 @@ function Pair({ held, ready }: { readonly held: PairingHeld; readonly ready: boo
   return (
     <section className={styles.part} data-oppi-pair="">
       <output aria-live="polite" className={styles.outcome} data-oppi-code-state={now?.state ?? ""}>{words}</output>
+      {its?.state === "paired" ? after : null}
       {shows ? (
         <Code
           key={made.code}
           made={made}
+          note={note}
           onHide={hide}
           onNew={() => void make()}
           onOver={() => {
@@ -89,7 +110,7 @@ function Pair({ held, ready }: { readonly held: PairingHeld; readonly ready: boo
         />
       ) : (
         <Button className={styles.start} data-oppi-new-code="" disabled={!ready || !online || devices === null} onClick={() => void make()} pending={action.pending}>
-          {t(words !== undefined ? "pairNew" : devices?.length ? "pairShowMore" : "pairShow")}
+          {words !== undefined ? again : first}
         </Button>
       )}
       {ready && devices !== null ? null : <Text className={styles.muted}>{t(devices === null ? "pairLocked" : "pairFirst")}</Text>}
@@ -100,7 +121,7 @@ function Pair({ held, ready }: { readonly held: PairingHeld; readonly ready: boo
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-function Code({ made, pending, onNew, onHide, onOver }: { readonly made: Made; readonly pending: boolean; readonly onNew: () => void; readonly onHide: () => void; readonly onOver: () => void }) {
+function Code({ made, note, pending, onNew, onHide, onOver }: { readonly made: Made; readonly note: string | undefined; readonly pending: boolean; readonly onNew: () => void; readonly onHide: () => void; readonly onOver: () => void }) {
   const { t } = useMessages(messages);
   const [left, setLeft] = useState(() => made.until - Date.now());
   const [stuck, setStuck] = useState(false);
@@ -116,10 +137,10 @@ function Code({ made, pending, onNew, onHide, onOver }: { readonly made: Made; r
   }, [made]);
   return (
     <div className={styles.card} data-oppi-code="">
-      <div className={styles.qr}><QrCode label={t("pairCode")} text={made.link} /></div>
+      <Scan label={t("pairCode")} text={made.link} />
       <div className={styles.beside}>
         <Text>{t("pairHow")}</Text>
-        <ButtonLink className={styles.start} density="compact" hierarchy="tertiary" href={APP_STORE} rel="noreferrer" target="_blank">{t("pairStore")}</ButtonLink>
+        <Text><Link href={APP_STORE} rel="noreferrer" target="_blank">{t("pairStore")}</Link></Text>
         <Text className={styles.says}>{t("pairWarning")}</Text>
         <Text className={styles.muted} data-oppi-left=""><span role="timer">{t("pairLeft", clock(Math.max(0, left)))}</span></Text>
         <div className={styles.acts}>
@@ -133,7 +154,57 @@ function Code({ made, pending, onNew, onHide, onOver }: { readonly made: Made; r
             <CopyButton className={styles.start} data-oppi-link="" hierarchy="secondary" value={() => made.link}>{t("pairCopy")}</CopyButton>
           </div>
         ) : null}
+        {note === undefined ? null : <Text className={styles.muted}>{note}</Text>}
       </div>
     </div>
   );
+}
+
+/** An invite is a long text, so its code has more than a hundred squares on a side: a phone reads it at arm's length from about this size on. */
+const SCAN_PX = 400;
+const LEAST_PX = 280;
+/** What a list that scrolls fades out at its two ends, with the edge of the window's own bars (`.qr`'s scroll margins). */
+const FADED_PX = 112;
+/** What `element` scrolls in. */
+const scrollerOf = (element: Element): Element => {
+  for (let at = element.parentElement; at !== null; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  return document.documentElement;
+};
+/**
+ * The code to scan, at least `SCAN_PX` wide where there is room and else as large as the room, in Roam's white edge. Each
+ * square is a whole number of the screen's own dots, so all are alike and sharp. All of it is in sight once it shows.
+ */
+function Scan({ text, label }: { readonly text: string; readonly label: string }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState(SCAN_PX);
+  useLayoutEffect(() => {
+    const around = own.current?.parentElement;
+    const squares = own.current?.querySelector("svg")?.viewBox.baseVal.width;
+    if (!around || !squares) return;
+    const scroller = scrollerOf(around);
+    const fit = () => {
+      const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(around);
+      const width = around.clientWidth - Number.parseFloat(paddingInlineStart) - Number.parseFloat(paddingInlineEnd);
+      const room = Math.min(width, scroller.clientHeight - FADED_PX);
+      const dots = (px: number) => (px * devicePixelRatio) / squares;
+      const whole = (dots: number) => (dots * squares) / devicePixelRatio;
+      const wide = whole(Math.ceil(dots(SCAN_PX)));
+      const fits = wide <= room ? wide : whole(Math.floor(dots(room)));
+      setSide(fits >= LEAST_PX ? fits : Math.min(width, whole(Math.ceil(dots(LEAST_PX)))));
+    };
+    const watch = new ResizeObserver(fit);
+    watch.observe(around);
+    watch.observe(scroller);
+    fit();
+    return () => watch.disconnect();
+  }, [text]);
+  // A chat keeps its end in sight as something in it grows, which would push the code out at the top. It does so after the
+  // first frame, so this comes after the second.
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => own.current?.scrollIntoView({ block: "nearest" }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [text]);
+  return <div className={styles.qr} data-oppi-scan="" ref={own} style={{ inlineSize: side }}><QrCode label={label} text={text} /></div>;
 }

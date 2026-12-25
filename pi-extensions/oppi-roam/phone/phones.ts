@@ -1,7 +1,7 @@
 // The paired phones as the plugin's other parts see them, and what those parts add to what the app is told of this Pi.
 // Registries, so a part neither holds the phone part nor stops it.
 
-import type { Context, NativeWatchable, PiRoamPrincipal, RegistryTable } from "@earendil-works/pi-roam/v1";
+import type { Context, NativeWatchable, PiRoamPrincipal, RegistryTable, RequestId } from "@earendil-works/pi-roam/v1";
 import type { WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord, PairingApproval } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
@@ -44,6 +44,8 @@ export type PhoneSide = {
   readonly gate: NativeWatchable<GateNow | undefined>;
   /** The devices that wait for a yes. `showsCode`: the device shows the code in `source` itself. */
   waiting(): readonly (PairingApproval & { readonly showsCode: boolean })[];
+  /** The request in Pi Roam's Inbox about the one that waits as `approval`, once it stands there. */
+  asked(approval: string): RequestId | undefined;
   /** Whether a device was ever paired, one that ended too; throws while the devices can't be read. */
   everPaired(): boolean;
   /** `Devices.invite`; throws in words while the devices can't be read. */

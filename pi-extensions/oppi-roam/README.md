@@ -2,6 +2,8 @@
 
 Use Pi Roam from your iPhone or iPad with the Oppi app: your projects, your agents' chats, files and requests, in native views. This plugin is the part that runs on your computer. You need no Oppi server.
 
+**For an agent that helps somebody set this up, pair a device or find out why one doesn't connect:** read `oppi.mobile:set-up` first ([docs/set-up.md](docs/set-up.md)). It is short.
+
 Pictures of the app are in the [App Store](https://apps.apple.com/app/id6759307154).
 
 ## What you need
@@ -20,7 +22,7 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 **It is installed when** `pi-roam plugin list` shows `oppi.mobile` as on.
 
-**First step:** in Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. The page finds the address for your phone and then shows the code to scan: [Set it up](#set-it-up). Three things only you can do: install the app, scan the code with it, and [say yes](#pairing-another-device) to each further device.
+**First step:** write "Set up Oppi on my phone" in a chat of yours. The agent says what is missing and opens a card with the rest ([Ask an agent](#ask-an-agent)). Or do it without one: in Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. The page finds the address for your phone and then shows the code to scan: [Set it up](#set-it-up). Three things only you can do: install the app, scan the code with it, and [say yes](#pairing-another-device) to each further device.
 
 **It works when** the app shows your projects.
 
@@ -83,8 +85,8 @@ Not yet: pins, a place's other settings, terminals. The app hides or leaves empt
 
 In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees it, because every phone paired here acts as them. Others you made owners don't.
 
-1. **Connection** says whether your phone can reach this Pi, and the one thing to do when it can't. With [Tailscale](https://tailscale.com/download) on this computer and on your phone, that is one command to copy. The page looks again every few seconds and goes on by itself.
-2. **Pair a phone** shows a code. Install [Oppi](https://apps.apple.com/app/id6759307154), open it and scan the code. It is for one device and ten minutes, and whoever scans it can use this Pi as you. It goes from the page when it is used or runs out, and when you leave the page. A restart of Pi Roam or an update of this plugin ends an unused code, also one from `oppi-pair`: make a new one.
+1. **Connection** says whether your phone can reach this Pi, and the one thing to do when it can't. With [Tailscale](https://tailscale.com/download) on this computer and on your phone, that is one command to copy. The page looks again every few seconds and goes on by itself. An address that led here before you opened the page is taken only when you press **Use this address**: you may have closed phone access on purpose.
+2. **Pair a phone** shows a code. Install [Oppi](https://apps.apple.com/app/id6759307154), open it and scan the code. It is for one device and ten minutes, and whoever scans it can use this Pi as you. It goes from the page when it is used or runs out, and when you leave the page. A restart of Pi Roam or an update of this plugin ends an unused code: make a new one.
 3. **Phones and iPads** lists your devices: rename one here, or unpair it. A device that waits for a yes shows here too.
 4. **Alerts** are off until you turn them on.
 5. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
@@ -93,7 +95,23 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
 
+An address such as `https://localhost` works on this computer alone. The page says so and doesn't take it.
+
+If Tailscale Funnel is on for the first address, the whole internet can reach it. Then the page doesn't take it by itself and asks you first, also when Tailscale can't say whether it is so.
+
 The page doesn't work inside the Oppi app, not even with `"pages": true`: a phone can't pair another one that way.
+
+### Ask an agent
+
+"Set up Oppi", "pair my new iPad" or "why doesn't my phone connect" is enough, in any chat of the person this Pi was set up for. The agent looks how far it is, says the one next step and offers to run the command if one is missing. Then it opens a card in the chat, with what the page has: what is missing, **Show code**, and **Allow** or **Decline** for a device that waits.
+
+- **The code is for your eyes only.** It shows when you press the button, in that tab alone. It is in nothing the agent reads, nor in the chat, its files or the search. Somebody else who reads the chat sees the card without it.
+- **The agent can't press for you.** It has two tools: a look at how far it is, and opening the card. It reads this Pi's address and how many devices are paired, never their names. An agent that may run shell commands on this computer can do more, as [everywhere](#pairing-another-device).
+- **An agent never makes or draws a code itself.** Only the card and the page Oppi have one.
+- The card says whose agent opened it. If you didn't ask for one, leave it: without your press it makes no code, lets no device in and takes no address. The one exception is an address made while the open card shows the command for it: that one it takes by itself.
+- An old card shows how things are now, never an old code.
+- **Only when you ask.** Each time an agent uses it, you must have written what led to that, and no other person. Messages from other chats' agents may stand in the same turn, unless a guest made that chat: such an agent can bring yours to open the card, not to press in it. In a guest's chat it doesn't work at all.
+- **In a chat others can read,** they read what the agent reads and says. While a step is missing that can be this computer's name in Tailscale.
 
 ## How it works
 
@@ -364,7 +382,7 @@ Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.t
 
 ## Reach it from a phone
 
-The page [Oppi](#set-it-up) finds out what is missing and says it, checks that the address leads to this Pi, and saves it. This is what stands behind it, and the way by hand.
+The page [Oppi](#set-it-up) finds out what is missing and says it, checks that the address leads to this Pi, and saves it when you are setting it up. This is what stands behind it, and the way by hand.
 
 Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once an address is saved. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
 
@@ -382,7 +400,11 @@ By hand, instead of the page, write `oppi.mobile.json` in the Pi's config folder
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate. The server command `oppi-pair` answers the same invite as the page's code; the newest of either is the one that counts.
+`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate.
+
+### Without a browser
+
+For a computer whose Pi Roam nobody opens in a browser: the server command `oppi-pair`, asked over the data folder's private socket, answers the same invite as the page's code. The newest of either is the one that counts, and a restart ends it too. Agents don't use it: they [open the card](#ask-an-agent).
 
 ## Develop
 

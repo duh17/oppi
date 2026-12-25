@@ -53,7 +53,7 @@ export function beforeTicks(dataDir: string): void {
 /** `plugins`: the made-up ones by name, others by their path. */
 export const roam = (...plugins: string[]) => start(plugins, false);
 /** The same, once `prepare` changed the copy of this plugin, given its folder. */
-export const prepared = (prepare: (folder: string) => void) => start([], false, prepare);
+export const prepared = (prepare: (folder: string) => void, ...plugins: string[]) => start(plugins, false, prepare);
 /** The same, but this plugin can be switched off, as an owner may: one under test is required. Its files are in `shared/oppi`. */
 export const switchable = (...plugins: string[]) => start(plugins, true);
 async function start(plugins: readonly string[], shared: boolean, prepare: (folder: string) => void = () => {}) {

@@ -8,6 +8,7 @@ import { icons } from "./icons/server.ts";
 import { SessionFailed } from "./inbox/failed-request.ts";
 import { inbox } from "./inbox/server.ts";
 import { FileReadLimiter } from "./phone/browse.ts";
+import { setupHelp } from "./pairing/help-server.ts";
 import { DevicePaired } from "./pairing/paired-request.ts";
 import { extras } from "./pairing/extras.ts";
 import { pairing } from "./pairing/server.ts";
@@ -27,4 +28,5 @@ export default defineFacet((host, self) => {
   questions(host, fileReads);
   icons(host);
   pairing(host);
+  setupHelp(host);
 });

@@ -11,6 +11,8 @@ import { PhoneIcon } from "./phone-icon.tsx";
 
 const READ = ["devices", "waiting"] as const;
 type DevicesHeld = Held<typeof PhonePairing, typeof READ>;
+/** What answering takes: the card in a chat reads other members beside it. */
+type AnsweringHeld = Pick<DevicesHeld, "plain"> & NonNullable<Parameters<typeof useAction>[0]>;
 
 export function DevicesPart() {
   const { t } = useMessages(messages);
@@ -45,7 +47,7 @@ export function DevicesPart() {
 }
 
 /** One that waits, and when to say yes. The answer goes to its request in Roam's Inbox, whichever is answered first. */
-function Waits({ held, its }: { readonly held: DevicesHeld; readonly its: Waiting }) {
+export function Waits({ held, its }: { readonly held: AnsweringHeld; readonly its: Waiting }) {
   const { t } = useMessages(messages);
   const action = useAction(held);
   const answer = (yes: boolean) => void action.run((ctx) => held.plain.answer({ approval: its.approval, yes }, ctx));

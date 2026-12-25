@@ -14,7 +14,7 @@ import { DevicePaired } from "../pairing/paired-request.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { watchNotices } from "../pairing/notices.ts";
 import type { PairedPhone } from "../phone/phones.ts";
-import { certificate, httpsFront } from "./front.ts";
+import { certificate, httpsFront, namedFront } from "./front.ts";
 import { changing } from "./roam.ts";
 import { freePort, inbox, inviteIn, oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, state, until, wait } from "./setup.ts";
 
@@ -102,7 +102,7 @@ describe("a fresh Pi", () => {
     const stranger = await httpsFront(certificate(), () => gate);
     const plain = createServer((socket) => void socket.on("error", () => {}).end("SSH-2.0-x\r\n")).listen(0, "127.0.0.1");
     await new Promise((resolve) => plain.once("listening", resolve));
-    const tried = (url: string) => its.page(async ({ address, ctx }) => address.check({ url }, ctx));
+    const tried = (url: string) => its.page(async ({ address, ctx }) => address.check({ url, take: true }, ctx));
     // One after the other: each has its own time limit, which many at once on a busy computer could reach.
     const results: Record<string, { result: string }> = {};
     for (const [name, { url }] of Object.entries({ elsewhere, moved, nothing, large, roamPort, renamed: { url: `https://localhost:${(renaming.address() as AddressInfo).port}` }, stranger, plain: { url: `https://localhost:${(plain.address() as AddressInfo).port}` }, name: { url: "https://nobody.invalid" } })) results[name] = await tried(url);
@@ -163,8 +163,16 @@ describe("a fresh Pi", () => {
     // Only the two questions, ever.
     assert.deepEqual([...new Set(tailscale.asked())], ["status --json --peers=false", "serve status --json"]);
 
-    const front = await httpsFront(cert, () => gate);
-    const checked = await its.page(({ address, ctx }) => address.check({ url: front.url }, ctx));
+    // One that names this computer itself leads here, and to no phone: it isn't taken.
+    const own = await httpsFront(cert, () => gate);
+    assert.equal((await its.page(({ address, ctx }) => address.check({ url: own.url, take: true }, ctx))).result, "here");
+    assert.equal((await its.settings())?.address, undefined);
+    await own.close();
+    const front = await namedFront(() => gate);
+    // Only who asks for it has a first address saved.
+    assert.equal((await its.page(({ address, ctx }) => address.check({ url: front.url }, ctx))).result, "here");
+    assert.equal((await its.settings())?.address, undefined);
+    const checked = await its.page(({ address, ctx }) => address.check({ url: front.url, take: true }, ctx));
     assert.deepEqual([checked.result, checked.url], ["here", front.url]);
     assert.deepEqual((await its.settings())?.address, { url: front.url });
     assert.equal(existsSync(join(its.data(), "oppi.mobile.alerts.json")), false);
@@ -173,7 +181,7 @@ describe("a fresh Pi", () => {
     assert.match(await until("the gate", async () => { const got = await raw("/health"); return got.includes("200") && got; }), /"ok":true/);
 
     const first = await its.page(({ pairing, ctx }) => pairing.newCode(ctx));
-    assert.deepEqual([inviteIn(first.link).host, inviteIn(first.link).port], ["localhost", front.port]);
+    assert.deepEqual([inviteIn(first.link).host, inviteIn(first.link).port], ["pi.orchard.example", front.port]);
     assert.ok(first.until - Date.now() <= 10 * 60_000 && first.until - Date.now() > 9 * 60_000);
     const held = await its.page(async ({ address, pairing, alerts }) => JSON.stringify([address.now, address.checked, pairing.devices, pairing.waiting, pairing.code, alerts.relay].map(({ value }: any) => value)));
     assert.match(held, new RegExp(first.code));
@@ -236,7 +244,7 @@ describe("a fresh Pi", () => {
 
   it("changes nothing for phones on the old address while a new one is tried and saved", async () => {
     const now = await its.settings();
-    const front = await httpsFront(cert, () => gate);
+    const front = await namedFront(() => gate, "new.orchard.example");
     const checked = await its.page(({ address, ctx }) => address.check({ url: front.url }, ctx));
     assert.equal(checked.result, "here");
     // Found is not saved: this one would take another's place. And it is no news of the one in use.
@@ -457,7 +465,7 @@ describe("a Pi set up by files", () => {
   });
 
   it("goes over to an address found here, with the certificate's pin left behind, and back", async () => {
-    const front = await httpsFront(cert, () => port);
+    const front = await namedFront(() => port);
     await its.page(async ({ address, ctx }) => {
       assert.equal((await address.check({ url: front.url }, ctx)).result, "here");
       await address.save({ url: front.url }, ctx);

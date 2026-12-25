@@ -1,29 +1,25 @@
 // The page "Oppi" in Pi's Settings on Roam's server: who may use it, what it shows and what its buttons do.
 
-import { type Ctx, contribute, type FacetHost, forbidden, type PiRoamPrincipal, Request, RequestInbox, type SignInId, untilAborted, withTicks } from "@earendil-works/pi-roam/v1";
+import { type Ctx, contribute, type FacetHost, forbidden, type PiRoamPrincipal, Request, type RequestId, type SignInId, untilAborted, withTicks } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { canonicalJson, normalizeDeviceName, parseRelayOrigin } from "../core/oppi.js";
 import { lasting } from "../inbox/lasting.ts";
 import { messages } from "../phone/messages.ts";
-import { codeIn, PairDevice } from "../phone/pair-request.ts";
 import { PairedPhones } from "../phone/phones.ts";
 import { oppiMobile } from "../plugin.ts";
 import { PhoneAddress, PhoneAlerts, PhonePairing } from "./contract.ts";
-import { addressFrom, type Core, originOf, PairingCore, pairingCore, refusal } from "./core.ts";
+import { addressFrom, addressNow, coreOf, fromOf, PairingCore, pairingCore, refusal } from "./core.ts";
 import { phoneExtras } from "./extras.ts";
 import { watchNotices } from "./notices.ts";
 import { admitMachineOwner, MachineOwner, serveMachineOwner } from "./owner.ts";
-import { type Field, filesOf, type PhoneSettings, Settings, SettingsStore } from "./settings.ts";
+import { filesOf, Settings, SettingsStore } from "./settings.ts";
 import { DeviceStore, serveDeviceStore } from "./store.ts";
 
 /** The provider name of a phone's Roam sign-in (`phone/server.ts`). */
 const PHONES = "oppi.mobile";
 /** How long a request of a device that waits may take to stand in the Inbox. */
 const RAISED_MS = 3_000;
-
-/** Where a setting in force comes from. */
-const fromOf = (now: PhoneSettings, field: Field, value: unknown) => (now.chosen.includes(field) ? "page" : value === undefined ? "none" : "file");
 
 export function pairing(host: FacetHost<PiRoamPrincipal>): void {
   pairingCore(host);
@@ -68,10 +64,6 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
         throw forbidden("oppi.mobile: the owner in a browser of their own only", { message: messages.message("ownBrowserOnly") });
     };
   };
-  const coreOf = (value: Core | undefined): Core => {
-    if (value === undefined) throw refusal("notReady");
-    return value;
-  };
 
   host.serve(PhoneAddress, (_params, _principal, _admitted, self) => {
     const mine = ownBrowser(self);
@@ -89,23 +81,15 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
       }
     });
     return {
-      now: self.derive([settings, core], ([now, core]) => ({
-        url: now?.address ? originOf(now.address) : null,
-        from: now ? fromOf(now, "address", now.address) : ("none" as const),
-        file: now?.file.address ? originOf(now.file.address) : null,
-        port: now?.port ?? 0,
-        roam: runtime.value.listening()?.port ?? 0,
-        portTaken: core?.portTaken ?? false,
-        pages: now?.pages ?? false,
-      })),
+      now: self.derive([settings, core], ([now, core]) => addressNow(now, core, runtime.value.listening()?.port)),
       checked: self.derive([core], ([now]) => now?.checked ?? null),
       look: async (ctx) => {
         mine(ctx);
         return coreOf(core.value).look();
       },
-      check: async ({ url }, ctx) => {
+      check: async ({ url, take }, ctx) => {
         mine(ctx);
-        return coreOf(core.value).check(visitor, url, ctx);
+        return coreOf(core.value).check(visitor, { url, take }, ctx);
       },
       save: async ({ url }, ctx) => {
         mine(ctx);
@@ -151,22 +135,18 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
       },
       answer: async ({ approval, yes }, ctx) => {
         mine(ctx);
-        const its = coreOf(core.value).waiting.find((each) => each.approval === approval);
-        if (its === undefined) throw refusal("deviceGone");
-        // By the same request as in Roam's Inbox, as the person, whom Roam lets answer it or not.
+        // By the very request that stands in Roam's Inbox about it, as the person, whom Roam lets answer it or not.
+        let request: RequestId | undefined;
+        for (const end = Date.now() + RAISED_MS; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
+          const { waiting, asked } = coreOf(core.value);
+          if (!waiting.some((each) => each.approval === approval) || Date.now() > end) throw refusal("deviceGone");
+          if ((request = asked(approval)) !== undefined) break;
+        }
         await runtime.value.host.root(async (own) => {
           const as = own as Ctx;
-          const inbox = await as.get(RequestInbox, {});
-          for (const end = Date.now() + RAISED_MS; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
-            const { rows } = await inbox.actionablePage({ limit: 100 }, as);
-            const asked = rows.find(({ type, input }) => {
-              const { device, from } = (input ?? {}) as { device?: string; from?: string };
-              return type === PairDevice.name && device === its.name && codeIn(from) === its.code;
-            });
-            const respond = asked && withTicks(await as.get(Request, { request: asked.request }), "respond");
-            if (respond) return void (await (yes ? respond.answer({ answer: {} }, as) : respond.decline({}, as)));
-            if (Date.now() > end) throw refusal("deviceGone");
-          }
+          const respond = withTicks(await as.get(Request, { request }), "respond");
+          if (respond === undefined) throw refusal("deviceGone");
+          await (yes ? respond.answer({ answer: {} }, as) : respond.decline({}, as));
         }, ctx, { principal });
         return null;
       },

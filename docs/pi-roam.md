@@ -31,16 +31,20 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
 2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. The agent can take [the download](#when-pi-roam-has-no-npm) instead.
 
-3. In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees this page, because every phone paired here acts as them; other owners don't. Open it on your computer; it doesn't work inside the Oppi app.
+3. The agent looks what is missing, says the one next step and offers to run the command if one is missing. Then it opens a card in the chat. If the card asks, press **Use this address**. Then press **Show code** and scan the code in the Oppi app or with your phone's camera. Only you see the code: the agent doesn't, nor does anybody else who reads the chat.
 
-4. Look at **Connection**. It says whether your phone can reach this Pi and, if not, the one thing to do next.
+You can do all of it without an agent too, on the page **Settings → Oppi**:
 
-   - **With Tailscale,** the last thing missing is usually one command. Press **Copy command** and run it once in a terminal on this computer. The page goes on by itself.
+1. In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees this page, because every phone paired here acts as them; other owners don't. Open it on your computer; it doesn't work inside the Oppi app.
+
+2. Look at **Connection**. It says whether your phone can reach this Pi and, if not, the one thing to do next.
+
+   - **With Tailscale,** the last thing missing is usually one command. Press **Copy command** and run it once in a terminal on this computer. The page goes on by itself. If the address was there before you opened the page, press **Use this address**.
    - **With an address of your own,** choose **Use an address of my own**. It needs a certificate that phones trust, and it must lead to the port on this computer that the page names.
 
    Go on when it says **Your phone can reach this Pi**.
 
-5. Press **Pair a phone…**. In the Oppi app, choose **Scan the Code from Pi Roam**, or scan it with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone, or to paste in the app under **More Ways to Connect → Enter manually → Link**.
+3. Press **Pair a phone…**. In the Oppi app, choose **Scan the Code from Pi Roam**, or scan it with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone, or to paste in the app under **More Ways to Connect → Enter manually → Link**.
 
    The code is for one device and for ten minutes. Whoever scans it can use this Pi as you, so show it to nobody and send the link only to yourself.
 
@@ -169,22 +173,25 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
 | `oppi-usage` | `oppi.usage` | Shows what is left of model limits; only when the person asks for it |
 
+Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, Phone Tools and Pi Roam's own pages on the phone are the person's to turn on, not yours.
+
 Use these exact names. Don't search npm for Oppi: packages of other people may look alike, and a plugin gets access to all of this Pi's data. `oppi-server` and `oppi-mirror` are ours too, and are not for Pi Roam.
 
 ### Steps
 
 1. Install the plugin source `npm:oppi-roam`. Your tool for it is `pi__control__plugins__install`; it needs Work on This device. If you lack that, tell the person. They can install it on the **Plugins** page, or run `pi-roam plugin install npm:oppi-roam` in a terminal.
 2. If the answer is that npm isn't available to this Pi, go to [When Pi Roam has no npm](#when-pi-roam-has-no-npm).
-3. Read the instructions the plugin brings with `pi__docs__tools__read`, document `oppi.mobile`. They belong to the installed version; where they differ from this page, follow them.
-4. Tell the person to open **Settings → Oppi** in Pi Roam. That page finds out what is still missing for the connection, says the one next step, and shows the code to scan. This is your last step.
+3. Read the instructions the plugin brings with `pi__docs__tools__read`, document `oppi.mobile:set-up`. They belong to the installed version; where they differ from this page, follow them.
+4. Go on as they say. `oppi__setup__status` tells you what is still missing and what you do next. `oppi__setup__open` opens a card in the chat, in which the person does the rest. This is your last step.
+5. If you don't have these two tools right after the installation, look for them once more in your next message. They are only in chats of the person this Pi was set up for. Without them, that person opens **Settings → Oppi** in Pi Roam, which shows the same as the card.
 
 It is done when the person sees their projects in the app.
 
 ### What only the person can do
 
 - Install the Oppi app on the phone.
-- Open **Settings → Oppi** in Pi Roam, and run the command it shows if one is missing.
-- Press **Pair a phone…** there and scan the code. The code is for the person alone; you don't need it.
+- Say yes before you run the command that is missing, if one is, and press **Use this address** if the card asks.
+- Press **Show code** in the card and scan the code. It is for the person alone: you never see it, and you don't ask for it.
 - Say yes to each further device.
 - Sign in to Tailscale, on the computer and in the Tailscale app on the phone.
 

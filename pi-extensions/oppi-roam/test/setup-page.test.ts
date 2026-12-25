@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { type Browser, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
-import { certificate, httpsFront } from "./front.ts";
+import { certificate, httpsFront, namedFront } from "./front.ts";
 import { freePort, inviteIn, openPage, otherAdmin, otherOwner, type Pi, pi, scripted, state } from "./setup.ts";
 
 describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
@@ -17,11 +17,9 @@ describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
     return page;
   };
   before(async () => {
-    const cert = certificate();
-    cert.trust();
     gate = await freePort();
     its = await pi({ mobile: { port: gate } });
-    front = await httpsFront(cert, () => gate);
+    front = await namedFront(() => gate);
   });
   after(async () => {
     for (const page of pages) await page.close();
@@ -40,7 +38,16 @@ describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
     // It can't make a code before there is an address.
     assert.equal(await page.evaluate(`document.querySelector('[data-oppi-new-code]').disabled`), true);
     await page.click("[data-oppi-own]");
-    await page.type("[data-oppi-address]", front.url.replace("https://", ""));
+    const cert = certificate();
+    cert.trust();
+    const own = await httpsFront(cert, () => gate);
+    await page.type("[data-oppi-address]", own.url);
+    await page.enter();
+    await page.wait(has("it works only on this computer. Your phone can't reach it."));
+    assert.equal(await page.evaluate(`document.querySelector('[data-oppi-new-code]').disabled`), true);
+    await own.close();
+    await page.evaluate(`document.querySelector('[data-oppi-address]').select()`);
+    await page.call("Input.insertText", { text: front.url.replace("https://", "") });
     await page.enter();
     await page.wait(has("Your phone can reach this Pi"));
     await page.wait(`document.querySelector('[data-oppi-new-code]')?.disabled === false`);

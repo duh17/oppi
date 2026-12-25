@@ -2,6 +2,7 @@
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { questionsWorker } from "./ask/worker.ts";
+import { setupHelpWorker } from "./pairing/help-worker.ts";
 import { phoneToolWorker } from "./phone/tool-worker.ts";
 import { commentsWorker, phoneWorker } from "./phone/worker.ts";
 
@@ -10,4 +11,5 @@ export default defineFacet((host, self) => {
   commentsWorker(self);
   phoneToolWorker(host);
   questionsWorker(host);
+  setupHelpWorker(host);
 });

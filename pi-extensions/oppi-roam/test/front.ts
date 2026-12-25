@@ -4,10 +4,21 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, getCACertificates, setDefaultCACertificates } from "node:tls";
+import tls, { createServer, getCACertificates, setDefaultCACertificates } from "node:tls";
+
+/** What stands for the names of a made-up tailnet: a front's port here, whatever port the address has. */
+export const names = new Map<string, number>();
+const connectTls = tls.connect.bind(tls) as (...all: any[]) => tls.TLSSocket;
+(tls as { connect: unknown }).connect = (...all: any[]) => {
+  const [options] = all;
+  const port = names.get(options?.host) ?? names.get(options?.servername);
+  return port === undefined ? connectTls(...all) : connectTls({ ...options, host: "127.0.0.1", port }, ...all.slice(1));
+};
+syncBuiltinESMExports();
 
 /** A `tailscale` in a folder of its own. `use` puts it in the place of the real one's paths in `plugin`, a copy of this plugin. */
 export function madeUpTailscale() {
@@ -69,4 +80,13 @@ export async function httpsFront({ key, cert }: { readonly key: Buffer; readonly
   await new Promise<void>((resolve) => server.listen(listen, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return { port, url: `https://localhost:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+/** The same with a name of its own, as phones could reach it. */
+export async function namedFront(to: () => number | string, name = "pi.orchard.example") {
+  const its = certificate(name);
+  its.trust();
+  const front = await httpsFront(its, to);
+  names.set(name, front.port);
+  return { ...front, url: `https://${name}:${front.port}` };
 }

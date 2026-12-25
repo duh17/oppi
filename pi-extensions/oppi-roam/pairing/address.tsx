@@ -3,9 +3,9 @@
 
 import { Button, ButtonLink, CodeSnippet, CopyButton, Field, Form, Input, Stack, Text } from "@earendil-works/elanor-react";
 import { CheckIcon, ConfirmSheet, ErrorIcon, ErrorLine, type Held, InfoIcon, RowHeading, useAction, useHeld, useMessages, useMessageText, useSheet, WarningIcon } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { messages } from "../phone/messages.ts";
-import { byTailscale, type Connection, connectionOf, HELP, troubleOf } from "./connection.ts";
+import { byTailscale, type Connection, connectionOf, HELP, isOnlyHere, openWords, troubleOf } from "./connection.ts";
 import { type Checked, PhoneAddress, PhonePairing, type Tailscale } from "./contract.ts";
 import styles from "./pairing.module.css";
 
@@ -15,19 +15,27 @@ const DEVICES = ["devices"] as const;
 const AGAIN_MS = 4_000;
 type AddressHeld = Held<typeof PhoneAddress, typeof READ>;
 
-/** `onRefused`: this page may not do it, in words: it was opened inside the app. */
-export function AddressPart({ onRefused }: { readonly onRefused?: (why: string) => void }) {
+type PartProps = {
+  /** Told once the server answered this page: why it may not do it, as when it was opened inside the app, or undefined. */
+  readonly onAnswer: (refused: string | undefined) => void;
+  /** In a chat's card: nothing shows while all is well, but that it is well again. */
+  readonly card?: boolean;
+  /** Told whether something is wrong with the address in use. */
+  readonly onBroken?: (broken: boolean) => void;
+};
+
+export function AddressPart({ onAnswer, card = false, onBroken = () => {} }: PartProps) {
   const { t } = useMessages(messages);
   const hold = useHeld(PhoneAddress, {}, READ);
   return (
     <section className={styles.part} data-oppi-connection="">
-      <RowHeading>{t("linkTitle")}</RowHeading>
-      {hold.kind === "ready" ? <Address held={hold.held} onRefused={onRefused} /> : hold.kind === "loading" ? null : <ErrorLine text={hold.kind === "failed" ? hold.error : hold.why} />}
+      {card ? null : <RowHeading>{t("linkTitle")}</RowHeading>}
+      {hold.kind === "ready" ? <Address card={card} held={hold.held} onAnswer={onAnswer} onBroken={onBroken} /> : hold.kind === "loading" ? null : <ErrorLine text={hold.kind === "failed" ? hold.error : hold.why} />}
     </section>
   );
 }
 
-function Address({ held, onRefused }: { readonly held: AddressHeld; readonly onRefused: ((why: string) => void) | undefined }) {
+function Address({ held, onAnswer, card, onBroken }: Required<PartProps> & { readonly held: AddressHeld }) {
   const { t } = useMessages(messages);
   const { now, checked } = held.data;
   const [tailscale, setTailscale] = useState<Tailscale>();
@@ -46,7 +54,18 @@ function Address({ held, onRefused }: { readonly held: AddressHeld; readonly onR
   // Beside an address in use, another by Tailscale is worth a word only when there is one.
   const other = tailscale === undefined || (tailscale.kind === "ready" && tailscale.served?.url === now.url) ? undefined : byTailscale(tailscale, now, beside);
   const going = connection.tone !== "good" || changing;
-  const wants = now.url === null ? connection.wants : changing ? other?.wants : undefined;
+  // One on offer is tried on: only an address that led here just now can be saved.
+  const wants = now.url === null ? connection.wants : changing ? (other?.wants ?? other?.use) : undefined;
+
+  // Only who was shown the missing command here, and then ran it, is setting up now: that address is taken by itself. Of one
+  // that was there already nobody knows whether it was left behind on purpose.
+  const settingUp = useRef(false);
+  /** The address in use as it is now, also for a turn that began before. */
+  const inUse = useRef(now.url);
+  inUse.current = now.url;
+  useEffect(() => {
+    if (now.url !== null) settingUp.current = false;
+  }, [now.url]);
 
   /**
    * One look, and the try it leads to. `first`: the address in use is tried once whenever the page opens. Answers whether
@@ -56,13 +75,18 @@ function Address({ held, onRefused }: { readonly held: AddressHeld; readonly onR
     if (document.visibilityState !== "visible") return false;
     const seen = await looks.run((ctx) => look(ctx));
     // Nothing else is final.
-    if (seen.kind === "failed" && seen.error === t("ownBrowserOnly")) onRefused?.(seen.error);
+    if (seen.kind === "failed" && seen.error === t("ownBrowserOnly")) onAnswer(seen.error);
     if (seen.kind !== "done") return false;
+    onAnswer(undefined);
     setTailscale(seen.value);
+    // By what was seen just now: what stands on a page nobody looked at for a while is old.
+    const { kind, served, offer } = seen.value;
+    if (inUse.current === null && !now.portTaken && kind === "ready" && served === undefined && offer !== undefined) settingUp.current = true;
     if (checks.pending) return false;
     if (now.url !== null && (first || connection.tone !== "good")) await checks.run((ctx) => check({}, ctx));
-    if (wants !== undefined && wants !== now.url) {
-      const tried = await checks.run((ctx) => check({ url: wants }, ctx));
+    const target = wants ?? (now.url === null && settingUp.current ? connection.use : undefined);
+    if (target !== undefined && target !== now.url) {
+      const tried = await checks.run((ctx) => check({ url: target, take: now.url === null && settingUp.current }, ctx));
       if (tried.kind === "done") setBeside(tried.value);
     }
     return true;
@@ -91,6 +115,16 @@ function Address({ held, onRefused }: { readonly held: AddressHeld; readonly onR
     sheet.open("change", { ended: () => setAsked(undefined) });
   };
   const good = connection.tone === "good";
+  const broken = connection.tone === "bad" && now.url !== null;
+  /** It was broken while this was on the screen. */
+  const [was, setWas] = useState(false);
+  const tell = useEffectEvent(onBroken);
+  useEffect(() => {
+    tell(broken);
+    if (broken) setWas(true);
+  }, [broken]);
+  if (card && !changing && (good || (connection.tone === "wait" && now.url !== null)))
+    return good && was ? <Status connection={{ tone: "good", says: messages.message("linkAgain") }} /> : null;
   return (
     <>
       <Status
@@ -116,6 +150,8 @@ function Address({ held, onRefused }: { readonly held: AddressHeld; readonly onR
         {now.portTaken ? (
           <Button className={styles.start} data-oppi-other-port="" hierarchy="secondary" onClick={() => void presses.run((ctx) => otherPort(ctx))} pending={presses.pending}>{t("linkOtherPort")}</Button>
         ) : null}
+        {now.url !== null || connection.use === undefined ? null : <UseButton onUse={(url) => void checks.run((ctx) => check({ url, take: true }, ctx))} pending={checks.pending} url={connection.use} />}
+        {connection.open === undefined ? null : <SaveOpen onSave={ask} url={connection.open} />}
         <ErrorLine text={checks.error ?? presses.error} />
       </Status>
       {good || now.url !== null || tailscale?.kind !== "ready" ? null : <Text className={styles.muted}>{t("linkPhoneToo")}</Text>}
@@ -175,9 +211,9 @@ function Status({ connection, action, children }: { readonly connection: Connect
 /** Tailscale beside an address in use: a found one can take its place. */
 function OtherWay({ connection, checked, onSave }: { readonly connection: Connection; readonly checked: Checked | undefined; readonly onSave: (url: string) => void }) {
   const { t } = useMessages(messages);
-  const { wants } = connection;
-  if (wants === undefined || checked?.url !== wants || checked.result !== "here") return <Status connection={connection} />;
-  return <Found onSave={onSave} url={wants}>{t("linkFound", wants)}</Found>;
+  const url = connection.use ?? connection.wants;
+  if (url === undefined || checked?.url !== url || checked.result !== "here") return <Status connection={connection} />;
+  return <Found onSave={onSave} url={url}>{t("linkFound", url)}</Found>;
 }
 
 const Found = ({ url, onSave, children }: { readonly url: string; readonly onSave: (url: string) => void; readonly children: ReactNode }) => {
@@ -191,7 +227,19 @@ const Found = ({ url, onSave, children }: { readonly url: string; readonly onSav
   );
 };
 
-/** An address of the person's own: typed, tried, and saved at once when it is the first. */
+/** The press that takes a first address nobody was just setting up. It is tried once more. */
+function UseButton({ url, onUse, pending }: { readonly url: string; readonly onUse: (url: string) => void; readonly pending: boolean }) {
+  const { t } = useMessages(messages);
+  return <Button className={styles.start} data-oppi-use="" onClick={() => onUse(url)} pending={pending}>{t("linkUse")}</Button>;
+}
+
+/** The press that takes a first address the whole internet reaches. */
+function SaveOpen({ url, onSave }: { readonly url: string; readonly onSave: (url: string) => void }) {
+  const { t } = useMessages(messages);
+  return <Button className={styles.start} data-oppi-save-open="" hierarchy="secondary" onClick={() => onSave(url)}>{t("linkSaveOpen")}</Button>;
+}
+
+/** An address of the person's own: typed, tried, and saved at once when it is the first, unless the whole internet reaches it. */
 function OwnAddress({ held, inUse, onSave, open }: { readonly held: AddressHeld; readonly inUse: string | null; readonly onSave: (url: string) => void; readonly open: boolean }) {
   const { t } = useMessages(messages);
   const text = useMessageText();
@@ -205,7 +253,9 @@ function OwnAddress({ held, inUse, onSave, open }: { readonly held: AddressHeld;
     return (
       <Button className={styles.start} data-oppi-own="" hierarchy="tertiary" onClick={() => setShown(true)}>{t("linkOwn")}</Button>
     );
-  const trouble = tried && tried.result !== "here" ? troubleOf(tried, held.data.now) : undefined;
+  // One that works here alone is no address for a phone, though it leads to this Pi.
+  const onlyHere = tried?.result === "here" && isOnlyHere(tried.url);
+  const trouble = onlyHere ? { says: messages.message("linkOnlyHere", tried.url), next: messages.message("linkOnlyHereNext") } : tried && tried.result !== "here" ? troubleOf(tried, held.data.now) : undefined;
   return (
     <Form
       className={styles.form}
@@ -213,7 +263,7 @@ function OwnAddress({ held, inUse, onSave, open }: { readonly held: AddressHeld;
       onFormSubmit={async () => {
         if (typed.trim() === "" || action.pending) return;
         setTried(undefined);
-        const result = await action.run((ctx) => held.plain.check({ url: typed }, ctx));
+        const result = await action.run((ctx) => held.plain.check({ url: typed, take: true }, ctx));
         if (result.kind === "done") setTried(result.value);
       }}
     >
@@ -246,7 +296,13 @@ function OwnAddress({ held, inUse, onSave, open }: { readonly held: AddressHeld;
           {trouble.next === undefined ? null : <Text>{text(trouble.next)}</Text>}
         </div>
       )}
-      {tried?.result !== "here" ? null : tried.url === inUse ? <Text>{t("linkSame")}</Text> : inUse === null ? null : <Found onSave={onSave} url={tried.url}>{t("linkFound", tried.url)}</Found>}
+      {tried?.result !== "here" || onlyHere ? null : inUse === null && tried.open ? (
+        <div className={styles.words} data-oppi-open="">
+          <Text aria-live="polite">{text(openWords(tried).says)}</Text>
+          {tried.open === "unknown" ? <Text>{t("linkFunnelUnknownNext")}</Text> : null}
+          <SaveOpen onSave={onSave} url={tried.url} />
+        </div>
+      ) : tried.url === inUse ? <Text>{t("linkSame")}</Text> : inUse === null ? null : <Found onSave={onSave} url={tried.url}>{t("linkFound", tried.url)}</Found>}
     </Form>
   );
 }

@@ -152,16 +152,18 @@
   border-radius: var(--semantic-dimension-radius-large);
 }
 
-/* An invite is a long text: its many small squares need room, for a phone's camera at arm's length. */
-.qr > svg {
-  display: block;
-  inline-size: min(18rem, 100%);
-  block-size: auto;
-  aspect-ratio: 1;
+/* Its size is `Scan`'s. Pure white in every theme: the edge around the squares is part of the code. */
+.qr {
+  flex: none;
+  scroll-margin-block: 2.5rem 4.5rem;
 }
 
-.qr {
-  flex: 0 1 18rem;
+.qr > svg {
+  display: block;
+  background: #fff;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 1;
 }
 
 .beside {
@@ -203,4 +205,45 @@
 .renameForm {
   display: flex;
   gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* The card in a chat: the page's parts in one frame, without frames and insets of their own. */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-medium);
+  padding: var(--semantic-dimension-space-padding-large);
+  border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+  border-radius: var(--semantic-dimension-radius-large);
+}
+
+.chat .part:empty {
+  display: none;
+}
+
+.chat .part > *,
+.chat .ways {
+  margin-inline: 0;
+}
+
+.chat .outcome {
+  padding-inline: 0;
+}
+
+.chat .card {
+  padding: 0;
+  border: 0;
+}
+
+.chat .status {
+  padding: 0;
+  border: 0;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--semantic-dimension-space-gap-small);
+  align-items: center;
+  justify-content: space-between;
 }

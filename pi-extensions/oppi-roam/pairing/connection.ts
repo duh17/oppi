@@ -1,9 +1,10 @@
 // How a phone's way to this Pi stands, as one sentence and the one thing to do next: the page's part "Connection" says it,
-// and `stepsOf` says the same to an agent: never a code, and of the devices only how many.
+// and `stepsOf` and `nextOf` say the same to an agent (`help-server.ts`): never a code, and of the devices only how many.
 
 import type { MessageData } from "@earendil-works/pi-roam/v1";
 import { messages } from "../phone/messages.ts";
 import type { AddressNow, Checked, Tailscale } from "./contract.ts";
+import type { Step } from "./help-contract.ts";
 
 export type Help = "download" | "signIn" | "machines" | "dns" | "cli" | "funnel";
 /** Tailscale's own pages. */
@@ -27,9 +28,16 @@ export type Connection = {
   readonly command?: string;
   /** The address to try by itself, every few seconds. */
   readonly wants?: string;
+  /** An address that leads here and waits for a press. */
+  readonly use?: string;
+  /** One that waits for a press and a second word: the whole internet reaches it, as far as is known. */
+  readonly open?: string;
 };
 
 const say = messages.message;
+
+/** Whether `url` names the computer it is asked on: a phone that takes it looks for this Pi on itself. */
+export const isOnlyHere = (url: string): boolean => /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])\.?$/.test(new URL(url).hostname);
 
 /** What a try that failed means, and what to do. */
 export function troubleOf({ url, result }: Checked, { port, roam }: Pick<AddressNow, "port" | "roam">): Pick<Connection, "says" | "next"> {
@@ -58,6 +66,10 @@ export function troubleOf({ url, result }: Checked, { port, roam }: Pick<Address
   }
 }
 
+/** About an address that leads here and may be open to everybody. */
+export const openWords = ({ url, open }: Checked): Pick<Connection, "says" | "next"> =>
+  open === "unknown" ? { says: say("linkFunnelUnknown", url), next: say("linkFunnelUnknownNext") } : { says: say("linkFunnelFirst", url), next: say("linkFunnelNext") };
+
 const MISSING = {
   absent: ["tsAbsent", "tsAbsentNext", "download"],
   notRunning: ["tsNotRunning", "tsNotRunningNext", "cli"],
@@ -82,8 +94,12 @@ export function byTailscale(tailscale: Tailscale, now: Pick<AddressNow, "port" |
     return offer === undefined
       ? { tone: "bad", says: say("tsFull"), next: say("tsOddNext") }
       : { tone: "todo", says: say("tsReady", name), next: say("tsReadyNext"), command: offer.command };
-  if (tried !== undefined && tried.url === served.url && tried.result !== "here") return { tone: "bad", ...troubleOf(tried, now), wants: served.url };
-  return { tone: "wait", says: say("tsServed", served.url), wants: served.url };
+  const { url } = served;
+  if (tried !== undefined && tried.url === url && tried.result !== "here") return { tone: "bad", ...troubleOf(tried, now), wants: url };
+  if (tried?.url === url && tried.open) return { tone: "bad", ...openWords(tried), help: "funnel", ...(offer ? { command: offer.command } : {}), wants: url, open: url };
+  // Whoever took an address away may have left Tailscale as it was: only a press takes it back.
+  if (tried?.url === url) return { tone: "todo", says: say("linkFirst", url), next: say("linkFirstNext"), use: url };
+  return { tone: "wait", says: say("tsServed", url), wants: url };
 }
 
 /** How it stands. `tailscale` is undefined until it was asked. */
@@ -93,27 +109,36 @@ export function connectionOf(now: AddressNow, tailscale: Tailscale | undefined, 
   if (now.url === null) return tailscale === undefined ? { tone: "wait", says: say("linkLooking") } : byTailscale(tailscale, now, tried);
   if (tried === undefined || tried.url !== now.url) return { tone: "wait", says: say("linkUnchecked") };
   if (tried.result !== "here") return { tone: "bad", ...troubleOf(tried, now), ...(tailscale?.elsewhere ? { next: say("linkOlder", tailscale.elsewhere, now.port) } : {}) };
+  if (isOnlyHere(now.url)) return { tone: "bad", says: say("linkOnlyHere", now.url), next: say("linkOnlyHereNext") };
   if (tailscale?.served?.url === now.url && tailscale.served.open)
     return { tone: "bad", says: say("linkFunnel"), next: say("linkFunnelNext"), help: "funnel", ...(tailscale.offer ? { command: tailscale.offer.command } : {}) };
   return { tone: "good", says: say("linkGood") };
 }
 
-/** One step of the way for an agent that helps: what is done, what is next, and that in words. */
-export type Step = { readonly step: "address" | "phone" | "alerts"; readonly state: "done" | "next" | "later"; readonly words: string; readonly command?: string; readonly link?: string };
-
 /** `text` in English, as agents read it. */
 const words = (...all: (MessageData | undefined)[]) => all.flatMap((each) => (each === undefined ? [] : [messages.in(undefined).render(each as never)])).join(" ");
 
-export function stepsOf(connection: Connection, phones: number, waiting: number, alerts: boolean): readonly Step[] {
+/** `phones` is undefined while they can't be read. */
+export function stepsOf(connection: Connection, phones: number | undefined, waiting: number, alerts: boolean): Step[] {
   const reached = connection.tone === "good";
   const { command, help } = connection;
   return [
     { step: "address", state: reached ? "done" : "next", words: words(connection.says, connection.next), ...(command ? { command } : {}), ...(help ? { link: HELP[help] } : {}) },
     {
       step: "phone",
-      state: phones > 0 && waiting === 0 ? "done" : reached ? "next" : "later",
-      words: words(waiting > 0 ? say("stepWaiting", waiting) : phones > 0 ? say("stepPhones", phones) : say("stepNoPhone")),
+      state: phones && waiting === 0 ? "done" : reached ? "next" : "later",
+      words: words(phones === undefined ? say("pairLocked") : waiting > 0 ? say("stepWaiting", waiting) : phones > 0 ? say("stepPhones", phones) : say("stepNoPhone")),
     },
     { step: "alerts", state: alerts ? "done" : "later", words: words(alerts ? say("stepAlertsOn") : say("stepAlertsOff")) },
   ];
+}
+
+/** What the agent does next, in one or two sentences. The person does the rest, in the card. */
+export function nextOf({ tone, command, use }: Connection, phones: number, waiting: number): string {
+  if (waiting > 0) return "Open the card: a device waits there for the person's yes or no, which only they can give.";
+  if (command !== undefined)
+    return "Say this in one sentence, show the command and ask whether you may run it. After a yes, run exactly this one, then open the card. If it wants an administrator's password, the person runs it in a terminal themself.";
+  if (tone === "wait" || use !== undefined) return "Open the card: it checks the address. There the person presses Use this address, and then Show code.";
+  if (tone !== "good") return "Tell the person this one thing. Then open the card: it looks again by itself and goes on.";
+  return phones > 0 ? "Nothing is missing. To pair another device, open the card." : "Open the card: the person presses Show code there and scans it with their phone.";
 }
