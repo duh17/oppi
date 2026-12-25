@@ -126,7 +126,7 @@ export function withoutData(text: string): string {
 }
 
 /** What the sender of input `entry` said, without Roam's sender block. */
-function wordsIn(entry: Entry): string {
+export function wordsIn(entry: Entry): string {
   const content = messageOf(entry)?.content;
   return textOf(Array.isArray(content) ? saidParts(content as JsonRecord[], entry) : content).trim();
 }

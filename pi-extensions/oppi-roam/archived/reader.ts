@@ -1,7 +1,8 @@
-// Asks the process that reads Pi Roam's files, one read at a time for searches and one for chats, so that a slow search
-// holds up nobody who reads. A process of its own, not a thread: SQLite can't be stopped in a thread, and two readers of a
-// file in one process share what SQLite knows of it, so that ours could leave Pi Roam's own index unwritable. It starts
-// with the first question, ends a while after the last, and is killed when a read takes too long or the plugin ends.
+// Asks the process that reads Pi Roam's files, one read at a time for searches, one for chats and one for what other
+// plugins read, so that a slow search holds up nobody who reads, and a plugin nobody at all. A process of its own, not a
+// thread: SQLite can't be stopped in a thread, and two readers of a file in one process share what SQLite knows of it, so
+// that ours could leave Pi Roam's own index unwritable. It starts with the first question, ends a while after the last, and
+// is killed when a read takes too long or the plugin ends.
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { awaitWithContext, type Context, reportError } from "@earendil-works/pi-roam/v1";
@@ -70,13 +71,16 @@ class Child {
 class Line {
   readonly #dataDir: string;
   readonly #longest: number;
+  readonly #stops: boolean;
   #child: Child | undefined;
   #turn: Promise<unknown> = Promise.resolve();
   #idle: NodeJS.Timeout | undefined;
   #ids = 0;
   #closed = false;
 
-  constructor(dataDir: string, longest: number) {
+  /** `stops`: a read whose asker is gone is ended, with its process. */
+  constructor(dataDir: string, longest: number, stops = false) {
+    this.#stops = stops;
     this.#dataDir = dataDir;
     this.#longest = longest;
   }
@@ -89,7 +93,10 @@ class Line {
       clearTimeout(this.#idle);
       if (this.#child === undefined || this.#child.ended) this.#child = new Child();
       const child = this.#child;
+      const stop = () => child.end("nobody waits for it");
+      if (this.#stops) context.abortSignal?.addEventListener("abort", stop);
       const { value, unreadable, failed } = await child.ask((this.#ids += 1), { dataDir: this.#dataDir, read, args }, this.#longest);
+      context.abortSignal?.removeEventListener("abort", stop);
       this.#idle = setTimeout(() => child.end("idle"), IDLE_MS).unref();
       if (failed !== undefined) throw new ReadFailed("This archived chat couldn't be read. Try again.", { cause: failed });
       if (unreadable === undefined) return value as ReturnType<Reads[K]>;
@@ -115,19 +122,24 @@ function report(read: string, why: string, context: Context): void {
   reportError("oppi.mobile: archived chats", new Error(`Pi Roam keeps its files in another way than this plugin knows (${read}): archived chats can't be read`), context);
 }
 
-let lines: { readonly search: Line; readonly chats: Line } | undefined;
+let lines: { readonly search: Line; readonly chats: Line; readonly others: Line } | undefined;
 /** Reads the Pi whose data is in `dataDir`, until what it answers is called. */
 export function openReader(dataDir: string, longest = LONGEST_MS): () => void {
-  const mine = { search: new Line(dataDir, longest), chats: new Line(dataDir, longest) };
+  const mine = { search: new Line(dataDir, longest), chats: new Line(dataDir, longest), others: new Line(dataDir, longest, true) };
   lines = mine;
   return () => {
     if (lines === mine) lines = undefined;
     mine.search.close();
     mine.chats.close();
+    mine.others.close();
   };
 }
 /** Asks for `read`. Whoever calls has asked Pi Roam first whether the person may read it (`rights.ts`). */
 export function ask<K extends keyof Reads>(read: K, args: Parameters<Reads[K]>[0], context: Context): Promise<ReturnType<Reads[K]>> {
   if (lines === undefined) return Promise.reject(new CantRead(CANT_READ));
   return (read === "search" ? lines.search : lines.chats).ask(read, args, context);
+}
+/** The same for another plugin (`chats/`): any chat's file, an open one's too, one read at a time beside the phone's. */
+export function askLate<K extends keyof Reads>(read: K, args: Parameters<Reads[K]>[0], context: Context): Promise<ReturnType<Reads[K]>> {
+  return lines === undefined ? Promise.reject(new CantRead(CANT_READ)) : lines.others.ask(read, args, context);
 }

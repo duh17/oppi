@@ -13,7 +13,8 @@
   },
   "bugs": "https://github.com/duh17/oppi/issues",
   "homepage": "https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#readme",
-  "files": ["*.ts", "archived/*.ts", "ask/*", "phone/*.ts", "inbox/*.ts", "icons/*", "pairing/*", "docs/*.md", "plugin.json", "core/*.js", "core/*.d.ts", "!core/*entry.ts", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
+  "exports": { "./contract": "./contract.ts" },
+  "files": ["*.ts", "archived/*.ts", "ask/*", "chats/*.ts", "phone/*.ts", "inbox/*.ts", "icons/*", "pairing/*", "docs/*.md", "plugin.json", "core/*.js", "core/*.d.ts", "!core/*entry.ts", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   "scripts": {
     "build": "node scripts/build-core.mjs",
     "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",

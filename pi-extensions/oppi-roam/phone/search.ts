@@ -98,12 +98,12 @@ const folded = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").t
 const wordsOf = (text: string): readonly string[] => folded(text).match(WORD) ?? [];
 
 /** The most things to search for at once with `OR`: each is a search of its own. */
-const WAYS = 4;
+export const WAYS = 4;
 /**
  * What `asked` looks for, as an Oppi server reads it: one of the ways between `OR`, all terms of it, a term being a word or
  * a phrase in quotes. Each term once: SQLite takes minutes over a word said fifty times, and all of Pi Roam waits for it.
  */
-function waysOf(asked: string): readonly (readonly string[])[] {
+export function waysOf(asked: string): readonly (readonly string[])[] {
   const ways: string[][] = [[]];
   for (const [term, , phrase] of asked.matchAll(/(["“”])([^"“”]*)(?:["“”]|$)|[^\s"“”]+/gu)) {
     if (term === "OR") ways.push([]);
@@ -137,7 +137,7 @@ async function byName(asked: string, place: string | undefined, ctx: Ctx): Promi
 
 type Named = { readonly workspace: string; readonly name: string; readonly at: number };
 /** Those of `rows` that `asked` names: that very name first, then the closest, then the newest. */
-function closest(asked: string, rows: readonly Named[]): string[] {
+export function closest(asked: string, rows: readonly Named[]): string[] {
   const phrase = wordsOf(asked).join(" ");
   const ways = waysOf(asked);
   const how = (name: string) => {

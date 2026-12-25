@@ -1,4 +1,4 @@
-// Pi Roam's own files, read for archived chats: its index of what was said, its main store, and a session's file, which
+// Pi Roam's own files, read for archived chats, and for other plugins (`../chats/`) open ones too: its index of what was said, its main store, and a session's file, which
 // stays where it is when the session is archived. This is the one place that knows their shapes. They are Pi Roam 1.11's
 // own and no contract, so each is checked before it is read. Nothing here asks whether somebody may: `rights.ts` does.
 // It runs in a process of its own (`child.ts`): a common word takes SQLite seconds, a long chat's file is hundreds of MB.
@@ -13,8 +13,9 @@ export class Unreadable extends Error {}
 
 /** The tables and columns read, by file. */
 const SHAPES = {
-  index: { messages: ["rowid", "session", "conversation", "messageAt", "text"], message_search: ["text"] },
+  index: { messages: ["rowid", "session", "conversation", "entry", "messageAt", "text"], message_search: ["text"] },
   main: { "pi.sessions.store:pi.sessions.agents": ["agentThing", "session", "main", "lastMessageAt"], "pi.sessions.store:pi.sessions.settings": ["agentThing", "conversation", "name"], "pi.sessions.store:pi.sessions.conversations": ["agentThing", "conversation", "lastActivityAt"] },
+  places: { "pi.things.store:pi.things.workspaces": ["workspace", "kind", "private", "showsThings"], "pi.things.store:pi.things.places": ["thing", "workspace", "kind"], "pi.things.store:pi.things.switches": ["workspace", "itemKey", "shown"] },
   chat: { "pi.harness.durable:entries": ["id", "conversation_id", "record"], "pi.harness.durable:conversations": ["id", "record"] },
 } as const;
 /** The index's own version: the text it takes in changes with it. */
@@ -57,8 +58,29 @@ function placeOf(terms: readonly string[]): (text: string) => string {
   };
 }
 
+/** Any of `ways`, all terms of it, as SQLite's search takes them. */
+const matchOf = (ways: readonly (readonly string[])[]) => ways.map((terms) => `(${terms.map((term) => `"${term.replaceAll('"', " ")}"`).join(" AND ")})`).join(" OR ");
+/** The words around the match in each of messages `ids` of the index. */
+function excerptsOf(db: DatabaseSync, match: string, ways: readonly (readonly string[])[], ids: readonly number[]): ReadonlyMap<number, string | undefined> {
+  // SQLite's own excerpt takes the square of how often a word is in the text: 40 seconds for one long message.
+  // The cast: a number comes as a decimal, and SQLite before 3.55, which Pi Roam's Node has, then takes any row.
+  const words = db.prepare("SELECT rowid AS id, substr(snippet(message_search, 0, '', '', '…', 24), 1, 400) AS snippet FROM message_search WHERE message_search MATCH ? AND rowid = CAST(? AS INTEGER)");
+  const texts = db.prepare("SELECT CASE WHEN length(text) > ? THEN text END AS long FROM messages WHERE rowid = ?");
+  const place = placeOf(ways.flat());
+  return new Map(
+    ids.map((id) => {
+      const { long } = texts.get(SHORT, id) as { long: string | null };
+      return [id, long === null ? (words.get(match, id) as { snippet: string } | undefined)?.snippet : place(long)];
+    }),
+  );
+}
+
 /** Something found: the best message of one conversation. */
 export type Said = { readonly session: string; readonly conversation: string; readonly main: boolean; readonly snippet: string };
+/** The newest message of one conversation that has the words, and which that is. `mate`: the subagent's name, undefined for the main one. */
+export type Newest = { readonly session: string; readonly conversation: string; readonly entry: number; readonly at: number; readonly mate?: string; readonly snippet: string };
+/** What is set on a chat itself: Private, nothing, or something else that closes it to agents. */
+export type Own = { readonly session: string; readonly private: "yes" | "no" | "unknown" };
 /** One of a session's subagents. */
 export type Mate = { readonly conversation: string; readonly name: string; readonly at: number };
 export type Crew = { readonly main: string; readonly at: number; readonly mates: readonly Mate[] };
@@ -85,7 +107,7 @@ export const reads = (dataDir: string) => {
      */
     search({ ways, sessions, limit, ms }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number; ms: number }): { said: Said[]; more: boolean } {
       const until = performance.now() + ms;
-      const match = ways.map((terms) => `(${terms.map((term) => `"${term.replaceAll('"', " ")}"`).join(" AND ")})`).join(" OR ");
+      const match = matchOf(ways);
       const found = reading(join(dataDir, "server", "search.sqlite"), "index", (db) => {
         const hits = db
           .prepare(
@@ -103,21 +125,61 @@ export const reads = (dataDir: string) => {
           if (more) break;
         }
         const best = [...bests.values()].sort((a, b) => a.score - b.score).slice(0, limit);
-        // SQLite's own excerpt takes the square of how often a word is in the text: 40 seconds for one long message.
-        // The cast: a number comes as a decimal, and SQLite before 3.55, which Pi Roam's Node has, then takes any row.
-        const words = db.prepare("SELECT rowid AS id, substr(snippet(message_search, 0, '', '', '…', 24), 1, 400) AS snippet FROM message_search WHERE message_search MATCH ? AND rowid = CAST(? AS INTEGER)");
-        const texts = db.prepare("SELECT CASE WHEN length(text) > ? THEN text END AS long FROM messages WHERE rowid = ?");
-        const place = placeOf(ways.flat());
-        const snippets = new Map(
-          best.map(({ id }) => {
-            const { long } = texts.get(SHORT, id) as { long: string | null };
-            return [id, long === null ? (words.get(match, id) as { snippet: string } | undefined)?.snippet : place(long)];
-          }),
-        );
+        const snippets = excerptsOf(db, match, ways, best.map(({ id }) => id));
         return { more, said: best.map(({ id, session, conversation }) => ({ session, conversation, snippet: snippets.get(id) ?? "" })) };
       });
       const mains = reading(main, "main", (db) => new Map((db.prepare('SELECT session, main FROM "pi.sessions.store:pi.sessions.agents" WHERE session IN (SELECT value FROM json_each(?))').all(JSON.stringify(found.said.map(({ session }) => session))) as { session: string; main: string }[]).map((row) => [row.session, row.main])));
       return { more: found.more, said: found.said.map((each) => ({ ...each, main: mains.get(each.session) === each.conversation })) };
+    },
+    /**
+     * The conversations of `sessions`, open ones too, where `ways` was said, each by its newest message that has it, the
+     * newest first. What it answers goes by these sessions' messages alone: no score, which counts all there are, and no
+     * end but `limit`, after they were chosen.
+     */
+    said({ ways, sessions, limit }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number }): Newest[] {
+      const match = matchOf(ways);
+      const found = reading(join(dataDir, "server", "search.sqlite"), "index", (db) => {
+        // One moment for both reads: a message that goes in between can leave its row's number to one of another chat.
+        db.exec("BEGIN");
+        const hits = db
+          .prepare(
+            `SELECT m.rowid AS id, m.session AS session, m.conversation AS conversation, m.entry AS entry, max(m.messageAt) AS at
+             FROM message_search JOIN messages m ON m.rowid = message_search.rowid
+             WHERE message_search MATCH ? AND m.session IN (SELECT value FROM json_each(?))
+             GROUP BY m.session, m.conversation ORDER BY at DESC, m.session, m.conversation LIMIT ?`,
+          )
+          .all(match, JSON.stringify(sessions), limit) as { id: number; session: string; conversation: string; entry: number; at: number }[];
+        const snippets = excerptsOf(db, match, ways, hits.map(({ id }) => id));
+        return hits.map(({ id, ...hit }) => ({ ...hit, snippet: snippets.get(id) ?? "" }));
+      });
+      if (found.length === 0) return [];
+      const [mains, names] = reading(main, "main", (db) => {
+        const those = JSON.stringify(found.map(({ session }) => session));
+        const agents = db.prepare('SELECT session, main FROM "pi.sessions.store:pi.sessions.agents" WHERE session IN (SELECT value FROM json_each(?))').all(those) as { session: string; main: string }[];
+        const mates = db
+          .prepare('SELECT a.session AS session, s.conversation AS conversation, s.name AS name FROM "pi.sessions.store:pi.sessions.agents" a JOIN "pi.sessions.store:pi.sessions.settings" s ON s.agentThing = a.agentThing WHERE a.session IN (SELECT value FROM json_each(?))')
+          .all(those) as { session: string; conversation: string; name: string }[];
+        return [new Map(agents.map((each) => [each.session, each.main])), new Map(mates.map(({ session, conversation, name }) => [`${session}.${conversation}`, name]))] as const;
+      });
+      return found.map((each) => (mains.get(each.session) === each.conversation ? each : { ...each, mate: names.get(`${each.session}.${each.conversation}`) || "subagent" }));
+    },
+    /**
+     * What is set on chats `sessions` themselves, which Pi Roam tells nobody of an archived one: Private, or something else
+     * that closes them to agents, as a `network` (Agent to agent) of their own, or things from above not shown.
+     */
+    own({ sessions, network }: { sessions: readonly string[]; network: string }): Own[] {
+      return reading(main, "places", (db) =>
+        (
+          db
+            .prepare(
+              `SELECT w.workspace AS session, w.private AS private, w.showsThings = 1
+               AND NOT EXISTS (SELECT 1 FROM "pi.things.store:pi.things.places" p WHERE p.workspace = w.workspace AND p.kind = ?)
+               AND NOT EXISTS (SELECT 1 FROM "pi.things.store:pi.things.switches" s JOIN "pi.things.store:pi.things.places" p ON s.itemKey = 'thing/' || p.thing WHERE s.workspace = w.workspace AND s.shown = 0 AND p.kind = ?) AS plain
+               FROM "pi.things.store:pi.things.workspaces" w WHERE w.workspace IN (SELECT value FROM json_each(?))`,
+            )
+            .all(network, network, JSON.stringify(sessions)) as { session: string; private: number; plain: number }[]
+        ).map(({ session, private: closed, plain }) => ({ session, private: closed ? "yes" : plain ? "no" : "unknown" })),
+      );
     },
     /** A session's main conversation and its subagents, those used last first; undefined for no session. */
     crew({ session }: { session: string }): Crew | undefined {

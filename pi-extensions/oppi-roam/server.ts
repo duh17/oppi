@@ -3,6 +3,7 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
 import { Ask } from "./ask/contract.ts";
+import { chats } from "./chats/server.ts";
 import { questions } from "./ask/server.ts";
 import { icons } from "./icons/server.ts";
 import { SessionFailed } from "./inbox/failed-request.ts";
@@ -25,6 +26,7 @@ export default defineFacet((host, self) => {
   phone(host, self, fileReads);
   inbox(host);
   phoneTool(host);
+  chats(host);
   questions(host, fileReads);
   icons(host);
   pairing(host);

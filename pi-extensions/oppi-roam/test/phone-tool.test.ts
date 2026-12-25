@@ -473,6 +473,8 @@ it("asks no phone when Pi Roam doesn't say who may write to a session, and doesn
 
 it("knows who began a turn whose model failed on the way", async () => {
   const input = (author: object) => ({ kind: INPUT_ENTRY, data: { author }, model: [{ role: "user", content: [] }] });
+  // As the Agents plugin sends the end of a session: its own message, with the words of that session's agent.
+  const report = (drawn: object) => ({ kind: "oppi.agents.report", data: { harness: "drawn", author: { kind: "plugin", plugin: "oppi.agents", name: "Agents" }, drawn }, model: [{ role: "user", content: [] }] });
   const said = (stopReason: string, ...types: string[]) => ({ kind: "pi.assistant", model: [{ role: "assistant", stopReason, content: types.map((type) => ({ type })) }] });
   const all = [
     input({ kind: "person", person: "ann", name: "Ann" }),
@@ -481,12 +483,14 @@ it("knows who began a turn whose model failed on the way", async () => {
     said("error", "text"),
     said("toolUse", "toolCall"),
     input({ kind: "plugin", plugin: "acme.plants", name: "Plants" }),
+    report({ session: "helper", name: "Lead: stamps", outcome: "done", note: "Fixed." }),
+    report({}),
     said("error"),
     said("toolUse", "toolCall"),
   ].map((entry, index) => ({ ...entry, id: index + 1 }));
   // Two entries a page, as a long turn takes several.
   const entries = async (_query: object, _limit: number, cursor = all.length) => ({ items: all.slice(Math.max(0, cursor - 2), cursor).reverse(), ...(cursor > 2 ? { next: cursor - 2 } : {}) });
-  assert.deepEqual(await sendersOf({ conversation: async () => ({ entries }) } as never, 1 as never, context), { people: [], sessions: ["hers"] });
+  assert.deepEqual(await sendersOf({ conversation: async () => ({ entries }) } as never, 1 as never, context), { people: [], sessions: ["", "helper", "hers"] });
 });
 
 it("keeps the phone's answer out of a chat somebody was let in to meanwhile", async () => {

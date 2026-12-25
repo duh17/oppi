@@ -360,13 +360,34 @@ starts: async (request: string, answer: string, ctx) => (answer === "Run again" 
 
 It is asked for every answer given on the phone to a plugin's request, right before you get it. `answer` is the choice, word for word, or what was typed. `place` is the project's id and `model` as in a `ModelChoice`. Start with that very model: only it was checked. If the person hasn't allowed its provider yet, the app asks them first and sends the answer again after a yes; until then you get none. Return `undefined` when the answer starts nothing, and for a request that isn't yours. If you throw, the answer isn't given and your words are shown. An app from before this check sends its answer unchecked.
 
+### Read a person's chats
+
+The object `oppi.mobile.chats` finds, lists and reads chats, archived ones too, for a plugin on Pi Roam's server. It may still change until a plugin of ours has used it for a while. After that version 1 never changes: anything new comes as a version 2, which serves version 1 as well. Declare it again by name, as `contract.ts` has it, to the letter: Pi Roam doesn't serve one that differs, not even by an optional field. Your plugin needs neither Oppi's code nor Oppi installed. Without it nobody serves the object, so hold it with a `readyTimeout`.
+
+```ts
+const Chats = plugin("oppi.mobile").remote("chats", { version: 1, /* the rest of `Chats` in contract.ts */ });
+const { found } = await host.root(async (ctx) => {
+  const chats = await ctx.get(Chats, {}, { readyTimeout: 3_000 });
+  const open = await chats.list({ limit: 1_000 }, ctx);
+  return chats.search({ words: "wheat paste", chats: open.map(({ id }) => id) }, ctx);
+}, ctx, { principal });
+```
+
+- **It answers a person alone**, with what they may read at that moment: Pi Roam is asked before the read and again after it. A chat that isn't there and one they may not read are refused in the same words. Archived chats come only to an owner of the Pi, as on the phone; anybody else gets the open ones, and nothing says that there are others.
+- `list`: by when a chat was last active, the newest first; `since` and `before` go by the same time. Only what the person may read is in it, not what they merely have a role at. A thousand at most: go on with the last one's `at` as `before`. Two can have the same.
+- `search`: in the `chats` you name and nowhere else. Naming one gives no right to it: those the person may not read are left out. Whole words, a phrase in quotes, `OR`. Chats with the words in their name come first, then by what was said, each by its newest message that has the words, the newest first. **What a search finds, how many and in which order goes by those chats alone**, with no score, as that would count the words of all others. So hold chats back before you ask, not from the answer: what is missing there tells what they say. The time a search takes does go by all chats. `said` is false when what was said couldn't be searched, as after an update of Pi Roam that this plugin doesn't know, or not within five seconds: then only names were. So it too can tell, very roughly, how much all chats have of the words.
+- `read`: the last messages, those `around` a `message` that a search gave, or on from a `cursor`. Both are to be passed back as they came, for that chat only. When the chat was changed in between, by a restore of a backup for one, `read` says to read it again, and never gives another text.
+- **`private` says what is set on the chat itself.** `unknown` is one that something else closes to agents, such as an Agent to agent of its own, or of which this can't be read: treat it as private, or ask Pi Roam about an open one. Whether a place above it is closed, ask Pi Roam. Nothing else is held back for an agent: what a person may read isn't always meant for an agent of theirs, and that is yours to decide.
+- **The text is as it was stored.** With `tools` that has what tools gave, which can hold secrets. If you pass it to a model, it goes to that model's provider.
+- **Bounds:** one call of a person's at a time, whoever calls. Half a minute, twelve words, 10,000 chats to look in, 100 found, 100 messages and some 60,000 characters at most. The files are read in a process of its own, apart from the phone's, which is ended when it takes too long or your caller is gone. No session is woken.
+
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-four objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-five objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `TargetNames`, `ShareList`.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
-- Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
+- Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, `SessionAccess`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
 - A failed session: `SessionHere`.
 - Files, and a new project's folder: `Machines`, `Files`, `FolderListing`, `OneThing`.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits or was paired, `Things` and `RequestOutcomeOf`.

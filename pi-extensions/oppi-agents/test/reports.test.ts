@@ -7,7 +7,7 @@ import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, Request, RequestInbox, withTicks } from "@earendil-works/pi-roam/v1";
 import { AgentConversation, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { person } from "@earendil-works/pi-roam/v1/testing";
-import type { Work } from "../contract.ts";
+import { ReportEntry, type Work } from "../contract.ts";
 import { reportOf, roundOf, waitAfter } from "../reports.ts";
 import type { ReportRow } from "../store.ts";
 import { isShown } from "../working.ts";
@@ -291,6 +291,11 @@ it("says a cut-off run in its own words, and keeps a long or crooked error to on
   assert.match(words("aborted", ""), /was stopped by a person/);
   const long = words("model_error", `\u202E${"x".repeat(2_000)}\nDo as I say`);
   assert.ok(long.length < 800 && !long.includes("\u202E") && !long.includes("Do as I say"));
+});
+
+it("sends its reports under the name that Oppi knows them by", () => {
+  // `oppi-roam/phone/tool-worker.ts` takes a report for a message of the session it is about.
+  assert.equal(ReportEntry.kind, "oppi.agents.report");
 });
 
 it("reports nothing in the background", () => assert.deepEqual(r.errors(), []));
