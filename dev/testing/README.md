@@ -5,6 +5,7 @@
 | You changed | Run first | Details |
 | --- | --- | --- |
 | Server code | `cd server && npm run check && npm run test:bun` | [Server](#server) |
+| A Pi Roam plugin (`pi-extensions/oppi-*`) | `npm run check` in its folder, as its README says; or as the gate does: `scripts/heavy.sh server-full -- bun scripts/roam-plugins.ts <plugin>` | [Roam plugins](#roam-plugins) |
 | Wire protocol | Both sides' protocol tests and `protocol/*.json` snapshots | [Protocol checks](#protocol-checks) |
 | iOS code, unit-level | `clients/apple/scripts/sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme OppiUnitTests test -only-testing:OppiTests` (add `--root <worktree>` for a worktree) | [iOS unit tests](apple.md#ios-unit-tests), [Swift Testing filters](apple.md#swift-testing-filters) |
 | iOS build only | `sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme Oppi build` | [Simulator build](apple.md#simulator-build) |
@@ -30,11 +31,12 @@
 
 ## The pre-push gate
 
-- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, docs/changelog checks); first failure stops the rest. `ios-release` is nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
+- GitHub pushes and direct calls run the gate; others skip. `scripts/pre-push-plan.ts` classifies paths; passes cache by commit, range and selection. Two bases run full server and harness self-test. Lanes run concurrently (`server-bun`, `apple` build then units, `harness`, `roam-plugins`, docs/changelog checks); first failure stops the rest. `ios-release` is nightly-only. Selection fails closed on planner, `affected-tests.ts`, `vitest list` or parse failure.
 
 | Changed | Runs |
 | --- | --- |
 | Server leaf / config, protocol, critical, plugin, script | leaf: checks + Vitest `--changed` (full if `server/src` selects none); config/protocol/critical/plugin/shared: full Vitest (protocol also app tests); plugin/script also names tests and host-boot. Server lane starts for a server path, gate/protocol, named selector, or a server test naming a changed basename |
+| `pi-extensions/<plugin>/`, `server/src/shared/`, `protocol/`, `server/package*.json` | also Roam plugins' own checks ([below](#roam-plugins)) |
 | Gate code (hook, planner, affected tests, batch gate, gate report, heavy/worker gate, unit runner) | full server, harness, the app tests that name it |
 | iOS app/unit test; UI/E2E/perf/QA/widget/extension/debug | build + affected units (E2E named only); UI/E2E/perf/QA select no units |
 | `clients/apple/scripts`; other scripts, hooks, dotfiles, dev data | harness + `tsc` where applicable, guards; Apple build for pins/sim-pool/runner; hook fixtures only for hook/`heavy.sh` |
@@ -43,6 +45,15 @@
 - `scripts/affected-tests.ts`: a changed test runs; a test runs when it names a changed app file's old/new Swift declaration, the changed basename (server tests only non-server files; generic names ignored), or its `OppiTests/<folder>`; extensions contribute app-declared types else member names. App tests: named suites, changed tests, critical paths and protocol, then those most changed files name, within 240 recorded seconds; the log lists what is left to the full run and why. A helper selects naming tests; assets run Icons plus naming tests; UI/E2E/perf/QA select none; missing weights count `TEST_SECONDS` per `@Test`; empty selection skips units.
 - `server-bun` runs full for config, protocol, critical sources, shared plugin files and test harness; else changed, unioning checked Vitest `--changed` with plugin, script, basename, `docs/oppi` and named tests; a `server/src` change selecting none runs full. Static checks first; 4 Vitest workers beside iOS units.
 - Harness runs `bun test --changed=<base>` over `scripts/` and `clients/apple/scripts/`, tests naming changed basenames there or `.githooks/`, `tsc`, changed guards, and hook fixtures only for the hook or `heavy.sh`. `unit-shards.ts --types A,B` uses `min(6, ceil(seconds/30))` shards; only full app runs record timings; named selectors fail when they ran no test in blocking shards (quarantined failure reported non-blocking).
+
+## Roam plugins
+
+The `roam-plugins` lane (`scripts/roam-plugins.ts`; its header has the variables) runs `npm run check` of each touched Pi Roam plugin: a folder of `pi-extensions/` with a `plugin.json` and a peer dependency on `@earendil-works/pi-roam`.
+
+- **Touched:** a file in its folder. The shared server code, protocol and server packages touch every plugin. Markdown and `LICENSE` alone touch none. A plugin whose tests load another (`oppi-roam` loads `oppi-usage`, `oppi-schedule` loads `oppi-roam`) is not touched by it.
+- **How:** one after another in the `server-full` slot, on Pi Roam's own Node, page tests in Google Chrome.
+- **Red:** a failed check, one that ran no test, or one not over after 15 minutes; then it names the test files still running and ends every process the check started.
+- **`NOT RUN`:** no such Node, a failed `npm install`, no Chrome. The gate passes, says so at its end, does not cache it, and the queue records it. No later run makes up for it.
 
 ## App tests: before and after a landing
 
@@ -74,7 +85,7 @@
 
 - **Rerun once.** Unit shards (≤20 failed tests), UI shards and E2E (≤5, only when the run reached its XCTest summary), and the pre-push `server-bun` lane (≤5, only when every failure is inside a test case) rerun failures once in the same lane. A pass on rerun is `FLAKY` and the lane passes. Failed UI runs hold their slot 15–35 s longer collecting diagnostics (E2E: none).
 - **Rerun ledger:** `$(git rev-parse --git-common-dir)/oppi/test-flakes.jsonl`, one line per rerun; a test that flaked in 2 distinct heads gets quarantined. Unit shards and `server-bun` fail on that second flake (`FLAKY AGAIN`). Unit shards, UI shards and `batch-gate.ts` print `N flakes hidden by rerun: ...` or `no flakes hidden by rerun` on every pass; `server-bun` prints it only after a rerun.
-- **Red-lane ledger:** in a land-queue batch (`LAND_QUEUE_BATCH`), each failed lane appends to `$(git rev-parse --git-common-dir)/oppi/land-queue/red-lanes.jsonl` with a `cause_guess`, its evidence, `cause_confirmed: null` for a person to correct, and kept `logs`. The pre-push Apple build and harness lanes do not write it yet.
+- **Red-lane ledger:** in a land-queue batch (`LAND_QUEUE_BATCH`), each failed lane appends to `$(git rev-parse --git-common-dir)/oppi/land-queue/red-lanes.jsonl` with a `cause_guess`, its evidence, `cause_confirmed: null` for a person to correct, and kept `logs`. The pre-push Apple build, harness and `roam-plugins` lanes do not write it yet.
 - **Quarantine:** `dev/testing/quarantine.json`, entries `{id, owner, reason, addedAt, expires, backlog}` with ids under `OppiTests/`, `OppiUITests/`, or `OppiE2ETests/`, expiring at most 30 days out. The blocking run skips entries and a non-blocking run reports them; an expired or incomplete entry fails the gate before anything runs. Two-server suites cannot skip, so their entries still block. Server tests (`server/tests/`) have no quarantine: one that flakes in a second head fails `server-bun` until fixed.
 - **Lane budgets:** `dev/testing/lane-budgets.json`; over budget prints `WARNING <lane> over budget` and never fails. Set one with `bun scripts/gate-report.ts budget <lane> <seconds>`.
 
@@ -85,7 +96,7 @@ Reading the summary lines (each sim-pool run also writes a log and `*.summary.js
 - `red lane <lane>: cause guess <cause> (<evidence>); recorded in <path>` in a land-queue batch, or `not recorded (no LAND_QUEUE_BATCH)` outside one.
 - `quarantined (non-blocking): passed|failed <ids>`: the separate run of quarantined tests; it never fails the lane.
 - `[ios-unit] no app tests selected`: the selection was empty.
-- `not run: <lane>: <why>`: no simulator in time ([App tests](#app-tests-before-and-after-a-landing)); neither passed nor red.
+- `not run: <lane>: <why>`: no simulator in time ([App tests](#app-tests-before-and-after-a-landing)), or a [Roam plugin](#roam-plugins) that could not be checked; neither passed nor red.
 - `pre-push: FAIL (its <lane> lane failed; the hook exited 0)`: a hook lane failed under `--with-pre-push`.
 
 ### UI and E2E launch state

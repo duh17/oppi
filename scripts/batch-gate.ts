@@ -938,6 +938,7 @@ async function main(argv: string[]): Promise<number> {
   const notRun = results.flatMap((result) => (result.notRun ? [`${result.lane.name}: ${result.notRun}`] : []));
   const hookNotRun = notRunReason(prePush.output);
   if (hookNotRun) notRun.unshift(`ios-unit: ${hookNotRun}`);
+  for (const [, why] of prePush.output.matchAll(/^\[roam-plugins\] NOT RUN: (.+)$/gm)) notRun.push(`roam-plugins: ${why}`);
   for (const line of notRun) console.log(`[batch-gate] not run: ${line}`);
   if (prePushPassed(prePush) && plan.lanes.length === 0 && results.length === 0) {
     console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");

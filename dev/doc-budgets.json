@@ -86,8 +86,8 @@
       "reason": "Telemetry review commands, privacy model, upload/storage retention, resource sampling, catalog invariants, tag vocabulary, wire format, and Apple recording; generated event tables excluded (~1,785 words; headroom max(15%, 100 words)."
     },
     "dev/testing/README.md": {
-      "words": 2220,
-      "reason": "Testing entry point: command picker, pre-push lanes, heavy-job slots, batch gate, gate reports, UI/E2E launch state, server test rules, and the extended-suite pointer (~2,215 words)."
+      "words": 2450,
+      "reason": "Testing entry point: command picker, pre-push lanes, which Roam plugin checks the gate runs and when they count as not run, heavy-job slots, batch gate, gate reports, UI/E2E launch state, server test rules, and the extended-suite pointer (~2,435 words)."
     },
     "dev/testing/apple.md": {
       "words": 2400,

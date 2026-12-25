@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 export type ServerGateMode = "none" | "changed" | "full";
 export type AppleGateMode = "none" | "unit" | "all";
@@ -12,6 +12,8 @@ export type PrePushPlan = {
   harness: boolean;
   docs: boolean;
   changelog: boolean;
+  /** Folders in pi-extensions/ whose own `npm run check` runs. */
+  roamPlugins: string[];
   changedPaths: string[];
   /** Paths no rule classified: full lanes on both sides (fail closed). */
   unknownPaths: string[];
@@ -162,6 +164,30 @@ export function serverFullReason(path: string): string | null {
   return null;
 }
 
+export const PI_ROAM = "@earendil-works/pi-roam";
+
+/** The Pi Roam plugins of the checkout at `root`: folders in pi-extensions/ with a plugin.json and Pi Roam as a peer. */
+export function roamPlugins(root = join(import.meta.dir, "..")): string[] {
+  const parent = join(root, "pi-extensions");
+  return readdirSync(parent).filter((name) => {
+    const manifest = join(parent, name, "package.json");
+    return existsSync(join(parent, name, "plugin.json")) && existsSync(manifest)
+      && JSON.parse(readFileSync(manifest, "utf8")).peerDependencies?.[PI_ROAM] !== undefined;
+  }).sort();
+}
+
+// What the plugins' builds and tests read outside pi-extensions/: the shared server code they bundle (it imports nothing
+// of server/src outside itself: architecture-layer-rules.mjs), the file formats and push vectors, and the server's version
+// and packages. Any of it touches every plugin, whether or not that one bundles it today.
+const ROAM_PLUGIN_INPUT = /^(?:server\/src\/shared\/|protocol\/|server\/package(?:-lock)?\.json$)/;
+
+/** Those of `plugins` that `path` touches. Text for people (Markdown, a license) is no input of a check. */
+function touchedRoamPlugins(path: string, plugins: readonly string[]): readonly string[] {
+  if (path.endsWith(".md") || basename(path) === "LICENSE") return [];
+  if (ROAM_PLUGIN_INPUT.test(path)) return plugins;
+  return plugins.filter((plugin) => path.startsWith(`pi-extensions/${plugin}/`));
+}
+
 /** Targets whose sources no OppiTests file can import. */
 export const APPLE_NO_UNIT_TESTS = [
   "OppiUITests/",
@@ -226,18 +252,20 @@ function classifyPath(path: string): PathClass {
   return { server: "full", apple: "unit", harness: false, unknown: true };
 }
 
-export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
+export function planForPaths(inputPaths: Iterable<string>, plugins: readonly string[] = roamPlugins()): PrePushPlan {
   const changedPaths = [...new Set([...inputPaths].filter(Boolean))].sort();
   let server: ServerGateMode = "none";
   let apple: AppleGateMode = "none";
   let harness = false;
   let docs = false;
   let changelog = false;
+  const touched = new Set<string>();
   const unknownPaths: string[] = [];
 
   for (const path of changedPaths) {
     if (affectsDevDocs(path)) docs = true;
     if (affectsChangelog(path)) changelog = true;
+    for (const plugin of touchedRoamPlugins(path, plugins)) touched.add(plugin);
     const classified = classifyPath(path);
     server = stronger(SERVER_RANK, server, classified.server);
     apple = stronger(APPLE_RANK, apple, classified.apple);
@@ -245,7 +273,7 @@ export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
     if (classified.unknown) unknownPaths.push(path);
   }
 
-  return { server, apple, harness, docs, changelog, changedPaths, unknownPaths };
+  return { server, apple, harness, docs, changelog, roamPlugins: [...touched].sort(), changedPaths, unknownPaths };
 }
 
 function usage(): never {
@@ -274,6 +302,7 @@ if (import.meta.main) {
     console.log(`HARNESS_CHANGED=${plan.harness ? 1 : 0}`);
     console.log(`DOCS_CHANGED=${plan.docs ? 1 : 0}`);
     console.log(`CHANGELOG_CHANGED=${plan.changelog ? 1 : 0}`);
+    console.log(`ROAM_PLUGINS=${plan.roamPlugins.join(" ")}`);
     console.log(`CHANGED_COUNT=${plan.changedPaths.length}`);
   }
 }

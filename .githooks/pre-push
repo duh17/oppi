@@ -129,31 +129,35 @@ LANE_RED
   }
   rm -f "$lane_fixture/result" "$lane_fixture/events"
 
-  # App tests that found no simulator (75) neither fail the push nor leave a pass marker; the same status in any other
-  # lane is red; a pass keeps where it ran.
+  # App tests that found no simulator (75), and Roam plugins that could not be checked (75), neither fail the push nor
+  # leave a pass marker, and the hook's end names them; the same status in any other lane is red; a pass keeps where it ran.
   cat > "$lane_fixture/lane-not-run.sh" <<'LANE_NOT_RUN'
 set -euo pipefail
 source "$LANE_FIXTURE/lane-src.sh"
 cache_path() { echo "$LANE_FIXTURE/$1.pass"; }
 ensure_lane_clean() { return 0; }
+NOT_RUN_FILE="$LANE_FIXTURE/not-run"
 no_simulator() { return 75; }
 passes() { echo "ran on this Mac" > "$OPPI_APP_RUN_PLACE_FILE"; }
 run_cached ios-unit no_simulator
 [[ ! -e "$LANE_FIXTURE/ios-unit.pass" ]]
 run_cached ios-unit passes
 run_cached ios-unit no_simulator
+run_cached roam-plugins no_simulator
+[[ ! -e "$LANE_FIXTURE/roam-plugins.pass" ]]
 set +e
 run_cached demo no_simulator
 echo "other lane: $?"
 LANE_NOT_RUN
   LANE_FIXTURE="$lane_fixture" OPPI_PRE_PUSH_EVENTS="$lane_fixture/events" bash "$lane_fixture/lane-not-run.sh" >"$lane_fixture/result" 2>&1 || true
-  [[ "$(tr '\n' ' ' < "$lane_fixture/events")" == "ios-unit not-run ios-unit passed ios-unit cache-hit demo failed " ]] \
+  [[ "$(tr '\n' ' ' < "$lane_fixture/events")" == "ios-unit not-run ios-unit passed ios-unit cache-hit roam-plugins not-run demo failed " ]] \
+    && [[ "$(tr '\n' ' ' < "$lane_fixture/not-run")" == "ios-unit roam-plugins " ]] \
     && grep -q '^\[ios-unit\] cache hit (ran on this Mac)$' "$lane_fixture/result" && grep -q '^other lane: 75$' "$lane_fixture/result" || {
-    echo "pre-push self-test: app tests without a simulator must be not-run: not red, not a pass, not remembered" >&2
+    echo "pre-push self-test: app tests without a simulator and Roam plugins without a check must be not-run: not red, not a pass, not remembered" >&2
     cat "$lane_fixture/events" "$lane_fixture/result" >&2 || true
     exit 1
   }
-  rm -f "$lane_fixture/result" "$lane_fixture/events" "$lane_fixture/ios-unit.pass"
+  rm -f "$lane_fixture/result" "$lane_fixture/events" "$lane_fixture/ios-unit.pass" "$lane_fixture/not-run"
 
   # A red Apple build stops the lane before the unit tests start.
   cat > "$lane_fixture/apple-red.sh" <<'APPLE_RED'
@@ -380,7 +384,9 @@ export OPPI_HEAVY_PARENT_PID="$$"
 export OPPI_SIM_POOL_GATE=1
 REMOTE_NAME="${1:-origin}"
 PATHS_FILE="$(mktemp -t oppi-pre-push-paths.XXXXXX)"
-trap 'rm -f "$PATHS_FILE"' EXIT
+# One line for each lane that ended as NOT RUN (run_cached).
+NOT_RUN_FILE="$(mktemp -t oppi-pre-push-not-run.XXXXXX)"
+trap 'rm -f "$PATHS_FILE" "$NOT_RUN_FILE"' EXIT
 HEAD_SHA="$(git rev-parse HEAD)"
 BASE_SHA=""
 PUSH_ROWS=0
@@ -451,6 +457,7 @@ APPLE_MODE="none"
 HARNESS_CHANGED=0
 DOCS_CHANGED=0
 CHANGELOG_CHANGED=0
+ROAM_PLUGINS=""
 CHANGED_COUNT=0
 PLAN_OUTPUT=""
 if ! PLAN_OUTPUT="$(bun "$PLANNER" --paths0-file "$PATHS_FILE" --format shell)"; then
@@ -464,6 +471,7 @@ while IFS='=' read -r key value; do
     HARNESS_CHANGED) HARNESS_CHANGED="$value" ;;
     DOCS_CHANGED) DOCS_CHANGED="$value" ;;
     CHANGELOG_CHANGED) CHANGELOG_CHANGED="$value" ;;
+    ROAM_PLUGINS) ROAM_PLUGINS="$value" ;;
     CHANGED_COUNT) CHANGED_COUNT="$value" ;;
   esac
 done <<< "$PLAN_OUTPUT"
@@ -570,6 +578,13 @@ while IFS= read -r -d '' changed_path; do
   if [[ "$changed_path" == server/src/* ]]; then SERVER_SRC_CHANGED=1; break; fi
 done < "$PATHS_FILE"
 
+# The Node versions the Roam plugins run on: part of what their lane proves.
+ROAM_NODES=""
+if [[ -n "$ROAM_PLUGINS" ]]; then
+  # shellcheck disable=SC2086
+  ROAM_NODES="$(cd "$REPO_ROOT" && bun scripts/roam-plugins.ts --nodes $ROAM_PLUGINS)"
+fi
+
 mkdir -p "$CACHE_DIR"
 TOOLCHAIN_KEY="$(printf '%s\n' "$(bun --version)" "$(node --version)" "$(xcodebuild -version 2>/dev/null || true)" | shasum -a 256 | cut -d' ' -f1)"
 PUSH_PATHS_KEY="$(shasum -a 256 "$PATHS_FILE" | cut -d' ' -f1)"
@@ -594,7 +609,7 @@ lane_has_dirty_paths() {
     return 1
   fi
 
-  local dirty_server="none" dirty_apple="none" dirty_harness=0 dirty_plan=""
+  local dirty_server="none" dirty_apple="none" dirty_harness=0 dirty_plugins="" dirty_plan=""
   if ! dirty_plan="$(bun "$PLANNER" --paths0-file "$dirty_file" --format shell)"; then
     echo "[$lane] dirty-path planner failed; blocking cache use." >&2
     rm -f "$dirty_file"
@@ -605,6 +620,7 @@ lane_has_dirty_paths() {
       SERVER_MODE) dirty_server="$value" ;;
       APPLE_MODE) dirty_apple="$value" ;;
       HARNESS_CHANGED) dirty_harness="$value" ;;
+      ROAM_PLUGINS) dirty_plugins="$value" ;;
     esac
   done <<< "$dirty_plan"
 
@@ -630,6 +646,7 @@ lane_has_dirty_paths() {
     server-bun) [[ "$dirty_server" != "none" ]] && overlaps=0 ;;
     apple|ios-unit) [[ "$dirty_apple" != "none" ]] && overlaps=0 ;;
     harness) [[ "$dirty_harness" -eq 1 ]] && overlaps=0 ;;
+    roam-plugins) [[ -n "$dirty_plugins" ]] && overlaps=0 ;;
   esac
 
   if [[ "$overlaps" -eq 0 ]]; then
@@ -657,6 +674,7 @@ cache_path() {
     server-bun) lane_mode="$SERVER_SELECTION_KEY" ;;
     apple|ios-unit) lane_mode="$APPLE_MODE $(apple_scheme) $IOS_SELECTION_KEY $NAMED_TESTS_KEY" ;;
     harness) lane_mode="${HARNESS_CHANGED}:${HARNESS_SELECTION_KEY} $NAMED_TESTS_KEY" ;;
+    roam-plugins) lane_mode="$ROAM_PLUGINS $ROAM_NODES" ;;
   esac
   key="$(printf '%s\n' "$GATE_VERSION" "$HEAD_SHA" "$RANGE_KEY_INPUT" "$PUSH_PATHS_KEY" "$lane" "$lane_mode" "$TOOLCHAIN_KEY" | shasum -a 256 | cut -d' ' -f1)"
   echo "$CACHE_DIR/${lane}-${key}.pass"
@@ -704,6 +722,14 @@ run_cached() {
   # No simulator in time (app-run.ts said why): the push goes on, but nothing passed and nothing is remembered.
   if [[ "$lane" == "ios-unit" && "$status" -eq 75 ]]; then
     echo "[$lane] NOT RUN; the full app run after the landing has these tests"
+    echo "$lane" >> "$NOT_RUN_FILE"
+    lane_event "$lane" not-run
+    return 0
+  fi
+  # A Roam plugin without Pi Roam's Node, its packages or a browser (roam-plugins.ts said which): the same, and nothing runs it later.
+  if [[ "$lane" == "roam-plugins" && "$status" -eq 75 ]]; then
+    echo "[$lane] NOT RUN; no later run has these checks: run npm run check in each plugin named above" >&2
+    echo "$lane" >> "$NOT_RUN_FILE"
     lane_event "$lane" not-run
     return 0
   fi
@@ -904,6 +930,14 @@ run_server_gate() {
   rm -f "$test_log"
 }
 
+# Each touched Roam plugin's own `npm run check`, one after another, with Pi Roam's own Node (scripts/roam-plugins.ts).
+# They start Pi Roams and browsers by the dozen, so they take the server suite's slot.
+run_roam_plugins_gate() {
+  # Word splitting is the point: one folder name per word.
+  # shellcheck disable=SC2086
+  (cd "$REPO_ROOT" && run_without_git_local_env "$HEAVY" server-full -- bun scripts/roam-plugins.ts $ROAM_PLUGINS)
+}
+
 run_apple_gate() {
   # Fast source guards (accessibility ids, edit entries, UI guardrails); the last skips jscpd.
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/ax-id-guard.ts) || return $?
@@ -935,7 +969,7 @@ run_ios_unit_gate() {
   (cd "$REPO_ROOT/clients/apple" && run_without_git_local_env bun "$REPO_ROOT/scripts/app-run.ts" lane -- bun scripts/unit-shards.ts "${args[@]}")
 }
 
-echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
+echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED roam-plugins=${ROAM_PLUGINS:-none}"
 if [[ "$APPLE_MODE" != "none" ]]; then
   for note in ${IOS_NOTES[@]+"${IOS_NOTES[@]}"}; do echo "[ios-unit] $note"; done
 fi
@@ -1138,6 +1172,9 @@ fi
 if [[ "$SERVER_MODE" != "none" ]]; then
   run_cached server-bun run_server_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("server-bun")
 fi
+if [[ -n "$ROAM_PLUGINS" ]]; then
+  run_cached roam-plugins run_roam_plugins_gate & LANE_PIDS+=("$!"); LANE_NAMES+=("roam-plugins")
+fi
 if [[ "$APPLE_MODE" != "none" ]]; then
   apple_lane & LANE_PIDS+=("$!"); LANE_NAMES+=("apple")
 fi
@@ -1154,3 +1191,6 @@ fi
 
 echo "Pre-push gate passed. It does not run full coverage; no CI does either."
 echo "Full coverage: cd server && npm run test:gate:ci-coverage; clients/apple/scripts/check-coverage.sh"
+if [[ -s "$NOT_RUN_FILE" ]]; then
+  echo "NOT RUN, so not proven by this gate: $(paste -sd ' ' "$NOT_RUN_FILE") (reasons above)." >&2
+fi

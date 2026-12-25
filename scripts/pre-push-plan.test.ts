@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { planForPaths } from "./pre-push-plan";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { planForPaths, roamPlugins } from "./pre-push-plan";
 
 describe("pre-push gate planning", () => {
   test.each([
@@ -122,6 +125,38 @@ describe("pre-push gate planning", () => {
     }
     for (const paths of [["dev/architecture.md"], ["README.md"], ["server/src/server.ts"]]) {
       expect(planForPaths(paths).changelog).toBe(false);
+    }
+  });
+
+  const plugins = ["garden", "orchard"];
+  test.each([
+    ["a plugin's file", ["pi-extensions/garden/server.ts"], ["garden"]],
+    ["a plugin's test and its manifest", ["pi-extensions/garden/test/a.test.ts", "pi-extensions/orchard/package.json"], plugins],
+    ["an extension that is no Roam plugin", ["pi-extensions/garden-shed/index.ts"], []],
+    ["text for people alone", ["pi-extensions/garden/README.md", "pi-extensions/garden/CHANGELOG.md", "pi-extensions/garden/LICENSE"], []],
+    ["a README beside code", ["pi-extensions/garden/README.md", "pi-extensions/garden/web.tsx"], ["garden"]],
+    ["shared server code", ["server/src/shared/push/hpke.ts"], plugins],
+    ["file formats the build bakes in", ["protocol/formats.json"], plugins],
+    ["the server's version and packages", ["server/package-lock.json"], plugins],
+    ["other server code", ["server/src/server.ts", "server/plugins/package.json"], []],
+  ])("Roam plugins checked for %s", (_name, paths, expected) => {
+    expect(planForPaths(paths, plugins).roamPlugins).toEqual(expected);
+  });
+
+  test("finds Roam plugins by plugin.json and their peer dependency", () => {
+    const root = mkdtempSync(join(tmpdir(), "roam-plugins-"));
+    try {
+      const folder = (name: string, files: Record<string, object>) => {
+        mkdirSync(join(root, "pi-extensions", name), { recursive: true });
+        for (const [file, value] of Object.entries(files)) writeFileSync(join(root, "pi-extensions", name, file), JSON.stringify(value));
+      };
+      const roam = { peerDependencies: { "@earendil-works/pi-roam": "^1.0.0" } };
+      folder("plugin", { "plugin.json": {}, "package.json": roam });
+      folder("no-manifest", { "package.json": roam });
+      folder("other-host", { "plugin.json": {}, "package.json": { peerDependencies: { "@earendil-works/pi-coding-agent": "*" } } });
+      expect(roamPlugins(root)).toEqual(["plugin"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
