@@ -94,7 +94,7 @@ struct ConversationStreamTests {
         for key in [
             "snapshot_after_compaction", "update_input_card", "update_script_running",
             "update_script_landing", "older", "update_fresh_start", "update_view_message",
-            "update_card_actions", "update_ask_suggestions",
+            "update_card_actions", "update_plugin_message", "update_plugin_sender", "update_ask_suggestions",
         ] {
             try receive(key)
         }
