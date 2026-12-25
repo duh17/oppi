@@ -81,8 +81,12 @@ final class DocumentEditOwner {
     /// What the screen offers the owner beyond its subject.
     @MainActor
     struct Handlers {
-        /// The editor closed: the screen shows the document again, read fresh
-        /// when it can (a prompt's reader shows its whole definition).
+        /// The editor closed and left this text, which a save may still be
+        /// carrying to the server: a screen that shows the text itself shows it now.
+        var didCloseEditor: (String) -> Void = { _ in }
+        /// The save the editor left has landed or failed: the screen shows the
+        /// document again, read fresh when it can (a prompt's reader shows its
+        /// whole definition).
         var didFinishEditing: () -> Void = {}
         /// The file is gone and the draft was discarded: reload it.
         var didReload: () -> Void = {}
@@ -565,9 +569,9 @@ final class DocumentEditOwner {
     }
 
     /// Done: the editor hands its buffer back and starts the save, and the page
-    /// goes because `isEditing` ended. The screen hears about it once the write
-    /// in flight has landed, so a reader that re-reads the record shows the save
-    /// and not what it replaced.
+    /// goes because `isEditing` ended. The screen gets the text in the same step,
+    /// and hears again once the write in flight has landed, so a reader that
+    /// re-reads the record shows the save and not what it replaced.
     func endEditing() {
         guard let session else {
             isEditing = false
@@ -578,6 +582,7 @@ final class DocumentEditOwner {
         // Teardown first, so the session holds the final buffer.
         editorPage?.finishEditing()
         editorPage = nil
+        handlers.didCloseEditor(session.currentText)
         isEditing = false
         closeEditor()
         onChange()

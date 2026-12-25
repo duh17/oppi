@@ -469,12 +469,13 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             },
             reviewCommentSelectionScope: configuration.reviewCommentSelectionScope,
             handlers: .init(
-                // The file's reader shows the text the editor left, and the viewer
+                // The file's reader shows the text the editor left, before the save
+                // lands and after it, whatever a read from before says; the viewer
                 // reloads what it must (a deleted file's draft discarded).
+                didCloseEditor: { [weak self] in self?.showEditedText($0) },
                 didFinishEditing: { [weak self] in
                     guard let self, let session = editOwner.session else { return }
-                    textReadGeneration &+= 1
-                    content = .text(session.currentText)
+                    showEditedText(session.currentText)
                 },
                 didReload: { [weak self] in self?.startLoad(force: true) },
                 makePreview: { [weak self] text in
@@ -487,6 +488,11 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             ),
             onChange: { [weak self] in self?.setNeedsUpdateProperties() }
         )
+    }
+
+    private func showEditedText(_ text: String) {
+        textReadGeneration &+= 1
+        content = .text(text)
     }
 
     /// What the edit entry sees of the file at `path`, read in the context of the session this

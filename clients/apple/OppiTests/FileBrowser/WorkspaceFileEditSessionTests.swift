@@ -2174,6 +2174,8 @@ private final class RefusedSaveURLProtocol: URLProtocol, @unchecked Sendable {
         /// The answer to every PUT: a status, or a connection error.
         var refusal: Result<Int, URLError>
         var writes: [Data] = []
+        /// The answers to PUTs that wait for the test, while it holds them.
+        var held: [@Sendable () -> Void]?
     }
 
     static let files = OSAllocatedUnfairLock<[String: File]>(initialState: [:])
@@ -2201,11 +2203,18 @@ private final class RefusedSaveURLProtocol: URLProtocol, @unchecked Sendable {
             return answer(200, file.body, headers: ["Content-Type": "text/plain; charset=utf-8", "ETag": file.etag])
         }
         let bytes = request.httpBodyStream.map(Self.drain) ?? request.httpBody ?? Data()
-        Self.files.withLock { $0[host]?.writes.append(bytes) }
-        switch file.refusal {
-        case .success(let status): answer(status, Data(#"{"error":"refused"}"#.utf8))
-        case .failure(let error): client?.urlProtocol(self, didFailWithError: error)
+        let refuse: @Sendable () -> Void = { [self] in
+            switch file.refusal {
+            case .success(let status): answer(status, Data(#"{"error":"refused"}"#.utf8))
+            case .failure(let error): client?.urlProtocol(self, didFailWithError: error)
+            }
         }
+        let isHeld = Self.files.withLock {
+            $0[host]?.writes.append(bytes)
+            $0[host]?.held?.append(refuse)
+            return $0[host]?.held != nil
+        }
+        if !isHeld { refuse() }
     }
 
     override func stopLoading() {}
@@ -2260,6 +2269,19 @@ struct WorkspaceFileEditEntryTests {
                 $0[host]?.body = Data(text.utf8)
                 $0[host]?.etag = tag("b")
             }
+        }
+
+        /// The server takes each save and leaves it unanswered until `answerSaves`.
+        func holdSaves() {
+            RefusedSaveURLProtocol.files.withLock { [host] in $0[host]?.held = [] }
+        }
+
+        func answerSaves() {
+            let held = RefusedSaveURLProtocol.files.withLock { [host] in
+                defer { $0[host]?.held = nil }
+                return $0[host]?.held ?? []
+            }
+            for answer in held { answer() }
         }
 
         func open() async -> FileViewerViewController {
@@ -2370,6 +2392,38 @@ struct WorkspaceFileEditEntryTests {
         #expect(file.writes.allSatisfy { $0 == Data(typed.utf8) }, "nothing but the typed text was ever sent")
         last.finishEditing()
         #expect(session.discardChanges())
+    }
+
+    /// The reader shows what was typed from Done on: while the server has not
+    /// answered yet, and at the very moment it says that nothing was saved.
+    @Test(arguments: refusals)
+    func theTypedTextIsShownBeforeTheServerAnswers(_ refusal: Refusal) async throws {
+        let file = try await PushedFile(refusal: refusal.answer)
+        defer { file.close() }
+        let typed = "Alpha\nDelta"
+        let viewer = await file.open()
+        let editor = try await file.edit(viewer)
+        editor.textView.selectedRange = NSRange(location: 6, length: 0)
+        editor.textView.insertText("Delta")
+        file.changeOnServer("Alpha\nchanged\n")
+        file.holdSaves()
+        editor.codeEditor(editor.textView, perform: "save")
+        #expect(Self.activate(try #require(viewer.editorBarItemsForTesting?.done)))
+        #expect(await file.settle { file.editor(in: viewer) == nil && !file.writes.isEmpty })
+        #expect(viewer.shownTextContent == typed, "while saving: \(viewer.shownTextContent.debugDescription)")
+        #expect(file.note(in: viewer) == nil, "no refusal yet")
+
+        file.answerSaves()
+        var beside: String?
+        #expect(await file.settle {
+            guard file.note(in: viewer)?.hasPrefix("Not saved") == true else { return false }
+            beside = viewer.shownTextContent
+            return true
+        })
+        #expect(beside == typed, "beside the note: \(beside.debugDescription)")
+        #expect(await file.settle { file.note(in: viewer)?.hasPrefix(refusal.says) == true })
+        #expect(viewer.shownTextContent == typed)
+        #expect(editor.session.discardChanges())
     }
 
     /// The tree pane hides the reader's own bar, so Edit must be a bar item.
