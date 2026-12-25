@@ -1,1 +1,0 @@
-- **Server:** With the experimental `experimental.localPhoneMcp` setting, `oppi mcp phone` lets an MCP client on the server's Mac use your iPhone's [phone tools](docs/phone-tools.md#local-mcp-clients). The phone names it as a local client, and **Always Allow** for local clients is separate from the one for servers.

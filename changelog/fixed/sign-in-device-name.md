@@ -1,1 +1,0 @@
-- **Client:** Model provider sign-in names the device it runs on: on iPad it now says "Open sign-in page on iPad" and "On this iPad" instead of iPhone.

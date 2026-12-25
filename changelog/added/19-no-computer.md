@@ -1,1 +1,0 @@
-- **Client:** **More Ways to Connect → Continue Without a Computer** opens Oppi for dictation on the device alone, with **Copy** and **Share** for the text.

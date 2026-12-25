@@ -1,7 +1,7 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "oppi.mobile",
-  "version": "0.1.0",
+  "version": "0.61.0",
   "title": "Oppi",
   "description": "Use Pi Roam from your iPhone or iPad with the Oppi app: follow your agents' chats, read files and answer requests. Once installed, open Settings, Oppi in Pi Roam, or ask an agent: set up Oppi on my phone."
 }

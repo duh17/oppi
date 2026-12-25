@@ -1,1 +1,0 @@
-- **Server:** In durable sessions, a subagent's answer still reaches the session that started it when the server restarted meanwhile.

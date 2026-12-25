@@ -1,1 +1,0 @@
-- **Client:** Ending a Live Voice call turns the microphone off at once, also while the connection is being restored.

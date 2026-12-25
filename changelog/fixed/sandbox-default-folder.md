@@ -1,1 +1,0 @@
-- **Server:** `oppi workspace create` for a sandbox without `--host-mount` creates the workspace's folder. Its first session failed with "Unknown worktree".

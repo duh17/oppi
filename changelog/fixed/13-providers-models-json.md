@@ -1,1 +1,0 @@
-- **Server:** A provider set up in Pi's `models.json` or by an environment variable counts as connected and says where its key comes from. One with an address of its own shows whether it answers. The app asked for an API key although the provider worked.

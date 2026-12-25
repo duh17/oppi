@@ -1,1 +1,0 @@
-- **Client/Server:** Plugin pages can show cards with buttons and small previews of files, such as a PDF's first page or a still of a 3D model. Tap one to open it large. See [Views](docs/extensions/views.md).

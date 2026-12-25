@@ -1,1 +1,0 @@
-- **Client:** In an open thread, sessions that started others show as a card. Open it to list the ones they started as compact rows; done and stopped ones fold behind one row that counts them. **Settings → Session Rows → Row Detail** picks one more detail.

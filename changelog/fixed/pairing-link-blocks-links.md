@@ -1,1 +1,0 @@
-- **Client:** Opening an unusable pairing link while another pairing waits for approval no longer blocks every later link and notification until you restart Oppi.

@@ -1,1 +1,0 @@
-- **Client:** A failed subagent no longer keeps a red dot on its thread's strip for days. The dot sits after the working ones and goes once you open the subagent, it runs again, three others end after it, or a day passes.

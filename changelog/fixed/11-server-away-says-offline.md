@@ -1,1 +1,0 @@
-- **Client:** A server that is away says **Offline** a few seconds after the first attempt fails, and within about half a minute when it goes while the app is open. The app keeps trying and reconnects by itself, also when the server closed the connection before it was secure.

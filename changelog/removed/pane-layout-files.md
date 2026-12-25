@@ -1,2 +1,0 @@
-- **Server:** Pane layout files are gone: `oppi layout`, `GET /workspaces/{id}/layouts` and `.oppi/layouts/`. The app never opened them; panes, pins and `oppi://` links are unchanged.
-- **Server:** `PUT /server/features` refuses the names of switches that no longer exist, such as `agents` and `skills`.

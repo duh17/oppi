@@ -1,1 +1,0 @@
-- **Client:** Send your comments on a file or diff straight from the list of comments, without going back to the chat.

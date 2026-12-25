@@ -1,1 +1,0 @@
-- **Client:** The thinking button is gone for a model that cannot think. It offered levels that changed nothing.

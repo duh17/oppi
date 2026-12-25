@@ -1,1 +1,0 @@
-- **Server:** A session mirrored from a terminal no longer shows "Working" forever after its connection drops or goes silent during a run. It goes idle within a minute, and shows the real state again when the terminal returns.

@@ -1,1 +1,0 @@
-- **Client:** Calls made from a code mode script show what they do, how they stand and how long they took. A subagent that a script starts shows its work under the script's row.

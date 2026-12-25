@@ -1,1 +1,0 @@
-- **Server:** In a sandbox workspace, a command run right after the agent edits a file no longer reads, copies or saves that file cut off at its old length. Such a command now starts up to about a second later.

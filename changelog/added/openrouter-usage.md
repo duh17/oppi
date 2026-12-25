@@ -1,2 +1,0 @@
-- **Server:** **Providers** and `oppi quota` show what your OpenRouter key has spent and what is left of its limit, and the credit balance when the key may read it ([OpenRouter](docs/provider-quotas.md#openrouter)).
-- **Server:** An extension can report usage limits for a provider it did not register itself ([Provider quota](docs/extensions/index.md#provider-quota)).

@@ -1,9 +1,0 @@
-- **Client:** Oppi works with [Pi Roam](docs/pi-roam.md) 1.10 or newer and its plugin `oppi-roam`, with no Oppi server. See your projects and chats live, search them, start new ones, and steer or stop an agent.
-- **Client:** Write "Set up Oppi on my phone" in a Pi Roam chat. The agent says what is missing and opens a card with the code to scan, which only you see. The page **Settings → Oppi** in Pi Roam does the same without an agent.
-- **Client:** The first screen and **Add Server** start with Pi Roam: a sentence to copy or share to your computer, then **Scan the Code from Pi Roam**. The ways for an Oppi server are under **I Have an Oppi Server**, all others under **More Ways to Connect**.
-- **Client:** A further phone or tablet waits for your yes and shows a six-digit code. Compare it with the one in Pi Roam or on a device you already paired.
-- **Client:** On Pi Roam, read a project's documents, files and Git changes, change its text files, and choose the model, thinking level and folder its new chats start with.
-- **Client:** Pi Roam's Inbox shows what waits for you as cards. Answer with a tap, and take an answer back within 5 seconds. [Alerts](docs/notifications.md#on-pi-roam) tell you when Oppi is closed, once you turn them on.
-- **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox and at **Run Now** ([what is asked](docs/privacy.md#ai-sharing-consent)).
-- **Client:** With the plugins `oppi-schedule` and `oppi-usage` in your Pi Roam, the app also shows your [schedules](docs/pi-roam.md#schedules-and-usage) and what is left of your model limits.
-- **Client:** Two extras for Pi Roam are off until you turn them on there, in **Settings → Oppi**: agents' questions with pictures and files to pick from, and an icon for each project.

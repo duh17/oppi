@@ -1,1 +1,0 @@
-- **Server:** In durable sessions, a code mode script calling an MCP tool that declares an output schema now gets the tool's structured result as an object instead of its text. A result that does not match the schema fails the call ([MCP servers](docs/mcp.md)).

@@ -1,1 +1,0 @@
-- **Client:** When you open a pairing link while **Add Server**, **Pair Again** or **Enter manually** is open, the wait for approval with **Cancel** is now in front instead of behind the sheet. Once the pairing succeeds, those pages close.

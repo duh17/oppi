@@ -1,1 +1,0 @@
-- **Client:** Model Providers is now **Providers**: connected providers show what each offers (chat, image, classifier, voice), what runs on the server's Mac has its own section, and a new **Add Provider** sheet lists every provider still to connect, with search and suggestions.

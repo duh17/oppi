@@ -1,1 +1,0 @@
-- **Client:** A file link in an expanded question opens above the question instead of behind it.

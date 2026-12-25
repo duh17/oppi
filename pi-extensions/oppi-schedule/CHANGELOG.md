@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.61.0]
 
 The first release on npm.
 

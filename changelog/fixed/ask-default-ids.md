@@ -1,1 +1,0 @@
-- **Server:** A durable `ask` call that leaves out a question's `id` or an option's `value` no longer fails: questions are keyed `q1`, `q2`, … in order, and an option's value is its label.

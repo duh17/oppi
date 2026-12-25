@@ -1,1 +1,0 @@
-- **Client:** Dictate straight to a [transcription server you choose](docs/settings.md#dictation-server): your own computer or a company's service that speaks OpenAI's transcription API. Set it up in **Settings → Voice & Dictation → Dictation Server**. When it can't transcribe, this device does.

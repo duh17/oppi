@@ -1,6 +1,6 @@
 {
   "name": "oppi-usage",
-  "version": "0.1.0",
+  "version": "0.61.0",
   "description": "Shows what is left of your AI plans' usage limits in Pi Roam, and when they reset: OpenAI Codex, OpenRouter, xAI, OpenCode Go. Also in the Oppi app on iPhone and iPad.",
   "type": "module",
   "license": "MIT",

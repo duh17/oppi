@@ -1,1 +1,0 @@
-- **Client:** "Stopping…" stays under the reply it stops in durable sessions. It moved above the reply when that landed.

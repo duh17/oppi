@@ -1,1 +1,0 @@
-- **Server:** Opening a tool row that holds a picture shows it once. It appeared twice, under "Images (2)".

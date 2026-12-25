@@ -1,6 +1,6 @@
 {
   "name": "oppi-roam",
-  "version": "0.1.0",
+  "version": "0.61.0",
   "description": "Use Pi Roam from your iPhone or iPad with the Oppi app: pair your phone, then follow your agents' chats, read files and answer requests.",
   "type": "module",
   "license": "MIT",

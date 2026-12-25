@@ -1,1 +1,0 @@
-- **Client:** **Enter manually** says where to find the code and the link, and pairing errors say "code" and "link" instead of "invite".

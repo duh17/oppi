@@ -1,2 +1,0 @@
-- **Server:** Producers can follow how many devices and local readers watch a live stream: plugins through `onWatchers(name, listener)`, scripts through `oppi stream watch <name>`. See [Live streams](docs/live-streams.md).
-- **Server:** The `live-browser` and `live-blender` plugins stop capturing and encoding while nobody watches their stream, and show the picture again within about a second of someone opening it.

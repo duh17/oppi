@@ -1,1 +1,0 @@
-- **Client:** **Settings → Voice & Dictation → [Words](docs/settings.md#words)** keeps your own names and terms for dictation on the device, with no server needed. On-device dictation and your dictation server both use them, and you can copy the phrases of a paired server's Dictation Dictionary.

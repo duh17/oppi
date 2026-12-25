@@ -1,2 +1,0 @@
-- **Server:** Dictation and read aloud on xAI check the address you set. A Yuwp address there reads **Not set up** in **About This Server**, with the command that fixes it.
-- **Server:** `oppi config set asr.provider` or `tts.provider` to or from `xai` keeps the old settings while another service's address is set, and prints the command that changes both.

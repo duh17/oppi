@@ -1,2 +1,0 @@
-- **Client:** When the server refuses to create a workspace, the app says why. The sheet stayed open without a word.
-- **Client:** **New Workspace** says when it can't look for folders on the server, with the reason.

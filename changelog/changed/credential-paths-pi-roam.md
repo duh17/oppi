@@ -1,1 +1,0 @@
-- **Server:** Exports, HTML page folders, home-file editing and sandbox mounts also leave out Pi Roam's credential files, and private SSH keys by their usual names in any folder ([Viewers](docs/viewers.md#who-can-read-what)).

@@ -1,6 +1,6 @@
 {
   "name": "oppi-schedule",
-  "version": "0.1.0",
+  "version": "0.61.0",
   "description": "Schedules for Pi Roam: runs a prompt in a project at the times you choose, each run in a new chat. Also in the Oppi app on iPhone and iPad.",
   "type": "module",
   "license": "MIT",

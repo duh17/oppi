@@ -1,1 +1,0 @@
-- **Client:** HTML pages open in a sandbox, wherever you open them. They load files from their own folder and version-pinned libraries from four public hosts; three.js works offline. Other internet access is off until you choose **Allow Internet** for a page. Drag, pinch and tap reach the page. See [HTML pages](docs/viewers.md#html-pages).

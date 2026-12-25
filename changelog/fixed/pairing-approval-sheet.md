@@ -1,1 +1,0 @@
-- **Client:** The sheet that asks to approve a new device shows its source, code and time left without scrolling, also at the largest text sizes, and ignores taps in its first half second.

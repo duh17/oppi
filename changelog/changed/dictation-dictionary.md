@@ -1,1 +1,0 @@
-- **Client:** On-device dictation keeps using your server's Dictation Dictionary while the server is out of reach, and Cohere Nano's final pass now uses its phrases too.

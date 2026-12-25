@@ -1,3 +1,0 @@
-- **Server:** A durable session with `codemode` offers the model `read`, `write`, `edit`, `bash` and `codemode` directly, and few others. Scripts call the plugin, extension and MCP tools. Classic sessions are unchanged. [Tools and code mode](docs/sessions.md#tools-and-code-mode)
-- **Server:** Subagent and background job tools are one tool per action, such as `subagent__spawn`. Tool lists that name `subagent` or `background_job` still cover them.
-- **Server:** Up to 32 code mode scripts can run at once in durable sessions, up from 8. One that waits for your answer or a subagent takes no place, and when all are busy, the next waits for its turn instead of failing.

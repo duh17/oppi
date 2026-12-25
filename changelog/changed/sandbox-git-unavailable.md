@@ -1,1 +1,0 @@
-- **Server:** When Git is unavailable in a sandbox workspace, the Git panel and `oppi worktree status` say why.

@@ -1,1 +1,0 @@
-- **Client/Server:** Plugin pages can show the first rows of a list and load the rest in parts, list sessions as the app's own lists do, and word past times. See [Views](docs/extensions/views.md#long-lists).

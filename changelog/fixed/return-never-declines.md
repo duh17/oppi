@@ -1,1 +1,0 @@
-- **Client:** Return no longer declines an agent's question when you have not answered it, for example when the question arrives just as you send a message.

@@ -1,1 +1,0 @@
-- **Client:** Chats draw tool and status icons by hand: tool rows and badges, script calls, timeline status, thinking, the pills, notices and Jobs drawer above the composer, and the terminal status glyph; other tool icons show a wrench. Running work spins unless Reduce Motion is on. Approval sheets show the tool's icon.

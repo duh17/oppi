@@ -1,2 +1,0 @@
-- **Client:** Sharing text to Oppi keeps the text when the server creates the chat without sending it, and says how to send it. Before, the sheet closed as sent and the text was gone.
-- **Client:** When **Ask Pi** in Shortcuts can't send your message, it says nothing was sent and keeps the message as the new chat's draft.

@@ -1,1 +1,0 @@
-- **Client:** A `topojson` map opens full screen as a map instead of an empty page, and exporting a page with a map no longer hangs when the map's tiles don't load.

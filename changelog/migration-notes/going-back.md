@@ -1,1 +1,0 @@
-- **Server:** Going back to 0.60.0 is not clean for code mode scripts that were waiting: their time limit no longer ends them, and some wait until you press Stop.

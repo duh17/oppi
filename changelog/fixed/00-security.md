@@ -1,1 +1,0 @@
-- **Server:** Fixes security problems in earlier versions of the Oppi server. Please [update](docs/server-admin.md#update).
