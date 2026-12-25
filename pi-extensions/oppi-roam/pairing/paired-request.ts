@@ -14,7 +14,7 @@ export const DevicePaired = oppiMobile.request("device-paired", {
   answeredBy: { atLeast: admin },
   title: messages.message("pairedTitle"),
   // Our words first: the name could look like the rest.
-  describe: ({ device, at }) => `Paired ${at}: “${device}”. Not you? Unpair it.`,
+  describe: ({ device, at }) => `Paired ${at}: “${device}”. Not you? Open this and press Unpair.`,
   // As long as a phone that isn't used stays paired (`UNUSED_MS`), and then some.
   lasts: 90 * 24 * 60 * 60_000,
 });

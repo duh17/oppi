@@ -62,6 +62,8 @@ export const messages = oppiMobile.messages({
     iconNoRedraw: "This Pi can't redraw pictures. Use an emoji or a drawing.",
     /** The notice of each new device (`pairing/`). */
     pairedTitle: "New device",
+    pairedMine: "It's mine",
+    pairedFailed: "That didn't go through. Try again.",
     /** The page "Oppi" in Pi's Settings. */
     oppiTitle: "Oppi",
     oppiLine: "Use this Pi in the Oppi app on your iPhone or iPad.",

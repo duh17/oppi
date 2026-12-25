@@ -58,7 +58,7 @@ async function raise({ device, called, at }: PairedPhone, root: Ctx): Promise<st
     {
       workspace,
       input: { device: called, at: timeOf(at) },
-      why: "It can do what you can do in Pi Roam until it is unpaired. Ending the sign-in of a browser doesn't unpair it. All of them: Settings, Oppi.",
+      why: "It can do what you can do in Pi Roam until it is unpaired. Only “Unpair” disconnects it. “It's mine” and “Decline” only close this entry: the device stays paired. Ending the sign-in of a browser doesn't unpair it. All devices: Settings, Oppi.",
       by: { kind: "plugin", plugin: "oppi.mobile" as never, name: "Oppi" },
       to: [owner],
       key: `paired:${device}`,
@@ -74,9 +74,12 @@ async function attend({ host, phones, store, unpair }: Needs, notice: Notice, ro
   const here = () => phones.value === undefined || phones.value.some((phone) => phone.device === device);
   await keep([outcome, phones], root, () => (outcome.value.kind === "open" && here() ? {} : undefined), () => {});
   const now = outcome.value;
-  // Roam gives every request a Decline as well: whoever presses that here wants the device gone, not only the notice.
-  if (now.kind === "declined" || (now.kind === "resolved" && (now.result as { done?: string } | null)?.done === "Unpair")) await unpair(device, root);
-  else if (now.kind === "open") {
+  // Roam gives every request a Decline as well. It only closes the entry: whoever wants that alone must not lose the phone.
+  if (now.kind === "resolved" && (now.result as { done?: string } | null)?.done === "Unpair") {
+    // Not known now: not done, so `lasting` comes back to it.
+    if (phones.value === undefined) throw new Error("the paired devices aren't known yet");
+    await unpair(device, root);
+  } else if (now.kind === "open") {
     // Unpaired another way: nothing is left to ask. Roam lets nobody but the owner close it, so this is done as them.
     const { person, name } = await (await root.get(People, {})).owner({}, root);
     await host.root(async (own) => {

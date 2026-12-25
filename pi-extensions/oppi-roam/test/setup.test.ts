@@ -287,7 +287,7 @@ describe("the notice of a new device", () => {
     assert.equal((await scripted(its, "First iPhone").pair(url)).status, 200);
     await its.roam.restart();
     const notice = await only("First iPhone");
-    assert.match(notice.description, /^Paired .+: “First iPhone”\. Not you\? Unpair it\.$/);
+    assert.match(notice.description, /^Paired .+: “First iPhone”\. Not you\? Open this and press Unpair\.$/);
     // Never on a phone, which could be the very one it is about.
     assert.deepEqual(await its.roam.as(its.ann, async (ctx) => waitingNow(await ctx.get(RequestInbox, {}) as never, ctx as Ctx)), []);
     await answer(notice.request, "It's mine");
@@ -298,7 +298,7 @@ describe("the notice of a new device", () => {
     await state(its, "pairing", "devices", (all) => all.length === 1);
   });
 
-  it("unpairs at one press, and goes when the device is unpaired another way", async () => {
+  it("unpairs at Unpair alone, not at Decline, and goes when the device is unpaired another way", async () => {
     const pairOne = async (name: string) => {
       const phone = scripted(its, name);
       assert.equal((await phone.pair((await oppiPair(its)).url)).status, 202);
@@ -310,15 +310,54 @@ describe("the notice of a new device", () => {
     await answer((await pairOne("Stranger")).request, "Unpair");
     await state(its, "pairing", "devices", (all) => all.length === 1 && all[0].name === "First iPhone");
     await until("its end", async () => (await notices()).length === 0);
-    // So does Decline, which Roam puts beside every request's own answers.
+    // Decline closes the entry, for good, and the device stays.
     await decline((await pairOne("Declined")).request);
-    await state(its, "pairing", "devices", (all) => all.length === 1 && all[0].name === "First iPhone");
     await until("its end", async () => (await notices()).length === 0);
+    await its.roam.restart();
+    await wait(1500);
+    assert.deepEqual(await notices(), []);
+    await state(its, "pairing", "devices", (all) => all.length === 2 && all.some(({ name }: { name: string }) => name === "Declined"));
     await pairOne("Another");
-    const [, other] = await state(its, "pairing", "devices", (all) => all.length === 2 && all);
-    await its.page(({ pairing, ctx }) => pairing.unpair({ device: other.device }, ctx));
+    const all = await state(its, "pairing", "devices", (now) => now.length === 3 && now);
+    await its.page(({ pairing, ctx }) => pairing.unpair({ device: all.find(({ name }: { name: string }) => name === "Another").device }, ctx));
     await until("its end", async () => (await notices()).length === 0);
   });
+});
+
+it("does an Unpair whose device isn't known at that moment, once it is", async () => {
+  const stranger = { device: "d", fresh: true, called: "Stranger" } as unknown as PairedPhone;
+  const phones = changing<readonly PairedPhone[] | undefined>([stranger]);
+  const notices = changing([{ device: "d", request: "r", over: false }]);
+  const outcome = changing<unknown>({ kind: "open" });
+  const unpaired: string[] = [];
+  const closed: boolean[] = [];
+  const stop = new AbortController();
+  const ctx = withAbortSignal(stop.signal, context) as Ctx;
+  const root = Object.defineProperty(withAbortSignal(stop.signal, context), "get", { value: async () => ({ outcome }) }) as Ctx;
+  const watching = watchNotices(
+    {
+      host: { root: async (work: (its: Ctx) => unknown) => work(root) } as never,
+      phones,
+      notices,
+      store: { note: async ({ over }) => void closed.push(over) },
+      unpair: async (device) => void unpaired.push(device),
+    },
+    ctx,
+  ).catch(() => {});
+  try {
+    await wait(100);
+    phones.set(undefined);
+    outcome.set({ kind: "resolved", result: { done: "Unpair" } });
+    await wait(400);
+    assert.deepEqual([unpaired, closed], [[], []]);
+    phones.set([stranger]);
+    await until("the unpairing", () => unpaired.length === 1 && closed.length === 1);
+  } finally {
+    stop.abort();
+    // Nothing else ends a made-up list.
+    phones.fail(new Error("over"));
+    await watching;
+  }
 });
 
 it("tells of no device that was paired before Roam's Inbox could tell of it", async () => {
