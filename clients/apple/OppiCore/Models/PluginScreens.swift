@@ -23,7 +23,7 @@ enum PluginScreens {
     static let rowFields: [String: Set<String>] = [
         "item": [
             "title", "titleFromLink", "gone", "subtitle", "symbol", "status", "push", "url", "file", "link", "place", "placeItem", "at", "since", "progress", "action", "actions",
-            "menu", "detail", "tallies", "artifacts",
+            "menu", "detail", "tallies", "artifacts", "home",
         ],
         "counts": ["counts", "closed"],
         "session": ["title", "at", "mark", "reason", "place"],
@@ -150,6 +150,12 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
             case id, header, namesHost, footer, rows, when, collapsed, more, layout, menu, reorderable, card
         }
 
+        /// A section of the app's own on the page.
+        init(id: String, rows: [PluginScreenRow]) {
+            self.id = id
+            self.rows = rows
+        }
+
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
             id = try container.decode(String.self, forKey: .id)
@@ -216,7 +222,7 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         var requiresAny: [String]?
     }
 
-    let title: String
+    var title: String
     /// One plain sentence under the bar, drawn as a caption above the first section. Absent (or a
     /// shape this app cannot read) draws none.
     var note: String?
@@ -433,6 +439,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var state: String?
     /// Who asks or tells, on an item.
     var from: From?
+    /// The chat and the project an item is about, for the locks: its link may name a chat this device does not
+    /// list, or none. One that names neither is about something the server can't place.
+    var home: ServerThing.Home?
     /// What an item made or is about.
     var artifacts: [Artifact]?
     /// What a button means (`as` on the wire); a word this app does not know is a normal one.
@@ -480,7 +489,15 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         case kind, id, fallback, title, mark, reason, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, place, placeItem, at, since, progress, actions, menu, detail, tallies, counts, closed
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
-        case state, from, artifacts, meaning = "as", undo, open, several
+        case state, from, home, artifacts, meaning = "as", undo, open, several
+    }
+
+    /// What stands for a row, a card or a page that a lock holds: its name, and nothing it said.
+    init(coveredId id: String, name: String, symbol: String) {
+        kind = "item"
+        self.id = id
+        title = name
+        self.symbol = symbol
     }
 
     init(from decoder: Decoder) throws {
@@ -542,6 +559,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         options = read(.options)
         state = read(.state)
         from = read(.from)
+        home = read(.home)
         artifacts = read(.artifacts)
         meaning = read(.meaning)
         undo = read(.undo)

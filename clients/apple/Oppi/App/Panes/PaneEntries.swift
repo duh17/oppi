@@ -233,8 +233,7 @@ enum PaneEntries {
     }
 
     /// The scoped lock that holds the entry's content; Unlock asks for it.
-    static func lockTarget(_ entry: PaneStackEntry) -> ScopedLockTarget {
-        let locks = ScopedLockService.shared
+    static func lockTarget(_ entry: PaneStackEntry, locks: ScopedLockService = .shared) -> ScopedLockTarget {
         switch entry.route {
         case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _):
             return locks.sessionTarget(serverId: entry.serverId, sessionId: id)

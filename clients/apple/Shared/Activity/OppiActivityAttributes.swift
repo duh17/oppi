@@ -57,6 +57,8 @@ struct OppiActivityAttributes {
         let message: String?
         /// `permission`, `question`, or `auth`.
         let kind: String?
+        /// The sessions above it, whose locks hide the line too.
+        var parentSessionIds: [String]? = nil
     }
 }
 

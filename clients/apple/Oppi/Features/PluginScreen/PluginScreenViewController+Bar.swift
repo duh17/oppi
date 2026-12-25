@@ -57,8 +57,9 @@ extension PluginScreenViewController {
         button.style = PageButtonMeaning(word: item.meaning, isDestructive: false) == .main ? .prominent : .plain
         button.isEnabled = item.disabled != true && !pending.contains(item.id) && content?.state == nil
         button.primaryAction = UIAction(title: item.title, image: button.image) { [weak self] _ in
-            if let page = item.present { self?.present(page: page) }
-            if let page = item.push { self?.open(page: page) }
+            let about = self?.lockTarget(ofRow: nil)
+            if let page = item.present { self?.present(page: page, about: about) }
+            if let page = item.push { self?.open(page: page, about: about) }
             if let action = item.action { self?.act(action, row: item.id, section: nil) }
         }
         return button

@@ -109,7 +109,7 @@ final class WorkspaceLinkedFileViewController: UIViewController {
         if ScopedLockService.shared.isLocked(lock) {
             needsConnect = true
             show(.locked)
-            lockCover?.coverTitle = fileName
+            lockCover?.coverTitle = coverTitle
         } else {
             if needsConnect, isOnScreen {
                 needsConnect = false
@@ -148,6 +148,9 @@ final class WorkspaceLinkedFileViewController: UIViewController {
 
     // MARK: Content
 
+    /// A file of a locked question keeps its name to itself too.
+    private var coverTitle: String { target.lock == nil ? fileName : String(localized: "Files") }
+
     private func show(_ next: Shown) {
         guard shown != next else { return }
         shown = next
@@ -166,7 +169,7 @@ final class WorkspaceLinkedFileViewController: UIViewController {
             connectTask?.cancel()
             connectTask = nil
             connectionState = .connecting
-            let cover = ScopedLockCoverViewController(target: Self.lockTarget(for: target), title: fileName)
+            let cover = ScopedLockCoverViewController(target: Self.lockTarget(for: target), title: coverTitle)
             embed(cover)
             lockCover = cover
         } else {
@@ -317,6 +320,7 @@ extension WorkspaceLinkedFileViewController {
     /// A file opened from a session follows that session's lock (and so its
     /// workspace and server); any other file follows its workspace.
     static func lockTarget(for target: WorkspaceLinkedFileNavTarget) -> ScopedLockTarget {
+        if let lock = target.lock { return lock }
         let sessionId: String? = switch target.kind {
         case .sessionFile(_, _, let sessionId): sessionId
         case .workspaceFile, .hostFile: target.sourceSessionId

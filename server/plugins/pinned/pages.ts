@@ -263,6 +263,7 @@ function pinItem(
     ...(subtitle ? { subtitle } : {}),
     symbol: symbolOf(pin.target),
     link: pinLink(pin.target),
+    ...(pin.home ? { home: pin.home } : {}),
     ...(isGone(pin) ? { gone: true, action: removeGone(pin) } : {}),
     actions: [{ id: "unpin" }],
     menu: [

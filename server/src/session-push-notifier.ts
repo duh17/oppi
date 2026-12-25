@@ -36,6 +36,9 @@ const BLOCKED_PRESENTATION = {
   auth: { title: "Sign-in Needed", body: "Waiting for you to sign in." },
 } as const;
 
+/** Ids of 36 characters each, in 510 bytes. */
+const PARENTS_MAX = 4;
+
 /** Fixed text; never the error itself. */
 const ERROR_PRESENTATION = { title: "Session Failed", body: "Stopped with an error." } as const;
 
@@ -374,16 +377,32 @@ export class SessionPushNotifier implements SessionNotifyPort {
     const subtitle = session?.name
       ? clip(oneLine(session.name), SESSION_NAME_MAX, SESSION_NAME_MAX_BYTES)
       : undefined;
+    const parentSessionIds = this.parentsOf(session);
     const { body, ...rest } = content;
     const fields = {
       ...rest,
       sessionId,
       ...(session?.workspaceId ? { workspaceId: session.workspaceId } : {}),
+      ...(parentSessionIds.length > 0 ? { parentSessionIds } : {}),
       ...(subtitle ? { subtitle } : {}),
     };
     // A shortened body ends in an ellipsis, so a cut question or title never reads as whole.
     const whole = fitPushBody(fields, body, "");
     return { ...fields, body: whole === body ? body : fitPushBody(fields, body, "\u2026") };
+  }
+
+  /**
+   * The sessions above `session`, nearest first. The phone knows only which sessions are locked, so
+   * the alert says whose subagent asks. At most `PARENTS_MAX`, which leave room for the words.
+   */
+  private parentsOf(session: Session | undefined): string[] {
+    const parents: string[] = [];
+    let id = session?.launch?.parentSessionId;
+    while (id && id !== session?.id && !parents.includes(id) && parents.length < PARENTS_MAX) {
+      parents.push(id);
+      id = this.storage.getSession(id)?.launch?.parentSessionId;
+    }
+    return parents;
   }
 }
 

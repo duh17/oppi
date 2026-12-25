@@ -357,7 +357,7 @@ extension PluginScreenViewController {
             guard let self, let row = locate(row.id)?.row else { return }
             pick(option.value, of: row)
         }
-        list.onOpen = { [weak self] option in files[option.value].map { self?.open($0) } }
+        list.onOpen = { [weak self] option in files[option.value].map { self?.open($0, of: row.id) } }
         list.fit(width: blockWidth + (isBare ? 32 : 0))
         let unlock = locked.map { unlockButton(for: $0, identifier: "\(identifier(row.id, in: section)).unlock") }
         cell.contentConfiguration = ControlViewContent(insets: PageCardView.insets, followsLayoutMargins: !isBare) {

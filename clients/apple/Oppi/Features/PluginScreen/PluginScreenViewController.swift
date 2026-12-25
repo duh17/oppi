@@ -69,7 +69,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     var switcher: SessionListServerSwitcher?
     /// The server the page watches when it is not the window's: a page opened from that
     /// server's Server Settings, or embedded in a route pinned to it. Nil follows the window's.
-    private let pinned: ServerConnection?
+    let pinned: ServerConnection?
     /// Closes the page where its host, not a stack or a presentation, holds it: a chat view in its
     /// chat's drawer or its pane. Its view going (`gone`) and an action's `pop` close it this way.
     let onClose: (() -> Void)?
@@ -94,7 +94,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     var stream: PluginScreenStream?
     var watchId: String?
     var replica = PluginScreenReplica()
-    /// What the page draws: the server's, and the parts of its sections the person asked for.
+    /// What the page draws: the server's, and the parts of its sections the person asked for, with only the
+    /// name of whatever a lock holds (`+Locks`).
     var content: PluginScreenPage? {
         didSet {
             rowIndex = nil
@@ -103,7 +104,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
     /// Where the rows of `content` stand, made by the first lookup after it changes.
     var rowIndex: RowIndex?
-    private(set) var own: PluginScreenPage? { didSet { content = withParts(own) } }
+    private(set) var own: PluginScreenPage? { didSet { content = covered(withParts(own)) } }
     /// The parts of its sections (`more`), by page id, each on a watch of its own.
     var parts: [String: ScreenWatch<PluginScreenPage>] = [:] { didSet { setNeedsUpdateProperties() } }
     /// Why the page stopped: the server refused a value, or ended the watch.
@@ -186,6 +187,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let previews = PinPreviewStore()
     /// Scoped lock service for chat view lock checks; tests inject an isolated instance.
     var scopedLocks: ScopedLockService = .shared
+    var locks = Locks()
     /// Watches `oppi.chat` on visible `session` rows when the server lists an `inLists` chat view.
     let sessionTallies = SessionListTalliesWatcher()
     let switcherControl = PluginScreenSwitcherControl()
@@ -231,8 +233,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     static let noteSection = "\u{1}note"
     private static let noteRow = "\u{1}note"
     private static let stateSection = "\u{1}state"
-    private static let lockedSection = "\u{1}locked"
-    private static let lockedRow = "\u{1}locked"
+    static let lockedSection = "\u{1}locked"
+    static let lockedRow = "\u{1}locked"
     private static let noResultsSection = "\u{1}noResults"
     private static let failureSection = "\u{1}failure"
     private static let failureRow = "\u{1}failure"
@@ -486,8 +488,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     func act(
         _ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil, sendsSection: Bool = false
     ) {
-        Task { [weak self] in
-            await self?.perform(action, row: row, section: section, values: values, sendsSection: sendsSection)
+        whenUnlocked(row, in: section) { [weak self] in
+            Task { await self?.perform(action, row: row, section: section, values: values, sendsSection: sendsSection) }
         }
     }
 
@@ -517,16 +519,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let section = content?.sections.contains { $0.id == section } == true ? section : nil
             failures[section ?? Self.failureSection] = result.message ?? String(localized: "That didn't work.")
         }
-        if let nav = result.nav { navigate(nav) }
+        if let nav = result.nav { navigate(nav, about: lockTarget(ofRow: nil, in: section)) }
     }
 
-    private func navigate(_ nav: PluginScreenNav) {
+    private func navigate(_ nav: PluginScreenNav, about: ScopedLockTarget?) {
         switch nav.kind {
         case "pop":
             closedByAction = true
             close()
-        case "push": nav.page.map(open(page:))
-        case "present": nav.page.map(present(page:))
+        case "push": nav.page.map { open(page: $0, about: about) }
+        case "present": nav.page.map { present(page: $0, about: about) }
         default: break
         }
     }
@@ -534,40 +536,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// Leaves the page: its host closes it, else its stack or presentation does.
     func close() {
         if let onClose { onClose() } else { Router.finish(self) }
-    }
-
-    /// A page pushed from one of the server menu's destinations is still that
-    /// destination: it keeps the menu's pill, so its server stays named.
-    func open(page: String) {
-        let screen = PluginScreenViewController(
-            entry: entry, scope: scope, page: page, title: "", root: root, serverMenu: serverMenu, connection: pinned
-        )
-        Router.push(screen, from: self)
-    }
-
-    func present(page: String) {
-        let screen = PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root, connection: pinned)
-        Router.present(screen, presentation: .sheet.inNavigation(), from: self)
-    }
-
-    func openFile(_ path: String) {
-        guard let connection else { return }
-        let root = root
-        Task { [weak self] in
-            guard let screen = await HostFileScreen.make(path: path, connection: connection, root: root), let self else { return }
-            Router.push(screen, from: self)
-        }
-    }
-
-    func openURL(_ text: String) {
-        guard let url = URL(string: text), ["http", "https"].contains(url.scheme) else { return }
-        root.opener.follow(.webLink(url, sourceServerID: connection?.currentServerId))
-    }
-
-    /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.
-    func openLink(_ text: String) {
-        guard let url = URL(string: text), url.scheme?.lowercased() == "oppi" else { return }
-        root.opener.follow(AppOpenRequest(url: url, origin: .link, sourceServerID: connection?.currentServerId))
     }
 
     // MARK: - Bars
@@ -747,7 +715,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // takes the whole page (`wholeScreenState`) instead of a loading row.
         if unpairedState != nil { return [] }
         var sections: [ListSection<String, String>] = []
-        let chatLocked = isScopedChatLocked
+        let chatLocked = isScopedChatLocked || locks.covers[Self.lockedRow] != nil
         // The page's note leads it, above the host row and every section; it is absent from an
         // older server, and from a page that wrote none (and hidden on a locked chat).
         blocks = [:]
@@ -799,7 +767,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             if items.contains(where: { locate($0)?.row.drawsAsItself == false }) { drawsUnknownKind = true }
             if !folded, more(in: section) != nil { items.append(Self.moreRow + section.id) }
             if showsDropSlot(section) { items.append(Self.dropSlot + section.id) }
-            if !chatLocked, failures[section.id] != nil { items.append(Self.failureRow + section.id) }
+            if !chatLocked, failures[section.id] != nil, !isCovered(section) { items.append(Self.failureRow + section.id) }
             // All of it floats over the page's end.
             if items.isEmpty, !rows.isEmpty, !folded { continue }
             sections.append(ListSection(
@@ -926,7 +894,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A row redraws when what it draws changes. A field never redraws from the draft, so typing
     /// keeps its keyboard and selection.
     override func inputs(of item: String) -> AnyHashable {
-        if item == Self.lockedRow { return AnyHashable(isScopedChatLocked) }
+        if item == Self.lockedRow { return AnyHashable([locate(item)?.row.title, "\(isScopedChatLocked)"]) }
         if item == Self.noteRow { return AnyHashable(content?.note) }
         if item == Self.leadItem { return leadRow?.inputs() ?? AnyHashable(0) }
         if item == Self.hostRow {
@@ -1264,6 +1232,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// action and chevron follow it). A note and a failed action's words: one read-only element.
     override func configureCard(_ cell: SidebarListCell, item: String) {
         let palette = palette
+        if locks.covers[item] != nil { return configureCovered(cell, item, palette: palette) }
         if item == Self.lockedRow { return configureLockedRow(cell, palette: palette) }
         if let section = moreSection(item) { return configureMore(cell, section, palette: palette) }
         if let target = showAllTarget(for: item) { return configureShowAll(cell, target, palette: palette) }

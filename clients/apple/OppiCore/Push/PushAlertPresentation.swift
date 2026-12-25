@@ -23,19 +23,23 @@ struct PushRedactionSnapshot: Codable, Equatable, Sendable {
             return appLockEnabled
                 || lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: nil))
         }
-        return redacts(serverId: serverId, workspaceId: plaintext.workspaceId, sessionId: plaintext.sessionId)
+        return redacts(
+            serverId: serverId, workspaceId: plaintext.workspaceId, sessionId: plaintext.sessionId,
+            parentSessionIds: plaintext.parentSessionIds ?? []
+        )
     }
 
-    /// For anything that names a session: an alert, or the Live Activity's top line.
-    func redacts(serverId: String, workspaceId: String?, sessionId: String?) -> Bool {
+    /// For anything that names a session: an alert, or the Live Activity's top line. One that names no
+    /// workspace may be in any of its server's locked ones.
+    func redacts(serverId: String, workspaceId: String?, sessionId: String?, parentSessionIds: [String]) -> Bool {
         if appLockEnabled { return true }
-        if lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: nil)) { return true }
-        if let workspaceId,
-           lockedScopes.contains(Scope(serverId: serverId, workspaceId: workspaceId, sessionId: nil)) {
-            return true
+        let sessions = Set(parentSessionIds + [sessionId].compactMap(\.self))
+        return lockedScopes.contains { scope in
+            guard scope.serverId == serverId else { return false }
+            if let locked = scope.sessionId { return sessions.contains(locked) }
+            guard let locked = scope.workspaceId else { return true }
+            return workspaceId == nil || workspaceId == locked
         }
-        guard let sessionId else { return false }
-        return lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: sessionId))
     }
 }
 

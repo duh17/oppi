@@ -117,6 +117,7 @@ extension PluginScreenViewController {
     /// place, or its detail in place. A gone item opens nothing: a tap runs its own action, after a centred
     /// alert asks, as for an unexpected problem (the item the person tapped to open is not there).
     func openItem(_ row: PluginScreenRow) {
+        if locks.covers[row.id] != nil { return uncover(row.id) }
         if let lockTarget = scopedChatLockTarget, !scopedLocks.gate(lockTarget, onUnlock: { [weak self] in
             guard let self, let fresh = self.locate(row.id)?.row else { return }
             self.openItem(fresh)
@@ -127,7 +128,7 @@ extension PluginScreenViewController {
             guard let action = row.itemAction, let section = locate(row.id)?.section else { return }
             let perform: () -> Void = { [weak self] in self?.act(action.id, row: row.id, section: section) }
             guard let confirm = action.confirm else { return perform() }
-            Confirmation(
+            locks.confirmation = Confirmation(
                 title: confirm.title, message: confirm.message, actionTitle: confirm.button, style: .alert,
                 isDestructive: action.role == "destructive",
                 actionIdentifier: "\(identifier(row.id, in: section)).action.confirm"
@@ -135,11 +136,11 @@ extension PluginScreenViewController {
             return
         }
         if let page = row.push {
-            open(page: page)
+            open(page: page, about: lockTarget(ofRow: row.id))
         } else if let url = row.url {
             openURL(url)
         } else if let file = row.file {
-            openFile(file)
+            openFile(file, about: lockTarget(ofRow: row.id))
         } else if let link = row.link {
             openLink(link)
         } else if let place = row.place {
@@ -335,7 +336,7 @@ extension PluginScreenViewController {
         perform: @escaping () -> Void
     ) {
         guard let confirm else { return perform() }
-        Confirmation(
+        locks.confirmation = Confirmation(
             title: confirm.title, message: confirm.message, actionTitle: confirm.button,
             isDestructive: destructive, actionIdentifier: identifier
         ).present(from: self, anchor: anchor, onConfirm: perform)

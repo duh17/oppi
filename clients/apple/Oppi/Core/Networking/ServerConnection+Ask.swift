@@ -52,19 +52,21 @@ extension ServerConnection {
     }
 
     /// A locked session, workspace, or server never puts question text in
-    /// Oppi's notification, unlocked or not: the banner outlives the unlock.
+    /// Oppi's notification, unlocked or not: the banner outlives the unlock. Nor
+    /// does one this device can't place while something of its server is locked.
     func askTextIsLocked(_ ask: AskRequest) -> @MainActor () -> Bool {
-        guard let serverId = currentServerId else { return { false } }
+        let locks = scopedLocks
+        guard let serverId = currentServerId else { return { locks.mayLockUnknownScope } }
         let known = sessionStore.session(id: ask.sessionId)
-        let target = ScopedLockTarget.session(
+        var target = ScopedLockTarget.session(
             serverId: serverId,
             workspaceId: known?.workspaceId ?? ask.workspaceId,
             sessionId: ask.sessionId,
             parentSessionIds: known?.parentSessionId.map { [$0] } ?? [],
             isIncognito: known?.ephemeral == true
         )
-        let locks = scopedLocks
-        return { locks.hidesContentOutsideApp(target) }
+        target.unplacedIn = known == nil ? "alert" : nil
+        return { [target] in locks.hidesContentOutsideApp(target) }
     }
 
     func syncActiveAskWorkspaceSummary() {

@@ -94,6 +94,8 @@ final class ChatRouteViewController: UIViewController {
         // binds its session stream instead of sitting on "Connecting…".
         let connection = scopedConnection ?? root.coordinator.connection(for: target.serverId)
         if locks.isLocked(lockTarget) {
+            // The question's large sheet, and a file opened from it, stand over the window, not in the chat.
+            chat?.composer.bar.askCard?.tearDown()
             show(.lockCover) {
                 ShellRouteScreens.sessionLockCover(
                     target: lockTarget,

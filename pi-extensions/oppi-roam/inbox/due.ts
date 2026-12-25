@@ -164,8 +164,9 @@ export async function dueNow({ person, wants, inbox, sessions, host }: Sources &
             event: "blocked" as const,
             kind: asked ? ("question" as const) : ("permission" as const),
             title: asked ? "Question" : "Request",
-            // The app needs a session to open. A place's id opens none, and the app says so.
-            ...(place ?? { sessionId: view.workspace, workspaceId: view.workspace, subtitle: clip(`${source.who} · ${source.place}`) }),
+            // The app needs a session to open. A place's id opens none, and the app says so. Without the project the phone
+            // takes it for a locked one's while it has any.
+            ...(place ?? { sessionId: view.workspace, ...(source.home.workspace ? { workspaceId: source.home.workspace } : {}), subtitle: clip(`${source.who} · ${source.place}`) }),
             body: asked ? withWhy(asked.question, whyOf(view)) : clip(view.description),
           };
           return { push };

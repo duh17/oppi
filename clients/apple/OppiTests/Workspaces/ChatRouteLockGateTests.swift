@@ -81,6 +81,38 @@ struct ChatRouteLockGateTests {
         route.children.contains { $0 is ScopedLockCoverViewController }
     }
 
+    @Test("a question's large sheet closes when the lock falls on its chat")
+    func theQuestionsSheetGoesWithTheChat() async throws {
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "asking", workspaceId: "w1", status: .busy))
+        let route = push("asking", workspaceId: "w1", in: fixture)
+        fixture.connection.storeAskRequest(
+            AskRequest(
+                id: "a1", sessionId: "asking",
+                questions: [AskQuestion(id: "q", question: "Paint the shed?", options: [AskOption(value: "y", label: "Yes")], multiSelect: false)],
+                allowCustom: true, timeout: nil, workspaceId: "w1"
+            ),
+            for: "asking", isFocusedSession: true
+        )
+        var expand: UIButton?
+        let asked = await waitForMainActorCondition(timeout: .seconds(5)) {
+            fixture.navigation.view.layoutIfNeeded()
+            expand = route.chat?.composer.bar.askCard?.view.descendants(of: UIButton.self).first { $0.accessibilityIdentifier == "ask.expand" }
+            return expand != nil
+        }
+        #expect(asked, "the chat shows no question")
+        try #require(expand).sendActions(for: .touchUpInside)
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet().map { $0 is AskCardExpandedViewController && !$0.isBeingPresented } == true })
+
+        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w1"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            fixture.navigation.view.layoutIfNeeded()
+            return hasLockCover(route) && sheet() == nil
+        }, "the sheet stayed over the locked chat")
+    }
+
     @Test("a session that moves into a locked workspace is covered at once, stays covered on Back, and reveals its chat when unlocked")
     func movedSessionFollowsTheLockAcrossCoverBackAndUnlock() async throws {
         let fixture = try await makeFixture()

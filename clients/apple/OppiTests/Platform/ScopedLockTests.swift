@@ -204,6 +204,60 @@ struct ScopedLockServiceTests {
         #expect(harness.prompts == 2)
     }
 
+    @Test func whatASessionThisDeviceCannotPlaceSaysCountsAsLockedWhileALockMayHoldIt() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.success, .success, .success])
+        let locks = harness.locks
+        func unplaced(_ id: String, in surface: String = "inbox") -> ScopedLockTarget {
+            locks.contentTarget(serverId: "srv", sessionId: id, unplacedIn: surface)
+        }
+        let unlisted = unplaced("s9")
+        #expect(locks.access(unlisted) == .none, "Nothing is locked")
+
+        locks.lock(.workspace(serverId: "other", workspaceId: "w1"))
+        #expect(locks.access(unlisted) == .none, "Another server's lock can't hold it")
+        locks.lock(.workspace(serverId: "srv", workspaceId: "w1"))
+        #expect(locks.isLocked(unlisted) && locks.hidesContentOutsideApp(unlisted))
+        #expect(locks.access(locks.contentTarget(serverId: "srv", sessionId: "s9", workspaceId: "w2", unplacedIn: "inbox")) == .none, "Its project was said, and is open")
+        #expect(locks.isLocked(locks.contentTarget(serverId: "srv", sessionId: "s9", workspaceId: "w1")))
+        #expect(locks.access(locks.sessionTarget(serverId: "srv", sessionId: "s9")) == .none, "Opening one by its link looks it up first")
+
+        // One known to be under a locked session opens by that lock, which opens nothing else here.
+        locks.rememberParent(serverId: "srv", childSessionId: "s11", parentSessionId: "s5")
+        locks.lock(.session(serverId: "srv", sessionId: "s5"))
+        #expect(!locks.isUnplaced(unplaced("s11")) && locks.isUnplaced(unlisted))
+        #expect(await locks.authorize(unplaced("s11")))
+        #expect(!locks.isLocked(unplaced("s11")) && locks.isLocked(unlisted))
+        // One unlock opens what can't be placed on that surface, and nothing else.
+        #expect(await locks.authorize(unlisted))
+        #expect(locks.access(unlisted) == .unlocked && !locks.isLocked(unplaced("s10")) && locks.isLocked(unplaced("s10", in: "archive")))
+        #expect(locks.isLocked(.workspace(serverId: "srv", workspaceId: "w1")))
+        // With the project open nothing closed may hold another.
+        #expect(await locks.authorize(.workspace(serverId: "srv", workspaceId: "w1")))
+        #expect(!locks.isLocked(unplaced("s10", in: "archive")))
+        #expect(locks.hidesContentOutsideApp(unplaced("s10")), "An alert outlives the unlock")
+
+        locks.sessionLookup = { _, id in id == "s9" ? makeTestSession(id: "s9", workspaceId: "w2") : nil }
+        harness.appLock.appDidEnterBackground()
+        #expect(locks.access(unlisted) == .none, "Listed now, in an open project")
+    }
+
+    @Test func aLockOnAnyOfWhatSomethingNamesHoldsItAndOneUnlockOpensThem() async {
+        let harness = ScopedHarness(appLock: .off, outcomes: [.success])
+        let locks = harness.locks
+        var target = locks.contentTarget(serverId: "srv", sessionId: "s1", workspaceId: "w1")
+        target.others = [.workspace(serverId: "srv", workspaceId: "w2"), locks.contentTarget(serverId: "srv", sessionId: "s2", workspaceId: "w2")]
+        #expect(locks.access(target) == .none && !locks.hidesContentOutsideApp(target))
+        locks.lock(.workspace(serverId: "srv", workspaceId: "w2"))
+        locks.lock(.session(serverId: "srv", sessionId: "s2"))
+        #expect(locks.isLocked(target) && locks.hidesContentOutsideApp(target))
+        #expect(await locks.authorize(target))
+        #expect(harness.prompts == 1 && locks.access(target) == .unlocked)
+        // Where the device lists a session goes before what somebody says of it.
+        locks.sessionLookup = { _, id in id == "s1" ? makeTestSession(id: "s1", workspaceId: "w3") : nil }
+        locks.lock(.workspace(serverId: "srv", workspaceId: "w3"))
+        #expect(locks.isLocked(target))
+    }
+
     @Test func anUnlockThatFinishesAfterOppiLeftTheForegroundDoesNotCount() async {
         let harness = ScopedHarness(appLock: .off, outcomes: [.success])
         harness.locks.lock(.session(serverId: "srv", sessionId: "s1"))
@@ -829,6 +883,21 @@ struct ScopedLockLockedLaunchTests {
 @MainActor
 @Suite("Scoped lock surfaces", .serialized)
 struct ScopedLockSurfaceTests {
+    @Test func aQuestionOfASessionNobodyCanPlaceStaysOutOfItsAlertWhileAProjectIsLocked() async throws {
+        let harness = ScopedHarness(appLock: .off, outcomes: [])
+        let conn = ServerConnection()
+        _ = await configureTestConnection(conn, credentials: makeTestCredentials(fingerprint: "sha256:scoped-unlisted"))
+        let serverId = try #require(conn.currentServerId)
+        conn.scopedLocks = harness.locks
+        func ask(in workspace: String?) -> AskRequest {
+            AskRequest(id: "a", sessionId: "far", questions: [], allowCustom: true, timeout: nil, workspaceId: workspace)
+        }
+        #expect(!conn.askTextIsLocked(ask(in: nil))())
+        harness.locks.lock(.workspace(serverId: serverId, workspaceId: "w1"))
+        #expect(conn.askTextIsLocked(ask(in: nil))() && conn.askTextIsLocked(ask(in: "w1"))())
+        #expect(!conn.askTextIsLocked(ask(in: "w2"))())
+    }
+
     @Test func aWorkspaceAttentionRefreshNeverPutsALockedQuestionInANotification() async throws {
         let harness = ScopedHarness(appLock: .off, outcomes: [])
         let conn = ServerConnection()

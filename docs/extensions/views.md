@@ -198,6 +198,7 @@ A section with `card: true` is one card about one thing. An `item` that comes fi
 |---|---|---|
 | `state` | item | `failed`, `waiting` or `done`: the card's symbol and color |
 | `from` | item | Who asks and for which project, each with an icon, in place of the section's `header` |
+| `home` | item | `{ session?, workspace? }`: the chat and the project the item is about, by id. While one is locked on a device, the item, or the card it leads, shows only a name and **Unlock**. A `link` to a chat says the same; set `home` too, since a device may not list that chat, or for an item without such a link |
 | `artifacts` | item | Up to 6 files, `{ file, name, session?, size?, kind?, rev? }`. Pictures and clips show small, and a tap opens any file large. `file` is an absolute path on the server's computer, or with `session` a path in that chat's folder |
 | `as` | button, action | What the button means: `main` (one a card), `normal`, `quiet` or `careful`. The app picks the look. Give `careful` the `role: "destructive"` too |
 | `symbol` | button | A symbol before the title |

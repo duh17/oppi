@@ -34,6 +34,14 @@ struct ScopedLockTarget: Hashable, Sendable {
     /// Something on `serverId` whose place there the server has not said yet: locked while anything of
     /// that server may be, and no unlock opens it until its home is known.
     private(set) var isHomeUnknown = false
+    /// `workspaceId` is what somebody said of a session: the one it is listed with goes first.
+    var workspaceIsHint = false
+    /// Set by a surface that shows or tells something it may not be able to place: while the service finds
+    /// neither the session nor its workspace, any lock on its server may be the one that holds it. Its unlock
+    /// opens what can't be placed on that surface, and nothing that is known to be locked.
+    var unplacedIn: String?
+    /// What else the same content names: a lock on any of them holds it.
+    var others: [Self] = []
 
     static func unknownHome(serverId: String) -> Self {
         var target = Self.server(serverId)
@@ -91,6 +99,11 @@ struct ScopedLockTarget: Hashable, Sendable {
         return .server(serverId: serverId)
     }
 
+    /// Unlocked for everything `unplacedIn` can't place; never flagged, and no session's id.
+    var unplacedScope: ScopedLockScope? {
+        unplacedIn.map { .session(serverId: serverId, sessionId: "\u{1}unplaced.\($0)") }
+    }
+
     /// Outermost first: server, then workspace, then ancestor sessions, then session.
     var chain: [ScopedLockScope] {
         var scopes: [ScopedLockScope] = [.server(serverId: serverId)]
@@ -99,6 +112,7 @@ struct ScopedLockTarget: Hashable, Sendable {
             scopes.append(.session(serverId: serverId, sessionId: parentId))
         }
         if let sessionId { scopes.append(.session(serverId: serverId, sessionId: sessionId)) }
+        if let unplacedScope { scopes.append(unplacedScope) }
         return scopes
     }
 }
@@ -133,11 +147,21 @@ struct ScopedLockPolicy: Equatable, Sendable {
         if case .session = scope, scope == target.scope {
             return target.inheritsDeletedLock || (target.isIncognito && appLockEnabled)
         }
-        return false
+        return scope == target.unplacedScope && flags.contains { $0.serverId == target.serverId }
+    }
+
+    /// What nobody could place, while every lock on its server is open: none can hold it then.
+    private func isUnderNoClosedLock(_ scope: ScopedLockScope, in target: ScopedLockTarget) -> Bool {
+        scope == target.unplacedScope && flags.allSatisfy { $0.serverId != target.serverId || isUnlocked($0) }
     }
 
     func gatedScopes(_ target: ScopedLockTarget) -> [ScopedLockScope] {
         target.chain.filter { isGated($0, in: target) }
+    }
+
+    /// Whether `target` counts as locked only because nobody can tell where it is.
+    func isUnplaced(_ target: ScopedLockTarget) -> Bool {
+        target.unplacedScope.map { gatedScopes(target) == [$0] } == true
     }
 
     func isUnlocked(_ scope: ScopedLockScope) -> Bool {
@@ -154,7 +178,7 @@ struct ScopedLockPolicy: Equatable, Sendable {
         var sawGate = false
         var covered = false
         for scope in chain {
-            covered = covered || isUnlocked(scope)
+            covered = covered || isUnlocked(scope) || isUnderNoClosedLock(scope, in: target)
             guard isGated(scope, in: target) else { continue }
             sawGate = true
             if !covered { return .locked }
@@ -180,7 +204,8 @@ struct ScopedLockPolicy: Equatable, Sendable {
     /// After device authentication for `target`: every gated scope in its
     /// chain counts as unlocked for `generation`.
     mutating func recordUnlock(_ target: ScopedLockTarget, generation: Int) {
-        for scope in gatedScopes(target) {
+        // A lock known to hold it opens it too: then nothing else on its surface was asked for.
+        for scope in gatedScopes(target) where scope != target.unplacedScope || isUnplaced(target) {
             unlocks[scope] = generation
         }
     }
@@ -330,7 +355,15 @@ final class ScopedLockService {
     // MARK: - Queries
 
     func access(_ target: ScopedLockTarget) -> ScopedLockState {
-        policy.access(resolve(target))
+        let policy = policy
+        let own = policy.access(resolve(target))
+        if target.others.isEmpty || own == .locked { return own }
+        let states = target.others.map { policy.access(resolve($0)) }
+        return states.contains(.locked) ? .locked : states.contains(.unlocked) ? .unlocked : own
+    }
+
+    func isUnplaced(_ target: ScopedLockTarget) -> Bool {
+        policy.isUnplaced(resolve(target))
     }
 
     func badge(_ target: ScopedLockTarget) -> ScopedLockState {
@@ -346,7 +379,7 @@ final class ScopedLockService {
     }
 
     func hidesContentOutsideApp(_ target: ScopedLockTarget) -> Bool {
-        policy.hidesContentOutsideApp(resolve(target))
+        ([target] + target.others).contains { policy.hidesContentOutsideApp(resolve($0)) }
     }
 
     /// Whether `serverId` carries any session-scoped lock (or App Lock is on,
@@ -482,6 +515,20 @@ final class ScopedLockService {
         ))
     }
 
+    /// The same for what shows what a session says, wherever it heard of it. `workspaceId` is only a word of
+    /// it (`workspaceIsHint`), and no parent is taken from there: what the service learns, it keeps.
+    /// `unplacedIn`: the surface, where nobody said the session's place (`ScopedLockTarget.unplacedIn`).
+    func contentTarget(
+        serverId: String, sessionId: String, workspaceId: String? = nil, unplacedIn surface: String? = nil
+    ) -> ScopedLockTarget {
+        var target = ScopedLockTarget.session(
+            serverId: serverId, workspaceId: workspaceId, sessionId: sessionId, isIncognito: false
+        )
+        target.workspaceIsHint = true
+        target.unplacedIn = surface
+        return target
+    }
+
     /// `target` with its session's workspace, parent chain, and Incognito state
     /// read from the loaded session now. A target captured when a screen opened
     /// names the workspace the session had then, and a refreshed record can move
@@ -497,7 +544,7 @@ final class ScopedLockService {
         _ = parentLinksVersion
         let known = sessionLookup(target.serverId, sessionId)
         let liveWorkspace = known?.workspaceId.flatMap { $0.isEmpty ? nil : $0 }
-        var workspaceId = prefersLiveWorkspace ? (liveWorkspace ?? target.workspaceId) : (target.workspaceId ?? liveWorkspace)
+        var workspaceId = prefersLiveWorkspace || target.workspaceIsHint ? (liveWorkspace ?? target.workspaceId) : (target.workspaceId ?? liveWorkspace)
         var isIncognito = target.isIncognito || known?.ephemeral == true
 
         var didLearn = false
@@ -564,6 +611,9 @@ final class ScopedLockService {
             isIncognito: isIncognito
         )
         resolved.inheritsDeletedLock = inheritsDeletedLock
+        resolved.workspaceIsHint = target.workspaceIsHint
+        resolved.unplacedIn = known == nil && workspaceId == nil ? target.unplacedIn : nil
+        resolved.others = target.others
         return resolved
     }
 
@@ -607,10 +657,12 @@ final class ScopedLockService {
     /// Success unlocks every gated scope in its chain for this generation.
     func authorize(_ target: ScopedLockTarget) async -> Bool {
         refreshStoredFlagsAfterProtectedData()
-        let target = resolve(target)
+        let named = ([target] + target.others).map { resolve($0) }
         let current = policy
-        guard current.access(target) == .locked else { return true }
-        guard !target.isHomeUnknown else { return false }
+        let locked = named.filter { current.access($0) == .locked }
+        // The prompt says the widest of them, and its success opens them all.
+        guard let widest = locked.min(by: { Self.breadth(of: $0, in: current) < Self.breadth(of: $1, in: current) }) else { return true }
+        guard !locked.contains(where: \.isHomeUnknown) else { return false }
         // One prompt at a time. A request that arrives while a prompt is up
         // (several loaders for one screen) waits for it and opens only if
         // that unlock covers it.
@@ -620,13 +672,13 @@ final class ScopedLockService {
         }
         guard !isAuthenticating else { return false }
         let generation = current.generation
-        let reason = Self.reason(for: target, policy: current, serverHasPlaces: serverHasPlaces)
+        let reason = Self.reason(for: widest, policy: current, serverHasPlaces: serverHasPlaces)
         let task = Task { @MainActor in
             isAuthenticating = true
             defer { isAuthenticating = false }
             guard await appLock.authenticateScopedUnlock(reason: reason) else { return }
             var next = policy
-            next.recordUnlock(target, generation: generation)
+            for target in named { next.recordUnlock(target, generation: generation) }
             unlocks = next.unlocks
         }
         authorization = task
@@ -884,12 +936,22 @@ final class ScopedLockService {
         }
     }
 
+    private static func breadth(of target: ScopedLockTarget, in policy: ScopedLockPolicy) -> Int {
+        switch policy.gatedScopes(target).first {
+        case .server: 0
+        case .workspace: 1
+        case .session, nil: 2
+        }
+    }
+
     private static func reason(
         for target: ScopedLockTarget,
         policy: ScopedLockPolicy,
         serverHasPlaces: @MainActor (_ serverId: String) -> Bool
     ) -> String {
         switch policy.gatedScopes(target).first {
+        case let scope? where scope == target.unplacedScope:
+            String(localized: "Unlock everything on this page whose project Oppi can\u{2019}t tell")
         case .server: String(localized: "Unlock this server")
         case .workspace(let serverId, _):
             if serverHasPlaces(serverId) { String(localized: "Unlock this project") } else { String(localized: "Unlock this workspace") }

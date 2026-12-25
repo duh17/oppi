@@ -27,7 +27,8 @@ struct LiveActivityTopLine: Equatable {
         let redacted = redaction().redacts(
             serverId: waiting.serverId,
             workspaceId: waiting.workspaceId,
-            sessionId: waiting.sessionId
+            sessionId: waiting.sessionId,
+            parentSessionIds: waiting.parentSessionIds ?? []
         )
         return Self(
             name: redacted ? nil : waiting.name.flatMap(nonEmpty),
@@ -53,7 +54,8 @@ struct LiveActivityTopLine: Equatable {
             sessionId: sessionId,
             name: opened.plaintext.subtitle,
             message: opened.plaintext.body,
-            kind: opened.plaintext.kind?.rawValue
+            kind: opened.plaintext.kind?.rawValue,
+            parentSessionIds: opened.plaintext.parentSessionIds
         )
     }
 

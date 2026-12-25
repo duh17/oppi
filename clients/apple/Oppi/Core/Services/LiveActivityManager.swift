@@ -195,7 +195,11 @@ final class LiveActivityManager {
     /// Fold the server's sessions into its card, apply it, and wake when it would change alone.
     private func fold(serverId: String) {
         var board = boards[serverId] ?? LiveActivityBoard()
-        let state = board.observe(sessionsByServer[serverId] ?? [], serverId: serverId, now: now())
+        var state = board.observe(sessionsByServer[serverId] ?? [], serverId: serverId, now: now())
+        if let waiting = state?.waiting {
+            let parents = ScopedLockService.shared.sessionTarget(serverId: serverId, sessionId: waiting.sessionId).parentSessionIds
+            if !parents.isEmpty { state?.waiting?.parentSessionIds = parents }
+        }
         boards[serverId] = board
         cardByServer[serverId] = state
         wakes.removeValue(forKey: serverId)?.cancel()

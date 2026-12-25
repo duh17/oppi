@@ -170,6 +170,23 @@ describe("SessionPushNotifier", () => {
       expect(phone).toMatchObject(push.send.mock.calls[0]?.[1] ?? {});
     });
 
+    it("names the sessions above a subagent's, whose locks hide its alert, and stops at a loop", () => {
+      const push = makePush(["phone"]);
+      const launched = (id: string, parentSessionId: string) =>
+        makeSession({ id, launch: { status: "created", requestedAt: 1, parentSessionId } });
+      const top = launched("top", "lead");
+      const lead = launched("lead", "top");
+      const scout = launched("scout", "lead");
+      const notifier = makeNotifier(push, makeStorage(scout, lead, top));
+
+      notifier.handleProgramStatusChange(
+        scout,
+        change({ state: "working" }, { state: "blocked", kind: "question" }),
+      );
+
+      expect(push.send.mock.calls[0]?.[1]).toMatchObject({ parentSessionIds: ["lead", "top"] });
+    });
+
     it("treats a blocked status without a kind as a question", () => {
       const push = makePush(["phone"]);
       const notifier = makeNotifier(push, makeStorage());

@@ -36,7 +36,8 @@ const parse = (id: string) => {
 };
 
 const decline = { id: "decline", title: "Decline", symbol: "xmark.circle", role: "destructive", confirm: { title: "Decline this request?", button: "Decline" } };
-const chatOf = ({ link }: Source) => (link ? { link } : {});
+/** What opens the chat, and whose lock on the phone holds the row or the card it leads. */
+const chatOf = ({ link, home }: Source) => ({ ...(link ? { link } : {}), home });
 const headerOf = ({ who, place }: Source) => `${who} · ${place}`;
 
 /** On a card every answer is held some seconds by the app, in which the person can take it back (`undo`). */

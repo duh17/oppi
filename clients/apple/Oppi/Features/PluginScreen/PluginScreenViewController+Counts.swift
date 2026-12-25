@@ -108,7 +108,7 @@ extension PluginScreenViewController {
     func tapCount(_ count: PluginScreenRow.Count, in row: PluginScreenRow) {
         guard editOrder == nil else { return }
         if count.rows?.isEmpty != false {
-            if let page = count.push { open(page: page) }
+            if let page = count.push { open(page: page, about: lockTarget(ofRow: row.id)) }
             return
         }
         if openCounts[row.id] == count.id {
@@ -142,7 +142,7 @@ extension PluginScreenViewController {
         let enabled = editOrder == nil
         ListScreen.buttonRow(cell, identifier: id, label: title, enabled: enabled) { [weak self] in
             guard self?.editOrder == nil else { return }
-            self?.open(page: target.page)
+            self?.open(page: target.page, about: self?.lockTarget(ofRow: target.rowId))
         }
         cell.accessories = [.disclosureIndicator(options: .init(tintColor: SettingsStyle.current.value))]
         cell.contentConfiguration = ControlViewContent(insets: PluginScreenStyle.itemInsets) {

@@ -33,8 +33,20 @@ extension PluginScreenViewController {
     }
 
     func sessionLock(_ row: PluginScreenRow) -> ScopedLockState {
-        guard let serverId = connection?.currentServerId else { return .none }
-        return scopedLocks.badge(.session(session(of: row), serverId: serverId))
+        lockTarget(of: session(of: row)).map(scopedLocks.badge) ?? .none
+    }
+
+    /// The lock of a session the page lists or its search found, which this device may not list.
+    private func lockTarget(of session: Session) -> ScopedLockTarget? {
+        guard let serverId = connection?.currentServerId else { return nil }
+        var target = ScopedLockTarget.session(session, serverId: serverId)
+        if scopedLocks.sessionLookup(serverId, session.id) == nil {
+            target.workspaceIsHint = true
+            target.unplacedIn = lockTarget(
+                ofChat: session.id, on: serverId, home: session.workspaceId.map { .init(session: nil, workspace: $0) }
+            ).unplacedIn
+        }
+        return target
     }
 
     /// Why a session failed; a locked one keeps it to itself, as in the app's own lists.
@@ -49,7 +61,6 @@ extension PluginScreenViewController {
     /// What any session listed on the page offers; `open` is its tap.
     func sessionRowActions(open: @escaping (Session) -> Void) -> SessionListRowActions {
         let connection = connection
-        let serverId = connection?.currentServerId
         return SessionListRowActions(
             open: open,
             rename: { [weak self] session in
@@ -64,7 +75,7 @@ extension PluginScreenViewController {
                     self?.errorAlerts.show(message: $0)
                 }
             },
-            lockTarget: { session in serverId.map { .session(session, serverId: $0) } },
+            lockTarget: { [weak self] session in self?.lockTarget(of: session) },
             pin: { [weak self] session in PinMenu.sessionRowToggle(session, connection: connection, view: self?.viewIfLoaded) },
             paneItems: { [weak self] session in
                 guard let self, let chat = chat(session) else { return [] }

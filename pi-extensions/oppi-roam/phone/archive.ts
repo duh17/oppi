@@ -102,6 +102,8 @@ const archivePage =
               symbol: isChat(row) ? "bubble.left" : "folder",
               at: row.archivedAt,
               ...(isChat(row) && opens ? { link: chatLink(row.workspace, server) } : {}),
+              // The app lists nothing archived, so only this says whose lock on a phone holds it.
+              home: isChat(row) ? { session: row.workspace, workspace: row.parent } : { workspace: row.workspace },
               ...(parents.get(row.parent)?.may ? { action: { id: "restore", title: "Restore" } } : {}),
             })),
             ...([...parents.values()].every(({ may }) => may) ? {} : { footer: "Your role doesn't let you restore those without a button." }),

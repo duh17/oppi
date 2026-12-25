@@ -8,7 +8,7 @@ import Foundation
 struct ServerThing: Decodable, Equatable, Sendable {
     /// The chat it lives in and the project of that, or the place alone; neither for a place this device
     /// does not list.
-    struct Home: Decodable, Equatable, Sendable {
+    struct Home: Decodable, Hashable, Sendable {
         let session: String?
         let workspace: String?
     }

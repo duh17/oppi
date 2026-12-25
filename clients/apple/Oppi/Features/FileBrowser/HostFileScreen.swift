@@ -5,14 +5,16 @@ import UIKit
 /// (`resolveFileForEditing`): a Skill's own file opens in the Skill file viewer, with its editor,
 /// review comments and Edit with Session; any other host file opens in the shared file viewer,
 /// read-only or with the editor of the file's owner as the server allows. `sourceSessionId` is
-/// the chat the page belongs to: that file's selected-text comments go to its next message.
+/// the chat the page belongs to: that file's selected-text comments go to its next message. `lock` is what
+/// the page showed the file of.
 @MainActor
 enum HostFileScreen {
     static func make(
         path: String,
         connection: ServerConnection,
         root: AppRootEnvironment,
-        sourceSessionId: String? = nil
+        sourceSessionId: String? = nil,
+        lock: ScopedLockTarget? = nil
     ) async -> UIViewController? {
         guard let serverId = connection.currentServerId else { return nil }
         if let api = connection.apiClient,
@@ -26,9 +28,8 @@ enum HostFileScreen {
                 connection: connection
             )
         }
-        return WorkspaceLinkedFileViewController(
-            target: .hostFile(serverId: serverId, workspaceId: "", path: path, sourceSessionId: sourceSessionId),
-            root: root
-        )
+        var target = WorkspaceLinkedFileNavTarget.hostFile(serverId: serverId, workspaceId: "", path: path, sourceSessionId: sourceSessionId)
+        target.lock = lock
+        return WorkspaceLinkedFileViewController(target: target, root: root)
     }
 }

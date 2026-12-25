@@ -184,6 +184,8 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     /// Required for session events; omitted for pairing and server events.
     let sessionId: String?
     let workspaceId: String?
+    /// The sessions above a subagent's, whose locks hold it too; absent from an older server.
+    let parentSessionIds: [String]?
     let title: String
     let subtitle: String?
     let body: String
@@ -198,6 +200,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         kind: Kind? = nil,
         sessionId: String? = nil,
         workspaceId: String? = nil,
+        parentSessionIds: [String]? = nil,
         title: String,
         subtitle: String? = nil,
         body: String,
@@ -211,6 +214,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         self.kind = kind
         self.sessionId = sessionId
         self.workspaceId = workspaceId
+        self.parentSessionIds = parentSessionIds
         self.title = title
         self.subtitle = subtitle
         self.body = body
@@ -226,6 +230,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         event = try c.decode(Event.self, forKey: .event)
         kind = try c.decodeIfPresent(Kind.self, forKey: .kind)
         workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
+        parentSessionIds = try c.decodeIfPresent([String].self, forKey: .parentSessionIds)
         title = try c.decode(String.self, forKey: .title)
         subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
         body = try c.decode(String.self, forKey: .body)
@@ -268,7 +273,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case v, ts, event, kind, sessionId, workspaceId, title, subtitle, body, approvalId, deviceId, plugin
+        case v, ts, event, kind, sessionId, workspaceId, parentSessionIds, title, subtitle, body, approvalId, deviceId, plugin
     }
 
     private static func decodeRequiredNonEmpty(

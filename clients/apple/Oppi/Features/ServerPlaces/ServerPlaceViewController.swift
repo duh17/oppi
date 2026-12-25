@@ -92,6 +92,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
                 entry: ServerPlaces.placeEntry, page: place.placeId, title: page.title, root: root, connection: connection,
                 given: page, refresh: { [reading] in await reading.retry() }
             )
+            screen.locks.place = place.placeId
             show(screen)
         }
         if sessionSearch?.screen !== screen {

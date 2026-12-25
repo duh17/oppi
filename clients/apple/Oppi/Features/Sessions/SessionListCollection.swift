@@ -1046,7 +1046,9 @@ enum SessionListRowMenus {
             }
         }
         return menuAction("Lock", symbol: IconRole.actionLock.appleName, id: "session.lock.\(sessionId)") {
-            locks.lock(scope, workspaceId: target.workspaceId)
+            // What a page says of a session it lists is no record of where it is.
+            let workspace = target.workspaceIsHint ? locks.sessionLookup(target.serverId, sessionId)?.workspaceId : target.workspaceId
+            locks.lock(scope, workspaceId: workspace)
         }
     }
 

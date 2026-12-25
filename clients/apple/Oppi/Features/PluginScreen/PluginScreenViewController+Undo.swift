@@ -40,6 +40,10 @@ extension PluginScreenViewController {
         _ action: String, title: String, undo: Bool, row: String, section: String, values: [PluginScreenValue]? = nil
     ) {
         guard undo else { return act(action, row: row, section: section, values: values) }
+        whenUnlocked(row, in: section) { [weak self] in self?.hold(action, title: title, row: row, section: section, values: values) }
+    }
+
+    private func hold(_ action: String, title: String, row: String, section: String, values: [PluginScreenValue]?) {
         let scope = answerScope(of: section)
         guard held[scope] == nil, !pending.contains(row) else { return }
         AppHaptics.answerTaken()
@@ -51,7 +55,8 @@ extension PluginScreenViewController {
             self?.sendHeldAnswer(scope)
         }
         held[scope] = PluginScreenHeldAnswer(
-            title: title, headline: head(of: section)?.title, lock: lockTarget(of: section), action: action, row: row, section: section, values: values, timer: timer
+            title: title, headline: head(of: section)?.title, lock: lockTarget(ofRow: row, in: section) ?? head(of: section).flatMap(lockTarget(of:)),
+            action: action, row: row, section: section, values: values, timer: timer
         )
         UIAccessibility.post(notification: .announcement, argument: undoWords(title))
     }
@@ -97,7 +102,8 @@ extension PluginScreenViewController {
             held[scope] = nil
             // Somebody answered it elsewhere meanwhile: there is no card left to say so on.
             let stands = content?.state == nil && content?.sections.contains { $0.id == answer.section } == true
-            if !result.ok, !stands { return Self.tellRefusal(of: answer, result.message, locks: scopedLocks, in: view.window ?? shownWindow) }
+            // Of a chat locked meanwhile a card says nothing, so not this either.
+            if !result.ok, !stands || answer.lock.map(scopedLocks.isLocked) == true { return Self.tellRefusal(of: answer, result.message, locks: scopedLocks, in: view.window ?? shownWindow) }
             return apply(result, section: answer.section)
         }
         // The page that follows takes it away. One that stays as it was shows its buttons again.
@@ -112,14 +118,6 @@ extension PluginScreenViewController {
     private func head(of section: String) -> PluginScreenRow? {
         let sections = content?.sections ?? []
         return sections.first { $0.id == section }?.head ?? sections.lazy.compactMap(\.head).first
-    }
-
-    /// The lock of the chat an answer in `section` is about: the page's own, else the one its card opens.
-    private func lockTarget(of section: String) -> ScopedLockTarget? {
-        if let scopedChatLockTarget { return scopedChatLockTarget }
-        guard let serverId = scopedServerId, let url = head(of: section)?.link.flatMap(URL.init(string:)),
-              case .success(let link)? = PaneLinkCodec.decode(url), case .session(let sessionId) = link.route else { return nil }
-        return scopedLocks.sessionTarget(serverId: serverId, sessionId: sessionId)
     }
 
     /// Tells a refusal wherever the person is in the app now: nothing on the page they left can say it any more.

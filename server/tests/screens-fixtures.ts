@@ -572,6 +572,7 @@ function cardsPage(): ScreenPage {
             symbol: "questionmark.circle",
             state: "failed",
             from: { title: "Schedules", symbol: "calendar.badge.clock", ...website },
+            home: { workspace: "website" },
             at: JOBS_SINCE,
             actions: [decline],
             detail: [

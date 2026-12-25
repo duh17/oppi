@@ -13,23 +13,23 @@ struct PluginScreenCardsTests {
 
     private struct Fixture: Decodable { let pages: [String: JSONValue] }
 
-    private static func page(_ name: String) throws -> JSONValue {
+    static func page(_ name: String) throws -> JSONValue {
         try #require(try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("screens.json")).pages[name])
     }
 
     /// The page in a window, its watch open on a scripted socket.
     @MainActor
-    private final class Screen {
+    final class Screen {
         let page: PluginScreenViewController
         let window: UIWindow
         let factory = ScriptedScreenSocketFactory(pings: [])
         var socket: ScriptedScreenSocket { factory.sockets[factory.sockets.count - 1] }
 
         init(
-            undoTime: Duration, root: AppRootEnvironment? = nil, aiSharing: AISharingGate = AISharingGate(serverId: "sha256:cards")
+            undoTime: Duration, scope: String = "server", root: AppRootEnvironment? = nil, aiSharing: AISharingGate = AISharingGate(serverId: "sha256:cards")
         ) throws {
             let factory = factory
-            page = PluginScreenViewController(entry: PluginScreenCardsTests.entry, page: "list", title: "", root: root ?? makeTestAppRoot())
+            page = PluginScreenViewController(entry: PluginScreenCardsTests.entry, scope: scope, page: "list", title: "", root: root ?? makeTestAppRoot())
             page.undoTime = undoTime
             let endpoint = PluginScreenStream.Endpoint(
                 url: URL(string: "wss://127.0.0.1:7749/screens/stream")!, token: { "test-token" }, renewer: nil,
@@ -452,7 +452,18 @@ struct PluginScreenCardsTests {
         withExtendedLifetime(before) {}
     }
 
-    @Test("the files of a chat locked on this phone stay behind its lock on a card and in a question")
+    /// `page` with `fields` on the first row of its section at `index`.
+    private static func with(_ fields: [String: JSONValue], onSection index: Int, of page: JSONValue) throws -> JSONValue {
+        guard case .object(var page) = page, case .array(var sections) = page["sections"], case .object(var section) = sections[index],
+              case .array(var rows) = section["rows"], case .object(let head) = rows[0] else { throw CocoaError(.coderReadCorrupt) }
+        rows[0] = .object(head.merging(fields) { _, new in new })
+        section["rows"] = .array(rows)
+        sections[index] = .object(section)
+        page["sections"] = .array(sections)
+        return .object(page)
+    }
+
+    @Test("the files of a chat locked on this phone stay behind its lock on another's card and in a question")
     func lockedFiles() async throws {
         // Once unlocked its files are read: a server that is not reached.
         TestURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
@@ -464,14 +475,16 @@ struct PluginScreenCardsTests {
         let screen = try Screen(undoTime: .seconds(60), root: root)
         defer { hideTestWindow(screen.window) }
         screen.page.scopedLocks = locks
-        try await screen.draw(try Self.page("cards"))
+        // What shows the files is about an open project.
+        let open: [String: JSONValue] = ["link": .string("oppi://session/open"), "home": .object(["session": .string("open"), "workspace": .string("garden")])]
+        try await screen.draw(try Self.with(open, onSection: 2, of: Self.page("cards")))
         func artifacts() -> [String] { screen.page.view.descendants(of: UIControl.self).compactMap(\.accessibilityIdentifier).filter { $0.contains(".artifact.") } }
         func unlock() -> UIButton? { screen.page.view.descendants(of: UIButton.self).first { $0.accessibilityLabel == "Unlock to See the Files" } }
         #expect(await screen.shows { artifacts().count == 1 && unlock() != nil }, "Only the file of the server's own: \(artifacts())")
         let locked = PluginScreenRow.Artifact(file: "beds/plan.png", session: "8a7f2c31", name: "plan.png")
         #expect(screen.page.access(to: locked).identity.sessionID == nil)
 
-        try await screen.draw(try Self.page("cardQuestion"))
+        try await screen.draw(try Self.with(open, onSection: 0, of: Self.page("cardQuestion")))
         #expect(await screen.shows { screen.page.view.descendants(of: AskOptionControl.self).count == 4 && unlock() != nil })
         #expect(!screen.page.view.descendants(of: ArtifactPreviewView.self).contains { !$0.isHiddenInTree })
         try #require(unlock()).sendActions(for: .primaryActionTriggered)
@@ -645,7 +658,7 @@ struct PluginScreenCardsTests {
     }
 }
 
-private extension UIView {
+extension UIView {
     var isHiddenInTree: Bool { isHidden || superview?.isHiddenInTree == true }
 
     func descendants<T: UIView>(of type: T.Type) -> [T] {

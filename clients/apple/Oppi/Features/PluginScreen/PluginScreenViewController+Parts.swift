@@ -70,12 +70,11 @@ extension PluginScreenViewController {
         cell.contentConfiguration = content
     }
 
-    /// Keeps the parts watched while the page shows, and draws what came.
+    /// Keeps the parts watched while the page shows, and draws what came and what a lock covers or gives back.
     func followParts() {
-        guard !parts.isEmpty else { return }
+        guard !parts.isEmpty || !locks.covers.isEmpty || scopedLocks.mayLockUnknownScope else { return }
         if isShowing { for part in parts.values { part.resume() } }
-        let next = withParts(own)
-        if next != content { content = next }
+        redraw()
     }
 
     /// `page` with the rows of its sections' parts, each following the part before it. A row that is on

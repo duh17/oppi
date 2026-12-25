@@ -68,8 +68,9 @@ extension PluginScreenViewController {
                 return element
             case let .page(title, symbol, push, present):
                 return UIAction(title: title, image: symbol.flatMap { UIImage(systemName: $0) }) { [weak self] _ in
-                    if let push { self?.open(page: push) }
-                    if let present { self?.present(page: present) }
+                    let about = self?.lockTarget(ofRow: row, in: section)
+                    if let push { self?.open(page: push, about: about) }
+                    if let present { self?.present(page: present, about: about) }
                 }
             case let .group(title, symbol, inline, children):
                 return UIMenu(
@@ -140,8 +141,9 @@ extension PluginScreenViewController {
                 }]
             case let .page(title, _, push, present):
                 return [UIAccessibilityCustomAction(name: (path + [title]).joined(separator: ", ")) { [weak self] _ in
-                    if let push { self?.open(page: push) }
-                    if let present { self?.present(page: present) }
+                    let about = self?.lockTarget(ofRow: row, in: section)
+                    if let push { self?.open(page: push, about: about) }
+                    if let present { self?.present(page: present, about: about) }
                     return true
                 }]
             case let .group(title, _, _, children):
@@ -171,7 +173,13 @@ extension PluginScreenViewController {
     /// tile of its symbol and words. A gone item's place draws dimmed, its preview unread.
     func tileDrawing(_ row: PluginScreenRow) -> PluginScreenTileDrawing {
         let palette = ThemeRuntimeState.currentPalette()
-        if isScopedChatLocked {
+        let cover = locks.covers[row.id]
+        // A chat this device has is its session card, which keeps to the lock as in the lists.
+        if let id = cover?.target.sessionId, let connection, cover?.target.serverId == connection.currentServerId,
+           let content = sessionContent(id, connection: connection) {
+            return .session(content)
+        }
+        if isScopedChatLocked || cover != nil {
             let redacted = row.redactingDetails()
             let tint = palette.ui.blue
             return .tile(PinTileView.Content(

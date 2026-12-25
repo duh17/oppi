@@ -112,6 +112,8 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
     /// The heading a link names; the file opens scrolled to it.
     let headingAnchor: ReaderHeadingAnchor?
     let sourceSessionId: String?
+    /// The lock of what showed the file, a question say: it holds the file too, which does not say it itself.
+    var lock: ScopedLockTarget?
 
     init(
         serverId: String,

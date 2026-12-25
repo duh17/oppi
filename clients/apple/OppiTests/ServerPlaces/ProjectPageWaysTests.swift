@@ -156,6 +156,25 @@ struct ProjectPageWaysTests {
         #expect(await eventually { shown(fixture).contains("Seedlings") && !shown(fixture).contains("Walnut oil") })
     }
 
+    @Test func aHitLockedByItselfShowsNothingItSaidAndItsActionsAskFirst() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "mine", workspaceId: "g", name: "Walnut oil"))
+        type("walnut", in: try #require(fixture.screen.navigationItem.searchController))
+        #expect(await eventually { shown(fixture).contains { $0.contains("the walnut posts") } })
+
+        let locks = ScopedLockService.shared
+        for id in ["hit-g", "mine"] { locks.lock(.session(serverId: Self.serverId, sessionId: id)) }
+        #expect(await eventually { !shown(fixture).contains { $0.contains("the walnut posts") } })
+        #expect(shown(fixture).contains("Walnut oil"), "Found by its name, which a lock leaves")
+        let page = try #require(fixture.screen.content as? PluginScreenViewController)
+        let actions = page.sessionRowActions { _ in }
+        for (id, isLocked) in [("hit-g", true), ("mine", true), ("other", false)] {
+            let target = try #require(actions.lockTarget(makeTestSession(id: id, workspaceId: "g")))
+            #expect(locks.isLocked(target) == isLocked, "\(id)")
+        }
+    }
+
     @Test func aResultOpensItsChatAndBackFindsTheResults() async throws {
         let fixture = try await open()
         defer { fixture.end() }

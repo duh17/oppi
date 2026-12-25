@@ -121,9 +121,11 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
         case let (.page(rows), screen as PluginScreenViewController):
             screen.show(rows)
         case let (.page(rows), _):
-            show(PluginScreenViewController(
+            let screen = PluginScreenViewController(
                 entry: ServerPlaces.itemEntry, page: itemId, title: page.title, root: root, connection: connection, given: rows
-            ))
+            )
+            screen.locks.place = place.placeId
+            show(screen)
         case (.web, _) where connection.devicePairing == .rejected:
             // The page is signed in as this device.
             say(UnpairedServerState.loadState(connection: connection, root: root) ?? .serverUnavailable)

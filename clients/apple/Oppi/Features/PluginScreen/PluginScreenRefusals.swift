@@ -10,7 +10,7 @@ final class PluginScreenRefusals {
         /// What it answered.
         let headline: String?
         let reason: String
-        /// The lock of the chat it is about, looked at when it is told.
+        /// The lock of the chat it is about, looked at for as long as it is told.
         let lock: ScopedLockTarget?
         let locks: ScopedLockService
 
@@ -29,8 +29,18 @@ final class PluginScreenRefusals {
         byWindow.setObject(told, forKey: window)
         told.refusals.append(refusal)
         while let next = top.presentedViewController, !(next is UIAlertController), !next.isBeingDismissed { top = next }
-        let (title, message) = words(told.refusals)
-        top.errorAlerts.show(title: title, message: message) { [weak told] in told?.refusals = [] }
+        told.show(over: top)
+    }
+
+    /// The alert follows the locks for as long as it stands.
+    private func show(over screen: UIViewController) {
+        let (title, message) = withObservationTracking { Self.words(refusals) } onChange: { [weak self, weak screen] in
+            Task { @MainActor in
+                guard let self, let screen, !self.refusals.isEmpty else { return }
+                self.show(over: screen)
+            }
+        }
+        screen.errorAlerts.show(title: title, message: message) { [weak self] in self?.refusals = [] }
     }
 
     /// The first of `windows` that shows the app's content: the App Lock cover lies over it at a level of its own, and has

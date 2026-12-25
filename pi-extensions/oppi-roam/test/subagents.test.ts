@@ -147,6 +147,7 @@ describe("oppi.subagents page layout and classification", () => {
             symbol: "person",
             status: { text: "Working", tone: "accent" },
             link: "oppi://session/sess-1.21",
+            home: { session: "sess-1" },
           },
         ],
       },

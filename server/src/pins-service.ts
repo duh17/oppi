@@ -231,11 +231,8 @@ export class PinsService {
     });
   }
 
-  /**
-   * The name a pin's target has on this server: its workspace's and its session's, where the route
-   * names one that is there.
-   */
-  names(route: PinRoute): { workspace?: string; session?: string } {
+  /** The workspace and the session `route` names, by id. */
+  private named(route: PinRoute): { workspaceId?: string | null; sessionId?: string | null } {
     const workspaceId =
       route.kind === "sessions" || route.kind === "panel"
         ? route.workspace
@@ -251,6 +248,28 @@ export class PinsService {
           : route.kind === "file" && route.origin === "session"
             ? route.session
             : null;
+    return { workspaceId, sessionId };
+  }
+
+  /** The chat and the project a pin's target is in, whose locks on a device hold it; undefined for neither. */
+  home(route: PinRoute): { workspace?: string; session?: string } | undefined {
+    const { workspaceId, sessionId } = this.named(route);
+    const workspace =
+      workspaceId ??
+      (sessionId ? this.options.storage.getSession(sessionId)?.workspaceId : undefined);
+    if (!workspace && !sessionId) return undefined;
+    return {
+      ...(workspace ? { workspace } : {}),
+      ...(sessionId ? { session: sessionId } : {}),
+    };
+  }
+
+  /**
+   * The name a pin's target has on this server: its workspace's and its session's, where the route
+   * names one that is there.
+   */
+  names(route: PinRoute): { workspace?: string; session?: string } {
+    const { workspaceId, sessionId } = this.named(route);
     const workspace = workspaceId
       ? this.options.storage.getWorkspace(workspaceId)?.name
       : undefined;
@@ -394,6 +413,8 @@ export class PinsService {
 export interface OppiListedPin extends PinWithStatus {
   /** The names of the workspace and the session its route names, where they are there. */
   readonly names: { readonly workspace?: string; readonly session?: string };
+  /** Their ids, for a row's `home`; absent where the route is in neither. */
+  readonly home?: { readonly workspace?: string; readonly session?: string };
 }
 
 /**
@@ -425,17 +446,21 @@ export interface OppiPinsHost {
 
 /** `service` as built-ins reach it: frozen, so plugin code cannot replace what it calls. */
 export function pinsHost(service: PinsService): OppiPinsHost {
+  const about = (target: PinRoute): Pick<OppiListedPin, "names" | "home"> => {
+    const home = service.home(target);
+    return { names: service.names(target), ...(home ? { home } : {}) };
+  };
   return Object.freeze<OppiPinsHost>({
     list: async () => {
       const { revision, pins } = await service.list();
-      return { revision, pins: pins.map((pin) => ({ ...pin, names: service.names(pin.target) })) };
+      return { revision, pins: pins.map((pin) => ({ ...pin, ...about(pin.target) })) };
     },
     add: async (target, options) => {
       // `options` is spread as given, under the target: POST /pins refuses any key but `label`.
       const { pinId, pins } = await service.add({ ...options, target });
       const pin = pins.find((entry) => entry.id === pinId);
       if (!pin) throw new Error("The pin was not saved");
-      return { ...pin, names: service.names(pin.target) };
+      return { ...pin, ...about(pin.target) };
     },
     reorder: async (ids) => void (await service.arrange([...ids])),
     remove: async (id) => void (await service.remove(id)),

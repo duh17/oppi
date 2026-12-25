@@ -324,6 +324,7 @@ const ROW_KINDS: RowKinds = {
       optional("tallies", isTallies) ??
       optional("state", isText) ??
       optional("from", isFrom) ??
+      optional("home", isHome) ??
       optional(
         "artifacts",
         (artifacts) =>
@@ -779,6 +780,10 @@ const isFrom = (from: unknown): boolean =>
   (from.symbol === undefined || isIcon(from.symbol)) &&
   (from.place === undefined || isText(from.place)) &&
   (from.placeIcon === undefined || isIconChoice(from.placeIcon));
+const isHome = (home: unknown): boolean =>
+  isObject(home) &&
+  (home.session === undefined || isText(home.session)) &&
+  (home.workspace === undefined || isText(home.workspace));
 /** A path of the host's, or with `session` one that stays in that chat's folder. */
 const isArtifact = (artifact: unknown): boolean =>
   isObject(artifact) &&

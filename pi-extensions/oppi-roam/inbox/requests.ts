@@ -63,11 +63,14 @@ export type Source = {
   readonly link?: string;
   /** The project it is about, by its id. */
   readonly project?: string;
+  /** Whose locks hold it on a phone, by ids; empty when Roam doesn't let this person know. */
+  readonly home: { readonly session?: string; readonly workspace?: string };
   readonly plugin?: AskedBy;
 };
 const STEP = " › ";
 /** `server`: this Pi's fingerprint, for the link. */
-export async function sourceOf({ request, type, asker, place, workspace, conversation }: RequestView, ctx: Ctx, server?: string): Promise<Source> {
+export async function sourceOf(view: RequestView, ctx: Ctx, server?: string): Promise<Source> {
+  const { request, type, asker, place, workspace, conversation } = view;
   // Nobody asks: this plugin tells of a session that failed.
   const failed = asker === PLUGIN && type === SessionFailed.name;
   // Only for what Roam says a plugin asked: its word never hides a person's or an agent's name.
@@ -81,9 +84,11 @@ export async function sourceOf({ request, type, asker, place, workspace, convers
   if (own !== undefined && steps.at(-1) === own) steps.pop();
   const session = conversation?.session ?? asking?.workspace;
   const project = asking ? asking.parent : conversation ? undefined : (workspace as string);
+  // What nobody could read as a session is a project, unless a session raised it.
+  const home = hidesSession(view) ? {} : { ...(session ? { session } : {}), ...(project ? { workspace: project } : {}) };
   const subagent = conversation && (await subagentOf(conversation, ctx));
   const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : failed ? "Pi Roam" : (plugin?.title ?? name ?? asker);
-  return { who, place: steps.join(STEP) || "Global", ...(session ? { session, link: chatLink(session, server) } : {}), ...(project ? { project } : {}), ...(plugin ? { plugin } : {}) };
+  return { who, place: steps.join(STEP) || "Global", home, ...(session ? { session, link: chatLink(session, server) } : {}), ...(project ? { project } : {}), ...(plugin ? { plugin } : {}) };
 }
 /** `workspace` when it is a session: where a plugin's or a person's request in a chat leads, and the project it is in. */
 async function sessionHere(workspace: string, ctx: Ctx): Promise<{ readonly workspace: string; readonly name: string; readonly parent?: string } | undefined> {

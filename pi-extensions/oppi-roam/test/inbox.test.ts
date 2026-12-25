@@ -51,7 +51,7 @@ const workingIn = async (inside: string, name: string, ...script: string[]) => {
 const say = async (session: string, words: string, ctx: Ctx) =>
   void (await withTicks((await openSession(ctx, session)).feed, "send")?.submit({ parts: [words], whenBusy: "followUp", requestId: words as never }, ctx));
 
-type Row = { kind: string; id: string; title: string; subtitle?: string; push?: string; text?: string; action?: unknown; link?: string; status?: { text: string } };
+type Row = { kind: string; id: string; title: string; subtitle?: string; push?: string; text?: string; action?: unknown; link?: string; home?: { session?: string; workspace?: string }; status?: { text: string } };
 type Section = { id: string; header?: string; rows: Row[]; collapsed?: true };
 const rowsOf = (page: { sections?: Section[] }) => page.sections?.flatMap(({ rows }) => rows) ?? [];
 const sectionOf = (page: { sections?: Section[] }, title: string) => page.sections?.find(({ rows }) => rows[0]?.title === title);
@@ -82,6 +82,8 @@ it("answers a two-choice question from its own buttons, once, and moves it to Hi
   const done = await list.until((value) => past(value, "Paint the door green?"));
   assert.equal(sectionOf({ sections: done.sections.filter(({ id }: Section) => id !== "history") }, "Paint the door green?"), undefined);
   assert.equal(past(done, "Paint the door green?")?.status?.text, "You answered");
+  // No chat to open, so only this says whose lock on a phone holds it, in History too.
+  assert.deepEqual([section?.rows[0]?.home, past(done, "Paint the door green?")?.home], [{ workspace: shop }, { workspace: shop }]);
   assert.equal(done.sections.at(-1).collapsed, true);
 });
 
@@ -205,6 +207,9 @@ it("takes a plugin's word only for what a plugin asked, and only said at once", 
   const who = async (asker: string) => (await sourceOf({ request: "r", asker, place: "Root › Shop", workspace: shop } as never, ctx as never).catch(() => ({ who: "refused" }))).who;
   assert.deepEqual(await Promise.all(["Plugin", "Agent", "Eve", "Fix login's agent"].map(who)), ["Bank", "Agent", "Eve", "Fix login"]);
   const said = (asked: unknown) => composeAskers([{ plugin: "acme.plants", value: { title: "Plants", symbol: "heart", asked } }] as never, { report: () => {} } as never)("r");
+  // Roam names no session here for "Agent": the phone hears that nobody can tell, not that the session is a project.
+  const home = async (asker: string) => (await sourceOf({ request: "r", asker, place: "Root › Shop", workspace: shop } as never, ctx as never)).home;
+  assert.deepEqual([await home("Plugin"), await home("Agent")], [{ workspace: shop }, {}]);
   assert.deepEqual([said(() => true)?.title, said(() => ({ state: "done" }))?.state], ["Plants", "done"]);
   for (const wrong of [async () => true, () => "yes", () => 1, () => [], () => undefined, () => { throw new Error("no"); }]) assert.equal(said(wrong), undefined);
 });
@@ -253,6 +258,7 @@ it("shows an app that draws cards a failed session with its error, its chat and 
   assert.deepEqual([head?.title, head?.subtitle, head?.state, head?.link, more], ["Failed: “Fix login”", "Its model isn't available", "failed", `oppi://session/${session}?server=${pi.fingerprint()}`, []]);
   // No plugin asks for anything here, and the headline names the session.
   assert.deepEqual(head?.from, { title: "Pi Roam", symbol: "bubble.left", place: "Shop" });
+  assert.deepEqual(head?.home, { session, workspace: shop });
   assert.equal(section(await (await pi.phone(ann)).watch("oppi.inbox", "list").until(section))?.header, "Pi Roam · Shop");
   assert.deepEqual([seen?.kind, seen?.title, seen?.undo], ["button", "Seen", undefined]);
   assert.equal((await list.act("seen", String(seen?.id))).ok, true);
@@ -278,7 +284,7 @@ it("shows a session's question in its chat until it is answered, there or elsewh
     assert.equal((await sessionNow(ctx, session)).mark, "needs_you");
     const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
     const section = sectionOf(await list.until((value) => sectionOf(value, "Delete the old table?")), "Delete the old table?");
-    assert.deepEqual([section?.header, section?.rows[0]?.link], ["Fix login · Shop", `oppi://session/${session}?server=${pi.fingerprint()}`]);
+    assert.deepEqual([section?.header, section?.rows[0]?.link, section?.rows[0]?.home], ["Fix login · Shop", `oppi://session/${session}?server=${pi.fingerprint()}`, { session, workspace: shop }]);
     cards.again();
     await until(() => frames.length === 2);
     const other = await working("Other", "Hello.");
@@ -296,7 +302,7 @@ it("shows a session's question in its chat until it is answered, there or elsewh
 it("says which subagent asks, and in which session", async () => {
   const view = { asker: "Fix login's agent", place: "Root › Shop › Fix login", conversation: { session: "s1", key: "7" } };
   const ctx = { get: async () => ({ name: { value: "Scout" } }) };
-  assert.deepEqual(await sourceOf(view as never, ctx as never, "sha256:x"), { who: "Scout, a subagent of Fix login", place: "Shop", session: "s1", link: "oppi://session/s1?server=sha256:x" });
+  assert.deepEqual(await sourceOf(view as never, ctx as never, "sha256:x"), { who: "Scout, a subagent of Fix login", place: "Shop", home: { session: "s1" }, session: "s1", link: "oppi://session/s1?server=sha256:x" });
 });
 
 it("marks a session as Roam does, live in its place, in the app's events and in its list", async () => {

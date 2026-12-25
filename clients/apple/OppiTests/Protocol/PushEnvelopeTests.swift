@@ -627,6 +627,16 @@ struct PushEnvelopeTests {
         #expect(alert.body == String(localized: "Waiting for your answer."))
     }
 
+    @Test func aLockOnTheSessionAboveASubagentsHidesItsAlert() throws {
+        let json = #"{"v":1,"ts":1,"event":"blocked","kind":"question","sessionId":"scout","workspaceId":"w1","parentSessionIds":["lead","top"],"title":"Question","subtitle":"Scout","body":"Delete it?"}"#
+        let plaintext = try JSONDecoder().decode(PushPlaintext.self, from: Data(json.utf8))
+        func redacts(_ session: String) -> Bool {
+            PushRedactionSnapshot(appLockEnabled: false, lockedScopes: [.init(serverId: "a", workspaceId: nil, sessionId: session)])
+                .redacts(serverId: "a", plaintext: plaintext)
+        }
+        #expect(redacts("lead") && redacts("top") && redacts("scout") && !redacts("other"))
+    }
+
     @Test func aLockOnAnotherServerOrWorkspaceDoesNotHideIt() throws {
         let alert = try present("long-subtitle-shortened", redaction: PushRedactionSnapshot(
             appLockEnabled: false,
@@ -656,8 +666,7 @@ struct PushEnvelopeTests {
     @Test(arguments: redactingSnapshots)
     func locksHideTheAgentsWords(redaction: PushRedactionSnapshot) throws {
         let alert = try present("notify-no-workspace", redaction: redaction)
-        // The workspace lock cannot apply: this push names no workspace.
-        if redaction.lockedScopes.contains(where: { $0.workspaceId != nil }) { return }
+        // This push names no workspace, so it may be from the locked one.
         #expect(alert.title == String(localized: "Agent Message"))
         #expect(alert.subtitle.isEmpty)
         #expect(alert.body == String(localized: "Open Oppi to read it."))

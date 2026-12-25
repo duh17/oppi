@@ -70,6 +70,16 @@ export interface ScreenFrom {
 }
 
 /**
+ * The chat and the project an item is about, by their ids: a lock on either hides on that device what the
+ * item, or the card it leads, says. A `link` to a chat says the chat; the project of one the app does not
+ * list, and of an item without a link, only this says. `{}`: the server can't say which.
+ */
+export interface ScreenHome {
+  session?: string;
+  workspace?: string;
+}
+
+/**
  * A file something is about or made, shown small where it stands and large in the app's own viewer on a
  * tap. `file` is an absolute path on the server's host, or with `session` a path in that chat's
  * folder. Either is read as the signed-in person over the file routes, which refuse credentials;
@@ -188,6 +198,8 @@ export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGrou
  * `tallies`: on an item of a chat's index only, from its view's summary (`ScreenSummary`).
  *
  * `artifacts` (at most `SCREEN_ITEM_MAX_ARTIFACTS`): what it made or is about, as previews under it.
+ *
+ * `home`: whose lock holds it, where its `link` does not say so (`ScreenHome`).
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -214,6 +226,7 @@ export interface ScreenItemRow extends ScreenRowBase {
   tallies?: ScreenTally[];
   state?: ScreenItemState;
   from?: ScreenFrom;
+  home?: ScreenHome;
   artifacts?: ScreenArtifact[];
 }
 

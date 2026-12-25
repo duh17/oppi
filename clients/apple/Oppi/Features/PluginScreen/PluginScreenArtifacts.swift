@@ -135,7 +135,7 @@ extension PluginScreenViewController {
     /// The lock of the chat `artifact` is in.
     private func lockTarget(of artifact: PluginScreenRow.Artifact) -> ScopedLockTarget? {
         guard let session = artifact.session, let serverId = scopedServerId else { return nil }
-        return scopedLocks.sessionTarget(serverId: serverId, sessionId: session)
+        return lockTarget(ofChat: session, on: serverId, home: locks.homes[session].map { .init(session: session, workspace: $0) })
     }
 
     /// Whether the chat `artifact` is in is locked on this phone now: then nothing of it shows, here either.
@@ -160,15 +160,17 @@ extension PluginScreenViewController {
         ).markdownResourceAccess(api: api, audioPlayer: connection.audioPlayer)
     }
 
-    /// Opens `artifact` in the app's own viewer.
-    func open(_ artifact: PluginScreenRow.Artifact) {
-        if let target = lockTarget(of: artifact), !scopedLocks.gate(target, onUnlock: { [weak self] in self?.open(artifact) }) { return }
-        guard let session = artifact.session else { return openFile(artifact.file) }
+    /// Opens `artifact`, which `row` shows, in the app's own viewer.
+    func open(_ artifact: PluginScreenRow.Artifact, of row: String) {
+        let lock = lockTarget(of: artifact) ?? lockTarget(ofRow: row)
+        if let lock, !scopedLocks.gate(lock, onUnlock: { [weak self] in self?.open(artifact, of: row) }) { return }
+        guard let session = artifact.session else { return openFile(artifact.file, about: lock) }
         guard let serverId = connection?.currentServerId else { return }
-        Router.push(WorkspaceLinkedFileViewController(
-            target: .sessionFile(serverId: serverId, workspaceId: "", sessionId: session, path: artifact.file, fileName: artifact.name),
-            root: root
-        ), from: self)
+        var target = WorkspaceLinkedFileNavTarget.sessionFile(
+            serverId: serverId, workspaceId: "", sessionId: session, path: artifact.file, fileName: artifact.name
+        )
+        target.lock = lock
+        Router.push(WorkspaceLinkedFileViewController(target: target, root: root), from: self)
     }
 
     /// The previews of `row`'s files, kept while the page shows them: a card drawn again reads none anew.
@@ -182,7 +184,7 @@ extension PluginScreenViewController {
         if let kept = artifactViews[row.id], kept.key == key { return kept.view }
         let view = PluginScreenArtifactsView(
             artifacts, width: width, identifier: identifier, palette: palette,
-            loader: { access(to: $0).artifacts }, open: { [weak self] in self?.open($0) }
+            loader: { access(to: $0).artifacts }, open: { [weak self] in self?.open($0, of: row.id) }
         )
         if let locked = all.first(where: isLocked) { view.add(unlockButton(for: locked, identifier: "\(identifier).unlock")) }
         artifactViews[row.id] = (key, view)

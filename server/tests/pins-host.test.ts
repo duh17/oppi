@@ -18,7 +18,8 @@ function pinsOf() {
       getDataDir: () => dataDir,
       getWorkspace: (id: string) =>
         id === "ws-1" ? { id, name: "Oppi", runtime: "host" } : undefined,
-      getSession: (id: string) => (id === "sess-1" ? { id, name: "Lead" } : undefined),
+      getSession: (id: string) =>
+        id === "sess-1" ? { id, name: "Lead", workspaceId: "ws-1" } : undefined,
     } as unknown as RouteContext["storage"],
     homeDir: home,
     changed: (revision) => events.push(revision),
@@ -40,10 +41,10 @@ describe("oppiHost().pins()", () => {
       .catch(() => undefined);
     await service.add({ target: { kind: "sessions", workspace: "ws-1" } });
     const { pins } = await host.list();
-    expect(pins.map((pin) => [pin.target.kind, pin.status, pin.names])).toEqual([
-      ["file", "ok", {}],
-      ["session", "ok", { session: "Lead" }],
-      ["sessions", "ok", { workspace: "Oppi" }],
+    expect(pins.map((pin) => [pin.target.kind, pin.status, pin.names, pin.home])).toEqual([
+      ["file", "ok", {}, undefined],
+      ["session", "ok", { session: "Lead" }, { session: "sess-1", workspace: "ws-1" }],
+      ["sessions", "ok", { workspace: "Oppi" }, { workspace: "ws-1" }],
     ]);
   });
 

@@ -1574,6 +1574,9 @@
                   "name": "globe"
                 }
               },
+              "home": {
+                "workspace": "website"
+              },
               "at": 1764316800000,
               "actions": [
                 {

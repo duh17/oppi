@@ -161,6 +161,7 @@ function activeRow(row: SubagentRow, state: SubagentState, { sessionId, server, 
     symbol: "person",
     ...stateParts(row, state, asking),
     link: chatLink(`${sessionId}.${row.conversation}`, server),
+    home: { session: sessionId },
     ...(canArchive ? { actions: [archiveAction(row.conversation)] } : {}),
   };
 }
@@ -176,6 +177,7 @@ function archivedRow(
     title: row.name,
     symbol: "person",
     link: chatLink(`${sessionId}.${row.conversation}`, server),
+    home: { session: sessionId },
     ...(row.lastActivityAt > 0 ? { at: row.lastActivityAt } : {}),
     ...actions,
   };

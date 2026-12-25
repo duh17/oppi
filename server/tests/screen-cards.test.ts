@@ -55,6 +55,18 @@ describe("cards, their buttons and previews", () => {
     expect(change({ value: [], options: [{ value: "remark", title: "A" }] })).toMatch(/used twice/);
   });
 
+  it("says whose lock holds an item by a chat, a project, both, or neither when it can't", () => {
+    for (const home of [
+      {},
+      { session: "s1" },
+      { workspace: "w1" },
+      { session: "s1", workspace: "w1" },
+    ])
+      expect(itemWith({ home })).toBeUndefined();
+    for (const home of ["w1", { workspace: "" }, { session: 1 }])
+      expect(itemWith({ home })).toMatch(/home/);
+  });
+
   it("names a file by the host's own path, or by one that stays in a chat's folder", () => {
     const file = (fields: Row) => itemWith({ artifacts: [{ name: "a.png", ...fields }] });
     expect(file({ file: "/srv/a.png" })).toBeUndefined();

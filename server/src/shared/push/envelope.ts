@@ -104,6 +104,8 @@ export type PushSubject =
       kind?: ProgramStatusKind;
       sessionId: string;
       workspaceId?: string;
+      /** The sessions above a subagent's, nearest first: a lock on one hides the alert too. */
+      parentSessionIds?: string[];
     }
   | { event: "pairing_approval"; approvalId: string }
   | { event: "device_enrolled"; deviceId: string }
