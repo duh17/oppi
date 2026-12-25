@@ -60,7 +60,7 @@ function plainPath(url: string | undefined): string | undefined {
 
 /** Whether `url` is the address of an item's own page (`itemPage`), all the app may ask to open. */
 export function isItemAddress(url: string): boolean {
-  return /^\/at\/w\/[\w-]+\/t\/[\w-]+\?view=[\w.-]+$/.test(url);
+  return /^\/at\/w\/[\w-]+\/t\/[\w-]+\?(view=[\w.-]+|app=oppi\.mobile\.thing)$/.test(url);
 }
 
 /** The one path that is open while the owner's page tries an address nobody saved yet (`pairing/reach.ts`). */

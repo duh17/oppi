@@ -1,0 +1,54 @@
+/* The thing's view lies in Roam's main area as it would without us: a list scrolls that, a board fills it. */
+.thing {
+  display: contents;
+}
+
+/* Room at the end: the screen's own edge, and the app's floating button. */
+.foot {
+  flex: none;
+  block-size: var(--safe-area-inset-bottom, 0px);
+}
+
+:root[data-oppi-main] .foot {
+  block-size: calc(var(--safe-area-inset-bottom, 0px) + 5rem);
+}
+
+.inset {
+  padding: var(--semantic-dimension-space-padding-medium);
+}
+
+/* What plugins put in Roam's bar, and its word of a lost connection, which is always there and empty while there is none. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+  padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+}
+
+.bar:not(:has([data-title-bar-place], [data-connection])) {
+  block-size: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Why a tap opened nothing: over the page and its sheets, and under no finger. */
+.notice {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: max(var(--semantic-dimension-space-padding-large), var(--safe-area-inset-bottom, 0px));
+  z-index: var(--semantic-number-layer-overlay);
+  padding-inline: var(--semantic-dimension-space-padding-medium);
+  pointer-events: none;
+}
+
+.notice > * {
+  max-inline-size: var(--semantic-dimension-size-max-width-modal);
+  margin-inline: auto;
+  box-shadow: var(--semantic-shadow-popup);
+}
+
+/* Above the app's own button. */
+:root[data-oppi-main] .notice {
+  inset-block-end: calc(var(--safe-area-inset-bottom, 0px) + 5rem);
+}

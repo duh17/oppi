@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.crates",
+  "version": "0.1.0",
+  "title": "Crates",
+  "description": "A made-up plugin for Oppi's tests: a page of its own on Pi Roam that knows nothing of a phone but the word data-main."
+}

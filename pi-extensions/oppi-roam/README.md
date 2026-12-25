@@ -328,7 +328,7 @@ It signs in by the owner's link and out again, also when it fails or is ended wi
 
 1. **A file** in the app's reader, when a display names its content. The stream carries its name, size and `rev` (a hash); the content, at most 20 MB, comes from `GET /items/<id>/content`.
 2. **A native page** of labelled values, when a display lists them.
-3. **Its web page**, with `"pages": true`.
+3. **Its own Pi Roam page**, with `"pages": true`: alone and [in the app's look](#a-page-in-the-apps-look) in an app that draws it so, else as a browser shows it.
 4. **A line** that says to open it on the computer.
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
@@ -358,6 +358,21 @@ self.contribute(OppiDisplays, [{ kind: "acme.recipes.recipe", symbol: "book", fi
 ```
 
 `from` is a state member, or a method taking `{}` (with `follow`, the state member that changes with it), then fields: `readText.markdown`. It gives text or bytes, within 5 seconds. `extension` is up to 16 lowercase letters and digits. Instead of `file`, `rows: [{ label, from }]` makes a native page. The whole shape is `Display` in `phone/items.ts`.
+
+### A page in the app's look
+
+A thing without a native view shows as its own Pi Roam page: the view alone, without Pi Roam's bar. You do nothing for it. The app draws the thing's name, the way back and a menu of the commands your view handles (`useCommand`). A heading of your page with the same words as the name goes, and what you put in Pi Roam's bar (`TitleBarItem`) stands in a row above the view, as does a lost connection. Whatever is built from Pi Roam's components and tokens follows the app's colors, type, corners, light and dark. In a browser nothing changes.
+
+- **One main button:** put `data-main` on it, in a view or a widget. The app shows it as its own floating button, with the same words, and presses yours. While a sheet is open, it is the button with `data-main` in the sheet, or none. A disabled one stays in the page.
+- **Links:** another thing of the same place opens in the same page. A thing from anywhere else, a chat or a project is the app's to open, for you may have locked it there. This holds for every way a page can move, `navigate` and `useLinks` too. The rest of Pi Roam doesn't open there, and the page says so: home, its settings, a modal route (`?modal=`), a file.
+
+**HTML widgets** get a base style: background, text color, type and margins. Any rule of the widget's own beats it. In the dark, a widget that sets a color or a background of its own, or draws with `canvas` or an `svg` that names neither `currentColor` nor these names, keeps the browser's light page. So for a widget that looks right in the app, tell your agent: no colors or fonts of your own, `data-main` on the one main button, and for a card or a line these names, each with a fallback for a browser: `--app-background`, `--app-surface`, `--app-text`, `--app-secondary-text`, `--app-tint`, `--app-on-tint`, `--app-fill`, `--app-separator`, `--app-corner`.
+
+```html
+<style>.card { background: var(--app-surface, Canvas); border-radius: var(--app-corner, 12px); padding: 16px }</style>
+<div class="card">2 of 6 packed</div>
+<button data-main>Ask what is missing</button>
+```
 
 ### Give the app's screens your plugin's data
 
@@ -469,11 +484,13 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits or was paired, `Things` and `RequestOutcomeOf`.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`. Pi Roam doesn't export that one, nor `SkillsList` and `AgentsFilesList`: `phone/found.ts` declares them again, to the letter, so compare them at each update (`test/composer.test.ts` and `test/project-settings.test.ts` notice).
 
+For [a thing's page](#a-page-in-the-apps-look), the page's `TitleBarView`, `TargetCommands` and command registry, the names of its theme (`page/page.css`), the way its router reads an address (`page/where.ts`), the marks on its command menu's rows (`page/guard.ts`, `page/page.css`), and one message of its HTML widgets plugin, `run` to a widget's frame. No contract has the last three: `test/thing-page.test.ts` notices when one changes.
+
 For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For **Open in Oppi…**, the page's registry `CodingRailActions`, a command, a modal route, and `~thing/<id>`, by which the Coding app's address names a thing open beside its chat; no contract has that, and without it the command would open the chat. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 
 Where a message goes is the `baseUrl` of `SessionModels`' definition of its model, unless a sign-in names another: `authorize` of the provider's kind says so. Of pi-ai's own providers only GitHub Copilot's does, which `phone/sharing.ts` names and `test/sharing.test.ts` checks, and Azure's settings. A provider with settings answers it only for a model and its revision, which a session's worker reads from `WorkerDefinitions`. Pi Roam doesn't export that either: `phone/sharing.ts` declares it again, to the letter, and the same test notices.
 
-And eight server registries: `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins`, by which Write for the phone comes into the prompt too, and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
+And nine server registries: `PageHeadScripts`, `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins`, by which Write for the phone comes into the prompt too, and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 
 Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer, and lists it by its name alone.
 

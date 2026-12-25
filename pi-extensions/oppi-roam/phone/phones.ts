@@ -48,6 +48,8 @@ export type PhoneSide = {
   asked(approval: string): RequestId | undefined;
   /** Whether a device was ever paired, one that ended too; throws while the devices can't be read. */
   everPaired(): boolean;
+  /** The fingerprint the app knows this Pi by; undefined while it can't be read. */
+  server(): string | undefined;
   /** `Devices.invite`; throws in words while the devices can't be read. */
   invite(at: Address): { readonly url: string; readonly expiresAt: number; open(): boolean };
   /** Tells `listener` what open apps hear of devices, at once, until the answered function is called. */

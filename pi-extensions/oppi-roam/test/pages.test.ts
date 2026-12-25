@@ -26,8 +26,8 @@ it("lets a page session reach what Roam's page asks for, and nothing else of Roa
 });
 
 it("opens links only to an item's own page", () => {
-  assert.equal(isItemAddress("/at/w/a-1/t/b-2?view=pi.canvas.board"), true);
-  for (const path of ["", "/", "/w/a/t/b", "/at/w/a", "/at/w/a/t/b", "/at/w/a/t/b/settings", "/at/w/a/t/b?app=x", "/at/w/a/t/b?view=x&modal=y", "/at/w/../t/b?view=x", "//other.example", "https://other.example/", "/w/../x", "/chord", "/x/pi.files/a", "/_pi-roam/sign-out", "/me"]) assert.equal(isItemAddress(path), false, path);
+  for (const path of ["/at/w/a-1/t/b-2?view=pi.canvas.board", "/at/w/a-1/t/b-2?app=oppi.mobile.thing"]) assert.equal(isItemAddress(path), true);
+  for (const path of ["", "/", "/w/a/t/b", "/at/w/a", "/at/w/a/t/b", "/at/w/a/t/b/settings", "/at/w/a/t/b?app=x", "/at/w/a/t/b?app=oppi.mobile.setup", "/at/w/a/t/b?app=oppi.mobile.thing&modal=y", "/at/w/a/t/b?app=oppi.mobile.thing&view=x", "/at/w/a?app=oppi.mobile.thing", "/at/w/a/t/b?view=x&modal=y", "/at/w/../t/b?view=x", "//other.example", "https://other.example/", "/w/../x", "/chord", "/x/pi.files/a", "/_pi-roam/sign-out", "/me"]) assert.equal(isItemAddress(path), false, path);
 });
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }));

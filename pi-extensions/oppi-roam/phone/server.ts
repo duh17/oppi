@@ -465,6 +465,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       waiting: () => (devices?.pairing.list() ?? []).map(withShows),
       asked: (approval) => asked.get(approval),
       everPaired: () => devicesNow().everPaired,
+      server: () => loadDevices()?.identity.fingerprint,
       invite: (at) => devicesNow().invite(at, "Pi Roam"),
       hear: (listener) => {
         listeners.add(listener);

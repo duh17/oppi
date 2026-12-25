@@ -271,6 +271,9 @@ export const messages = oppiMobile.messages({
     stepNoPhone: "No device is paired yet.",
     stepAlertsOn: "Alerts are on for this Pi.",
     stepAlertsOff: "Alerts are off. The owner can turn them on in Settings, Oppi.",
+    /** A tap in a thing's page of its own, in the app (`page/`). */
+    pageGone: "This isn't there, or you can't see it.",
+    pageNowhere: "Open it in Pi Roam on your computer.",
     /** The Inbox entry of a session that failed. */
     failedTitle: "Session failed",
   },

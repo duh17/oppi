@@ -1,0 +1,92 @@
+/* The app's look on a thing's page, over the names of Roam's own theme, so that whatever is built from Roam's components
+ * follows. Only while the app has handed over its values (`data-oppi-dress` on the root, set by `web.tsx` in that page alone);
+ * a value it left out is here. */
+
+:root[data-oppi-dress] {
+  --oppi-background: #f4f3efff;
+  --oppi-surface: #ffffffff;
+  --oppi-text: #222222ff;
+  --oppi-secondaryText: #6b6259ff;
+  --oppi-tint: #2766a8ff;
+  --oppi-onTint: #ffffffff;
+  --oppi-fill: #e6e5e2ff;
+  --oppi-separator: #e2e0daff;
+  --oppi-corner: 16px;
+  --oppi-textSize: 17px;
+}
+
+:root[data-oppi-dress="dark"] {
+  --oppi-background: #1b1d28ff;
+  --oppi-surface: #262a3bff;
+  --oppi-text: #c8d0f0ff;
+  --oppi-secondaryText: #98a0c0ff;
+  --oppi-tint: #7aa2f7ff;
+  --oppi-onTint: #14161fff;
+  --oppi-fill: #343950ff;
+  --oppi-separator: #343950ff;
+}
+
+/* Before both of the tokens' own schemes. */
+:root:root[data-oppi-dress] {
+  --semantic-color-background-canvas: var(--oppi-background);
+  --semantic-color-background-surface: var(--oppi-surface);
+  --semantic-color-text-primary: var(--oppi-text);
+  --semantic-color-text-secondary: var(--oppi-secondaryText);
+  --semantic-color-text-link: var(--oppi-tint);
+  --semantic-color-text-information: var(--oppi-tint);
+  --semantic-color-text-on-primary-fill: var(--oppi-onTint);
+  --semantic-color-text-on-secondary-fill: var(--oppi-text);
+  --semantic-color-icon-primary: var(--oppi-text);
+  --semantic-color-icon-secondary: var(--oppi-secondaryText);
+  --semantic-color-icon-on-primary-fill: var(--oppi-onTint);
+  --semantic-color-icon-on-selected-fill: var(--oppi-onTint);
+  --semantic-color-icon-on-secondary-fill: var(--oppi-text);
+  --semantic-color-background-fill-primary: var(--oppi-tint);
+  --semantic-color-background-fill-primary-hover: var(--oppi-tint);
+  --semantic-color-background-fill-primary-active: color-mix(in srgb, var(--oppi-tint) 85%, var(--oppi-text));
+  --semantic-color-background-fill-selected: var(--oppi-tint);
+  --semantic-color-background-fill-selected-hover: var(--oppi-tint);
+  --semantic-color-background-fill-selected-active: color-mix(in srgb, var(--oppi-tint) 85%, var(--oppi-text));
+  --semantic-color-background-fill-secondary: var(--oppi-fill);
+  --semantic-color-background-fill-secondary-hover: var(--oppi-fill);
+  --semantic-color-background-fill-secondary-active: color-mix(in srgb, var(--oppi-fill) 85%, var(--oppi-text));
+  --semantic-color-border-secondary: var(--oppi-separator);
+  --semantic-color-border-information: var(--oppi-tint);
+  --semantic-color-focus-ring: var(--oppi-tint);
+  --primitive-font-family-sans-serif: -apple-system, system-ui, sans-serif;
+  --semantic-font-family-ui: -apple-system, system-ui, sans-serif;
+  --semantic-font-family-prose: -apple-system, system-ui, sans-serif;
+  --semantic-dimension-radius-small: calc(var(--oppi-corner) * 0.75);
+  --semantic-dimension-radius-medium: var(--oppi-corner);
+  --semantic-dimension-radius-large: var(--oppi-corner);
+  /* Over a text size chosen in Roam for this browser, which is written on the element. */
+  font-size: var(--oppi-textSize) !important;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+/* What the app says itself: the name and the main button. */
+[data-oppi-said] {
+  display: none !important;
+}
+
+/* Roam's command menu shows what a command of the thing's answers, without the way up to its root, which searches all of
+ * Roam. That root, known by the rows only it has, never shows. */
+:root[data-oppi-page] [data-command-chip="page"],
+:root[data-oppi-page] [data-command-menu]:has([data-command-more], a[data-command-row]) {
+  display: none !important;
+}
+
+/* A widget shows once it has the base style, so it never flashes white. After a moment it shows without. */
+:root[data-oppi-dress] iframe[src*="/x/pi.html-widgets/"]:not([data-oppi-dressed]) {
+  opacity: 0;
+  animation: oppi-shown 0s 1.5s forwards;
+}
+
+@keyframes oppi-shown {
+  to {
+    opacity: 1;
+  }
+}

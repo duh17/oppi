@@ -66,7 +66,7 @@ export function SchedulesPage({ held, route }: SchedulesProps) {
             <SegmentedControl.Item value="list">{t("list")}</SegmentedControl.Item>
             <SegmentedControl.Item value="calendar">{t("calendar")}</SegmentedControl.Item>
           </SegmentedControl.Root>
-          <Button hierarchy="primary" iconStart={<AddIcon />} onClick={() => make()} data-schedules-new="">{t("new")}</Button>
+          <Button hierarchy="primary" iconStart={<AddIcon />} onClick={() => make()} data-main="" data-schedules-new="">{t("new")}</Button>
         </div>
       </div>
       {place.view === "list" ? <List held={held} narrow={narrow} /> : <Calendar held={held} view={place.view} on={place.on} go={go} make={make} />}

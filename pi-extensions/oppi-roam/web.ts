@@ -8,6 +8,7 @@ import { AskForm } from "./ask/form.tsx";
 import { iconsPage } from "./icons/web.tsx";
 import { SessionFailed } from "./inbox/failed-request.ts";
 import { messages } from "./phone/messages.ts";
+import { thingPage } from "./page/web.tsx";
 import { NoticeForm } from "./pairing/notice-form.tsx";
 import { DevicePaired } from "./pairing/paired-request.ts";
 import { openInOppi } from "./pairing/open-in.tsx";
@@ -32,6 +33,7 @@ export default defineFacet((host, self) => {
   iconsPage(host, self);
   pairingPage(self);
   openInOppi(host, self);
+  thingPage(self);
   // Kept while Roam reads a request anew, so what somebody types stays.
   requestForm(self, Ask, AskForm, { keepDraft: true });
 });

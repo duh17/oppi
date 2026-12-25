@@ -393,7 +393,12 @@ it("shows an item at the highest step its kind and the app have", async () => {
   const web = await phone.watch("oppi.item", plant).until(({ show }) => show === "web");
   assert.equal(web.path, `/at/w/${lab}/t/${plant}?view=acme.plants.house-plant`);
   await phone.watch("oppi.item", recipe, ["web"]).until(({ show }) => show === "web");
+  // An app that draws the page in its own look gets that one, and still the file before it.
+  const dressed = await phone.watch("oppi.item", plant, ["file", "page", "web", "dressed"]).until(({ show }) => show === "dressed");
+  assert.deepEqual(dressed, { title: "Fern", show: "dressed", path: `/at/w/${lab}/t/${plant}?app=oppi.mobile.thing` });
+  await phone.watch("oppi.item", recipe, ["file", "dressed"]).until(({ show }) => show === "file");
   const plain = await pi.phone(ann);
+  await plain.watch("oppi.item", plant, ["dressed"]).until(({ show }) => show === "elsewhere");
   await plain.watch("oppi.item", plant).until(({ show, message }) => show === "elsewhere" && message);
 });
 

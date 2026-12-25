@@ -11,6 +11,7 @@ import { inbox } from "./inbox/server.ts";
 import { FileReadLimiter } from "./phone/browse.ts";
 import { setupHelp } from "./pairing/help-server.ts";
 import { DevicePaired } from "./pairing/paired-request.ts";
+import { pageLinks } from "./page/server.ts";
 import { extras } from "./pairing/extras.ts";
 import { pairing } from "./pairing/server.ts";
 import { settings } from "./pairing/settings.ts";
@@ -33,4 +34,5 @@ export default defineFacet((host, self) => {
   icons(host);
   pairing(host);
   setupHelp(host);
+  pageLinks(host, self);
 });

@@ -31,6 +31,7 @@ import type { ChosenIcons } from "../icons/chosen.ts";
 import { bytesAnswer } from "./files.ts";
 import { Gone, keep, type Pace, type Page } from "./follow.ts";
 import { cut } from "./text.ts";
+import { ThingPage } from "../page/contract.ts";
 import { oppiMobile } from "../plugin.ts";
 
 const NAME = str({ min: 1, max: 100 });
@@ -262,6 +263,7 @@ export const itemPage =
       }
       const page = await step("page", rowsOf);
       if (page) return { title, show: "page", page };
+      if (draws.includes("dressed") && roam.webPages()) return { title, show: "dressed", path: `/at/w/${row.workspace}/t/${row.thing}?app=${ThingPage}` };
       // A kind's main view goes by the kind's name. Asked for, it shows without Roam's app around it; else Roam picks.
       if (draws.includes("web") && roam.webPages())
         return { title, show: "web", path: `/at/w/${row.workspace}/t/${row.thing}?view=${row.kind}` };
