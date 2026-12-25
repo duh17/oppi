@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, Th
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, OneThing, ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { contextTokens } from "../phone/chat.ts";
 import { spent } from "../phone/context.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
@@ -114,6 +114,15 @@ async function opened(without?: string) {
     writeFileSync(worker, text.replace(without, ""));
   }
   const server = await testServer({ plugins: [join(dir, "oppi"), TEST_MODEL_PROVIDER] }, context);
+  // Nobody else has it yet to close: left open, it and its session's worker keep this process from ever ending.
+  return openedOn(server, dir).catch(async (error: unknown) => {
+    await server.close(context);
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  });
+}
+
+async function openedOn(server: TestServer, dir: string) {
   // Seeded things (AGENTS.md files, Skills, Coding tools, Code mode, This device) are created asynchronously on startup.
   await server.host.root(async (ctx) => {
     const kinds = (await server.host.registry(ThingKinds, ctx)).value;
@@ -149,7 +158,16 @@ async function opened(without?: string) {
     context,
     { principal: me },
   );
-  await chat.heard((frame) => frame.type === "connected");
+  const away = () => {
+    chat.close();
+    list.close();
+    hangUp();
+  };
+  // `talk` ends before that only when it fails, and says why.
+  await Promise.race([chat.heard((frame) => frame.type === "connected"), talk]).catch((error: unknown) => {
+    away();
+    throw error;
+  });
   return {
     chat,
     list,
@@ -163,9 +181,7 @@ async function opened(without?: string) {
     session,
     project: project.workspace,
     close: async () => {
-      chat.close();
-      list.close();
-      hangUp();
+      away();
       await talk;
       await server.close(context);
       rmSync(dir, { recursive: true, force: true });

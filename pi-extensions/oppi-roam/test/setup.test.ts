@@ -31,6 +31,8 @@ Server.prototype.listen = function (this: Server, ...args: unknown[]) {
   servers.push(this);
   return (listen as (...args: unknown[]) => Server).apply(this, args);
 };
+// A test that fails before it closes its own leaves them open, and this process would never end.
+after(() => servers.forEach((server) => server.close()));
 
 describe("a fresh Pi", () => {
   let its: Pi;
