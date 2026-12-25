@@ -528,7 +528,8 @@ final class VoiceInputManager {
     private var captureStallRebuildsThisTake = 0
     private var captureRecoveryAudioBeganAt: ContinuousClock.Instant?
 
-    private static let captureStallTimeoutMs = 1_500
+    /// How long a recording microphone may deliver nothing before it is rebuilt.
+    var captureStallTimeoutMs = 1_500
     private static let maxCaptureRebuildsPerTake = 2
 
     // MARK: - Server Configuration
@@ -1786,7 +1787,7 @@ final class VoiceInputManager {
                 self.inputLevelPeak = max(self.inputLevelPeak, level.level)
                 self.lastCaptureAudioAt = .now
                 if let recoveryStart = self.captureRecoveryAudioBeganAt,
-                   recoveryStart.elapsedMs() >= Self.captureStallTimeoutMs {
+                   recoveryStart.elapsedMs() >= self.captureStallTimeoutMs {
                     self.captureStallRebuildsThisTake = 0
                     self.captureRecoveryAudioBeganAt = nil
                 }
@@ -2079,7 +2080,7 @@ final class VoiceInputManager {
                 guard self.activeCaptureRebuildID == nil else { continue }
                 guard let last = self.lastCaptureAudioAt else { continue }
                 let stalledMs = last.elapsedMs()
-                guard stalledMs >= Self.captureStallTimeoutMs else { continue }
+                guard stalledMs >= self.captureStallTimeoutMs else { continue }
                 var metadata = DictationMicrophone.sessionRouteMetadata()
                 metadata["stall_ms"] = String(stalledMs)
                 ClientLog.warning("VoiceInput", "Capture audio stalled; rebuilding microphone", metadata: metadata)

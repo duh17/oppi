@@ -811,9 +811,7 @@ struct VoiceInputManagerTests {
         manager.captureRebuildSettleDelay = .zero
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         session.yieldEvent(.partialTranscript("keep these words"))
-        let received = await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { manager.currentTranscript == "keep these words" }
-        }
+        let received = await waitForMainActorCondition { manager.currentTranscript == "keep these words" }
         #expect(received)
         let activationsAtStart = access.activateAudioSessionCallCount
         await manager.handleAudioRouteChange(
@@ -1399,9 +1397,7 @@ struct VoiceInputManagerTests {
         }
         // The first fatal event retires the take before its stop suspends.
         // A later route callback cannot take over that terminal outcome.
-        let retired = await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { manager.currentCaptureTakeIdentity() == nil }
-        }
+        let retired = await waitForMainActorCondition { manager.currentCaptureTakeIdentity() == nil }
         #expect(retired)
         #expect(manager.state == .processing, "Retry must wait for the first hardware drain to finish")
         #expect(access.deactivateAudioSessionCallCount == 0)
@@ -1935,6 +1931,9 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.captureRebuildSettleDelay = .zero
+        // The fake microphone delivers no sound. On a slow machine the app would end the take for
+        // that before the test does, and the tap on Stop would start another.
+        manager.captureStallTimeoutMs = .max
         let draft = CaptureFailureTestDraft()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1986,9 +1985,7 @@ struct VoiceInputManagerTests {
         mic.sendActions(for: .touchUpInside)
         #expect(await waitForMainActorCondition { manager.isRecording })
         session.yieldEvent(.partialTranscript("keep these words"))
-        let previewed = await waitForTestCondition(timeoutMs: 1000) {
-            await MainActor.run { draft.text.contains("keep these words") }
-        }
+        let previewed = await waitForMainActorCondition { draft.text.contains("keep these words") }
         #expect(previewed)
         switch failureKind {
         case "transport_stop":
@@ -2000,10 +1997,8 @@ struct VoiceInputManagerTests {
                 previousHadBluetooth: true
             )
         }
-        let kept = await waitForTestCondition(timeoutMs: 1000) {
-            await MainActor.run { draft.text == "Keep draft keep these words" && draft.prefix == nil }
-        }
-        #expect(kept, "The mounted composer keeps the failed take's words: \(draft.text)")
+        let kept = await waitForMainActorCondition { draft.text == "Keep draft keep these words" && draft.prefix == nil }
+        #expect(kept, "The mounted composer keeps the failed take's words: \(draft.text); take still open: \(draft.prefix != nil)")
         hostView.layoutIfNeeded()
         let editors = captureFailureSubviews(hostView).compactMap { $0 as? UITextView }
         #expect(editors.contains { $0.text == "Keep draft keep these words" }, "Visible UIKit editor must match the kept draft")
@@ -2059,9 +2054,7 @@ struct VoiceInputManagerTests {
         #expect(await waitForMainActorCondition { manager.isRecording })
         #expect(manager.captureFailure == nil)
         retry.yieldEvent(.partialTranscript("and more"))
-        let appended = await waitForTestCondition(timeoutMs: 1000) {
-            await MainActor.run { draft.text == "Keep draft keep these words and more" }
-        }
+        let appended = await waitForMainActorCondition { draft.text == "Keep draft keep these words and more" }
         #expect(appended, "Retry dictates after the kept words: \(draft.text)")
         await manager.cancelRecording()
     }
