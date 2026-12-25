@@ -285,6 +285,26 @@ final class ChatComposerDraftController {
         }
     }
 
+    /// How this draft was sent, when nobody confirmed it and it hasn't changed since.
+    var unconfirmedTurn: UnconfirmedTurn? { messagePayload.unconfirmed }
+
+    /// `turn` is how the draft of `snapshot` went out, which came back unconfirmed.
+    func keep(_ turn: UnconfirmedTurn, of snapshot: SubmissionSnapshot) {
+        guard key == snapshot.key, messagePayload.text == snapshot.payload.text,
+              messagePayload.repoPointers == snapshot.payload.repoPointers,
+              messagePayload.attachments.map(\.id) == snapshot.payload.attachments.map(\.id) else { return }
+        messagePayload.unconfirmed = turn
+        persistMessagePayload()
+    }
+
+    /// The chat went on, or its server refused the message: the draft is a new one from now on.
+    func forgetUnconfirmedTurn() {
+        setAside?.payload.unconfirmed = nil
+        guard messagePayload.unconfirmed != nil else { return }
+        messagePayload.unconfirmed = nil
+        persistMessagePayload()
+    }
+
     /// The message draft's text, also while the field shows an answer or a review comment.
     var messageText: String { mode == .message ? text : messagePayload.text }
 
@@ -699,6 +719,7 @@ final class ChatComposerDraftController {
         failed: ComposerDraftPayload,
         current: ComposerDraftPayload
     ) -> ComposerDraftPayload {
+        if current.isEmpty { return failed }
         let combinedText: String
         if failed.text.isEmpty || failed.text == current.text {
             combinedText = current.text

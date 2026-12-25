@@ -17,6 +17,10 @@ final class ThingHomes {
 
     private var homes: [Key: ServerThing.Home] = [:]
     @ObservationIgnored private var asked: Set<Key> = []
+    /// Those their server said it doesn't have, since it was last connected.
+    @ObservationIgnored private var missing: Set<Key> = []
+    /// How often each server was connected.
+    private var connects: [String: Int] = [:]
 
     func learn(_ thing: ServerThing, id: String, on serverId: String) {
         learn(thing.home, id: id, on: serverId)
@@ -44,12 +48,20 @@ final class ThingHomes {
         return target.workspaceId == nil ? target.inUnlistedProject : target
     }
 
+    /// The server is back: what it didn't have may be asked for again.
+    func connected(to serverId: String) {
+        missing = missing.filter { $0.serverId != serverId }
+        connects[serverId, default: 0] += 1
+    }
+
     /// Has `coordinator` ask where a thing lives that is behind a lock only as long as nobody knows that; once at a time.
     fileprivate func ask(_ thingId: String, on serverId: String, _ coordinator: ConnectionCoordinator) {
         let key = Key(serverId: serverId, thingId: thingId)
-        guard homes[key] == nil, asked.insert(key).inserted else { return }
+        // Read, so that a pass Observation tracks asks again after `connected`.
+        _ = connects[serverId]
+        guard homes[key] == nil, !missing.contains(key), asked.insert(key).inserted else { return }
         Task {
-            _ = await coordinator.lookupThing(thingId, on: serverId)
+            if await coordinator.lookupThing(thingId, on: serverId) == .notFound { missing.insert(key) }
             asked.remove(key)
         }
     }

@@ -48,33 +48,20 @@ final class ChatActionHandler {
         isAwaitingSendReadiness ? "Connecting…" : nil
     }
 
-    /// Last turn whose frame was sent but never acknowledged. An identical resend
-    /// (same session, text, attachments, context) from this chat screen reuses
-    /// its clientTurnId (`turn(for:)`), so the server's existing turn dedupe can recognize it.
-    /// Bounded guarantee: held only by this handler (lost when the screen goes
-    /// away) and only effective while the server still caches that turn id for
-    /// the live session. User copy therefore promises nothing about duplicates.
-    private struct UnconfirmedTurn: Equatable {
-        let sessionId: String
-        /// As its frame said it; nil for one sent while the agent rested.
-        let behavior: StreamingBehavior?
-        let message: String
-        let attachments: [ChatAttachmentRef]?
-        let context: [PromptContextItem]?
-        let clientTurnId: String
-    }
-
-    private var unconfirmedTurn: UnconfirmedTurn?
-
     // MARK: - Prompt / Steer
 
     /// Send a user prompt or steer the running agent.
+    ///
+    /// `again`: how this same message went before, unconfirmed. `onUnconfirmed` says how it went now when nobody
+    /// confirms it, after `onAsyncFailure`: whoever holds the message keeps that for the next try. The server's copy
+    /// may be forgotten by then, so the words shown promise nothing about duplicates.
     ///
     /// Returns the input text to restore on failure, or empty string on success.
     func sendPrompt(
         text: String,
         attachments: [ChatAttachmentRef],
         context: [PromptContextItem] = [],
+        again: UnconfirmedTurn? = nil,
         optimisticDisplayText: String? = nil,
         optimisticImages: [ImageAttachment] = [],
         isBusy: Bool,
@@ -87,6 +74,7 @@ final class ChatActionHandler {
         onDispatchStarted: (() -> Void)? = nil,
         onSendSucceeded: (() -> Void)? = nil,
         onAsyncFailure: ((_ text: String, _ attachments: [ChatAttachmentRef], _ error: Error) -> Void)? = nil,
+        onUnconfirmed: ((UnconfirmedTurn) -> Void)? = nil,
         onNeedsReconnect: (() -> Void)? = nil
     ) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -102,6 +90,17 @@ final class ChatActionHandler {
         let isReadyAtTap = sessionManager?.isReadyForTurnDispatch ?? true
         let sendAttachments = attachments.isEmpty ? nil : attachments
         let sendContext = context.isEmpty ? nil : context
+        let same = again.flatMap {
+            $0.message == trimmed && $0.attachments == sendAttachments && $0.context == sendContext ? $0 : nil
+        }
+        let after = same?.after ?? reducer.newestCommittedEntry
+        func unconfirmed(_ turn: (id: String, behavior: StreamingBehavior?), _ error: Error) {
+            guard error is TurnSendUnconfirmedError else { return }
+            onUnconfirmed?(UnconfirmedTurn(
+                clientTurnId: turn.id, behavior: turn.behavior, message: trimmed, attachments: sendAttachments,
+                context: sendContext, after: after
+            ))
+        }
 
         if isBusy {
             AppHaptics.impact(style: .soft)
@@ -109,14 +108,7 @@ final class ChatActionHandler {
             let queuedAttachments = sendAttachments
             let queuedKind: MessageQueueKind = busyStreamingBehavior == .steer ? .steer : .followUp
             let commandName = busyStreamingBehavior == .steer ? "steer" : "follow_up"
-            let firstTurn = turn(
-                sessionId: sessionId,
-                behavior: busyStreamingBehavior,
-                message: trimmed,
-                attachments: queuedAttachments,
-                context: sendContext,
-                connection: connection
-            )
+            let firstTurn = turn(same, behavior: busyStreamingBehavior, connection: connection)
             let queueTurnId = firstTurn.id
             let enqueueOptimisticItem = {
                 connection.messageQueueStore.enqueueOptimisticItem(
@@ -178,11 +170,9 @@ final class ChatActionHandler {
                         try await send(turn)
                     } catch SendAckError.rejected where turn.behavior == nil {
                         // The first never got there, and a server takes no bare prompt while its agent works.
-                        self.clearUnconfirmedTurn(clientTurnId: turn.id)
                         turn = (UUID().uuidString, busyStreamingBehavior)
                         try await send(turn)
                     }
-                    self.clearUnconfirmedTurn(clientTurnId: turn.id)
                     onSendSucceeded?()
                     let queueStore = connection.messageQueueStore
                     if queueStore.isConversationQueue(sessionId) {
@@ -206,15 +196,6 @@ final class ChatActionHandler {
                         id: optimisticQueueItem.id,
                         messageFallback: trimmed
                     )
-                    self.recordUnconfirmedTurnIfNeeded(
-                        error,
-                        sessionId: sessionId,
-                        behavior: turn.behavior,
-                        message: trimmed,
-                        attachments: queuedAttachments,
-                        context: sendContext,
-                        clientTurnId: turn.id
-                    )
                     let errorPrefix = BusySendWords(hasPlaces: connection.hasPlaces).action(busyStreamingBehavior)
                     log.error("SEND \(commandName, privacy: .public) FAILED: \(error.localizedDescription, privacy: .public)")
                     ClientLog.error(
@@ -226,19 +207,13 @@ final class ChatActionHandler {
                         onNeedsReconnect?()
                     }
                     onAsyncFailure?(text, attachments, error)
+                    unconfirmed(turn, error)
                     self.showSendFailure(error, prefix: "\(errorPrefix) failed", sessionId: sessionId, reducer: reducer)
                 }
             }
         } else {
             AppHaptics.impact(style: .light)
-            let turn = turn(
-                sessionId: sessionId,
-                behavior: nil,
-                message: trimmed,
-                attachments: sendAttachments,
-                context: sendContext,
-                connection: connection
-            )
+            let turn = turn(same, behavior: nil, connection: connection)
 
             launchTask { @MainActor in
                 self.beginSendTracking()
@@ -259,7 +234,9 @@ final class ChatActionHandler {
                 }
 
                 let optimisticText = optimisticDisplayText ?? trimmed
-                let messageId: ChatItem.ID? = if !optimisticText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // The first try got there after all: the chat shows its own entry, and no other one comes.
+                let isThere = turn.id == same?.clientTurnId && reducer.hasUserEntry(saying: optimisticText, after: after)
+                let messageId: ChatItem.ID? = if !isThere, !optimisticText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || !attachments.isEmpty || !context.isEmpty {
                     reducer.appendUserMessage(optimisticText, images: optimisticImages, context: context)
                 } else {
@@ -271,7 +248,6 @@ final class ChatActionHandler {
                 onDispatchStarted?()
                 do {
                     try await connection.sendPrompt(trimmed, attachments: sendAttachments, context: sendContext, streamingBehavior: turn.behavior, clientTurnId: turn.id, sessionIdOverride: sessionId)
-                    self.clearUnconfirmedTurn(clientTurnId: turn.id)
                     onSendSucceeded?()
                 } catch {
                     if self.wasDeliveredBeforeChatLeft(error) {
@@ -279,15 +255,6 @@ final class ChatActionHandler {
                         self.isSending = false
                         return
                     }
-                    self.recordUnconfirmedTurnIfNeeded(
-                        error,
-                        sessionId: sessionId,
-                        behavior: turn.behavior,
-                        message: trimmed,
-                        attachments: sendAttachments,
-                        context: sendContext,
-                        clientTurnId: turn.id
-                    )
                     log.error("SEND prompt FAILED: \(error.localizedDescription, privacy: .public)")
                     ClientLog.error(
                         "Action",
@@ -298,6 +265,7 @@ final class ChatActionHandler {
                         onNeedsReconnect?()
                     }
                     onAsyncFailure?(text, attachments, error)
+                    unconfirmed(turn, error)
                     if let messageId {
                         reducer.removeItem(id: messageId)
                     }
@@ -770,43 +738,17 @@ final class ChatActionHandler {
         return title.isEmpty ? nil : title
     }
 
-    /// A new turn, or the last one again when nobody confirmed that same message: often the agent has begun on it by
+    /// A new turn, or the `last` one of this message again, which nobody confirmed: often the agent has begun on it by
     /// then, and it now goes to a busy one. A server with places knows a turn by its id alone. An Oppi server compares
     /// its whole frame and refuses the id with another `behavior`, so there the frame goes again as it was; only a
     /// change between the two busy ways is the person's own, and a new turn.
     private func turn(
-        sessionId: String,
-        behavior: StreamingBehavior?,
-        message: String,
-        attachments: [ChatAttachmentRef]?,
-        context: [PromptContextItem]?,
-        connection: ServerConnection
+        _ last: UnconfirmedTurn?, behavior: StreamingBehavior?, connection: ServerConnection
     ) -> (id: String, behavior: StreamingBehavior?) {
-        guard let last = unconfirmedTurn, last.sessionId == sessionId, last.message == message,
-              last.attachments == attachments, last.context == context else { return (UUID().uuidString, behavior) }
+        guard let last else { return (UUID().uuidString, behavior) }
         if last.behavior == behavior || connection.hasPlaces { return (last.clientTurnId, behavior) }
         guard last.behavior == nil || behavior == nil else { return (UUID().uuidString, behavior) }
         return (last.clientTurnId, last.behavior)
-    }
-
-    private func recordUnconfirmedTurnIfNeeded(
-        _ error: Error,
-        sessionId: String,
-        behavior: StreamingBehavior?,
-        message: String,
-        attachments: [ChatAttachmentRef]?,
-        context: [PromptContextItem]?,
-        clientTurnId: String
-    ) {
-        guard error is TurnSendUnconfirmedError else { return }
-        unconfirmedTurn = UnconfirmedTurn(
-            sessionId: sessionId,
-            behavior: behavior,
-            message: message,
-            attachments: attachments,
-            context: context,
-            clientTurnId: clientTurnId
-        )
     }
 
     /// The turn frame reached the socket and only this chat's own leave lost
@@ -815,12 +757,6 @@ final class ChatActionHandler {
     /// again. A network failure while the chat is open still fails the send.
     private func wasDeliveredBeforeChatLeft(_ error: Error) -> Bool {
         hasLeftChat && error is TurnSendUnconfirmedError
-    }
-
-    private func clearUnconfirmedTurn(clientTurnId: String) {
-        if unconfirmedTurn?.clientTurnId == clientTurnId {
-            unconfirmedTurn = nil
-        }
     }
 
     /// Validate this chat's focused stream immediately before dispatch, waiting

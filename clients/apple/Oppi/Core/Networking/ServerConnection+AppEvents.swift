@@ -27,6 +27,7 @@ extension ServerConnection {
             liveStreams.noteChanged(api: apiClient)
             // A new socket has declared nothing yet: the server asks only an app that did.
             if let currentServerId {
+                ThingHomes.shared.connected(to: currentServerId)
                 RenderPreviewController.shared.streamConnected(serverId: currentServerId)
                 PhoneToolsRelay.shared.streamConnected(serverId: currentServerId)
             }

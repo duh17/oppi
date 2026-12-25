@@ -142,7 +142,10 @@ struct ThingsInChatTests {
     /// An app from before things reads the same file: a kind it doesn't know would cost it every draft.
     @Test func aSavedDraftKeepsThingsApartFromFiles() throws {
         let file = ComposerDraftRepoPointer(path: "beds.csv", isDirectory: false, kind: .workspaceFile, displayPrefix: nil)
-        let payload = ComposerDraftPayload(text: "Look", repoPointers: [file, ComposerDraftRepoPointer(thing: Self.plan)])
+        var payload = ComposerDraftPayload(text: "Look", repoPointers: [file, ComposerDraftRepoPointer(thing: Self.plan)])
+        payload.unconfirmed = UnconfirmedTurn(
+            clientTurnId: "t", behavior: .steer, message: "Look", attachments: nil, context: [PromptContextItem(thing: Self.plan)], after: 7
+        )
         let data = try JSONEncoder().encode(payload)
         #expect(try JSONDecoder().decode(ComposerDraftPayload.self, from: data) == payload)
         let saved = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -200,7 +203,7 @@ struct ThingsInChatTests {
         let (connection, pipe) = makeEventFlowAckTestConnection(timeout: .milliseconds(40))
         defer { _ = pipe }
         let handler = ChatActionHandler()
-        var turns: [String?] = []
+        var turns: [String?] = [], last: UnconfirmedTurn?
         connection._sendMessageForTesting = { message in
             if case .prompt(_, _, _, _, _, let turn) = message, turns.last != turn { turns.append(turn) }
         }
@@ -208,7 +211,8 @@ struct ThingsInChatTests {
             let context = things.map(PromptContextItem.init(thing:))
             let sent = turns.count
             _ = handler.sendPrompt(
-                text: "Look", attachments: [], context: context, isBusy: false, connection: connection, reducer: TimelineReducer(), sessionId: "s1"
+                text: "Look", attachments: [], context: context, again: last, isBusy: false, connection: connection,
+                reducer: TimelineReducer(), sessionId: "s1", onUnconfirmed: { last = $0 }
             )
             #expect(await eventually { !handler.isSending })
             #expect(turns.count == (things == [Self.plan] && sent == 1 ? 1 : sent + 1), "\(things.map(\.title))")
@@ -225,7 +229,7 @@ struct ThingsInChatTests {
         if hasPlaces { connection.serverCapabilities?.places = .init(version: 2) }
         #expect(connection.hasPlaces == hasPlaces)
         let handler = ChatActionHandler()
-        var frames: [String] = [], ids: [String] = [], answer = ""
+        var frames: [String] = [], ids: [String] = [], answer = "", last: UnconfirmedTurn?
         connection._sendMessageForTesting = { message in
             guard case .prompt(_, _, _, let behavior, let request?, let turn?) = message else { return }
             if !ids.contains(turn) { ids.append(turn) }
@@ -242,8 +246,9 @@ struct ThingsInChatTests {
         func send(_ words: String, busy: StreamingBehavior?, answer now: String) async -> [String] {
             (frames, answer) = ([], now)
             _ = handler.sendPrompt(
-                text: words, attachments: [], isBusy: busy != nil, busyStreamingBehavior: busy ?? .steer,
-                connection: connection, reducer: TimelineReducer(), sessionId: "s1"
+                text: words, attachments: [], again: last, isBusy: busy != nil, busyStreamingBehavior: busy ?? .steer,
+                connection: connection, reducer: TimelineReducer(), sessionId: "s1",
+                onSendSucceeded: { last = nil }, onUnconfirmed: { last = $0 }
             )
             #expect(await eventually { !handler.isSending })
             return frames
@@ -293,7 +298,122 @@ struct ThingsInChatTests {
         rig.chat.sendPrompt()
         #expect(await eventually { draft.text.isEmpty && draft.pendingAttachments.isEmpty })
         #expect(rig.uploads == 2 && turns().count == 2)
-        #expect(await eventually { rig.chat.model.uploadedAttachmentRefs.isEmpty })
+    }
+
+    /// The first message may have used its upload up.
+    @Test func aMessageThatWasChangedUploadsItsFileAnew() async throws {
+        let rig = try await ChatRig(draft: "Look at this.")
+        defer { rig.close() }
+        rig.connect()
+        let draft = rig.chat.composerDraftController
+        #expect(await eventually { rig.chat.composerDraftKey != nil && draft.text == "Look at this." })
+        #expect(draft.setPendingAttachments([.localFile(name: "beds.txt", data: Data("beds".utf8), mimeType: "text/plain")]))
+        await rig.send(answer: false)
+        draft.text = "Look at that."
+        #expect(draft.pendingAttachments.count == 1)
+        await rig.send(answer: true)
+        #expect(rig.uploads == 2 && Set(rig.turns).count == 2)
+    }
+
+    /// Its id is that draft's: a server that has a turn takes no second message under its id, and says nothing.
+    @Test func aTurnNobodyConfirmedBelongsToTheDraftThatCameBack() async throws {
+        let rig = try await ChatRig(draft: "Continue")
+        defer { rig.close() }
+        rig.connect()
+        #expect(await eventually { rig.chat.composerDraftController.text == "Continue" })
+        await rig.send(answer: false)
+        await rig.send(answer: false)
+        let first = try #require(rig.turns.last)
+        #expect(Set(rig.turns) == [first], "untouched, it is the same message")
+        try await rig.reopen()
+        #expect(rig.chat.composerDraftController.text == "Continue")
+        await rig.send(answer: false)
+        #expect(Set(rig.turns) == [first], "also after the chat was left")
+
+        // He saw that it got there, and deleted it. Later he says the same once more.
+        rig.chat.composerDraftController.text = ""
+        rig.chat.composerDraftController.text = "Continue"
+        await rig.send(answer: false)
+        let second = try #require(rig.turns.last)
+        #expect(second != first)
+
+        // Another one got there in between.
+        rig.chat.composerDraftController.text = "Stop there"
+        await rig.send(answer: true)
+        #expect(rig.chat.composerDraftController.text.isEmpty)
+        rig.chat.composerDraftController.text = "Continue"
+        await rig.send(answer: true)
+        #expect(Set(rig.turns).count == 4 && ![first, second].contains(rig.turns.last))
+    }
+
+    /// Taken out of the queue there, and sent again from the draft that came back.
+    @Test func aDraftWhoseMessageWasRemovedFromTheQueueIsANewOne() async throws {
+        let rig = try await ChatRig(draft: "Continue")
+        defer { rig.close() }
+        rig.connection.serverCapabilities?.sessionCommands = .init(version: 1, commands: ["prompt", "stop", "remove_queued_message"])
+        rig.connect()
+        #expect(await eventually { rig.chat.composerDraftController.text == "Continue" })
+        await rig.send(answer: false)
+        let remove = try #require(rig.chat.messageQueueSurfaceConfiguration.onRemove)
+        try await remove("7")
+        await rig.send(answer: true)
+        #expect(Set(rig.turns).count == 2)
+    }
+
+    @Test func aDraftWhoseMessageWasStoppedIsANewOne() async throws {
+        let rig = try await ChatRig(draft: "Continue")
+        defer { rig.close() }
+        rig.connect()
+        #expect(await eventually { rig.chat.composerDraftController.text == "Continue" })
+        await rig.send(answer: false)
+        var stops = 0
+        rig.chat.actionHandler._sendStopForTesting = { _ in stops += 1 }
+        rig.chat.stopTurn()
+        #expect(await eventually { stops == 1 })
+        await rig.send(answer: true)
+        #expect(Set(rig.turns).count == 2)
+    }
+
+    @Test func aConfirmedMessageMakesTheDraftThatWaitsANewOne() {
+        let draft = ChatComposerDraftController(initialText: "Continue")
+        func fail() -> UnconfirmedTurn? {
+            guard let submission = draft.beginSubmission(draftClearance: .afterSuccess) else { return nil }
+            draft.failSubmission(submission)
+            draft.keep(UnconfirmedTurn(clientTurnId: "t", behavior: nil, message: "Continue", attachments: nil, context: nil, after: 0), of: submission)
+            return draft.unconfirmedTurn
+        }
+        #expect(fail()?.clientTurnId == "t")
+        draft.setAsideMessage()
+        draft.restoreSetAsideMessage()
+        #expect(draft.unconfirmedTurn?.clientTurnId == "t", "a call held the field, and the draft is as it was")
+        draft.forgetUnconfirmedTurn()
+        #expect(draft.unconfirmedTurn == nil && draft.text == "Continue")
+        #expect(fail() != nil)
+        draft.setAsideMessage()
+        draft.forgetUnconfirmedTurn()
+        draft.restoreSetAsideMessage()
+        #expect(draft.unconfirmedTurn == nil && draft.text == "Continue")
+    }
+
+    @Test func aMessageThatGotThereAfterAllIsOneRowWhenItIsSentAgain() async throws {
+        let rig = try await ChatRig(draft: "Continue")
+        defer { rig.close() }
+        rig.connect()
+        #expect(await eventually { rig.chat.composerDraftController.text == "Continue" })
+        rig.commit(Self.message(1401, text: "Continue", things: []))
+        #expect(await eventually { rig.userRows.count == 1 }, "an older one with the same words")
+        await rig.send(answer: false)
+        rig.commit(Self.message(1401, text: "Continue", things: []), Self.message(1402, text: "Continue", things: []))
+        #expect(await eventually { rig.userRows.count == 2 })
+        await rig.send(answer: true)
+        #expect(rig.chat.composerDraftController.text.isEmpty && Set(rig.turns).count == 1)
+        #expect(rig.userRows.count == 2)
+
+        // This one never got there: the row waits for it.
+        rig.chat.composerDraftController.text = "Go on"
+        await rig.send(answer: false)
+        await rig.send(answer: true)
+        #expect(rig.userRows.map(\.text) == ["Continue", "Continue", "Go on"])
     }
 
     /// A name that ends the sentence stays in it, on the row that waits for the server's as well.
@@ -525,8 +645,15 @@ struct ThingsInChatTests {
         }
         let gone = card("gone")
         #expect(await rig.root.coordinator.lookupThing("gone", on: Self.server) == .notFound)
-        gone.setNeedsUpdateProperties()
-        try await Task.sleep(for: .milliseconds(200))
+        #expect(await eventually { rig.lookups == 2 }, "the card's own, and this one")
+        for _ in 0..<3 {
+            _ = card("gone")
+            gone.setNeedsUpdateProperties()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(rig.lookups == 2, "its server has said so")
+        rig.connection.handleAppEvent(.connected(serverTime: 0, snapshotRequired: false))
+        #expect(await eventually { rig.lookups > 2 })
         #expect(Self.labels(in: gone) == ["Item", "Locked"])
         locks.forgetServer(Self.server)
         #expect(await eventually { Self.labels(in: gone) == ["Route", "Board"] })
@@ -580,14 +707,14 @@ struct ThingsInChatTests {
 private final class ChatRig {
     let root: AppRootEnvironment
     let connection: ServerConnection
-    let chat: ChatViewController
+    private(set) var chat: ChatViewController
     let sessionId = "s-\(UUID().uuidString)"
     let opened = TestOpenRequestRecorder()
     var onPrompt: (_ requestId: String, _ turn: String) -> Void = { _, _ in }
     private(set) var prompts: [ClientMessage] = []
     private let window = makeSceneWindow()
     private let scope: TestURLProtocol.RouteScope
-    private let state = OSAllocatedUnfairLock(initialState: (answers: [String: (Int, String)](), asked: [String](), uploads: 0))
+    private let state = OSAllocatedUnfairLock(initialState: (answers: [String: (Int, String)](), asked: [String](), uploads: 0, lookups: 0))
 
     var answers: [String: (Int, String)] {
         get { state.withLock { $0.answers } }
@@ -597,6 +724,10 @@ private final class ChatRig {
     var asked: [String] { state.withLock { $0.asked } }
     /// How many files were uploaded.
     var uploads: Int { state.withLock { $0.uploads } }
+    /// How often a thing was looked up.
+    var lookups: Int { state.withLock { $0.lookups } }
+    /// The turn of each prompt that was sent.
+    var turns: [String] { prompts.compactMap { if case .prompt(_, _, _, _, _, let turn) = $0 { turn } else { nil } } }
     var plus: [String] { chat.composer.bar.attachButton.menu?.children.map(\.title) ?? [] }
     var errors: [String] { chat.reducer.items.compactMap { if case .error(_, let words) = $0 { words } else { nil } } }
     var userRows: [(text: String, things: [ThingCard])] {
@@ -612,6 +743,7 @@ private final class ChatRig {
             let key = "\(request.httpMethod ?? "GET") \(path)"
             let answer = state.withLock { state -> (Int, String)? in
                 if key.contains("offers") { state.asked.append(key) }
+                if key.hasPrefix("GET things/") { state.lookups += 1 }
                 if key.hasSuffix("attachments") {
                     state.uploads += 1
                     return (201, #"{"uploadId":"up-\#(state.uploads)","contentUrl":"/content","maxFileBytes":1024,"expiresAt":999999}"#)
@@ -639,6 +771,11 @@ private final class ChatRig {
         }
         chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: root.navigation, historyPort: FakeChatSessionHistory())
         connection._sendMessageForTesting = { [weak self] message in
+            if case .removeQueuedMessage(_, let request?) = message {
+                _ = self?.connection.commands.resolveCommandResult(
+                    command: message.typeLabel, requestId: request, success: true, data: [:], error: nil
+                )
+            }
             guard let self, case .prompt(_, _, _, _, let requestId?, let turn?) = message else { return }
             prompts.append(message)
             onPrompt(requestId, turn)
@@ -667,8 +804,40 @@ private final class ChatRig {
         send(.conversationStream(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [], docs: [:]))))
     }
 
-    func commit(_ entry: ConversationEntryView) {
-        send(.conversationStream(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [entry], docs: [:]))))
+    func commit(_ entries: ConversationEntryView...) {
+        send(.conversationStream(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: entries, docs: [:]))))
+    }
+
+    /// Sends the draft; the server takes it, or nobody hears whether it did.
+    func send(answer: Bool) async {
+        connection._sendAckTimeoutForTesting = answer ? .seconds(10) : .milliseconds(40)
+        connection._turnSendRetryDelayForTesting = .milliseconds(1)
+        onPrompt = { [weak self] requestId, turn in
+            guard answer else { return }
+            self?.send(.turnAck(command: "prompt", clientTurnId: turn, stage: .dispatched, requestId: requestId, duplicate: false))
+        }
+        let count = prompts.count
+        chat.sendPrompt()
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            self.prompts.count > count && !self.chat.composerDraftController.isSubmissionInFlight && !self.chat.actionHandler.isSending
+        })
+    }
+
+    /// Leaves the chat and comes back to it.
+    func reopen() async throws {
+        window.rootViewController = UIViewController()
+        window.layoutIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !self.chat.sessionManager.ownsFocusClaim })
+        chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: root.navigation, historyPort: FakeChatSessionHistory())
+        window.rootViewController = UINavigationController(rootViewController: chat)
+        window.layoutIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { self.chat.sessionManager.ownsFocusClaim })
+        // The new chat listens some time after it has the claim.
+        for _ in 0..<50 where !chat.sessionManager.showsHostState {
+            connect()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(chat.sessionManager.showsHostState)
     }
 
     func send(_ message: ServerMessage) {

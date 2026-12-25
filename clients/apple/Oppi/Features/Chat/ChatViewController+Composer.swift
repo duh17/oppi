@@ -135,6 +135,8 @@ extension ChatViewController {
                 guard let self else { return }
                 self.model.messageQueueError = nil
                 try await self.connection.removeQueuedMessage(itemId: itemId, sessionIdOverride: self.sessionId)
+                // It may be the message whose draft came back: sent again, that is wanted anew.
+                self.composerDraftController.forgetUnconfirmedTurn()
             } : nil,
             onEditInComposer: canTakeQueue
                 ? { [weak self] in try await self?.restoreQueuedMessagesToComposer() }
@@ -313,6 +315,8 @@ extension ChatViewController {
     }
 
     func stopTurn() {
+        // What it stops may be the message whose draft came back: sent again, that is wanted anew.
+        composerDraftController.forgetUnconfirmedTurn()
         Task { @MainActor [weak self] in
             guard let self else { return }
             // Such a host keeps a stopped run's waiting messages itself: note which ones waited,
@@ -1177,6 +1181,7 @@ extension ChatViewController {
             }
         )
         if failure == nil {
+            composerDraftController.forgetUnconfirmedTurn()
             TransientConfirmationPill.show(String(localized: "Comments Sent"), in: sheet.view)
         }
         return failure
@@ -1222,6 +1227,7 @@ extension ChatViewController {
                 text: "",
                 attachments: [],
                 context: context,
+                again: comments.unconfirmedTurn,
                 isBusy: isBusy,
                 busyStreamingBehavior: busyStreamingBehavior,
                 connection: connection,
@@ -1232,9 +1238,11 @@ extension ChatViewController {
                 onDispatchStarted: onDispatchStarted,
                 onSendSucceeded: {
                     comments.clearSent(ids: ids)
+                    comments.unconfirmedTurn = nil
                     continuation.resume(returning: nil)
                 },
                 onAsyncFailure: { _, _, error in continuation.resume(returning: stagedCommentsFailureMessage(error)) },
+                onUnconfirmed: { comments.unconfirmedTurn = $0 },
                 onNeedsReconnect: { sessionManager?.reconnect() }
             )
             // Refused: neither answer runs. The text to restore is empty either way for a send
@@ -1312,6 +1320,9 @@ extension ChatViewController {
             return
         }
         let text = PendingFileReference.appendReferenceBlock(to: originalInputText, files: originalPendingRepoPointers)
+        let again = composerDraftController.unconfirmedTurn.flatMap {
+            $0.message == text.trimmingCharacters(in: .whitespacesAndNewlines) && ($0.context ?? []) == context ? $0 : nil
+        }
         let stagedReviewCommentIds = reviewComments.stagedCommentIds
         // Held past this chat: the ack can land after it is gone.
         let sentReviewComments = reviewComments
@@ -1326,6 +1337,8 @@ extension ChatViewController {
                 draftClearance: draftClearance,
                 actionIsSending: self.actionHandler.isSending,
                 upload: { [weak self] sourceAttachments in
+                    // The same turn has the same files; another one may not use up what the first may have.
+                    if let again { return again.attachments ?? [] }
                     guard let self else { return [] }
                     return try await self.uploadPendingLocalAttachments(sourceAttachments)
                 }
@@ -1347,6 +1360,7 @@ extension ChatViewController {
             case .uploaded(let submission, let attachments, let sourceAttachments):
                 // Sent: the next message starts with no upload state.
                 self.model.attachmentUploads = nil
+                self.model.uploadedAttachmentRefs = [:]
                 // Its words as the server gives them back, so that its entry takes the row's place.
                 let cards = things.compactMap(\.thing)
                 let words = cards.isEmpty ? originalInputText
@@ -1369,6 +1383,7 @@ extension ChatViewController {
                     text: text,
                     attachments: attachments,
                     context: context,
+                    again: again,
                     optimisticDisplayText: optimisticDisplayText,
                     optimisticImages: optimisticImages,
                     isBusy: dispatchIsBusy,
@@ -1395,16 +1410,15 @@ extension ChatViewController {
                     onSendSucceeded: { [weak self] in
                         // The ack can land after this chat is gone (left mid-send).
                         ChatComposerDraftController.completeSubmission(submission, on: self?.composerDraftController)
-                        self?.model.uploadedAttachmentRefs = [:]
+                        self?.composerDraftController.forgetUnconfirmedTurn()
                         sentReviewComments.clearSent(ids: stagedReviewCommentIds)
                         self?.dismissKeyboardAfterSuccessfulComposerSubmissionIfIdle()
                     },
                     onAsyncFailure: { [weak self] _, _, error in
                         self?.composerDraftController.failSubmission(submission)
-                        // One nobody confirmed goes again with the same files, or its server takes it for another. After a
-                        // refusal the server may have used them up.
-                        if case SendAckError.rejected = error { self?.model.uploadedAttachmentRefs = [:] }
+                        if case SendAckError.rejected = error { self?.composerDraftController.forgetUnconfirmedTurn() }
                     },
+                    onUnconfirmed: { [weak self] in self?.composerDraftController.keep($0, of: submission) },
                     onNeedsReconnect: {
                         sessionManagerRef.reconnect()
                     }

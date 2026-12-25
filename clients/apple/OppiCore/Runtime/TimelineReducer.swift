@@ -782,7 +782,18 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
     /// Newest conversation entry this reducer has applied. Only entries above it are new
     /// turns: an older page, a snapshot's history, or a reload after a memory warning brings
     /// entries that are new to the trace but did not just land. Kept until `reset`.
-    private var newestCommittedEntry = 0
+    private(set) var newestCommittedEntry = 0
+
+    /// Whether the person's message `text` is among the entries newer than `entry`.
+    func hasUserEntry(saying text: String, after entry: Int) -> Bool {
+        let text = Self.comparableTimelineUserText(text)
+        return loadedTraceEvents.reversed()
+            .prefix { Self.entryNumber(of: $0).map { $0 > entry } ?? true }
+            .contains { event in
+                event.type == .user && event.origin == nil && Self.entryNumber(of: event) != nil
+                    && Self.comparableTimelineUserText(event.text ?? "") == text
+            }
+    }
 
     /// The row showing trace event `id`: the live row a landed answer kept, or `id`.
     func timelineItemID(for id: String) -> String {

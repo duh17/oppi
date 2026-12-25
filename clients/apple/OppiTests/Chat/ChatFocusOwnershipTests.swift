@@ -946,14 +946,17 @@ struct ChatFocusOwnershipTests {
             }
         }
 
+        var last: UnconfirmedTurn?
         for text in ["same text", "same text", "different text"] {
             _ = handler.sendPrompt(
                 text: text,
                 attachments: [],
+                again: last,
                 isBusy: false,
                 connection: connection,
                 reducer: reducer,
-                sessionId: "s1"
+                sessionId: "s1",
+                onUnconfirmed: { last = $0 }
             )
             #expect(await waitForTestCondition(timeoutMs: 1_000) {
                 await MainActor.run { !handler.isSending }

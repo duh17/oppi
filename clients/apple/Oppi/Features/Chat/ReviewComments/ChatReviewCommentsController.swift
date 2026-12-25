@@ -7,6 +7,8 @@ final class ChatReviewCommentsController: ReviewCommentStashHandling {
     /// Set by the chat that owns these comments, so a reader's comments sheet sends them
     /// to it; nil for a stash with no chat (a control document, a terminal).
     var sendStaged: ReviewCommentStashSendAction?
+    /// How these comments went out alone, when nobody confirmed it. Each has an id: no later ones are taken for them.
+    var unconfirmedTurn: UnconfirmedTurn?
 
     init(store: ReviewCommentStore = ReviewCommentStore()) {
         self.store = store

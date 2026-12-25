@@ -136,15 +136,36 @@ struct ReturnedMessageIDs: Codable, Equatable, Sendable {
     var isEmpty: Bool { stopped.isEmpty && inDraft.isEmpty }
 }
 
+/// A message nobody confirmed, as it was sent: its server may have it. Sent again as this same turn it goes there once.
+struct UnconfirmedTurn: Codable, Equatable, Sendable {
+    let clientTurnId: String
+    /// Nil for one sent while the agent rested.
+    let behavior: StreamingBehavior?
+    let message: String
+    let attachments: [ChatAttachmentRef]?
+    let context: [PromptContextItem]?
+    /// The newest entry the chat had before it: the message is among later ones, or not there yet.
+    let after: Int
+}
+
 struct ComposerDraftPayload: Codable, Equatable, Sendable {
-    var text: String
-    var repoPointers: [ComposerDraftRepoPointer]
-    var attachments: [ComposerDraftAttachment]
+    var text: String { didSet { if text != oldValue { unconfirmed = nil } } }
+    var repoPointers: [ComposerDraftRepoPointer] { didSet { if repoPointers != oldValue { unconfirmed = nil } } }
+    var attachments: [ComposerDraftAttachment] {
+        didSet { if attachments.map(\.id) != oldValue.map(\.id) { unconfirmed = nil } }
+    }
+    /// How this very draft was sent, when it came back because nobody confirmed it. Any change to the draft makes it
+    /// another message, and the same words written anew are one too.
+    var unconfirmed: UnconfirmedTurn?
     /// Only on a stored draft; nil when there are none.
     var returned: ReturnedMessageIDs?
 
     /// The draft without `returned`: what a send sends.
-    var words: Self { Self(text: text, repoPointers: repoPointers, attachments: attachments) }
+    var words: Self {
+        var words = self
+        words.returned = nil
+        return words
+    }
 
     static let empty = Self(text: "", repoPointers: [], attachments: [])
 
@@ -165,7 +186,7 @@ struct ComposerDraftPayload: Codable, Equatable, Sendable {
 
 extension ComposerDraftPayload {
     private enum CodingKeys: String, CodingKey {
-        case text, repoPointers, things, attachments, returned
+        case text, repoPointers, things, attachments, returned, unconfirmed
     }
 
     init(from decoder: Decoder) throws {
@@ -175,6 +196,7 @@ extension ComposerDraftPayload {
             + (container.decodeIfPresent([ThingCard].self, forKey: .things) ?? []).map(ComposerDraftRepoPointer.init(thing:))
         attachments = try container.decodeIfPresent([ComposerDraftAttachment].self, forKey: .attachments) ?? []
         returned = try container.decodeIfPresent(ReturnedMessageIDs.self, forKey: .returned)
+        unconfirmed = try container.decodeIfPresent(UnconfirmedTurn.self, forKey: .unconfirmed)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -186,6 +208,7 @@ extension ComposerDraftPayload {
         if !things.isEmpty { try container.encode(things, forKey: .things) }
         try container.encode(attachments, forKey: .attachments)
         try container.encodeIfPresent(returned, forKey: .returned)
+        try container.encodeIfPresent(unconfirmed, forKey: .unconfirmed)
     }
 }
 
