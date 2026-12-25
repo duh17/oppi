@@ -38,7 +38,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { askMembers, serveAsks } from "./asks-store.ts";
 import { Clock } from "./clock.ts";
-import { Chat, Definition, Draft, LATE_MS, LIMIT_MS, LONGEST_MS, Model, ProposalId, Reason, Run, RunId, RunState, type ScheduleKind, Status, Taken, Trigger } from "./contract.ts";
+import { Chat, type Chosen, Decided, Definition, LATE_MS, LIMIT_MS, LONGEST_MS, Model, ProposalId, Reason, Run, RunId, RunState, ScheduleAgent, type ScheduleKind, Status, Taken, Trigger } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { schedulePlugin } from "./plugin.ts";
 import { next, wrongWith } from "./times.ts";
@@ -46,7 +46,7 @@ import { next, wrongWith } from "./times.ts";
 export type ScheduleId = IdOf<typeof ScheduleKind>;
 export const ScheduleId = str<ScheduleId>();
 
-const Schedules = schedulePlugin.table("schedules", {
+const SchedulesV1 = schedulePlugin.table("schedules", {
   version: 1,
   columns: {
     schedule: ScheduleId,
@@ -82,6 +82,8 @@ const Schedules = schedulePlugin.table("schedules", {
   key: ["schedule"],
   indexes: { by_asked: ["asked", "schedule"], by_oppi: ["oppi", "schedule"] },
 });
+/** Version 2 adds the agent its runs start as; one from before has none. */
+const Schedules = evolveTable(SchedulesV1, (t) => t.add("agent", opt(json(ScheduleAgent, { version: 1 }))));
 
 const RunsV1 = schedulePlugin.table("runs", {
   version: 1,
@@ -136,11 +138,11 @@ export const Store = schedulePlugin.local("store", {
     runs: queries(Run, { of: obj({ schedule: ScheduleId }) }),
     /** Changes with every schedule and run. */
     revision: str(),
-    make: method(obj({ schedule: ScheduleId, draft: Draft, asked: str(), oppi: str(), person: PersonId, place: WorkspaceId })),
+    make: method(obj({ schedule: ScheduleId, draft: Decided, asked: str(), oppi: str(), person: PersonId, place: WorkspaceId })),
     /** The schedule `person` made with `asked` a moment ago, if nobody changed it since. */
     asked: method(obj({ asked: str(), person: PersonId }), union([ScheduleId, nul()])),
     /** Refused when `version` is no longer the current one, unless the schedule says all of `draft` already. */
-    change: method(obj({ schedule: ScheduleId, version: int(), draft: Draft, person: PersonId })),
+    change: method(obj({ schedule: ScheduleId, version: int(), draft: Decided, person: PersonId })),
     /**
      * Writes a proposal into the schedule exactly as it is kept, once: a new one's while it is made (`now` is null), a
      * change's into its own, where that is as it was shown. `now`: its name and place at this moment, which Roam keeps.
@@ -201,8 +203,8 @@ type RowIn<T> = T extends TableDefinition<infer C, infer _K> ? RowOf<C> : never;
 type ScheduleRow = RowIn<typeof Schedules>;
 type RunRow = RowIn<typeof Runs>;
 
-const definitionOf = ({ status, moved, oppi, waitsForOppi, trigger, prompt, model, lateMs, limitMs, revision, next, createdAt, updatedAt }: ScheduleRow): Definition => ({
-  status, moved, oppi, waitsForOppi, trigger, prompt, model, lateMs, limitMs, version: revision, next, createdAt, updatedAt,
+const definitionOf = ({ status, moved, oppi, waitsForOppi, trigger, prompt, model, agent, lateMs, limitMs, revision, next, createdAt, updatedAt }: Pick<ScheduleRow, (typeof DEFINITION)[number]>): Definition => ({
+  status, moved, oppi, waitsForOppi, trigger, prompt, model, agent: agent ?? null, lateMs, limitMs, version: revision, next, createdAt, updatedAt,
 });
 const keptOf = (row: ScheduleRow): Kept => ({
   schedule: row.schedule,
@@ -222,8 +224,16 @@ const newRun = (schedule: ScheduleId, run: RunId, kind: Run["kind"], at: EpochMs
   run, schedule, kind, at, state: skipped === "none" ? "starting" : "skipped", reason: skipped, count: 1, startedAt: NO_TIME, endedAt: skipped === "none" ? NO_TIME : now,
   session: "", chat: "open", quiet: false, said: "", countsFrom: now, waitingSince: NO_TIME, waited: 0,
 });
-const DEFINITION = ["status", "moved", "oppi", "waitsForOppi", "trigger", "prompt", "model", "lateMs", "limitMs", "revision", "next", "createdAt", "updatedAt"] as const;
+const DEFINITION = ["status", "moved", "oppi", "waitsForOppi", "trigger", "prompt", "model", "agent", "lateMs", "limitMs", "revision", "next", "createdAt", "updatedAt"] as const;
 const RUN = ["run", "kind", "at", "state", "reason", "count", "startedAt", "endedAt", "waited", "session", "chat", "quiet", "cost", "said"] as const;
+
+/** What runs start with: an agent, which brings its own model, or the model given. */
+const runsAs = (agent: ScheduleAgent | undefined, { model = null }: Pick<Decided, "model">) => {
+  if (agent !== undefined && model !== null) throw invalid("args", "schedule: an agent and a model", { message: messages.message("agentModel") });
+  return { agent, model };
+};
+/** Whether both are the same agent on the same provider; how it is called since is no change of the schedule. */
+export const sameAgent = (one: Chosen | undefined, other: Chosen | undefined) => one?.id === other?.id && one?.provider.id === other?.provider.id && one?.provider.type === other?.provider.type;
 
 /** Refuses a trigger that is wrong, or whose one time is past. */
 export function checked(trigger: Trigger, now: number): void {
@@ -271,12 +281,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
       query(Runs)
         .where((row) => eq(row.schedule, schedule))
         .orderBy((row) => row.at, "desc");
-    const putNew = (tx: Tx, { schedule, draft, person, place, asked = "", oppi = "" }: { schedule: ScheduleId; draft: Draft; person: PersonId; place: WorkspaceId; asked?: string; oppi?: string }) => {
+    const putNew = (tx: Tx, { schedule, draft, person, place, asked = "", oppi = "" }: { schedule: ScheduleId; draft: Decided; person: PersonId; place: WorkspaceId; asked?: string; oppi?: string }) => {
       const now = time();
       checked(draft.trigger, now);
       const row = {
-        schedule, status: oppi === "" ? ("active" as const) : ("paused" as const), oppi, waitsForOppi: oppi !== "", trigger: draft.trigger, prompt: draft.prompt, model: draft.model ?? null,
-        lateMs: draft.lateMs ?? LATE_MS, limitMs: draft.limitMs ?? LIMIT_MS, revision: 0, place, moved: false, gone: false,
+        schedule, status: oppi === "" ? ("active" as const) : ("paused" as const), oppi, waitsForOppi: oppi !== "", trigger: draft.trigger, prompt: draft.prompt,
+        ...runsAs(draft.agent ?? undefined, draft), lateMs: draft.lateMs ?? LATE_MS, limitMs: draft.limitMs ?? LIMIT_MS, revision: 0, place, moved: false, gone: false,
         anchor: now, since: now, person, createdAt: now, updatedAt: now, asked,
       };
       tx.put(schedules, { ...row, next: nextOf(row) });
@@ -289,15 +299,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
       return same.items.find(unchanged)?.schedule ?? null;
     };
     /** Whether `row` says all of `draft`. */
-    const says = (row: ScheduleRow, draft: Draft) =>
+    const says = (row: ScheduleRow, draft: Decided) =>
       row.prompt === draft.prompt && JSON.stringify([row.trigger, row.model]) === JSON.stringify([draft.trigger, draft.model ?? null]) &&
-      (draft.lateMs ?? row.lateMs) === row.lateMs && (draft.limitMs ?? row.limitMs) === row.limitMs;
-    const putChanged = (tx: Tx, row: ScheduleRow, { draft, person }: { draft: Draft; person: PersonId }) => {
+      (draft.agent === undefined || sameAgent(row.agent, draft.agent ?? undefined)) && (draft.lateMs ?? row.lateMs) === row.lateMs && (draft.limitMs ?? row.limitMs) === row.limitMs;
+    const putChanged = (tx: Tx, row: ScheduleRow, { draft, person }: { draft: Decided; person: PersonId }) => {
       const now = time();
       const other = JSON.stringify(row.trigger) !== JSON.stringify(draft.trigger);
       if (other) checked(draft.trigger, now);
       const changed = {
-        ...row, trigger: draft.trigger, prompt: draft.prompt, model: draft.model ?? null, lateMs: draft.lateMs ?? row.lateMs,
+        ...row, trigger: draft.trigger, prompt: draft.prompt, ...runsAs(draft.agent === undefined ? row.agent : (draft.agent ?? undefined), draft), lateMs: draft.lateMs ?? row.lateMs,
         limitMs: draft.limitMs ?? row.limitMs, revision: row.revision + 1, person, updatedAt: now,
         // New times count from now: none of the past is missed.
         ...(other ? { anchor: now, since: now } : {}),
@@ -348,13 +358,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
         self.tx(async (tx) => {
           const asked = await asks.asking(tx, proposal);
           if (asked === undefined || asked.fresh !== (now === null) || (now !== null && asked.schedule !== schedule)) throw invalid("args", "schedule: that proposal waits for no answer", { message: messages.message("notWaiting") });
-          const { trigger, prompt } = asked.proposed;
+          const { trigger, prompt, agent } = asked.proposed;
           if (trigger?.type === "at" && trigger.at <= time()) return "past";
-          if (now === null) putNew(tx, { schedule, draft: { trigger: trigger!, prompt: prompt! }, person, place: asked.place });
+          if (now === null) putNew(tx, { schedule, draft: { trigger: trigger!, prompt: prompt!, agent }, person, place: asked.place });
           else {
             const row = await existing(tx, schedule);
             if (row.revision !== asked.version || row.status !== asked.status || now.name !== asked.named || now.place !== asked.place) return "changed";
-            putChanged(tx, row, { draft: { trigger: trigger ?? row.trigger, prompt: prompt ?? row.prompt, model: row.model }, person });
+            // All it doesn't propose stays, but for a model beside a new agent.
+            putChanged(tx, row, { draft: { trigger: trigger ?? row.trigger, prompt: prompt ?? row.prompt, model: agent ? null : row.model, agent }, person });
           }
           asks.take(tx, proposal, schedule);
           return "done";

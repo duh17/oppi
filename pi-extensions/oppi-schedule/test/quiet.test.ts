@@ -239,6 +239,8 @@ describe("the sessions of older runs", () => {
     const schedule = await quietOne("reopened");
     const [first, second] = [await run(schedule), await run(schedule)];
     await run(schedule);
+    // Each is put away by itself, in no order.
+    await becomes(schedule, first, "away");
     await becomes(schedule, second, "away");
     assert.deepEqual(await linked(schedule, first), { open: undefined, away: first.session });
     const answers = [await reopen(schedule, first), await reopen(schedule, first), ...(await Promise.all([reopen(schedule, second), reopen(schedule, second)]))];

@@ -2,6 +2,8 @@
 import type { Run } from "./contract.ts";
 import { schedulePlugin } from "./plugin.ts";
 
+/** Two providers may have one name. */
+const elsewhere = (name: string, now: string, then: string, when: string) => (now === then ? `${name} now runs on another provider named ${now} than ${when}.` : `${name} now runs on ${now}, not ${then} as ${when}.`);
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const messages = schedulePlugin.messages({
@@ -28,6 +30,16 @@ export const messages = schedulePlugin.messages({
     notWaiting: "This proposal is decided already.",
     changedMeanwhile: "Somebody changed this schedule meanwhile. Open it again to see the new version.",
     noRight: (name: string) => `${name} may no longer start sessions here. Open the schedule and save it to let it act for you.`,
+
+    agentOff: (name: string) => `${name} can't start: the plugin Agents isn't on, is too old, or is just starting.`,
+    agentGone: (name: string) => `${name} can't start here: it was removed or isn't offered, may not work in this project, or its model isn't there.`,
+    // "you" is whoever decided it last: its runs act for them, and they are the one asked.
+    agentElsewhere: (name: string, now: string, then: string) => `${elsewhere(name, now, then, "when you chose it")} Open the schedule and save it again to allow that.`,
+    agentAllowedOther: (name: string) => `${name} has another provider by now than the one that was allowed for this run. Run it again.`,
+    agentSince: (name: string, now: string, then: string) => elsewhere(name, now, then, "when you were asked"),
+    agentNotHere: "That agent can't start in this project now. Choose another one, or none.",
+    agentShownOther: (name: string, now: string) => `${name} runs on another provider by now: ${now}. Look at it again, then save.`,
+    agentModel: "An agent brings its own model. Leave the model out, or choose no agent.",
 
     everyDay: "Every day",
     weekdays: "Weekdays",
@@ -64,6 +76,13 @@ export const messages = schedulePlugin.messages({
     prompt: "Prompt",
     promptHint: "What should it do each time?",
     model: "Model",
+    agent: "Agent",
+    noAgent: "None",
+    agentBrings: (name: string, model: string, provider: string) => `${name} brings its own model: ${model}, from ${provider}.`,
+    agentSaves: (name: string, model: string, now: string, then: string) => `${elsewhere(name, now, then, "when it was chosen")} Its model is ${model}. Save to allow that.`,
+    agentCant: (name: string) => `${name} can't start in this project now.`,
+    agentModelFrom: (model: string, provider: string) => `${model}, from ${provider}`,
+    needAgent: "Choose another agent, or none.",
     modelOfPlace: "With none chosen, runs use the project's default model.",
     timeZone: "Time zone",
     repeats: "Repeats",

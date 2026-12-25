@@ -10,7 +10,7 @@ import { Book } from "./book.ts";
 import { calendarOf, MAX_RANGE_MS } from "./calendar.ts";
 import { Clock } from "./clock.ts";
 import { CheckRefused, consentOf, type RequireAllowed } from "./consent.ts";
-import { type Definition, type Draft, type Entry, type Model, type Run, type RunId, ScheduleKind, type Status, type Trigger } from "./contract.ts";
+import { type Definition, type Draft, type Entry, type Model, type Run, type RunId, type ScheduleAgent, ScheduleKind, type Status, type Trigger } from "./contract.ts";
 import { entriesFor, mayRead } from "./entries.ts";
 import { messages, whyOf } from "./messages.ts";
 import { modelsAt } from "./models.ts";
@@ -52,9 +52,9 @@ const worded = (route: Route): Route => async (request, ctx) => {
     throw new Refusal(words ?? "Something went wrong in Pi Roam. Try again.");
   }
 };
-/** The app may offer the saved agents of another plugin for a schedule. Left out unsaid, it would run as plain Pi. */
-const refuseAgent = (action: Json | undefined) => {
-  if (action?.agentId) throw new Refusal("A schedule can't start a saved agent in Pi Roam yet, so choose none and save again.");
+/** The app shows no provider, and with an agent a person decides on that too: it can only leave the schedule the one it `has`. */
+const refuseAgent = (action: Json | undefined, has: ScheduleAgent | null) => {
+  if (action?.agentId && action.agentId !== has?.id) throw new Refusal("Choose the agent in Pi Roam on your computer.");
 };
 /** What the app is told went wrong, in words. */
 const wrong = (run: Run) => {
@@ -71,7 +71,8 @@ const sessionOf = ({ session }: Run, { open }: Chats) => (session !== null && op
 const archivedOf = ({ session }: Run, { away }: Chats) => (session !== null && away.has(session) ? { archivedSessionId: session } : {});
 const when = (name: string, at: EpochMs) => (at === NO_TIME ? {} : { [name]: at });
 
-const action = ({ workspace, definition }: Entry) => ({ type: "new_session", workspaceId: workspace, promptChars: definition.prompt.length });
+const agentOf = ({ definition: { agent } }: Entry) => (agent === null ? {} : { agentId: agent.id });
+const action = (entry: Entry) => ({ type: "new_session", workspaceId: entry.workspace, promptChars: entry.definition.prompt.length, ...agentOf(entry) });
 const summary = (entry: Entry) => ({
   id: entry.schedule,
   name: entry.name,
@@ -183,7 +184,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       const named = model === null ? undefined : (await offered(workspace, ctx)).find((each) => each.provider === model.provider && each.model === model.model)?.id;
       return {
         ...summary(entry),
-        action: { type: "new_session", workspaceId: workspace, prompt: definition.prompt, ...(named ? { model: named, thinkingLevel: model?.thinking } : {}) },
+        action: { type: "new_session", workspaceId: workspace, prompt: definition.prompt, ...agentOf(entry), ...(named ? { model: named, thinkingLevel: model?.thinking } : {}) },
       };
     };
     const triggerOf = (value: Json): Trigger => {
@@ -244,7 +245,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
       "POST /schedules": async (request, ctx) => {
         const { name, trigger, action } = (await request.json()) as Json;
         if (action?.type !== "new_session") throw new Refusal("In Pi Roam a schedule starts a new session each time.");
-        refuseAgent(action);
+        refuseAgent(action, null);
         const workspace = action.workspaceId as WorkspaceId;
         // First whether they may see it: what models it has is told to nobody else.
         await ctx.get(Workspace, { workspace });
@@ -293,12 +294,13 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         const entry = await find(request, ctx);
         if (entry === undefined) return undefined;
         const body = (await request.json()) as Json;
-        refuseAgent(body.action);
         const { definition, workspace }: { definition: Definition; workspace: WorkspaceId } = entry;
+        refuseAgent(body.action, definition.agent);
         if (body.action?.workspaceId && body.action.workspaceId !== workspace) throw new Refusal("Move a schedule to another project in Pi Roam on your computer.");
         const version = Number(request.query.get("expectedVersion") ?? definition.version);
         const model: Model = body.action !== undefined && "model" in body.action ? await choiceOf(workspace, body.action, ctx) : definition.model;
         await allowed(withTicks(await open(entry, ctx), "edit"), ctx).change(
+          // Its agent, unsaid, stays as it was decided, also one that runs on another provider or can't start now.
           { version, draft: { trigger: body.trigger ? triggerOf(body.trigger) : definition.trigger, prompt: body.action?.prompt ?? definition.prompt, model } },
           ctx,
         );

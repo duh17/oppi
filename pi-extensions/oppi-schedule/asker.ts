@@ -9,7 +9,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { People, raiseAsServer, RequestOutcomeOf, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { agentsOf } from "./agents.ts";
 import { type Alarm, type KeptProposal, type Ours, WEEK_MS } from "./asks-store.ts";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
@@ -67,6 +68,7 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
     const people = self.get(People, {});
     const sessions = sessionsOf({ host: () => runtime.value.host, things, people });
     const roam = { sessions, things };
+    const agents = agentsOf({ host: () => runtime.value.host, sessions });
     const nameOf = async (person: PersonId, ctx: Ctx) => (await people.named({ person }, ctx))?.name ?? "Somebody";
 
     /** The requests we raised, as the store has them: `asked` answers from here. */
@@ -125,11 +127,17 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
     const accept = async (asked: KeptProposal, person: PersonId, ctx: Ctx) => {
       const { proposal, place, schedule, fresh, proposed, named } = asked;
       const label = oneLine(proposed.name ?? named);
-      const { trigger } = proposed;
-      if (trigger?.type === "at" && trigger.at <= clock.value()) {
-        const words = `its time, ${timeOf(trigger.at, trigger, clock.value())}, had passed when the yes came.`;
+      const { trigger, agent } = proposed;
+      const undone = async (words: string) => {
         await notice(`${proposal}:late`, person, place, `A schedule was not ${fresh ? "set up" : "changed"}: ${words}\nSchedule: ${label}`, ctx);
         return store.settle({ proposal, answer: "undone", words: `Not done: ${words}` }, ctx);
+      };
+      if (trigger?.type === "at" && trigger.at <= clock.value()) return undone(`its time, ${timeOf(trigger.at, trigger, clock.value())}, had passed when the yes came.`);
+      // One who may start nothing there any more is told so below.
+      if (agent && (await sessions.mayMake(person, place, SessionWorkspace.name, ctx))) {
+        await agents.there(ctx);
+        const { now, cant } = await agents.stands(agent, person, place, ctx);
+        if (cant !== "") return undone(now === undefined ? cant : messages.in(undefined)("agentSince", now.name, now.provider.name, agent.provider.name));
       }
       try {
         if (fresh) {

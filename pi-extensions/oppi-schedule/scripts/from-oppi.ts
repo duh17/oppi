@@ -9,7 +9,7 @@ import { BACKGROUND_CONTEXT as context, createHost, type Ctx, idOf, isChordError
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
-import { type Entry, ScheduleKind, SchedulesKind, type Trigger } from "../contract.ts";
+import { type Entry, type OfferedAgent, ScheduleKind, SchedulesKind, type Trigger } from "../contract.ts";
 import { oneLine, unseenIn, whenOf } from "../proposal-text.ts";
 import { wordsOf } from "../refusals.ts";
 import type { ScheduleId } from "../store.ts";
@@ -24,7 +24,7 @@ const USAGE = `Brings schedules from Oppi into Pi Roam, one at a time. It change
 
   --dir      the data folder of the Pi Roam to bring them to; "pi-roam paths" says where it is
   --project  its name there, or "Orchard › Greenhouse" when several have that name
-  --private  only into a project that is Private in Pi Roam, itself or by a place above it, and only with the schedule's own model`;
+  --private  only into a project that is Private in Pi Roam, itself or by a place above it, and only with the model Oppi runs it on`;
 
 /** A module of Pi Roam that plugins aren't given; `/v1` stands in `dist/src/api/v1`. */
 const inner = (path: string): Promise<any> => import(new URL(`../../../${path}`, import.meta.resolve("@earendil-works/pi-roam/v1")).href);
@@ -68,6 +68,16 @@ async function oppi<T>(...args: string[]): Promise<T> {
 }
 const oppiSchedule = async (schedule: string) => (await oppi<{ schedule: OppiSchedule }>("schedule", "get", schedule)).schedule;
 const oppiProjects = async () => new Map((await oppi<{ workspaces: { id: string; name?: string }[] }>("workspace", "list")).workspaces.map(({ id, name }) => [id, name ?? id]));
+
+/** What Oppi has of a saved agent; where it doesn't say, `told` is false and the name is the agent's id. */
+type OppiAgent = { readonly name: string; readonly model?: string | undefined; readonly told: boolean };
+const oppiAgent = async (id: string): Promise<OppiAgent> => {
+  const found = await oppi<{ agent: { name: string; definition?: { sessionDefaults?: { model?: string } } } }>("agent", "get", id).catch((error: unknown) => {
+    if (error instanceof Stop) return undefined;
+    throw error;
+  });
+  return { name: oneLine(found?.agent.name ?? id), model: found?.agent.definition?.sessionDefaults?.model, told: found !== undefined };
+};
 
 type Place = { readonly workspace: WorkspaceId; readonly name: string; readonly path: string; readonly above: readonly WorkspaceId[] };
 
@@ -117,6 +127,11 @@ function roamOf(ctx: Ctx) {
       return { provider, name, providerName: held.providerName.value as string, models: models.rows.map(({ model }: { model: string }) => model) as string[] };
     }));
   };
+  const book = async () => {
+    const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: SchedulesKind.name, from: "" })).list, () => true, ctx);
+    if (rows[0] === undefined) throw new Stop("This Pi Roam has no Schedules. Install the plugin there first.");
+    return withTicks(await ctx.get(SchedulesKind.contract, { workspace: PI_WORKSPACE, thing: rows[0].thing as never }), "read")!;
+  };
   return {
     places,
     isPrivate: async ({ workspace, above }: Place) => (await Promise.all([workspace, ...above].map(isPrivate))).some(Boolean),
@@ -141,11 +156,9 @@ function roamOf(ctx: Ctx) {
       const provider = from === undefined ? "a provider it doesn't offer" : from.name === from.providerName ? from.name : `${from.name} (${from.providerName})`;
       return `now ${oneLine(model)} from ${oneLine(provider)}`;
     },
-    entries: async (): Promise<Entry[]> => {
-      const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: SchedulesKind.name, from: "" })).list, () => true, ctx);
-      if (rows[0] === undefined) throw new Stop("This Pi Roam has no Schedules. Install the plugin there first.");
-      return withTicks(await ctx.get(SchedulesKind.contract, { workspace: PI_WORKSPACE, thing: rows[0].thing as never }), "read")!.entries({}, ctx);
-    },
+    entries: async (): Promise<Entry[]> => (await book()).entries({}, ctx),
+    /** The saved agents the owner may start in `workspace`. */
+    agents: async (workspace: WorkspaceId): Promise<OfferedAgent[]> => (await book()).agents({ workspace }, ctx),
     make: async (place: Place, name: string, input: object) => (await ctx.get(Workspace, { workspace: place.workspace })).makeThing!({ kind: ScheduleKind.name, name, input: input as never }, ctx),
     offInOppi: async ({ workspace, schedule }: Entry) => {
       const edit = withTicks(await ctx.get(ScheduleKind.contract, { workspace, thing: schedule as ScheduleId }), "edit");
@@ -162,8 +175,13 @@ const from = (entries: readonly Entry[], { id }: OppiSchedule) => entries.find((
 /** What `schedule` becomes in `place`, or, while none is chosen, wherever it goes. */
 async function plan(schedule: OppiSchedule, oppiProject: string, place: Place | undefined, roam: Roam, now: number) {
   const { trigger, action, createdAt } = schedule;
-  const model = action.model === undefined || place === undefined ? undefined : await roam.model(place.workspace, action.model);
-  const otherModel = action.model !== undefined && place !== undefined && model === undefined;
+  const theirs = action.agentId === undefined ? undefined : await oppiAgent(action.agentId);
+  const agent = theirs && place && (await roam.agents(place.workspace)).find(({ name }) => name === theirs.name);
+  /** What Oppi runs it on; undefined: something nothing here knows, for the reason in `unknown`. */
+  const wanted = action.model ?? theirs?.model;
+  const unknown = wanted !== undefined ? undefined : `${theirs === undefined ? "It names no model in Oppi" : theirs.told ? `Neither it nor the agent “${theirs.name}” names a model in Oppi` : `Oppi doesn't say what the agent “${theirs.name}” has`}, so it isn't known here what it runs on there.`;
+  const model = agent || action.model === undefined || place === undefined ? undefined : await roam.model(place.workspace, action.model);
+  const otherModel = place !== undefined && wanted !== undefined && (agent ? agent.model !== wanted : model === undefined);
   const unseen = Object.entries({ name: schedule.name, prompt: action.prompt.replaceAll("\r\n", "\n") }).flatMap(([what, text]) => {
     const found = unseenIn(text);
     return found === undefined ? [] : [`Its ${what} has ${found}.`];
@@ -178,25 +196,32 @@ async function plan(schedule: OppiSchedule, oppiProject: string, place: Place | 
     past && "Its one time is past, so it can't be made.",
     inOppi !== undefined && `Its interval counts from when it is made here, so it runs at other times than in Oppi, where the next is ${stamp(inOppi, trigger.timeZone)}.`,
     action.type === "existing_session" && "In Oppi it writes in a session there is. Here each run starts a new session, which knows nothing of that one.",
-    action.agentId !== undefined && `In Oppi the saved agent “${oneLine(action.agentId)}” runs it. There are none here: what that agent is told has to be in the project or the prompt.`,
+    theirs && !agent && (place === undefined
+      ? `In Oppi the saved agent “${theirs.name}” runs it. With a project chosen, this says whether it can here.`
+      : `In Oppi the saved agent “${theirs.name}” runs it. There is none of that name here that you may start in this project: what it is told has to be in the project or the prompt.`),
+    agent && action.thinkingLevel !== undefined && `Its own thinking level, ${action.thinkingLevel}, doesn't come over: the agent has one.`,
     action.worktreeId !== undefined && `In Oppi it runs in the worktree “${oneLine(action.worktreeId)}”. Here it runs in the project's own folder.`,
-    otherModel && `The project doesn't offer the model ${oneLine(action.model!)}. It would run with the project's own: ${await roam.usual(place!.workspace)}.`,
+    otherModel && agent && `In Oppi it runs on ${oneLine(wanted!)}. Here the agent brings its own: ${agent.model}, from ${agent.provider.name}.`,
+    otherModel && !agent && `${action.model === undefined ? `In Oppi that agent runs on ${oneLine(wanted!)}.` : `The project doesn't offer the model ${oneLine(wanted!)}.`} It would run with the project's own: ${await roam.usual(place!.workspace)}.`,
+    unknown && `${unknown} The model may differ.`,
     action.engine !== undefined && `Oppi starts it on the engine “${oneLine(action.engine)}”. Pi Roam has only its own.`,
     action.name !== undefined && `Its sessions are named like the schedule, not “${oneLine(action.name)}”.`,
     ...unseen,
   ].filter((words): words is string => typeof words === "string");
   const thinking = action.thinkingLevel ?? "medium";
-  const modelText = model ? `${action.model}, thinking ${thinking}` : action.model !== undefined && place === undefined ? `${oneLine(action.model)}, if the project offers it` : "the project's own";
+  const modelText = agent ? `${agent.model}, from ${agent.provider.name}, as the agent has it` : model ? `${action.model}, thinking ${thinking}` : action.model !== undefined && place === undefined ? `${oneLine(action.model)}, if the project offers it` : "the project's own";
   return {
     possible: wrong === undefined && !past,
     otherModel,
+    unknown,
     unseen: unseen.length > 0,
-    input: { trigger, prompt: action.prompt, model: model ? { ...model, thinking } : null, oppi: schedule.id },
+    input: { trigger, prompt: action.prompt, model: model ? { ...model, thinking } : null, ...(agent ? { agent: { id: agent.id, provider: agent.provider } } : {}), oppi: schedule.id },
     text: [
       `${oneLine(schedule.name)}  (${schedule.id}, ${STATUS[schedule.status]})`,
       `  Project  ${place ? oneLine(place.path) : `${oneLine(oppiProject)} in Oppi; none, or several, of that name here: choose with --project`}`,
       `  When     ${whenOf(trigger, now)}`,
       `  Next     ${times.length === 0 ? "never" : `${times.map((at) => stamp(at, trigger.timeZone)).join("; then ")}${trigger.type === "every" ? ", if made now" : ""}`}`,
+      ...(agent ? [`  Agent    ${agent.name}`] : []),
       `  Model    ${modelText}`,
       ...(unfit.length > 0 ? ["  Doesn't fit", ...unfit.map((words) => `  - ${words}`)] : []),
     ].join("\n"),
@@ -232,10 +257,11 @@ async function make(roam: Roam, wanted: string, project: string, onlyPrivate: bo
   if (place === undefined) throw new Stop(`There is no project “${project}” in Pi Roam that you may make schedules in.`);
   if (found.length > 1) throw new Stop(`Several projects have that name. Say which: ${found.map(({ path }) => `“${path}”`).join(", ")}.`);
   if (onlyPrivate && !(await roam.isPrivate(place))) throw new Stop(`“${place.path}” isn't Private in Pi Roam, and nothing above it is. Nothing was made.`);
-  const { possible, otherModel, unseen, input, text } = await plan(schedule, project, place, roam, Date.now());
+  const { possible, otherModel, unknown, unseen, input, text } = await plan(schedule, project, place, roam, Date.now());
   console.log(`${text}\n  Prompt\n${visible(schedule.action.prompt)}\n`);
   if (!possible) throw new Stop("It can't be made here as it is. Nothing was made.");
-  if (onlyPrivate && otherModel) throw new Stop("With --private it isn't made for another model than its own. Nothing was made.");
+  if (onlyPrivate && unknown) throw new Stop(`${unknown} With --private it isn't made then. Nothing was made.`);
+  if (onlyPrivate && otherModel) throw new Stop("With --private it isn't made for another model than its own in Oppi. Nothing was made.");
   // A "y" from habit doesn't send on what its person can't have read.
   const confirm = onlyPrivate && unseen;
   const ask = createInterface({ input: process.stdin, output: process.stdout });

@@ -26,7 +26,7 @@ This Pi must be on and awake at that time. A run missed while it was off or asle
 
 ## Settings
 
-There is no settings file. Each schedule has its own: its times, its model, how late a missed run may start, and how long a run may take.
+There is no settings file. Each schedule has its own: its times, its model or its agent, how late a missed run may start, and how long a run may take.
 
 ## Remove
 
@@ -35,6 +35,21 @@ pi-roam plugin remove npm:oppi-schedule
 ```
 
 Nothing runs from then on. Your schedules and their history stay in Pi Roam's data, and the chats of past runs stay in their projects. Install the plugin again and the schedules are back and active: to keep one quiet, pause or archive it before you remove the plugin.
+
+## Run as a saved agent
+
+With the plugin Agents ([`oppi-agents`](../oppi-agents/README.md)) beside this one, a schedule's form has the row **Agent**: None, or one of the agents you may start in that project. Each run is then a session of that agent, with its role text, model, thinking level and tools as they are saved at that time, started in your name. The agent brings its own model, so the schedule has none.
+
+- **You choose the agent and the AI provider it runs on.** The schedule keeps that provider. If the agent's file, or a provider nearer to the project, later leads somewhere else, its runs don't start until you open the schedule and save it again. Another model of the same provider runs. A save on the phone allows nothing: it leaves the agent and its provider as you chose them.
+- **It runs as the agent or not at all.** When the agent is gone, isn't offered, can't start or may not work in that project, or when Agents is off, the run fails, no session stays behind, the history says why, and you are asked as about any failed run. The schedule's page says so beforehand.
+- A run that comes due while Pi Roam starts waits up to 30 seconds for Agents. So does one started while Agents is switched off and on.
+- What was changed while a run waited for Agents counts: the schedule's words, its agent, its person, and that it was moved.
+- When Agents is switched off in the middle of a start, that session, "Starting (…)", is put away once Agents is on again. One that a stop of Pi Roam left ready is put away when its run comes to nothing. Only if Agents stays off then, an empty "Picker: …" may stay for you to archive.
+- A run ends when its own agent and that one's subagents rest. A session it started by name goes on by itself, has no limit from the schedule, and isn't stopped with it.
+- Sessions and subagents that the agent itself starts run on those agents' own providers. The rule about the schedule's provider doesn't cover them; whom it may start is in the agent's files.
+- An agent may propose a schedule that runs as one of your agents. The question then says **Runs as** with its name, model and provider.
+
+Without Agents, nothing of this shows and every schedule runs as before.
 
 ## The calendar
 
@@ -62,9 +77,9 @@ You may write in a run's session. In the middle of its work your message is a pa
 
 ## When an agent wants a schedule
 
-Agents can read the schedules they see, and propose: a new one, or another name, other times or another prompt for one there is. A proposal does nothing. It becomes a question in your Inbox, on the Mac and on the phone, for everyone who may edit schedules in that project:
+Agents can read the schedules they see, and propose: a new one, or another name, other times, another prompt or a saved agent for one there is. A proposal does nothing. It becomes a question in your Inbox, on the Mac and on the phone, for everyone who may edit schedules in that project:
 
-- First what is asked, in our words with the schedule's name in quotes, and below it, always the same, what a yes means. Then, each under its label, when it runs, the next runs, the project, the model and the session that asks. For a change, first what is different, as it is now and as it would be, and then what stays the same. When the schedule goes by another time zone than this Pi's, its times name that place, and the next runs are in this Pi's own time, marked "this Pi's time". A zone that names no place, such as Etc/GMT+5, is refused. A long name stands there again, whole. An agent can choose the names of the schedule and the session, so don't go by what they say.
+- First what is asked, in our words with the schedule's name in quotes, and below it, always the same, what a yes means. Then, each under its label, when it runs, the next runs, the project, the saved agent if it runs as one, the model and the session that asks. For a change, first what is different, as it is now and as it would be, and then what stays the same. When the schedule goes by another time zone than this Pi's, its times name that place, and the next runs are in this Pi's own time, marked "this Pi's time". A zone that names no place, such as Etc/GMT+5, is refused. A long name stands there again, whole. An agent can choose the names of the schedule and the session, so don't go by what they say.
 - Last, everything each run would be told; for a change, after what it is told now. Each line of it begins with `│`; a long line that wraps has no mark on its further rows. Everything from there to the end is the agent's, also if it reads like a part of the question.
 
 **Yes** makes exactly what you read, and its runs act for you from then on. **No** ends it, and holds for a week: for that schedule, or for a new one of that name in that project, whatever the words and whichever session asks. **No, and nothing more from this session** ends that session's proposals for good. The agent is told what you decided.
@@ -73,7 +88,7 @@ At most three proposals of one session wait for you, and at most five for one pr
 
 If the schedule was changed, renamed, paused or resumed while the question waited, your yes isn't used and you are asked again, beside what it is now. A one-time schedule whose time has passed isn't made, and you are told.
 
-What can't be shown whole is refused before it reaches you: a prompt too long for one question (about 3,500 characters, and for a change the old prompt counts too), a name over 80 characters, characters that are invisible or cover others, more than two spaces in a row inside a line.
+What can't be shown whole is refused before it reaches you: a prompt too long for one question (about 3,500 characters, fewer when it names an agent, and for a change the old prompt counts too), a name over 80 characters, characters that are invisible or cover others, more than two spaces in a row inside a line.
 
 **Is it really this question?** On the Mac, Pi Roam names who asks: these come from "Plugin", an agent's own from "…'s agent". The phone's Inbox shows these as "Schedules" with a calendar, and an agent's own with its session's name and a speech bubble. An alert shows only the name, so there a question from a session called "Schedules" looks like one of these. Either way it is only a question: no answer to it makes or changes a schedule.
 
@@ -91,11 +106,11 @@ In a run's chat, the Oppi app shows the schedule's name above what it was told, 
 
 A tap on an old run in the Oppi app brings its archived session back for good, as **Restore** does on the Mac, and opens it. The app offers that only if you may restore sessions in that project.
 
-A schedule can't start a saved agent yet. If the app offers you one, choose none: a schedule that names an agent is refused, and nothing is saved.
+An agent is chosen on the computer, where you see which AI provider it runs on. The app names the agent of a schedule. A save there leaves it as it was decided, also after "No saved Agent"; another agent, or a model beside one, is refused, and nothing is saved.
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 
-**Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.
+**Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, its agent's, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.
 
 **Restore and Activate** brings an archived schedule back switched on, as Resume does: in your name, from its next time on. Times that passed meanwhile are not made up for.
 
@@ -118,18 +133,21 @@ bun scripts/from-oppi.ts switch <schedule> --dir <data folder>
 
 `--dir` is the data folder of the Pi Roam to bring them to, which has to be running; `pi-roam paths` says where it is. There is no default, so nothing goes to the wrong one. The tool signs in there as you, the Pi's owner, and out again.
 
-1. **`show`** lists each schedule as it would become here: project, times and the next three, model, and what doesn't fit. It makes nothing.
-2. **`make`** shows one schedule with its whole prompt, asks, and makes it, paused. Asked again, it finds the one it made. It names characters and gaps that hide something from you. With `--private` it only goes into a project that is Private in Pi Roam, itself or by a place above it, only with the schedule's own model, and with something hidden only once you type "anyway".
+1. **`show`** lists each schedule as it would become here: project, times and the next three, agent, model, and what doesn't fit. It makes nothing.
+2. **`make`** shows one schedule with its whole prompt, asks, and makes it, paused. Asked again, it finds the one it made. It names characters and gaps that hide something from you. With `--private` it only goes into a project that is Private in Pi Roam, itself or by a place above it, only with the model Oppi runs it on, not at all where neither the schedule nor its agent names one in Oppi, and with something hidden only once you type "anyway".
 3. Turn the schedule off in Oppi: `oppi schedule pause <schedule>`. Pause it, don't archive it: Restore in Oppi turns an archived schedule on again at once.
 4. **`switch`** looks in Oppi whether it is off. Until then Resume is refused, on the Mac and on the phone, so it can't run in both, and agents can't propose changes to it. After it, press Resume.
 
 Run now works before that too, to try it here once. After the switch nothing watches Oppi any more: turned on there again, the schedule runs twice.
 
-What doesn't come over: saved agents (a project is the agent), a worktree, an existing session as the target (each run starts a new one), a model the project doesn't offer (`show` and `make` name the one that would run instead, and its provider), and the hours an interval has counted so far. `show` says so for each.
+A schedule that a saved agent runs in Oppi keeps it when Agents has one of the same name that you may start in the project; `show` and `make` name it, and where its model is another than in Oppi, or may be, as Oppi names none. Otherwise what the agent is told has to be in the project or the prompt.
+
+What doesn't come over: a worktree, an existing session as the target (each run starts a new one), a model the project doesn't offer (`show` and `make` name the one that would run instead, and its provider), and the hours an interval has counted so far. `show` says so for each.
 
 ## What this doesn't protect from
 
 - **An agent with a shell on this Mac.** It can do what you can do there: read Pi Roam's data, use your sign-in, change this plugin. That holds for all of Pi Roam. So does an agent you let install or change plugins.
 - **What a run reads.** You approve the words, not the files, instructions, skills, model defaults or web pages they lead to. An agent that may edit those changes what a run does without changing the schedule.
+- **A saved agent's files.** Whoever changes its role text, tools or model within the same provider changes what the next run is, and you aren't asked. Only another provider needs your yes, and only for the agent itself, not for those it starts.
 - **An agent with Admin on a project.** Give Admin only to an agent you trust as you trust a person. It can make an invite link for that project and, if it can send web requests, use the link itself. To Pi Roam it is then a person, who can say yes to its own proposals and change your schedules. It can also remove schedules, move or archive the project, and take people's roles away.
 - **An agent with Editor on a project** can rename a schedule. Its runs are never told the name.

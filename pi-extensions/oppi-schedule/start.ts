@@ -6,6 +6,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { agentsOf } from "./agents.ts";
 import type { Places } from "./book.ts";
 import type { Reason, Run } from "./contract.ts";
 import { modelsAt } from "./models.ts";
@@ -27,10 +28,15 @@ export const runText = (prompt: string, run: Pick<Run, "kind" | "at">, now: numb
   return `${prompt}${OURS}${run.kind === "manual" ? ", started by hand," : ""} of a schedule${run.kind === "manual" ? "" : `, due ${at} (${timeZone})`}.${late ? " It starts late: this computer was off or asleep." : ""} Nobody is watching. Ask only if you can't go on without an answer. If there is nothing the person needs to read, end your answer with the line: Nothing to report`;
 };
 
-/** The model a run uses that starts now: the schedule's own, else what Roam's own start page would begin a session with there. */
-export const modelsFor =
-  ({ host, sessions }: { readonly host: () => ServerRuntime["host"]; readonly sessions: Sessions }) =>
-  async ({ definition, person }: Kept, workspace: WorkspaceId, ctx: Ctx): Promise<ModelChoice> => {
+/** The model a run uses that starts now: its agent's, or why that can't start; the schedule's own; else what Roam's own start page would begin a session with there. */
+export const modelsFor = ({ host, sessions }: { readonly host: () => ServerRuntime["host"]; readonly sessions: Sessions }) => {
+  const agents = agentsOf({ host, sessions });
+  return async ({ definition, person }: Kept, workspace: WorkspaceId, ctx: Ctx): Promise<ModelChoice> => {
+    if (definition.agent !== null) {
+      const { now, cant } = await agents.stands(definition.agent, person, workspace, ctx);
+      if (now === undefined || cant !== "") throw new Refusal(cant);
+      return now.runsOn;
+    }
     if (definition.model !== null) return definition.model;
     const { model } = await sessions.as(person, (own) => nearestDefaults(workspace, own as never), ctx);
     const [first] = model === null ? await modelsAt(host(), workspace, ctx) : [];
@@ -38,11 +44,13 @@ export const modelsFor =
     if (found === undefined) throw new Refusal("This project has no model to use. Add a model provider in Pi Roam.");
     return found;
   };
+};
 export type ModelFor = ReturnType<typeof modelsFor>;
 
 export function starter(roam: { readonly host: () => ServerRuntime["host"]; readonly store: Reference<typeof Store>; readonly sessions: Sessions; readonly places: () => Places; readonly now: () => number }) {
   const { store, sessions } = roam;
   const modelFor = modelsFor(roam);
+  const agents = agentsOf(roam);
 
   return {
     /**
@@ -62,13 +70,15 @@ export function starter(roam: { readonly host: () => ServerRuntime["host"]; read
     /** `keepsTo`: the model that was decided for this run before. */
     start: async (kept: Kept, { workspace, name }: Place, { run }: OpenRun, keepsTo: ModelChoice | undefined, ctx: Ctx): Promise<void> => {
       const { definition, person } = kept;
-      const model = keepsTo ?? (await modelFor(kept, workspace, ctx));
-      const session = await sessions.as(person, async (own) => {
+      const model = keepsTo ?? (definition.agent === null ? await modelFor(kept, workspace, ctx) : undefined);
+      const plain = await sessions.as(person, async (own) => {
         const place = await own.get(Workspace, { workspace });
         // Also when its session is there already: the right may have gone since.
         if (!place.makes?.value.includes(SessionWorkspace.name)) throw new NoRight();
-        return run.session ?? (await place.makeWorkspace!({ kind: SessionWorkspace.name, name, input: { model } }, own)).workspace;
+        return run.session ?? (definition.agent === null ? (await place.makeWorkspace!({ kind: SessionWorkspace.name, name, input: { model: model! } }, own)).workspace : undefined);
       }, ctx);
+      // Never without its agent: it starts as that, or not at all.
+      const session = plain ?? (await agents.start({ agent: definition.agent!, run: run.run, person, workspace, about: name, model }, ctx));
       if (run.session === null) await store.made({ run: run.run, session }, ctx);
       await sessions.root(async (own) => {
         const control = await own.get(SessionControl, { session: sessionOf(session) });

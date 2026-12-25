@@ -49,8 +49,9 @@ export function copyPlugins(dir: string, ...names: string[]): string[] {
 /**
  * `edit`: changes the copied plugin in the folder it is given before it starts; `self.dir`/schedule is that folder.
  * `switchable`: `self.switched` turns the plugin off and on, which Roam does only with one that lies in a shared folder.
+ * `shared`: others of `plugins` for that folder, by its name for them.
  */
-export async function roam({ plugins = [] as string[], edit = (_plugin: string): void => {}, switchable = false } = {}) {
+export async function roam({ plugins = [] as string[], edit = (_plugin: string): void => {}, switchable = false, shared: others = [] as string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "oppi-schedule-test-"));
   const data = join(dir, "data");
   mkdirSync(data, { mode: 0o700 });
@@ -62,11 +63,10 @@ export async function roam({ plugins = [] as string[], edit = (_plugin: string):
   const copied = copyPlugins(dir, "clock", ...plugins);
   edit(copied[0]!);
   const shared = join(dir, "shared");
-  if (switchable) {
-    mkdirSync(shared);
-    renameSync(copied.shift()!, join(shared, "schedule"));
-  }
-  let server: TestServer = await testServer({ plugins: copied, dataDir: data, ...(switchable ? { sharedRoot: shared } : {}) }, context);
+  const toShare = [...(switchable ? ["schedule"] : []), ...others];
+  if (toShare.length > 0) mkdirSync(shared);
+  for (const name of toShare) renameSync(copied.splice(copied.indexOf(join(dir, name)), 1)[0]!, join(shared, name));
+  let server: TestServer = await testServer({ plugins: copied, dataDir: data, ...(toShare.length > 0 ? { sharedRoot: shared } : {}) }, context);
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
   /** The plugin's store, as its own server code holds it. */

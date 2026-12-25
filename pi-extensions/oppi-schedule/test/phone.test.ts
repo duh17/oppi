@@ -34,9 +34,9 @@ describe("saved agents, asked for by the app's editor of schedules", () => {
     assert.deepEqual(answer, { agents: [] });
   });
 
-  it("are refused in a schedule, a new one and one there is, which stays as it was", async () => {
+  it("are refused in words in a schedule that hasn't that one, a new one and one there is, which stays as it was", async () => {
     const project = await r.project();
-    const words = "A schedule can't start a saved agent in Pi Roam yet, so choose none and save again.";
+    const words = "Choose the agent in Pi Roam on your computer.";
     assert.equal(await refusal(create(wanted(project, "with an agent", { agentId: "gardener" }))), words);
     assert.deepEqual(await inProject(project), []);
     const id = await create(wanted(project, "without"));

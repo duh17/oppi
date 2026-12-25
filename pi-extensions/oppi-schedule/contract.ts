@@ -45,6 +45,22 @@ export const Prompt = str({ min: 1, max: 100_000 });
 export const Model = union([ModelChoice, nul()]);
 export type Model = Static<typeof Model>;
 
+/** The AI provider an agent runs on: Roam's thing, what stands before the slash in the agent's model, and what people call it. */
+const AgentProvider = obj({ id: str<ModelChoice["provider"]>(), type: str(), name: str() });
+export type AgentProvider = Static<typeof AgentProvider>;
+/** The saved agent of the plugin Agents (`agents.ts`) that runs start as, with its name and provider when a person decided on it: on another provider it starts none. */
+export const ScheduleAgent = obj({ id: str(), name: str(), provider: AgentProvider });
+export type ScheduleAgent = Static<typeof ScheduleAgent>;
+/** An agent as a person picks it: `provider`, the one they were shown. */
+export const Chosen = obj({ id: str({ min: 1, max: 100 }), provider: AgentProvider });
+export type Chosen = Static<typeof Chosen>;
+/** An agent its reader may start in a project now. `model`: as its file has it, `anthropic/claude-…`. */
+export const OfferedAgent = obj({ id: str(), name: str(), model: str(), provider: AgentProvider });
+export type OfferedAgent = Static<typeof OfferedAgent>;
+/** How a schedule's agent stands now. `cant`: why none of its runs start, in words for a person; "": they do. */
+export const AgentNow = obj({ name: str(), model: str(), provider: str(), cant: str() });
+export type AgentNow = Static<typeof AgentNow>;
+
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** How late a missed run may still start; 0: never late. */
@@ -112,7 +128,10 @@ export const Definition = obj({
   waitsForOppi: bool(),
   trigger: Trigger,
   prompt: Prompt,
+  /** Null with an agent, which brings its own. */
   model: Model,
+  /** Null: a run is a plain session. */
+  agent: union([ScheduleAgent, nul()]),
   lateMs: LateMs,
   limitMs: LimitMs,
   /** Rises with each change of what it does, not with a pause. */
@@ -124,10 +143,17 @@ export const Definition = obj({
 });
 export type Definition = Static<typeof Definition>;
 
-/** What a person decides of a schedule. */
-const DRAFT = { trigger: Trigger, prompt: Prompt, model: opt(Model), lateMs: opt(LateMs), limitMs: opt(LimitMs) };
+const WHAT = { trigger: Trigger, prompt: Prompt, model: opt(Model), lateMs: opt(LateMs), limitMs: opt(LimitMs) };
+/**
+ * What a person decides of a schedule. `agent`: with the provider they were shown, and refused where it runs on another
+ * by now; null: none; left out of a change: the one it has, as it was decided.
+ */
+const DRAFT = { ...WHAT, agent: opt(union([Chosen, nul()])) };
 export const Draft = obj(DRAFT);
 export type Draft = Static<typeof Draft>;
+/** The same, once its agent was looked up. */
+export const Decided = obj({ ...WHAT, agent: opt(union([ScheduleAgent, nul()])) });
+export type Decided = Static<typeof Decided>;
 
 /** What an agent proposes, as the server keeps it from the proposal to the yes. */
 export type ProposalId = Brand<string, "oppi.schedule.proposal">;
@@ -141,6 +167,7 @@ export const Proposal = obj({
   name: opt(str({ min: 1, max: SHOWN_NAME })),
   trigger: opt(described(Trigger, "When it runs: `at` once (ms since 1970), `every` so many ms, or a five-field `cron` expression; `timeZone`: a place's, as in Europe/Berlin, or UTC.")),
   prompt: opt(described(str({ min: 1, max: 4_000 }), "Everything a run's agent is told, plain text. The person sees all of it.")),
+  agent: opt(described(str({ min: 1, max: 100 }), "A saved agent of the person's, by its name, that the runs start as, with its own role, model and tools. Only if you were told to use it.")),
 });
 export type Proposal = Static<typeof Proposal>;
 export const ProposalAnswer = obj({ proposal: ProposalId, state: oneOf("waiting", "yes", "no"), words: str() });
@@ -195,13 +222,17 @@ export const ScheduleKind = schedulePlugin.thing("schedule", {
     runNow: method(obj({ request: str({ min: 1, max: 100 }) }), RunId),
     /** Brings back the session of a run that was put away, for good, as Roam lets whoever asks; answers the session. */
     restoreChat: method(obj({ run: RunId }), WorkspaceId),
+    /** How its agent stands now, for the person its runs act for; null: it has none. */
+    agentNow: method(obj({}), union([AgentNow, nul()])),
+    /** The agents the caller may start in its project now; none without the plugin Agents. */
+    agents: method(obj({}), arr(OfferedAgent)),
     /** Of `runs`, those whose session is there, and those whose session is put away and `restoreChat` would bring back, whoever put it away. */
     chats: method(obj({ runs: arr(RunId, { max: 100 }) }), obj({ open: arr(RunId), away: arr(RunId) })),
   },
   // Running it now starts a session in its person's name, which takes an Editor.
   ticks: {
-    read: { label: messages.message("tickRead"), gives: ["definition", "runs"], atLeast: viewer },
-    edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "change", "accept", "setStatus", "offInOppi", "runNow", "restoreChat", "chats"], atLeast: editor },
+    read: { label: messages.message("tickRead"), gives: ["definition", "runs", "agentNow"], atLeast: viewer },
+    edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "change", "accept", "setStatus", "offInOppi", "runNow", "restoreChat", "chats", "agents"], atLeast: editor },
   },
 });
 
@@ -251,7 +282,9 @@ export const SchedulesKind = schedulePlugin.thing("schedules", {
      * days, nothing folded.
      */
     calendar: method(obj({ days: arr(EpochMs, { min: 2, max: 63 }), of: opt(ThingId) }), Calendar),
+    /** The agents the reader may start in `workspace` now; none without the plugin Agents. */
+    agents: method(obj({ workspace: WorkspaceId }), arr(OfferedAgent)),
   },
-  ticks: { read: { label: messages.message("tickRead"), for: "people", gives: ["revision", "entries", "calendar"], atLeast: viewer } },
+  ticks: { read: { label: messages.message("tickRead"), for: "people", gives: ["revision", "entries", "calendar", "agents"], atLeast: viewer } },
   seed: { name: "Schedules", input: {} },
 });

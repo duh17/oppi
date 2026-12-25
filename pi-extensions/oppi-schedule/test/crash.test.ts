@@ -4,15 +4,16 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, createHost, type Ctx, PI_WORKSPACE, Request, RequestInbox, ThingsList, until, webSocketLink, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
 import { WebSocket } from "@earendil-works/pi-roam/v1/server";
-import { type Run, ScheduleKind } from "../contract.ts";
+import { type OfferedAgent, type Run, ScheduleKind, SchedulesKind } from "../contract.ts";
 import { scriptedModel } from "./model.ts";
+import { AGENTS, skip as noAgents } from "./with-agents.ts";
 import { copyPlugins, eventually, HOUR, HOURLY, MINUTE, ROOT, START } from "./roam.ts";
 
 /** Where the copy halts, and the line of `start.ts` it halts before. */
@@ -21,6 +22,12 @@ const POINTS = {
   "after the session is made": "      if (run.session === null) await store.made(",
   "after it is recorded": "      await sessions.root(async (own) => {\n        const control",
   "after the message is sent": '      await store.follow({ run: run.run, state: "working" }, ctx);',
+};
+/** The same for a schedule's agent, in `start.ts` of the plugin Agents beside this one. */
+const AGENT_POINTS = {
+  "once the agent's session is made": "        row = { ...row, session };",
+  "once it has its role": '        row = { ...row, state: task === ""',
+  "once Agents has written it down": "      return { session: sessionIn(row) };\n    };",
 };
 /** From a yes to the agent's knowing it: the file and the line the copy halts after. */
 const YES_POINTS = {
@@ -99,6 +106,11 @@ async function signIn(printed: string) {
           return true;
         }, context)),
     things: (workspace: string) => host.root(async (ctx) => (await until((await ctx.get(ThingsList, { workspace: workspace as never, kind: ScheduleKind.name, from: "here" })).list, () => true, ctx)).rows, context),
+    /** The agents that may be started in `workspace`. */
+    agents: (workspace: string) => host.root(async (ctx) => {
+      const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: SchedulesKind.name, from: "" })).list, (now) => now.rows.length > 0, ctx);
+      return (await ctx.get(SchedulesKind.contract, { workspace: PI_WORKSPACE, thing: rows[0]!.thing as never }) as any).agents({ workspace }, ctx) as Promise<OfferedAgent[]>;
+    }, context),
     waiting: () => host.root(async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 100 }, ctx)).rows.length, context),
     close: () => host.close(context),
   };
@@ -125,9 +137,7 @@ before(async () => {
     writeFileSync(plugin(name), lines.join("\n"));
   }
   for (const name of new Set(Object.values(YES_POINTS).map(([each]) => each))) writeFileSync(plugin(name), `import { haltAt } from "./halt.ts";\n${readFileSync(plugin(name), "utf8")}`);
-  writeFileSync(
-    plugin("halt.ts"),
-    `import { readFileSync, writeFileSync } from "node:fs";
+  const halts = `import { readFileSync, writeFileSync } from "node:fs";
 export const haltAt = async (point: string) => {
   let asked = "";
   try { asked = readFileSync(${JSON.stringify(halt)}, "utf8"); } catch {}
@@ -135,8 +145,23 @@ export const haltAt = async (point: string) => {
   writeFileSync(${JSON.stringify(`${halt}ed`)}, "");
   await new Promise(() => {});
 };
-`,
-  );
+`;
+  writeFileSync(plugin("halt.ts"), halts);
+  if (!noAgents) {
+    const { writeWorld } = await import("../../oppi-agents/test/orchard.ts");
+    const [agents, folder] = [join(data, "plugins/agents"), join(dir, "agents")];
+    cpSync(AGENTS, agents, { recursive: true, filter: (path) => !/\/(node_modules|test)$/.test(path) });
+    let starts = readFileSync(join(agents, "start.ts"), "utf8");
+    for (const [point, line] of Object.entries(AGENT_POINTS)) {
+      assert.equal(starts.split(line).length, 2, `Agents' start.ts has one line to halt at ${point}`);
+      starts = starts.replace(line, () => `await haltAt(${JSON.stringify(point)});\n${line}`);
+    }
+    writeFileSync(join(agents, "start.ts"), `import { haltAt } from "./halt.ts";\n${starts}`);
+    writeFileSync(join(agents, "halt.ts"), halts);
+    mkdirSync(folder);
+    writeWorld(folder);
+    writeFileSync(join(data, "oppi.agents.json"), JSON.stringify({ folder }));
+  }
   port = await new Promise((resolve) => {
     const free = createServer().listen(0, "127.0.0.1", () => {
       const { port: found } = free.address() as { port: number };
@@ -155,14 +180,23 @@ after(async () => {
 });
 
 let now = START;
+const picker = async (workspace: string) => {
+  const { id, provider } = await eventually("Picker", async () => (await page!.agents(workspace)).find(({ name }) => name === "Picker"));
+  return { id, provider };
+};
+/** Each kind of start, with where it is cut off. */
+const STARTS = [
+  ...Object.keys(POINTS).map((point) => ({ point, agent: false })),
+  ...[...Object.keys(AGENT_POINTS), ...Object.keys(POINTS).slice(1)].map((point) => ({ point, agent: true })),
+];
 describe("a crash in the middle of a start", () => {
-  for (const [index, point] of Object.keys(POINTS).entries())
-    it(`${point}: one run, one session, one message`, async () => {
+  for (const [index, { point, agent }] of STARTS.entries())
+    it(`${point}${agent ? ", as a saved agent" : ""}: one run, one session, one message`, { skip: agent && noAgents }, async () => {
       const key = `crash-${index}`;
       const folder = join(dir, key);
       mkdirSync(folder);
       const { workspace } = await page!.make("makeWorkspace", PI_WORKSPACE, { kind: "pi.coding.project", name: key, input: { folder } });
-      const { thing } = await page!.make("makeThing", workspace, { kind: ScheduleKind.name, name: key, input: { trigger: HOURLY, prompt: `[${key}] Go.` } });
+      const { thing } = await page!.make("makeThing", workspace, { kind: ScheduleKind.name, name: key, input: { trigger: HOURLY, prompt: `[${key}] Go.`, ...(agent ? { agent: await picker(workspace) } : {}) } });
       writeFileSync(halt, point);
       now += HOUR;
       const due = now;
@@ -188,6 +222,7 @@ describe("a crash in the middle of a start", () => {
       assert.equal(sessions.length, 1);
       const messages = model.of(key).at(-1)!.messages.filter((message) => message.startsWith("user:"));
       assert.equal(messages.length, 1);
+      if (agent) assert.deepEqual([sessions[0]!.name, model.of(key).at(-1)!.system.includes("ROLE-PICKER")], [`Picker: ${key}`, true]);
       now += MINUTE;
     });
 });

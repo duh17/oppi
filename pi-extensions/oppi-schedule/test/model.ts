@@ -17,14 +17,14 @@ export async function scriptedModel() {
   const plans = new Map<string, readonly Step[]>();
   const scripts: string[] = [];
   const ran = new Set<string>();
-  const asked: { readonly key: string; readonly host: string; readonly model: string; readonly messages: readonly string[] }[] = [];
+  const asked: { readonly key: string; readonly host: string; readonly model: string; readonly messages: readonly string[]; readonly system: string; readonly tools: readonly string[]; readonly thinking: string }[] = [];
   const server = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    const { messages, model } = JSON.parse(raw) as { messages: Message[]; model: string };
+    const { messages, model, tools = [], reasoning_effort: thinking = "off" } = JSON.parse(raw) as { messages: Message[]; model: string; tools?: { function: { name: string } }[]; reasoning_effort?: string };
     const talk = messages.filter(({ role }) => role !== "system" && role !== "developer");
     const key = /\[([\w-]+)\]/.exec(textOf(talk.find(({ role }) => role === "user")?.content))?.[1] ?? "";
-    asked.push({ key, host: String(request.headers.host).split(":")[0]!, model, messages: talk.map(({ role, content }) => `${role}: ${textOf(content)}`) });
+    asked.push({ key, host: String(request.headers.host).split(":")[0]!, model, messages: talk.map(({ role, content }) => `${role}: ${textOf(content)}`), system: messages.filter((each) => !talk.includes(each)).map(({ content }) => textOf(content)).join("\n"), tools: tools.map((tool) => tool.function.name), thinking });
     const steps = plans.get(key) ?? [{ say: "Done." }];
     // Each once, also when something else was said to the agent since.
     const script = talk.flatMap(({ role, content }) => (role === "user" ? [.../\{do \d+\}/g[Symbol.matchAll](textOf(content))].map(([mark]) => mark) : [])).find((mark) => !ran.has(mark));

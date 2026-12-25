@@ -70,7 +70,7 @@ export function SchedulesPage({ held, route }: SchedulesProps) {
         </div>
       </div>
       {place.view === "list" ? <List held={held} narrow={narrow} /> : <Calendar held={held} view={place.view} on={place.on} go={go} make={make} />}
-      {sheet.isOpen("new") && <ScheduleForm at={at} onClose={sheet.close} />}
+      {sheet.isOpen("new") && <ScheduleForm at={at} agents={async (workspace, ctx) => (await held.can.read?.agents({ workspace }, ctx)) ?? []} onClose={sheet.close} />}
     </div>
   );
 }

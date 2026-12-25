@@ -1,18 +1,19 @@
 // Where an agent's proposal comes in. It is checked, put in the words a person will read, and kept; `asker.ts` asks.
 
 import { createHash, randomUUID } from "node:crypto";
-import { allow, callerKeyOf, constant, type Ctx, deny, type FacetHost, forbidden, invalid, type PiRoamPrincipal, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { allow, callerKeyOf, constant, type Ctx, deny, type FacetHost, forbidden, invalid, type PersonId, type PiRoamPrincipal, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import type { Proposed } from "./asks-store.ts";
+import { agentsOf } from "./agents.ts";
+import type { KeptProposal, Proposed } from "./asks-store.ts";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
-import { type Proposal, type ProposalId, Proposals, type Trigger } from "./contract.ts";
+import { type Proposal, type ProposalId, Proposals, SHOWN_NAME, type Trigger } from "./contract.ts";
 import { tidied } from "./cron.ts";
 import { decidersOf } from "./deciders.ts";
 import { messages } from "./messages.ts";
 import { type Now, plainText, proposalParts, QUESTION_MAX, unseenIn } from "./proposal-text.ts";
 import { sessionsOf } from "./session.ts";
-import { checked, type ScheduleId, Store } from "./store.ts";
+import { checked, sameAgent, type ScheduleId, Store } from "./store.ts";
 import { namesPlace } from "./words.ts";
 
 /** A new schedule's name as far as it tells one from another: "Frost!" is "frost". */
@@ -20,6 +21,9 @@ const plain = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[^
 /** A cron expression as a person sees it. */
 const plainTimes = (trigger: Trigger): Trigger => (trigger.type === "cron" ? { ...trigger, expression: tidied(trigger.expression) } : trigger);
 const refuse = (words: string) => invalid("args", words);
+/** As much room as an agent can take in the question: names are cut by letters, and one may be two characters long. */
+const WIDE = "🌱".repeat(SHOWN_NAME);
+const WIDEST = { agent: { id: "", name: WIDE, provider: { id: "" as never, type: "", name: WIDE } }, agentModel: WIDE };
 
 export function serveProposals(host: FacetHost<PiRoamPrincipal>): void {
   host.serve(Proposals, ({ session }, _principal, _admitted, self) => {
@@ -29,6 +33,20 @@ export function serveProposals(host: FacetHost<PiRoamPrincipal>): void {
     const book = self.registry(Book);
     const clock = self.registry(Clock);
     const sessions = sessionsOf({ host: () => runtime.value.host, things, people: self.get(People, {}) });
+    const saved = agentsOf({ host: () => runtime.value.host, sessions });
+    /** The agent of that name, if somebody who decides there may start it there. */
+    const agentNamed = async (name: string, deciders: readonly PersonId[], place: WorkspaceId, ctx: Ctx) => {
+      for (const person of deciders) {
+        const found = (await saved.startable(person, [place], ctx)).find((each) => each.name === name);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    /** What its agent is told of a proposal as it stands. */
+    const answerOf = ({ proposal, answer, words }: KeptProposal) => {
+      const holds = answer === "no" || answer === "never" ? " For a week that holds for this schedule, or one of this name here, whatever you propose for it." : "";
+      return { proposal, state: answer === "" ? ("waiting" as const) : answer === "yes" ? ("yes" as const) : ("no" as const), words: `${words}${holds}` || "A person is asked. You are told here once they have decided; go on, or end your turn." };
+    };
     const infoOf = (workspace: WorkspaceId, ctx: Ctx) => sessions.root(async (own) => (await own.get(Workspace, { workspace })).info.value, ctx);
     const agents = callerKeyOf({ kind: "agent", session });
 
@@ -42,39 +60,52 @@ export function serveProposals(host: FacetHost<PiRoamPrincipal>): void {
       return { place: at.workspace, name: (await things.nameOf({ thing: schedule }, ctx)) ?? at.name, definition: kept.definition };
     };
     return {
-      propose: async ({ schedule, workspace, name, trigger: given, prompt }: Proposal, ctx) => {
+      propose: async ({ schedule, workspace, name, trigger: given, prompt, agent: named }: Proposal, ctx) => {
         const trigger = given && plainTimes(given);
         const own = await infoOf(session, ctx);
         const was = schedule === undefined ? undefined : await seen(schedule as ScheduleId, ctx);
         const place = was?.place ?? workspace ?? own.parent!;
         if (was === undefined && place !== own.parent && !(await things.answerOf({ workspace: place, thing: place, callerKey: agents }, ctx))?.ticks.includes("present")) throw forbidden(`There is no project ${place} you have a role in.`);
         const words = { name: name?.trim(), prompt: prompt?.replaceAll("\r\n", "\n").trim() };
-        const proposed: Proposed = {
+        const plainly: Proposed = {
           ...(words.name === undefined || words.name === was?.name ? {} : { name: words.name }),
           ...(trigger === undefined || JSON.stringify(trigger) === JSON.stringify(was && plainTimes(was.definition.trigger)) ? {} : { trigger }),
           ...(words.prompt === undefined || words.prompt === was?.definition.prompt ? {} : { prompt: words.prompt }),
         };
-        if (was === undefined && !(proposed.name && proposed.trigger && proposed.prompt)) throw refuse("A new schedule needs a name, a trigger and a prompt.");
-        if (Object.keys(proposed).length === 0) throw refuse("That changes nothing.");
-        for (const [what, text] of [["name", proposed.name], ["prompt", proposed.prompt ?? was?.definition.prompt]] as const) {
+        if (was === undefined && !(plainly.name && plainly.trigger && plainly.prompt)) throw refuse("A new schedule needs a name, a trigger and a prompt.");
+        const NOTHING = "That changes nothing.";
+        if (named === undefined && Object.keys(plainly).length === 0) throw refuse(NOTHING);
+        for (const [what, text] of [["name", plainly.name], ["prompt", plainly.prompt ?? was?.definition.prompt]] as const) {
           if (text === undefined) continue;
           const unseen = text === "" ? "nothing" : what === "name" && /[\n\t]/.test(text) ? "a line break" : unseenIn(text);
           if (unseen !== undefined) throw refuse(`The ${what} has ${unseen}. A person has to see all of it.`);
         }
         const now = clock.value();
-        if (proposed.trigger !== undefined) {
-          checked(proposed.trigger, now);
-          if (!namesPlace(proposed.trigger.timeZone)) throw refuse(`A person can't tell what time it is in ${proposed.trigger.timeZone}. Use a place's zone, such as Europe/Berlin, or UTC.`);
+        if (plainly.trigger !== undefined) {
+          checked(plainly.trigger, now);
+          if (!namesPlace(plainly.trigger.timeZone)) throw refuse(`A person can't tell what time it is in ${plainly.trigger.timeZone}. Use a place's zone, such as Europe/Berlin, or UTC.`);
         }
-        const text = plainText(proposalParts({ session: own.name, project: await sessions.nameOf(place, ctx), proposed, was, now }));
-        if (text.length > QUESTION_MAX) throw refuse(`A person has to see all of it in one question, and it is ${text.length - QUESTION_MAX} characters too long${was && proposed.prompt ? ", with the words it has now beside it" : ""}. Make the prompt shorter.`);
-        if ((await decidersOf({ sessions, things }, place, schedule, ctx)).length === 0) throw refuse("Nobody there may decide about schedules and start sessions: a run needs both.");
+        const project = await sessions.nameOf(place, ctx);
+        const textOf = (proposed: Proposed) => plainText(proposalParts({ session: own.name, project, proposed, was, now }));
+        const { length } = textOf(named === undefined ? plainly : { ...plainly, ...WIDEST });
+        if (length > QUESTION_MAX) throw refuse(`A person has to see all of it in one question, and it is ${length - QUESTION_MAX} characters too long${was && plainly.prompt ? ", with the words it has now beside it" : ""}. Make the prompt shorter.`);
+        const deciders = await decidersOf({ sessions, things }, place, schedule, ctx);
+        if (deciders.length === 0) throw refuse("Nobody there may decide about schedules and start sessions: a run needs both.");
+        const subject = JSON.stringify([place, schedule ?? plain(name!)]);
+        // Last, and refused as any other would be: who tries out names learns of one that is there only where a person is asked.
+        const agent = named === undefined ? undefined : await agentNamed(named.trim(), deciders, place, ctx);
+        if (named !== undefined && agent === undefined) {
+          const stands = await store.standing({ subject, session: session as SessionId, place }, ctx);
+          if (stands !== null) return answerOf(stands);
+          throw refuse(`There is no saved agent “${named.trim()}” that whoever decides there may start in that project.`);
+        }
+        const proposed: Proposed = agent === undefined || sameAgent(agent, was?.definition.agent ?? undefined) ? plainly : { ...plainly, agent: { id: agent.id, name: agent.name, provider: agent.provider }, agentModel: agent.model };
+        if (Object.keys(proposed).length === 0) throw refuse(NOTHING);
+        const text = textOf(proposed);
         const shown = { text, version: was?.definition.version ?? 0, named: was?.name ?? "", status: was?.definition.status ?? "" };
-        const same = createHash("sha256").update(JSON.stringify([place, schedule ?? "", proposed.name, proposed.trigger, proposed.prompt, shown.version, shown.named])).digest("base64url");
-        const kept = await store.propose({ proposal: randomUUID() as ProposalId, same, subject: JSON.stringify([place, schedule ?? plain(name!)]), session: session as SessionId, place, schedule: schedule ?? "", proposed, ...shown }, ctx);
-        const answer = kept.answer === "" ? "waiting" : kept.answer === "yes" ? "yes" : "no";
-        const holds = kept.answer === "no" || kept.answer === "never" ? " For a week that holds for this schedule, or one of this name here, whatever you propose for it." : "";
-        return { proposal: kept.proposal, state: answer, words: `${kept.words}${holds}` || "A person is asked. You are told here once they have decided; go on, or end your turn." };
+        const same = createHash("sha256").update(JSON.stringify([place, schedule ?? "", proposed.name, proposed.trigger, proposed.prompt, shown.version, shown.named, ...(proposed.agent ? [proposed.agent.id, proposed.agent.provider.id, proposed.agentModel] : [])])).digest("base64url");
+        const kept = await store.propose({ proposal: randomUUID() as ProposalId, same, subject, session: session as SessionId, place, schedule: schedule ?? "", proposed, ...shown }, ctx);
+        return answerOf(kept);
       },
     };
   }, {

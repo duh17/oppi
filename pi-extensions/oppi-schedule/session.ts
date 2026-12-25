@@ -174,6 +174,8 @@ export function sessionsOf(roam: { readonly host: () => ServerRuntime["host"]; r
         const { name, parent } = (await own.get(Workspace, { workspace })).info.value;
         return parent === null ? "Global" : name;
       }, ctx),
+    /** What a refusal calls `person`. */
+    called: async (person: PersonId, ctx: Ctx): Promise<string> => (await roam.people.named({ person }, ctx))?.name ?? "Its person",
     /** Whether `person` may make a `kind` in `place` themselves, by Roam's own rule. */
     mayMake: (person: PersonId, place: WorkspaceId, kind: string, ctx: Ctx): Promise<boolean> =>
       as(person, async (own) => {

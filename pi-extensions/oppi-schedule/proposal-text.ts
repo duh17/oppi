@@ -3,7 +3,7 @@
 
 import { NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { Proposed } from "./asks-store.ts";
-import { type Definition, SHOWN_NAME, type Trigger } from "./contract.ts";
+import { type Definition, type ScheduleAgent, SHOWN_NAME, type Trigger } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { next } from "./times.ts";
 import { dated, inZone, often, ownZone } from "./words.ts";
@@ -93,6 +93,10 @@ const wholeName = (label: string, name: string): Fact[] => (quoted(name) === `â€
 /** Its lines as they are drawn: a person's own prompt may break them with other characters. */
 const linesOf = (prompt: string) => prompt.split(/\r\n|[\n\r\v\f\x1C-\x1E\x85\u2028\u2029]/);
 
+/** The saved agent a run starts as, undefined for none, and its model. The names are from somebody's files. */
+const runsOf = (agent: ScheduleAgent | null | undefined, model: string): { readonly as?: string; readonly model: string } =>
+  agent ? { as: `${quoted(agent.name, SHOWN_NAME)}, a saved agent, with its own role text and tools on top of what you read here`, model: `${model}, from ${oneLine(agent.provider.name)}` } : { model };
+
 export function proposalParts({ session, project, proposed, was, again, now }: Asking): Parts {
   const t = messages.in(undefined);
   const when = (trigger: Trigger) => (trigger.type === "at" ? t("onceAt", timeOf(trigger.at, trigger, now)) : often(trigger, now, t, "en"));
@@ -100,7 +104,13 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
   const prompt = (proposed.prompt ?? was?.definition.prompt)!;
   const name = proposed.name ?? was!.name;
   const place = { label: "Project", value: oneLine(project) };
-  const model = { label: "Model", value: was?.definition.model ? oneLine(was.definition.model.model) : "The project's own" };
+  const same = was ? { same: true as const } : {};
+  const has = was?.definition;
+  const current = runsOf(has?.agent, has?.agent ? "Its own" : has?.model ? oneLine(has.model.model) : "The project's own");
+  const then = proposed.agent && runsOf(proposed.agent, oneLine(proposed.agentModel ?? "Its own"));
+  const runs: Fact[] = then
+    ? [{ label: "Runs as", value: then.as!, ...(was ? { was: current.as ?? "No saved agent" } : {}) }, { label: "Model", value: then.model, ...(was ? { was: current.model } : {}) }]
+    : [...(current.as ? [{ label: "Runs as", value: current.as, ...same }] : []), { label: "Model", value: current.model, ...same }];
   const asked = { label: "Asked by session", value: session === undefined ? "One that is gone" : quoted(session) };
   const count = (lines: readonly string[]) => (lines.length === 1 ? "1 line" : `${lines.length} lines`);
   const lines = linesOf(prompt);
@@ -109,7 +119,7 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
   if (was === undefined)
     return {
       headline: `New schedule: ${quoted(name)}?`, notes,
-      facts: [...wholeName("Name", name), { label: "When", value: when(trigger) }, ...nextOf(trigger, now), place, model, asked],
+      facts: [...wholeName("Name", name), { label: "When", value: when(trigger) }, ...nextOf(trigger, now), place, ...runs, asked],
       verbatim: [told("written by the agent")],
     };
   const { definition } = was;
@@ -120,13 +130,14 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
     headline: `Change the schedule ${quoted(was.name)}?`, notes,
     facts: [
       ...(name === was.name ? wholeName("Name", name) : [{ label: "Name", was: oneLine(was.name), value: oneLine(name) }]),
+      ...(then ? runs : []),
       ...(retimed
         ? [{ label: "When", was: when(definition.trigger), value: when(trigger) }, ...(paused ? [{ label: "Next run", value: paused }] : nextOf(trigger, now))]
         : [
             { label: "When", value: when(trigger), same: true as const },
             { label: "Next run", value: paused ?? (definition.next === NO_TIME ? "None" : timeOf(definition.next, trigger, now)), same: true as const },
           ]),
-      { ...place, same: true }, { ...model, same: true }, asked,
+      { ...place, same: true }, ...(then ? [] : runs), asked,
     ],
     verbatim: prompt === definition.prompt ? [told("the same as now")] : [{ label: `What each run is told now (${count(before)}):`, lines: before, mark: "â”†" }, told("written by the agent")],
   };

@@ -1,11 +1,12 @@
 // One schedule: when it runs next, what it says, what to do with it, and its runs, each leading to its session.
 
 import { Button, Heading, KeyValue, Table, Text } from "@earendil-works/elanor-react";
-import { NO_TIME, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Context, NO_TIME, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, type ThingViewProps, useAction, useLinks, useLocate, useMessages, useNames, useSheet } from "@earendil-works/pi-roam/v1/web";
+import { useEffect, useState } from "react";
 import { BookLink } from "./book-link.tsx";
 import { useChats } from "./chats.ts";
-import type { Run, RunId, ScheduleKind } from "./contract.ts";
+import type { AgentNow, Definition, Run, RunId, ScheduleKind } from "./contract.ts";
 import { ScheduleForm } from "./form.tsx";
 import { messages, whyOf } from "./messages.ts";
 import { State, useNarrow, useTimes } from "./parts.tsx";
@@ -22,6 +23,7 @@ export function ScheduleView({ workspace, thing, held }: ThingViewProps<typeof S
   const sheet = useSheet();
   const { status, next } = definition;
   const project = useProject(workspace, thing);
+  const agent = useAgent(held.can.read, definition, runs[0]);
   const { page, narrow } = useNarrow();
   return (
     <div ref={page} className={styles.page} data-schedule-page="">
@@ -41,6 +43,17 @@ export function ScheduleView({ workspace, thing, held }: ThingViewProps<typeof S
       <KeyValue.Grid>
         <KeyValue.Key>{t("project")}</KeyValue.Key>
         <KeyValue.Value data-schedule-project="">{project?.name ?? "…"}</KeyValue.Value>
+        {definition.agent !== null && (
+          <>
+            <KeyValue.Key>{t("agent")}</KeyValue.Key>
+            <KeyValue.Value data-schedule-runs-as="">
+              <div className={styles.cell}>
+                {agent?.name ?? definition.agent.name}
+                {agent !== undefined && (agent.cant === "" ? <span className={styles.muted}>{t("agentModelFrom", agent.model, agent.provider)}</span> : <span className={styles.failed}>{agent.cant}</span>)}
+              </div>
+            </KeyValue.Value>
+          </>
+        )}
         <KeyValue.Key>{t("nextRun")}</KeyValue.Key>
         <KeyValue.Value>{status === "paused" ? t(definition.waitsForOppi ? "fromOppi" : definition.moved ? "pausedMoved" : "paused") : status === "archived" ? t("archived") : next === NO_TIME ? t("never") : times.moment(next)}</KeyValue.Value>
         <KeyValue.Key>{t("late")}</KeyValue.Key>
@@ -56,9 +69,27 @@ export function ScheduleView({ workspace, thing, held }: ThingViewProps<typeof S
         <Heading level={2} size={4}>{t("history")}</Heading>
         {runs.length === 0 ? <Text className={styles.muted}>{t("noRuns")}</Text> : <History runs={runs} narrow={narrow} edit={edit} />}
       </section>
-      {sheet.isOpen("edit") && edit && <ScheduleForm onClose={sheet.close} editing={{ workspace, thing, name, definition, change: edit.change }} />}
+      {sheet.isOpen("edit") && edit && <ScheduleForm onClose={sheet.close} editing={{ workspace, thing, name, definition, change: edit.change }} agents={(_workspace, ctx) => edit.agents({}, ctx)} />}
     </div>
   );
+}
+
+/** How its agent stands now, asked again after a change and after each run; undefined: not known yet, or it has none. */
+function useAgent(read: { readonly agentNow: (args: object, ctx: Context) => Promise<AgentNow | null> } | undefined, { agent, version }: Definition, last: Run | undefined): AgentNow | undefined {
+  const { overlap } = useAction();
+  const [now, setNow] = useState<AgentNow>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what of the schedule and its runs says when to ask again
+  useEffect(() => {
+    if (read === undefined || agent === null) return setNow(undefined);
+    let wanted = true;
+    void overlap((ctx) => read.agentNow({}, ctx)).then((answer) => {
+      if (wanted && answer.kind === "done") setNow(answer.value ?? undefined);
+    });
+    return () => {
+      wanted = false;
+    };
+  }, [read === undefined, agent?.id, version, `${last?.run} ${last?.state}`]);
+  return now;
 }
 
 /** The project it lives in, also when it is opened from a place below; undefined until that is known. */

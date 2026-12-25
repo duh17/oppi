@@ -9,7 +9,7 @@ import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
-import { madeUpOppi } from "./made-up-oppi.ts";
+import { madeUpOppi, schedulesAt } from "./made-up-oppi.ts";
 import { Routes } from "./plugins/phone/server.ts";
 import { eventually, HOURLY, ROOT, roam, type Roam } from "./roam.ts";
 
@@ -68,16 +68,16 @@ describe("show", () => {
     const { code, out, err } = await tool("show");
     assert.equal(code, 0, err);
     const part = (id: string) => out.split("\n\n").find((each) => each.includes(`(${id},`))!;
-    assert.match(part("dailyAAA"), /^Watering {2}\(dailyAAA, on in Oppi\)\n {2}Project {2}Greenhouse\n {2}When {5}Every day at 6:00 AM, Los Angeles time\n {2}Next {5}(\w{3}, [^;]+ 06:00 [^;]+; then ){2}\w{3}, .*06:00 .*\n {2}Model {4}the project's own$/);
+    assert.match(part("dailyAAA"), /^Watering {2}\(dailyAAA, on in Oppi\)\n {2}Project {2}Greenhouse\n {2}When {5}Every day at 6:00 AM, Los Angeles time\n {2}Next {5}(\w{3}, [^;]+ 06:00 [^;]+; then ){2}\w{3}, .*06:00 .*\n {2}Model {4}the project's own\n {2}Doesn't fit\n {2}- It names no model in Oppi, so it isn't known here what it runs on there\. The model may differ\.$/);
     assert.match(part("twiceAAA"), /Every day at 7:45 AM and 7:45 PM[^]*Model {4}orchard\/apple, thinking high$/);
     assert.match(part("wkdayAAA"), /paused in Oppi[^]*Seed shop in Oppi; none[^]*Weekdays at 6:30 AM[^]*nursery\/oak-3, if the project offers it/);
     assert.match(part("weeklyAA"), /Monday at 8:00 AM[^]*the worktree “wt_harvest”[^]*not “Harvest”/);
     assert.match(part("onceAAAA"), /Once: [^]*Next {5}never[^]*Its one time is past/);
     assert.match(part("sixhrsAA"), /Every 6 hours[^]*if made now[^]*counts from when it is made here/);
-    assert.match(part("agentAAA"), /the saved agent “pest-watcher”/);
+    assert.match(part("agentAAA"), /the saved agent “pest-watcher”[^]*Oppi doesn't say what the agent “pest-watcher” has, so it isn't known here what it runs on there\. The model may differ\./);
     assert.match(part("talkAAAA"), /it writes in a session there is/);
     assert.deepEqual(await r.schedules(), []);
-    assert.deepEqual(oppi.asked().filter((asked) => !/^(schedule list|schedule get \w+|workspace list) --json$/.test(asked)), []);
+    assert.deepEqual(oppi.asked().filter((asked) => !/^(schedule list|schedule get \w+|workspace list|agent get pest-watcher) --json$/.test(asked)), []);
   });
 });
 
@@ -104,20 +104,22 @@ describe("make", () => {
   });
 
   it("with --private goes only where it is Private, by itself or by a place above", async () => {
+    // One that names its model, and wasn't brought over yet.
+    oppi.set("herbsAAA", { ...schedulesAt(Date.now()).find(({ id }) => id === "twiceAAA")!, id: "herbsAAA" });
     const open = await named("Open beds");
-    const refused = await tool("make", ["dailyAAA", "--project", "Open beds", "--private"], "y\n");
+    const refused = await tool("make", ["herbsAAA", "--project", "Open beds", "--private"], "y\n");
     assert.deepEqual([refused.code, refused.err.includes("isn't Private"), await inProject(open)], [1, true, []]);
     const walled = await named("Walled garden");
     await r.place(walled, (place, ctx) => place.setPrivate({ private: true }, ctx));
     const below = await named("Roses", walled);
-    assert.equal((await tool("make", ["dailyAAA", "--project", "Walled garden › Roses", "--private"], "y\n")).code, 0);
+    assert.equal((await tool("make", ["herbsAAA", "--project", "Walled garden › Roses", "--private"], "y\n")).code, 0);
     assert.equal((await inProject(below)).length, 1);
   });
 
   it("says what of the name and prompt can't be seen, and with --private wants more than a yes to it", async () => {
     const project = await named("Hidden beds");
     await r.place(project, (place, ctx) => place.setPrivate({ private: true }, ctx));
-    const action = { type: "new_session", workspaceId: "wsORCHRD", prompt: "[frost] Never\u200B send it." };
+    const action = { type: "new_session", workspaceId: "wsORCHRD", prompt: "[frost] Never\u200B send it.", model: "orchard/apple" };
     oppi.set("sixhrsAA", { name: "Frost\u0336 warning", action });
     const make = (answer: string, ...more: string[]) => tool("make", ["sixhrsAA", "--project", "Hidden beds", ...more], answer);
     assert.match((await make("n\n")).out, /Its name has the character U\+0336[^]*Its prompt has the character U\+200B/);
@@ -141,6 +143,19 @@ describe("make", () => {
     const refused = await make("--private");
     assert.match(refused.out, /now unpriced from orchard/i);
     assert.deepEqual([refused.code, /another model than its own/.test(refused.err), await inProject(project)], [1, true, []]);
+  });
+
+  it("with --private makes none when it isn't known what Oppi runs it on, by an agent or not", async () => {
+    const project = await named("Unnamed beds");
+    await r.place(project, (place, ctx) => place.setPrivate({ private: true }, ctx));
+    for (const [id, why] of [["dailyAAA", "It names no model in Oppi"], ["agentAAA", "Oppi doesn't say what the agent “pest-watcher” has"]] as const) {
+      const { code, err } = await tool("make", [id, "--project", "Unnamed beds", "--private"], "y\n");
+      assert.deepEqual([code, err.includes(`${why}, so it isn't known here what it runs on there. With --private it isn't made then.`), await inProject(project)], [1, true, []], err);
+    }
+    // Its own model says it, whatever Oppi says of the agent.
+    oppi.set("ownAAAAA", { ...schedulesAt(Date.now()).find(({ id }) => id === "agentAAA")!, id: "ownAAAAA", action: { type: "new_session", workspaceId: "wsORCHRD", prompt: "[pests] Count them.", agentId: "pest-watcher", model: "orchard/apple" } as never });
+    assert.equal((await tool("make", ["ownAAAAA", "--project", "Unnamed beds", "--private"], "y\n")).code, 0);
+    assert.equal((await inProject(project))[0].definition.model.model, "apple");
   });
 
   it("makes none whose one time is past", async () => {

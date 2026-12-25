@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { agentsOf } from "./agents.ts";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
 import type { Reason, RunId, RunState } from "./contract.ts";
@@ -72,6 +73,7 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
     const roam = () => runtime.value.host;
     const sessions = sessionsOf({ host: roam, things: self.get(Things, {}), people });
     const { findLeft, start, why } = starter({ host: roam, store, sessions, places: () => book.value, now: () => clock.value() });
+    const agents = agentsOf({ host: roam, sessions });
     let wake: (() => void) | undefined;
     let looked = false;
     const look = () => {
@@ -122,24 +124,35 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
       // As the store has it now: the start may have made it since.
       const { session } = (await store.run({ run: each.run.run }, ctx))?.run ?? each.run;
       const written = async () => within(ANSWER_MS, (own) => sessions.written(session!, own), ctx).catch(() => false);
-      if (session !== null && (await sessions.facts(session, ctx)) && !(await written())) await sessions.archive(session, ctx);
+      if (session === null) await agents.giveUp(each.run.run, ctx);
+      else if ((await sessions.facts(session, ctx)) && !(await written())) await sessions.archive(session, ctx);
       await store.end({ run: each.run.run, set: { state: "failed", reason, said: said.slice(0, SAID_MAX), session: null, cost: null, quiet: false } }, ctx);
       look();
     };
 
     /** A start that a stop cut off, with the session it had made. */
-    const takenUp = async (each: OpenRun, { person }: Kept, place: { readonly name: string; readonly workspace: WorkspaceId }, ctx: Ctx): Promise<OpenRun> => {
+    const takenUp = async (each: OpenRun, kept: Kept, place: { readonly name: string; readonly workspace: WorkspaceId }, ctx: Ctx): Promise<OpenRun> => {
       const { run } = each;
       let { session } = run;
-      if (session === null)
+      // The plugin Agents knows its own by the run, so that is asked again.
+      if (session === null && kept.definition.agent === null) {
+        // It may have had an agent then.
+        await agents.giveUp(run.run, ctx);
         // Another run may take the one it finds at the same moment: then there may be one more.
-        do session = (await within(ANSWER_MS, (own) => findLeft(place, person, each.countsFrom, own), ctx)) ?? null;
+        do session = (await within(ANSWER_MS, (own) => findLeft(place, kept.person, each.countsFrom, own), ctx)) ?? null;
         while (session !== null && !(await store.made({ run: run.run, session }, ctx)));
+      }
       await store.again({ run: run.run }, ctx);
       cutOff.delete(run.run);
       return { ...each, run: { ...run, session } };
     };
-    const begin = async (each: OpenRun, kept: Kept, ctx: Ctx) => {
+    const begin = async (each: OpenRun, was: Kept, ctx: Ctx) => {
+      let kept = was;
+      if (was.definition.agent !== null && each.run.session === null) {
+        await agents.there(ctx);
+        // That may have taken a while: what was changed meanwhile counts.
+        kept = (await store.one({ schedule: each.schedule }, ctx)) ?? was;
+      }
       const place = book.value?.[each.schedule];
       if (place === undefined) return drop(each, "gone", "", ctx);
       if (place.workspace !== kept.place) return drop(each, "moved", "", ctx);

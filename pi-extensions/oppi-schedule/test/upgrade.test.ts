@@ -1,5 +1,5 @@
 // The runs of the first version that was in use come through the update: ended ones, and one that waits and one that
-// works meanwhile.
+// works meanwhile. So do schedules and proposals from before saved agents.
 
 import assert from "node:assert/strict";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "node:test";
 import { ask } from "./model.ts";
-import { gate, HOUR, MINUTE, roam, ROOT } from "./roam.ts";
+import { eventually, gate, HOUR, MINUTE, roam, ROOT } from "./roam.ts";
 
 const TABLE = "oppi.schedule.store:oppi.schedule.runs";
 /** What changes `store.ts` back to how it kept runs at version 1. */
@@ -71,6 +71,58 @@ it("takes over a store of version 1, and says nothing of waits it knows nothing 
     const ends = await Promise.all([asks, works].map((each) => each.run("done")));
     // Since when it waited, version 1 kept too.
     assert.deepEqual(ends.map((run) => [run.workFrom, run.endedAt].map((time) => (time - began) / MINUTE)), [[180, 180], [0, 180]]);
+  } finally {
+    await r.close();
+  }
+});
+
+/** What changes the plugin back to before a schedule could have an agent. */
+const AGENTLESS: Readonly<Record<string, readonly (readonly [now: string, then: string])[]>> = {
+  "store.ts": [
+    ['evolveTable(SchedulesV1, (t) => t.add("agent", opt(json(ScheduleAgent, { version: 1 }))))', "SchedulesV1"],
+    ['"model", "agent", "lateMs"', '"model", "lateMs"'],
+    ["return { agent, model };", "return { model };"],
+  ],
+  "asks-store.ts": [['evolveTable(ProposalsV1, (t) => t.json("proposed", json(Proposed, { version: 2, migrate: (old) => old as Proposed })))', "ProposalsV1"]],
+};
+
+it("takes over schedules and a waiting proposal from before agents: none has one, and the yes counts", async () => {
+  const r = await roam({
+    edit: (plugin) => {
+      for (const [name, changes] of Object.entries(AGENTLESS)) {
+        const then = changes.reduce((text, [now, before]) => {
+          assert.equal(text.split(now).length, 2, now);
+          return text.replace(now, before);
+        }, readFileSync(join(plugin, name), "utf8"));
+        writeFileSync(join(plugin, name), then);
+      }
+    },
+  });
+  try {
+    const marks = () => {
+      const db = new DatabaseSync(`${r.data}/server/store.sqlite`, { readOnly: true });
+      const rows = db.prepare("select * from chord_tables").all().map((row) => JSON.stringify(Object.values(row)).replaceAll("\\", ""));
+      db.close();
+      return ["schedules", "proposals"].map((name) => /"version":(\d+),.*"fingerprint":"(\w+)"/.exec(rows.find((row) => row.includes(`oppi.schedule.store:oppi.schedule.${name}`))!)!.slice(1).join(" "));
+    };
+    const [model] = await r.models("unpriced");
+    const schedule = await r.schedule("older", { model: model! });
+    await schedule.held((held, ctx) => held.setStatus({ status: "paused" }, ctx));
+    const agent = await r.agent(schedule.workspace);
+    await agent.propose({ schedule: schedule.thing, prompt: "[older] Dig." });
+    const question = await r.asked("Change the schedule “older”?");
+    const { agent: _none, ...before } = await schedule.definition();
+    // The marks in the stores that version made.
+    assert.deepEqual(marks(), ["1 8bd9800fdff1c634", "1 eb14de591f4854b6"]);
+
+    for (const name of Object.keys(AGENTLESS)) cpSync(join(ROOT, name), join(r.dir, "schedule", name));
+    await r.restart();
+    assert.deepEqual(await schedule.definition(), { ...before, agent: null });
+    assert.deepEqual(marks().map((mark) => mark[0]), ["2", "2"]);
+    await r.answer(question, "Yes, change it");
+    await eventually("the change", async () => (await schedule.definition()).prompt === "[older] Dig.");
+    const now = await schedule.definition();
+    assert.deepEqual([now.model, now.agent, now.version], [model, null, 1]);
   } finally {
     await r.close();
   }

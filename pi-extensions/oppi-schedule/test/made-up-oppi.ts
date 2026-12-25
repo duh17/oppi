@@ -1,5 +1,5 @@
-// A made-up `oppi` command: it answers `schedule list`, `schedule get` and `workspace list` with --json as Oppi's own
-// does, from made-up schedules, and nothing else. Never the real one, which would read somebody's schedules.
+// A made-up `oppi` command: it answers `schedule list`, `schedule get`, `workspace list` and `agent get` with --json as
+// Oppi's own does, from made-up schedules, and nothing else. Never the real one, which would read somebody's schedules.
 //   node test/made-up-oppi.ts <folder>      writes it to a folder, to put first in PATH and try the tool by hand
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -61,6 +61,8 @@ if [ -f "$found" ]; then cat "$found"; else echo '{"ok":false,"error":{"message"
     folder,
     /** Everything it was asked, in order. */
     asked: () => (existsSync(join(folder, "asked")) ? readFileSync(join(folder, "asked"), "utf8").trim().split("\n") : []),
+    /** Has Oppi know a saved agent. */
+    agent: (id: string, name: string, model?: string) => answer(`agent get ${id}`, { agent: { id, name, status: "active", version: 1, definition: { name, sessionDefaults: model === undefined ? {} : { model, thinkingLevel: "high" } } } }),
     set: (id: string, change: Partial<OppiSchedule>) => put({ ...schedules.get(id)!, ...change } as OppiSchedule),
   };
 }

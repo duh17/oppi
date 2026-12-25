@@ -10,5 +10,7 @@ export default defineFacet((host) => {
   contribute(host, phonePlugin.id("askers-now"), (own) => {
     own.on(own.registry(Askers), ({ value }) => value && given.askersGiven?.(value));
   });
-  for (const each of [Routes, Senders, Askers]) host.serve(each, { compose: (table: RegistryTable<any>) => table[0]?.value });
+  // Agents beside this plugin gives routes of its own.
+  host.serve(Routes, { compose: (table: RegistryTable<any>) => (table.length === 0 ? undefined : { ...table[0]!.value, routes: Object.assign({}, ...table.map(({ value }) => value.routes)) }) });
+  for (const each of [Senders, Askers]) host.serve(each, { compose: (table: RegistryTable<any>) => table[0]?.value });
 });

@@ -3,12 +3,12 @@
 // Beside them, which of Roam's requests are ours, and the model a run keeps to because its person allowed it.
 
 import {
-  and, arr, bool, EpochMs, eq, forbidden, gte, inArray, int, invalid, json, lt, method, ne, NO_TIME, nul, obj, oneOf, opt, PersonId, query, type RequestId, type RowOf, SessionId, type Static, type StoreSelf, str, type TableDefinition,
+  and, arr, bool, EpochMs, eq, evolveTable, forbidden, gte, inArray, int, invalid, json, lt, method, ne, NO_TIME, nul, obj, oneOf, opt, PersonId, query, type RequestId, type RowOf, SessionId, type Static, type StoreSelf, str, type TableDefinition,
   type PiRoamPrincipal, ThingId, type Tx, union, WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { Now } from "./clock.ts";
-import { Model, Name, ProposalId, Prompt, RunId, Trigger } from "./contract.ts";
+import { Model, Name, ProposalId, Prompt, RunId, ScheduleAgent, Trigger } from "./contract.ts";
 import { schedulePlugin } from "./plugin.ts";
 
 /** How long a question waits, and how long its answer stands for the same proposal made again. */
@@ -26,14 +26,16 @@ const KNOWN_MS = 30 * 86_400_000;
 const NONE = "";
 
 /** What a proposal would set; the rest stays as it is, or is the usual. */
-export const Proposed = obj({ name: opt(Name), trigger: opt(Trigger), prompt: opt(Prompt) });
+const PROPOSED = { name: opt(Name), trigger: opt(Trigger), prompt: opt(Prompt) };
+/** `agentModel`: the model of `agent` when it was shown. */
+export const Proposed = obj({ ...PROPOSED, agent: opt(ScheduleAgent), agentModel: opt(str()) });
 export type Proposed = Static<typeof Proposed>;
 
 /** What the question about a proposal says, and the schedule's version, name and status it says it of: a yes is for that only. */
 const Shown = { text: str(), version: int(), named: str(), status: str() };
 type Shown = { readonly text: string; readonly version: number; readonly named: string; readonly status: string };
 
-const Proposals = schedulePlugin.table("proposals", {
+const ProposalsV1 = schedulePlugin.table("proposals", {
   version: 1,
   columns: {
     proposal: ProposalId,
@@ -46,7 +48,7 @@ const Proposals = schedulePlugin.table("proposals", {
     place: WorkspaceId,
     schedule: str(),
     fresh: bool(),
-    proposed: json(Proposed, { version: 1 }),
+    proposed: json(obj(PROPOSED), { version: 1 }),
     ...Shown,
     /** Rises when it has to be asked anew. */
     round: int(),
@@ -61,6 +63,8 @@ const Proposals = schedulePlugin.table("proposals", {
   key: ["proposal"],
   indexes: { by_same: ["same", "proposal"], by_subject: ["subject", "proposal"], by_state: ["state", "proposal"], by_session: ["session", "proposal"], by_schedule: ["schedule", "proposal"] },
 });
+/** Version 2: a proposal may name an agent. */
+const Proposals = evolveTable(ProposalsV1, (t) => t.json("proposed", json(Proposed, { version: 2, migrate: (old) => old as Proposed })));
 
 const Alarms = schedulePlugin.table("alarms", {
   version: 1,
@@ -113,6 +117,8 @@ export const askMembers = {
   asks: str(),
   /** Keeps a proposal to be asked about, or answers the same one, or one about the same that a person said no to, of the last week. */
   propose: method(obj({ proposal: ProposalId, same: str(), subject: str(), session: SessionId, place: WorkspaceId, schedule: str(), proposed: Proposed, ...Shown }), Kept),
+  /** What stands in the way of any new proposal about `subject`: a person's no of the last week, answered as it was, or else refused as `propose` does; null: nothing. */
+  standing: method(obj({ subject: str(), session: SessionId, place: WorkspaceId }), union([Kept, nul()])),
   proposal: method(obj({ proposal: ProposalId }), union([Kept, nul()])),
   /** Those whose agent doesn't know the answer yet. */
   untold: method(obj({}), arr(ProposalId)),
@@ -150,6 +156,20 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
       if ((await tx.get(proposals, { proposal }))?.state === state) tx.update(proposals, { proposal }, set);
       return null;
     }, ctx);
+  const standing = async (tx: Tx, { subject, session, place }: { subject: string; session: SessionId; place: WorkspaceId }): Promise<ProposalRow | undefined> => {
+    const never = await tx.page(proposals, query(Proposals).where((row) => and(eq(row.session, session), eq(row.answer, "never"))), 1);
+    if (never.items.length > 0) throw forbidden("A person asked that this session propose nothing more.");
+    const refused = await tx.page(proposals, query(Proposals).where((row) => and(eq(row.subject, subject), inArray(row.answer, ["no", "never"]), gte(row.at, (now() - WEEK_MS) as EpochMs))), 1);
+    if (refused.items[0] !== undefined) return refused.items[0];
+    let [ofSession, ofPlace] = [0, 0];
+    for await (const row of tx.rows(proposals, query(Proposals).where((each) => eq(each.state, "asking")))) {
+      if (row.session === session) ofSession += 1;
+      if (row.place === place) ofPlace += 1;
+    }
+    if (ofSession >= OPEN_MAX) throw invalid("args", `${OPEN_MAX} proposals of this session wait for an answer already. Wait for those.`);
+    if (ofPlace >= PLACE_MAX) throw invalid("args", `${PLACE_MAX} proposals for this project wait for an answer already. Wait for those.`);
+    return undefined;
+  };
   return {
     inTx: {
       /** The proposal while its yes may still be taken. */
@@ -182,20 +202,16 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
           tx.deleteWhere(proposals, (row) => and(eq(row.state, "told"), ne(row.answer, "never"), lt(row.at, (at - WEEK_MS) as EpochMs)));
           const before = (await tx.page(proposals, query(Proposals).where((row) => eq(row.same, same)), 1)).items[0];
           if (before !== undefined) return keptOf(before);
-          const never = await tx.page(proposals, query(Proposals).where((row) => and(eq(row.session, session), eq(row.answer, "never"))), 1);
-          if (never.items.length > 0) throw forbidden("A person asked that this session propose nothing more.");
-          const refused = await tx.page(proposals, query(Proposals).where((row) => and(eq(row.subject, subject), inArray(row.answer, ["no", "never"]), gte(row.at, (at - WEEK_MS) as EpochMs))), 1);
-          if (refused.items[0] !== undefined) return keptOf(refused.items[0]);
-          let [ofSession, ofPlace] = [0, 0];
-          for await (const row of tx.rows(proposals, query(Proposals).where((each) => eq(each.state, "asking")))) {
-            if (row.session === session) ofSession += 1;
-            if (row.place === asked.place) ofPlace += 1;
-          }
-          if (ofSession >= OPEN_MAX) throw invalid("args", `${OPEN_MAX} proposals of this session wait for an answer already. Wait for those.`);
-          if (ofPlace >= PLACE_MAX) throw invalid("args", `${PLACE_MAX} proposals for this project wait for an answer already. Wait for those.`);
+          const stands = await standing(tx, { subject, session, place: asked.place });
+          if (stands !== undefined) return keptOf(stands);
           const row: ProposalRow = { proposal, same, subject, session, ...asked, fresh: asked.schedule === NONE, round: 0, state: "asking", answer: "", words: "", at };
           tx.put(proposals, row);
           return keptOf(row);
+        }, ctx),
+      standing: (asked: { subject: string; session: SessionId; place: WorkspaceId }, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          const row = await standing(tx, asked);
+          return row === undefined ? null : keptOf(row);
         }, ctx),
       proposal: ({ proposal }: { proposal: ProposalId }, ctx: Parameters<typeof self.tx>[1]) =>
         self.tx(async (tx) => {

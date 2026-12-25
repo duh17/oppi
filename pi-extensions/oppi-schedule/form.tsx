@@ -5,8 +5,8 @@ import { type Context, type EpochMs, PI_WORKSPACE, type ThingId, type WorkspaceI
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { AddIcon, CloseSmallIcon, ErrorLine, InputRow, PickRow, RowList, SheetFrame, useAction, useLinks, useMakeIn, useMessages, useRolePlaces, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { useMemo, useState } from "react";
-import { type Definition, type Draft, LATE_MS, LIMIT_MS, ScheduleKind, type Trigger } from "./contract.ts";
+import { useEffect, useMemo, useState } from "react";
+import { type Definition, type Draft, LATE_MS, LIMIT_MS, type OfferedAgent, ScheduleKind, type Trigger } from "./contract.ts";
 import { cronOf, daysAndTimes } from "./cron.ts";
 import { messages } from "./messages.ts";
 import styles from "./schedule.module.css";
@@ -55,8 +55,27 @@ function useWhen(trigger: Trigger | undefined) {
   return { repeats, setRepeats, days, setDays, times, setTimes, every, setEvery, once, setOnce, cron, setCron, timeZone, setTimeZone, value };
 }
 
-/** `at`: a new one is offered for once, then. */
-export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?: Editing; readonly at?: number | undefined; readonly onClose: () => void }) {
+/** The agents to choose from in `workspace`; undefined until they are known. */
+function useAgents(workspace: WorkspaceId | undefined, ask: Agents) {
+  const asking = useAction();
+  const [found, setFound] = useState<{ readonly workspace: WorkspaceId; readonly agents: readonly OfferedAgent[] }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again only for another project
+  useEffect(() => {
+    if (workspace === undefined) return;
+    let wanted = true;
+    void asking.overlap((ctx) => ask(workspace, ctx)).then((answer) => {
+      if (wanted && answer.kind === "done") setFound({ workspace, agents: answer.value });
+    });
+    return () => {
+      wanted = false;
+    };
+  }, [workspace]);
+  return { agents: found !== undefined && found.workspace === workspace ? found.agents : undefined, error: asking.error };
+}
+type Agents = (workspace: WorkspaceId, ctx: Context) => Promise<readonly OfferedAgent[]>;
+
+/** `at`: a new one is offered for once, then. `agents`: those its reader may start in a project. */
+export function ScheduleForm({ editing: now, at, agents: ask, onClose }: { readonly editing?: Editing; readonly at?: number | undefined; readonly agents: Agents; readonly onClose: () => void }) {
   // As it was when it was opened: somebody else's change meanwhile must not pass for one its person has seen.
   const [editing] = useState(now);
   const { t, locale } = useMessages(messages);
@@ -64,6 +83,8 @@ export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?:
   const [name, setName] = useState(editing?.name ?? "");
   const [prompt, setPrompt] = useState(editing?.definition.prompt ?? "");
   const [model, setModel] = useState<ModelChoice | null>(editing?.definition.model ?? null);
+  const before = editing?.definition.agent;
+  const [agent, setAgent] = useState<{ readonly id: string; readonly name: string } | null>(before ?? null);
   const [lateMs, setLateMs] = useState(editing?.definition.lateMs ?? LATE_MS);
   const [limitMs, setLimitMs] = useState(editing?.definition.limitMs ?? LIMIT_MS);
   const [more, setMore] = useState(false);
@@ -73,15 +94,18 @@ export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?:
     () => (places.kind === "ready" ? places.rows.map(({ workspace, name, path }) => ({ value: workspace as string, label: [...path.slice(1, -1).map((step) => step.name), path.length > 1 ? name : "Global"].join(" › ") })).sort((a, b) => a.label.localeCompare(b.label)) : []),
     [places],
   );
+  const { agents, error: agentsError } = useAgents(workspace, ask);
+  const offer = agents?.find(({ id }) => id === agent?.id);
+  const elsewhere = offer !== undefined && before?.id === offer.id && (before.provider.id !== offer.provider.id || before.provider.type !== offer.provider.type);
   const models = useSessionModels(workspace, "new");
   const place = useWorkspace(editing?.workspace ?? PI_WORKSPACE, NOTHING);
   const makeIn = useMakeIn();
   const links = useLinks();
   const action = useAction();
-  const missing = workspace === undefined ? t("needProject") : name.trim() === "" ? t("needName") : prompt.trim() === "" ? t("needPrompt") : when.value === undefined ? t(NEEDS[when.repeats]) : undefined;
+  const missing = workspace === undefined ? t("needProject") : name.trim() === "" ? t("needName") : prompt.trim() === "" ? t("needPrompt") : when.value === undefined ? t(NEEDS[when.repeats]) : agent !== null && offer === undefined ? t(agents === undefined ? "loading" : "needAgent") : undefined;
   const save = async () => {
     if (missing !== undefined || workspace === undefined || when.value === undefined) return;
-    const draft: Draft = { trigger: when.value, prompt, model, lateMs, limitMs };
+    const draft: Draft = { trigger: when.value, prompt, model: offer ? null : model, agent: offer ? { id: offer.id, provider: offer.provider } : null, lateMs, limitMs };
     const done = await action.run(async (ctx) => {
       if (editing === undefined) return (await makeIn(workspace, ScheduleKind, { name: name.trim(), input: draft }, ctx)).thing as ThingId;
       await now!.change({ version: editing.definition.version, draft }, ctx);
@@ -102,6 +126,16 @@ export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?:
           <label htmlFor="schedule-prompt">{t("prompt")}</label>
           <TextArea id="schedule-prompt" rows={6} value={prompt} placeholder={t("promptHint")} onValueChange={(value) => setPrompt(String(value))} />
         </div>
+        {(agent !== null || (agents?.length ?? 0) > 0) && (
+          <PickRow
+            label={t("agent")}
+            description={agent === null || agents === undefined ? undefined : offer === undefined ? t("agentCant", agent.name) : elsewhere ? t("agentSaves", offer.name, offer.model, offer.provider.name, before!.provider.name) : t("agentBrings", offer.name, offer.model, offer.provider.name)}
+            value={agent?.id ?? ""}
+            options={[{ value: "", label: t("noAgent") }, ...(agents ?? []).map(({ id, name }) => ({ value: id, label: name })), ...(agent !== null && offer === undefined ? [{ value: agent.id, label: agent.name }] : [])]}
+            onPick={(id) => setAgent(agents?.find((each) => each.id === id) ?? (id === agent?.id ? agent : null))}
+            data={{ "data-schedule-agent": "" }}
+          />
+        )}
         <PickRow<Repeats>
           label={t("repeats")}
           value={when.repeats}
@@ -147,15 +181,15 @@ export function ScheduleForm({ editing: now, at, onClose }: { readonly editing?:
           <>
             {/* A date is in the time zone of this browser, and an interval is in none. */}
             {(when.repeats === "days" || when.repeats === "cron") && <InputRow label={t("timeZone")} value={when.timeZone} onChange={when.setTimeZone} />}
-            <ModelPicker models={models.kind === "ready" ? models.rows : undefined} value={model} onChange={setModel} onNone={() => setModel(null)} variant="rows" />
+            {agent === null && <ModelPicker models={models.kind === "ready" ? models.rows : undefined} value={model} onChange={setModel} onNone={() => setModel(null)} variant="rows" />}
             {/* The picker's own words for none are "Choose a model". */}
-            {model === null && <div className={styles.field}><span className={styles.muted}>{t("modelOfPlace")}</span></div>}
+            {agent === null && model === null && <div className={styles.field}><span className={styles.muted}>{t("modelOfPlace")}</span></div>}
             <PickRow label={t("late")} description={t("lateHint")} value={String(lateMs)} options={withCurrent(LATE, lateMs).map((ms) => ({ value: String(ms), label: ms === 0 ? t("notAtAll") : span(ms, locale) }))} onPick={(value) => setLateMs(Number(value))} />
             <PickRow label={t("limit")} value={String(limitMs)} options={withCurrent(LIMIT, limitMs).map((ms) => ({ value: String(ms), label: span(ms, locale) }))} onPick={(value) => setLimitMs(Number(value))} />
           </>
         )}
       </RowList>
-      <ErrorLine text={action.error} />
+      <ErrorLine text={action.error ?? agentsError} />
       <div className={styles.footer}>
         {missing !== undefined && <span className={styles.muted}>{missing}</span>}
         <Button hierarchy="secondary" onClick={onClose}>{t("cancel")}</Button>

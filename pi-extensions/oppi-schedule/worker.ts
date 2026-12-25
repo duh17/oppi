@@ -14,21 +14,21 @@ export default defineFacet((_host, self) => {
     tools: () => [
       defineTool({
         name: "read",
-        description: `Reads a schedule (${SCHEDULE_FROM}): its name, when it runs and what its runs are told.`,
+        description: `Reads a schedule (${SCHEDULE_FROM}): its name, when it runs, what its runs are told, and the saved agent they start as.`,
         parameters: obj({ schedule: ThingId }),
-        structuredOutputSchema: obj({ name: str(), status: Status, trigger: Trigger, prompt: str(), next: opt(str()) }),
+        structuredOutputSchema: obj({ name: str(), status: Status, trigger: Trigger, prompt: str(), agent: opt(str()), next: opt(str()) }),
         replay: "safe",
         execute: async ({ schedule }, _api, context) =>
           answered(await chord(async (ctx) => {
             const held = await getThingWith(ScheduleKind, schedule as ScheduleId, "read", ctx);
-            const { status, trigger, prompt, next } = held.definition.value;
-            return { name: held.name.value, status, trigger, prompt, ...(next > 0 ? { next: new Date(next).toISOString() } : {}) };
+            const { status, trigger, prompt, agent, next } = held.definition.value;
+            return { name: held.name.value, status, trigger, prompt, ...(agent ? { agent: agent.name } : {}), ...(next > 0 ? { next: new Date(next).toISOString() } : {}) };
           }, context)),
       }),
       defineTool({
         name: "propose",
         description:
-          `Proposes a new schedule (name, trigger and prompt), or another name, trigger or prompt for one there is (${SCHEDULE_FROM}). ` +
+          `Proposes a new schedule (name, trigger and prompt), or another name, trigger, prompt or saved agent for one there is (${SCHEDULE_FROM}). ` +
           "Nothing happens until a person has read all of it and said yes. Answers `waiting` at once, and you are told here what they decided; " +
           "the same proposal again tells how it stands.",
         parameters: Proposal,
