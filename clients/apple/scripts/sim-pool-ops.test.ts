@@ -691,7 +691,7 @@ describe("sim-pool checkout targeting", () => {
   test("duo device profile selects the iPhone Duo lane and yields to explicit env", () => {
     const duo = loadConfig({ OPPI_SIM_DEVICE_PROFILE: "duo" }, process.cwd(), scriptDir);
     expect(duo.deviceType).toBe("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo");
-    expect(duo.runtime).toBe("com.apple.CoreSimulator.SimRuntime.iOS-27-1");
+    expect(duo.runtime).toBe("");
     expect([duo.slotStart, duo.count]).toEqual([12, 1]);
 
     const overridden = loadConfig(

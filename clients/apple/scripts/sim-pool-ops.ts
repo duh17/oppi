@@ -283,7 +283,7 @@ export const DEVICE_PROFILES: Record<string, DeviceProfile> = {
   },
   duo: {
     deviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
-    runtime: "com.apple.CoreSimulator.SimRuntime.iOS-27-1",
+    runtime: "",
     slotStart: 12,
     count: 1,
     claimSlotStart: 30,
@@ -3223,7 +3223,7 @@ clients/apple, even if the script was launched from another tree.
 --device-profile NAME (or OPPI_SIM_DEVICE_PROFILE) selects a named lane:
   iphone  iPhone 16 Pro, run slots 0-7 (the default pool), claim slots 20-27
   ipad    iPad mini (A17 Pro), run slots 8-11, claim slots 40-47
-  duo     iPhone Duo on iOS 27.1, run slot 12, claim slots 30-37
+  duo     iPhone Duo, run slot 12, claim slots 30-37
   ipad-large  iPad Pro 13-inch (M5), run slot 13, claim slots 50-57
 Explicit OPPI_SIM_DEVICE_TYPE, OPPI_SIM_RUNTIME, OPPI_SIM_POOL_SLOT_START, and
 OPPI_SIM_POOL_COUNT override the profile. A lane stays inside the slot map:
