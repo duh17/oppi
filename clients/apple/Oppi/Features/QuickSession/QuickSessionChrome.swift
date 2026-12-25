@@ -266,7 +266,8 @@ final class QuickSessionErrorPanel: UIView {
         offersTryAgain: Bool,
         colors: ComposerThemeColors
     ) {
-        backgroundColor = colors.red.withAlphaComponent(0.08)
+        // Opaque: it stands over the page Quick Session was opened from.
+        backgroundColor = colors.bg
         iconView.image = UIImage.scaledSymbol("exclamationmark.triangle.fill", style: .caption1, weight: .regular, color: colors.red)
         messageLabel.text = message
         messageLabel.textColor = colors.red
