@@ -211,6 +211,22 @@ struct PairingApprovalSheetTests {
         #expect(!controller.hasQueuedDeny(serverId: "server-b", approvalId: "pa_1"))
     }
 
+    @Test("Closing a sheet snoozes the request it showed, not the one that came up meanwhile")
+    func closingSnoozesTheRequestShown() {
+        let first = approval("pa_1", requestedAt: 1), second = approval("pa_2", requestedAt: 2)
+        let controller = present([first, second])
+        // The first one's sheet is closing as its request leaves and the second comes up.
+        controller.apply(pending: [(serverId: "sha256:s", serverName: "Mac", approval: second)])
+        controller.dismiss(presentedId: "sha256:s|pa_1")
+        #expect(controller.presented?.approval.id == "pa_2")
+
+        controller.dismiss(presentedId: "sha256:s|pa_2")
+        #expect(controller.presented == nil)
+        // Neither comes back by itself.
+        controller.apply(pending: [first, second].map { (serverId: "sha256:s", serverName: "Mac", approval: $0) })
+        #expect(controller.presented == nil)
+    }
+
     @Test("A Deny tap for a request the sheet moved past does nothing")
     func staleDenyIsIgnored() async {
         let controller = present([approval("pa_1", requestedAt: 1), approval("pa_2", requestedAt: 2)])

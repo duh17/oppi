@@ -180,6 +180,9 @@ extension AppOpener {
             coordinator: coordinator,
             onWaitingForApproval: { [self] wait in
                 guard invitePairingGate.shouldRun(attempt) else { return }
+                var wait = wait
+                wait?.serverId = credentials.normalizedServerFingerprint
+                wait?.keyThumbprint = try? DeviceKeyProvider.shared.loadOrCreate().publicKey.thumbprint
                 invitePairingWait = wait
             },
             confirmFullTunnel: { [self] profileName, host in

@@ -527,17 +527,21 @@ final class PairingApprovalPresentation {
     private let controller: PairingApprovalController
     private let root: AppRootEnvironment
     private weak var anchor: UIViewController?
+    private let overWait: Bool
 
-    init(controller: PairingApprovalController, root: AppRootEnvironment, anchor: UIViewController) {
+    /// `overWait`: `anchor` is the page that waits, and shows the request it waits for alone.
+    /// The app root, behind it, shows every other.
+    init(controller: PairingApprovalController, root: AppRootEnvironment, anchor: UIViewController, overWait: Bool = false) {
         self.controller = controller
         self.root = root
         self.anchor = anchor
+        self.overWait = overWait
         slot.anchor = anchor
     }
 
     /// Reads `controller.presented`, so the anchor's `updateProperties()` runs again when it changes.
     func update() {
-        let presented = controller.presented
+        let presented = controller.presented.flatMap { controller.isWaitedFor($0) == overWait ? $0 : nil }
         let controller = controller
         let root = root
         let detents = PairingApprovalViewController.detents(
@@ -547,7 +551,7 @@ final class PairingApprovalPresentation {
             id: presented?.id,
             presentation: .sheet.detents(detents).inNavigation(),
             root: root,
-            clear: { controller.dismiss(snooze: true) },
+            clear: { if let presented { controller.dismiss(presentedId: presented.id) } },
             screen: {
                 guard let presented else { return .controller({ UIViewController() }) }
                 return .liveController({

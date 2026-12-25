@@ -128,8 +128,8 @@ struct PairingEnrollmentTests {
         #expect(polls == 2)
         // The poll answers without the code: it stays the one this request began with.
         #expect(waiting == [
-            PairingWait(host: "studio.example.com", expiresAt: 100, approvalCode: "482913"),
-            PairingWait(host: "studio.example.com", expiresAt: 200, approvalCode: "482913"),
+            PairingWait(host: "studio.example.com", expiresAt: 100, approvalCode: "482913", approvalId: "pa_1"),
+            PairingWait(host: "studio.example.com", expiresAt: 200, approvalCode: "482913", approvalId: "pa_1"),
         ])
     }
 
@@ -487,6 +487,43 @@ struct PairingNotificationRoutingTests {
 @Suite("Pairing approval controller")
 @MainActor
 struct PairingApprovalControllerTests {
+    /// The request this device waits for goes by server, id and key together.
+    @Test func onlyTheVeryRequestIsWaitedFor() {
+        let controller = PairingApprovalController()
+        controller.wait = PairingWait(
+            host: "studio.example.com", expiresAt: 1, approvalCode: nil,
+            approvalId: "pa_1", serverId: "sha256:s", keyThumbprint: "thumb"
+        )
+        func waitedFor(_ id: String = "pa_1", on serverId: String = "sha256:s", key: String = "thumb") -> Bool {
+            controller.isWaitedFor(.init(
+                serverId: serverId, serverName: "Studio",
+                approval: PendingPairingApproval(
+                    id: id, deviceName: "iPhone", method: "invite", source: nil,
+                    requestedAt: 1, expiresAt: 2, keyThumbprint: key
+                ),
+                isBusy: false
+            ))
+        }
+        #expect(waitedFor())
+        #expect(!waitedFor("pa_2"))
+        #expect(!waitedFor(on: "sha256:other"))
+        #expect(!waitedFor(key: "stranger"))
+        // Nothing is known of the request: then none is it.
+        controller.wait = PairingWait(host: "studio.example.com", expiresAt: 1, approvalCode: nil)
+        #expect(!waitedFor())
+    }
+
+    /// The server names a key the same way; the expected value is from another implementation.
+    @Test func keyThumbprintFollowsRFC7638() {
+        // The P-256 key of RFC 7517, appendix A.1.
+        let key = DevicePublicKey(
+            x: "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4",
+            y: "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"
+        )
+        let expected = "cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s"
+        #expect(key.thumbprint == expected)
+    }
+
     private func sample(_ id: String, requestedAt: Int64 = 1) -> PendingPairingApproval {
         PendingPairingApproval(
             id: id,

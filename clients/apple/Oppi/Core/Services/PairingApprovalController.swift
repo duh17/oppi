@@ -27,6 +27,21 @@ final class PairingApprovalController {
     nonisolated static let denyLifetime: Duration = .seconds(120)
 
     private(set) var presented: Presented?
+    /// The pairing this device waits for itself while the waiting page covers the app.
+    var wait: PairingWait? {
+        didSet {
+            if wait != oldValue, let syncedCoordinator { sync(coordinator: syncedCoordinator) }
+        }
+    }
+
+    /// Whether `item` is the very request this device waits for, which may show over the waiting
+    /// page. Anybody with an invite can ask the same server at the same moment, so the server alone
+    /// says nothing; nor does the key alone.
+    func isWaitedFor(_ item: Presented) -> Bool {
+        guard let wait, let serverId = wait.serverId, let approvalId = wait.approvalId,
+              let keyThumbprint = wait.keyThumbprint else { return false }
+        return item.serverId == serverId && item.approval.id == approvalId && item.approval.keyThumbprint == keyThumbprint
+    }
     private var snoozedIds: Set<String> = []
     private var preferred: (serverId: String, approvalId: String)?
     private var pendingDenies: [DenyKey] = []
@@ -112,6 +127,11 @@ final class PairingApprovalController {
                 return $0.approval.requestedAt < $1.approval.requestedAt
             }
             return $0.id < $1.id
+        }
+
+        // Nobody reaches another request's sheet until the wait ends, so its own goes first.
+        if let own = candidates.first(where: isWaitedFor), !snoozedIds.contains(own.id) {
+            prefer(serverId: own.serverId, approvalId: own.approval.id)
         }
 
         if let preferred {
@@ -204,12 +224,12 @@ final class PairingApprovalController {
         blocksApprove(DenyKey(serverId: serverId, approvalId: approvalId))
     }
 
-    func dismiss(snooze: Bool = true) {
-        if snooze, let presented {
-            snoozedIds.insert(presented.id)
-        }
-        preferred = nil
-        presented = nil
+    /// The sheet that asked about `presentedId` was closed: that request is snoozed, whichever
+    /// is presented by now.
+    func dismiss(presentedId: String) {
+        snoozedIds.insert(presentedId)
+        if let preferred, "\(preferred.serverId)|\(preferred.approvalId)" == presentedId { self.preferred = nil }
+        if presented?.id == presentedId { presented = nil }
     }
 
     /// Approves the request `presentedId` names (`Presented.id`): the one the sheet is

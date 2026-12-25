@@ -137,6 +137,81 @@ struct InvitePairingOverSheetsTests {
         #expect(later.view.window != nil, "Cancel closed what was open behind")
     }
 
+    /// The only paired device of a server pairs with it once more: no other can say yes.
+    /// Everybody else's request, on that server too, must not lie over the wait.
+    @Test("The sheet for the request this device waits for is over the wait; any other stays behind, and is there after it", arguments: [
+        "sha256:own", "sha256:other",
+    ])
+    func onlyTheAwaitedRequestIsOverTheWait(strangerAsks: String) async throws {
+        let app = OppiApp()
+        let opener = app.root.opener
+        let approvals = PairingApprovalController.shared
+        let window = makeSceneWindow()
+        window.rootViewController = AppRootViewController(app: app)
+        window.makeKeyAndVisible()
+        let connections = ["sha256:own": ServerConnection(), "sha256:other": ServerConnection()]
+        for (id, connection) in connections { app.root.coordinator.installPreviewConnection(connection, serverId: id) }
+        // The shared controller remembers what was closed, so each case asks by ids of its own.
+        let (ownId, strangerId) = ("pa_own-\(strangerAsks)", "pa_stranger-\(strangerAsks)")
+        let own = try #require(connections["sha256:own"])
+        let strangers = try #require(connections[strangerAsks])
+        let attempt = opener.invitePairingGate.beginIncoming()
+        opener.invitePairingGate.markStarted(attempt)
+        defer {
+            strangers.pairingApprovals.remove(id: strangerId)
+            own.pairingApprovals.remove(id: ownId)
+            opener.cancelInvitePairing()
+            hide(window)
+        }
+        /// Whether the one sheet asks about `id`. Another test's root may have taken the shared controller meanwhile.
+        func asks(_ id: String, inFront: Bool) -> Bool {
+            approvals.startSyncing(coordinator: app.root.coordinator)
+            return approvals.presented?.approval.id == id
+                && found("pairing.approval.approve", over: window).count == 1
+                && isInFront("pairing.approval.approve", over: window) == inFront
+        }
+
+        opener.invitePairingWait = PairingWait(
+            host: wait.host, expiresAt: wait.expiresAt, approvalCode: wait.approvalCode,
+            approvalId: ownId, serverId: "sha256:own", keyThumbprint: "own"
+        )
+        strangers.handleAppEvent(.pairingApprovalRequested(
+            emittedAt: 1, approval: request(strangerId, key: "stranger", requestedAt: 1)
+        ))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(strangerId, inFront: false) })
+        #expect(isInFront("pairing.waiting.code", over: window), "a stranger's request lies over the wait")
+
+        own.handleAppEvent(.pairingApprovalRequested(
+            emittedAt: 2, approval: request(ownId, key: "own", requestedAt: 2)
+        ))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(ownId, inFront: true) },
+                "the only device that can say yes can't reach the sheet")
+
+        // Swiped away, and back by a tap on the alert, which does not wait for the pairing to end.
+        // UIKit closes it, as for a finger: the request is put aside only once the sheet is gone.
+        let sheet = try #require(found("pairing.approval.approve", over: window).first?.nearestViewController?.navigationController)
+        sheet.presentingViewController?.dismiss(animated: true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            approvals.presented?.approval.id != ownId && sheet.presentingViewController == nil
+        })
+        #expect(isInFront("pairing.waiting.code", over: window))
+        for (_, connection) in connections {
+            let pending = connection.pairingApprovals.pending
+            connection._listPairingApprovalsForTesting = { pending }
+        }
+        opener.launchDidFinish()
+        opener.follow(.pairing(serverId: "sha256:own", approvalId: ownId, action: .open))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(ownId, inFront: true) },
+                "the alert does not lead to the sheet")
+
+        // Answered, and the wait over: the stranger's request was not snoozed.
+        own.handleAppEvent(.pairingApprovalSettled(emittedAt: 3, approvalId: ownId, outcome: .approved))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(strangerId, inFront: false) })
+        #expect(isInFront("pairing.waiting.code", over: window))
+        opener.invitePairingWait = nil
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(strangerId, inFront: true) })
+    }
+
     @Test("What a pairing came to shows in front of the pairing sheets once the wait is over")
     func outcomeIsInFront() async throws {
         let shown = try await showManualEntry()
@@ -239,6 +314,13 @@ struct InvitePairingOverSheetsTests {
     }
 
     // MARK: Fixtures
+
+    private func request(_ id: String, key: String, requestedAt: Int64) -> PendingPairingApproval {
+        PendingPairingApproval(
+            id: id, deviceName: "iPhone", method: "invite", source: "100.64.0.7",
+            requestedAt: requestedAt, expiresAt: 4_102_444_800_000, keyThumbprint: key
+        )
+    }
 
     private struct Shown {
         let app: OppiApp

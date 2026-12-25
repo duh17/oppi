@@ -50,9 +50,15 @@ struct PairingWait: Hashable, Sendable {
     /// The host the request went to, not a name the server or its link gives.
     let host: String
     /// Epoch milliseconds.
-    let expiresAt: Int64
+    var expiresAt: Int64
     /// This request's code, to compare with the one on the approving device.
     let approvalCode: String?
+    /// The request on that server.
+    var approvalId: String?
+    /// The server's signed identity and this device's own key: with the id, what tells this very
+    /// request from any other (`PairingApprovalController.isWaitedFor`).
+    var serverId: String?
+    var keyThumbprint: String?
 }
 
 struct PairingApprovalPendingStatus: Decodable, Equatable, Sendable {

@@ -151,11 +151,14 @@ final class PairingApprovalWaitingView: UIView {
 }
 
 /// An invite waiting for approval on the user's other device covers the app,
-/// sheets included (`AppRootViewController` gives it its own window).
+/// sheets included (`AppRootViewController` gives it its own window). A device
+/// paired with that server already may be the only one that can say yes: the approval sheet
+/// for this very request, and for no other, opens over this page.
 @MainActor
 final class PairingWaitCoverViewController: UIViewController {
     private let wait: PairingWait
     private let onCancel: () -> Void
+    var approvals: PairingApprovalPresentation?
 
     init(wait: PairingWait, onCancel: @escaping () -> Void) {
         self.wait = wait
@@ -171,6 +174,14 @@ final class PairingWaitCoverViewController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         view.accessibilityElementsHidden = AppLockService.shared.isLocked
+        // The sheet over this page as well.
+        view.window?.accessibilityElementsHidden = AppLockService.shared.isLocked
+        approvals?.update()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        approvals?.anchorDidAppear()
     }
 
     override func viewDidLoad() {

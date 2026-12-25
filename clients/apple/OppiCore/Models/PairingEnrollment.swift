@@ -92,7 +92,10 @@ enum PairingEnrollment {
                 throw Failure.invalidResponse
             }
             let host = server.host() ?? server.absoluteString
-            onWaiting?(PairingWait(host: host, expiresAt: required.expiresAt, approvalCode: required.approvalCode))
+            var wait = PairingWait(
+                host: host, expiresAt: required.expiresAt, approvalCode: required.approvalCode, approvalId: required.approvalId
+            )
+            onWaiting?(wait)
             while true {
                 try Task.checkCancellation()
                 do {
@@ -113,7 +116,8 @@ enum PairingEnrollment {
                 case .enrolled(let response):
                     return response
                 case .pending(let expiresAt):
-                    onWaiting?(PairingWait(host: host, expiresAt: expiresAt, approvalCode: required.approvalCode))
+                    wait.expiresAt = expiresAt
+                    onWaiting?(wait)
                 }
             }
         }

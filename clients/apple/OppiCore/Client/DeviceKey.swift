@@ -16,6 +16,14 @@ public struct DevicePublicKey: Codable, Sendable, Equatable, Hashable {
         self.y = y
     }
 
+    /// The RFC 7638 SHA-256 thumbprint, base64url: how a server names the key a
+    /// device asks to pair with (`PendingPairingApproval.keyThumbprint`).
+    public var thumbprint: String {
+        // The required members in lexicographic order, no whitespace. Coordinates are base64url: nothing to escape.
+        let canonical = #"{"crv":"\#(crv)","kty":"\#(kty)","x":"\#(x)","y":"\#(y)"}"#
+        return Data(SHA256.hash(data: Data(canonical.utf8))).base64URLEncodedString
+    }
+
     /// Derive the JWK coordinates from a 65-byte x963 uncompressed point.
     /// Fails closed on malformed input rather than silently producing an
     /// invalid public key that would strand the server-side identity.

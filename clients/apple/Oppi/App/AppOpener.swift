@@ -597,7 +597,11 @@ final class AppOpener {
     /// needs only the pairing list. Quick Session also waits for the shell:
     /// the sheet must not open over onboarding.
     private func canRunNow(_ request: AppOpenRequest) -> Bool {
-        if isInviteInFlight { return false }
+        if isInviteInFlight {
+            // The waiting page shows the sheet for its own request itself.
+            guard case .pairing(let serverId, let approvalId?, _) = request, let wait = invitePairingWait,
+                  serverId == wait.serverId, approvalId == wait.approvalId else { return false }
+        }
         switch request {
         case .webLink, .consentLink, .system:
             return true

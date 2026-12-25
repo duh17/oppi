@@ -94,7 +94,7 @@ final class AppRootViewController: UIViewController {
         workspaceCreation.anchorDidAppear()
         modals.anchorDidAppear()
         // So does a pairing that waited before this root was there to show it.
-        if pairingWaitWindow == nil { showPairingWait(root.opener.invitePairingWait) }
+        if pairingWaitWindow == nil, let wait = root.opener.invitePairingWait { showPairingWait(wait) }
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -207,6 +207,7 @@ final class AppRootViewController: UIViewController {
     /// device shows, so no sheet or full-screen modal, open already or
     /// presented meanwhile, may hide it.
     private func showPairingWait(_ wait: PairingWait?) {
+        PairingApprovalController.shared.wait = wait
         let main = view.window ?? navigation.window
         guard let wait else {
             guard let window = pairingWaitWindow else { return }
@@ -218,6 +219,7 @@ final class AppRootViewController: UIViewController {
         let cover = PairingWaitCoverViewController(wait: wait) { [weak opener = app.root.opener] in
             opener?.cancelInvitePairing()
         }
+        cover.approvals = PairingApprovalPresentation(controller: .shared, root: root, anchor: cover, overWait: true)
         if let pairingWaitWindow {
             pairingWaitWindow.rootViewController = cover
             return
