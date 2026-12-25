@@ -59,7 +59,7 @@ The `roam-plugins` lane (`scripts/roam-plugins.ts`; its header has the variables
 
 `scripts/app-run.ts` (header: places, second Mac, ledger) keeps landings from waiting for simulators, which hang while the screen is locked.
 
-- **Before:** the app compiles, and selected suites run here or on a second Mac, 15 minutes in all. Red stops the landing. No simulator in time is `NOT RUN` with its reason: the gate passes, the pass cache forgets it, the queue records it. Named UI tests likewise; E2E only here, 20 minutes.
+- **Before:** the app compiles, and selected suites run here or on a second Mac: up to 30 minutes for a turn there, 15 for the run. Red stops the landing. No simulator in time is `NOT RUN` with its reason: the gate passes, the pass cache forgets it, the queue records it. Named UI tests likewise; E2E only here, 20 minutes.
 - **After:** the land queue runs `app-run.ts full` for the newest tip and tells the leads when it is red.
 - **Release, direct GitHub push:** `bun scripts/app-run.ts green <commit>` needs a green full run of exactly that tree.
 

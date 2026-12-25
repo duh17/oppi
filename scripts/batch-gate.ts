@@ -67,7 +67,7 @@
 // like the UI shards: a pass on the rerun is a flake, recorded in the rerun ledger, and the step
 // passes. Quarantined E2E tests are skipped and run in non-blocking steps.
 // App tests never block a gate for want of a simulator: the hook's units and the UI lanes go through
-// scripts/app-run.ts (here, else a second Mac, within one limit), E2E runs only here, within 20 minutes. A lane that got no
+// scripts/app-run.ts (here, else a second Mac, with its limits), E2E runs only here, within 20 minutes. A lane that got no
 // simulator is `NOT RUN`, neither passed nor red, and prints `[batch-gate] not run: <lane>: <why>`, which a
 // land queue copies into its record.
 // Every lane runs even when an earlier one failed, so one gate reports every red suite.

@@ -27,11 +27,18 @@ import { NO_SIMULATOR as NOT_RUN, TESTS_STARTED } from "../clients/apple/scripts
 import { headOf, oppiDir, recordRedLane, redInRun, redLaneLine } from "./gate-report";
 
 export { NOT_RUN };
-/** A gate lane's whole time in seconds: waiting, sending, building, testing. */
+/** How long a gate lane runs at most, in seconds: building and testing, from the moment it has the machine. */
 export const laneLimit = (fallback = 15 * 60) => seconds("OPPI_APP_RUN_LIMIT", fallback);
-/** How long a full run waits for its turn, and how long it then runs at most. */
+/**
+ * How long a gate lane at most waits for its turn in a job of its own, sending the commit included: the lanes of one
+ * landing take turns, so the last one waits for the runs of the others.
+ */
+const LANE_WAIT = 30 * 60;
+/** The same two for a full run. */
 const FULL_WAIT = 60 * 60;
 const FULL_LIMIT = 40 * 60;
+/** What a job gets beyond its wait to say itself that its turn did not come. */
+const WAIT_GRACE = 60;
 const FLOOR_GB = 20;
 /** A full run that executed fewer tests than this share of the last green one lost some on the way. */
 const LEAST_SHARE = 0.9;
@@ -80,11 +87,11 @@ function lastWord(output: string): string {
   return (lines.findLast((line) => /error|fail|not found|cannot|unable/i.test(line)) ?? lines.at(-1) ?? "no output").slice(0, 240);
 }
 
-/** Why a lane stopped at its limit counts as not run: whether tests had started tells a possible hang from a missing simulator. */
+/** Why a lane stopped at its run limit counts as not run: whether tests had started tells a possible hang from a missing simulator. */
 export function limitReason(limit: number, output: string): string {
-  if (!output.includes(TESTS_STARTED)) return `reached the limit of ${limit}s before any test started`;
+  if (!output.includes(TESTS_STARTED)) return `reached the run limit of ${limit}s before any test started`;
   const passed = [...output.matchAll(/^\[(?:unit|ui)-shards\] shard \d+\/\d+: PASS .*?\btests=(\d+)/gm)];
-  return `reached the limit of ${limit}s while testing, so perhaps a test hangs: ${passed.length} shards had passed with ${passed.reduce((sum, match) => sum + Number(match[1]), 0)} tests`;
+  return `reached the run limit of ${limit}s while testing, so perhaps a test hangs: ${passed.length} shards had passed with ${passed.reduce((sum, match) => sum + Number(match[1]), 0)} tests`;
 }
 
 function processTree(pid: number): number[] {
@@ -103,22 +110,46 @@ function signalAll(pids: number[], signal: NodeJS.Signals): void {
 }
 
 /**
- * Runs `command` to its end or to `limit` seconds, its output passed on line by line. `script` is written to its
+ * Runs `command` to its end or to `limit` seconds, its output passed on line by line. `job.script` is written to its
  * stdin, which stays open: a job stops when it closes, so killing this process ends the job on the second Mac too.
+ * A job's `limit` counts from its turn, for which it waits at most `job.wait` seconds.
  */
-async function pump(command: string[], options: { cwd: string; limit: number; script?: string }): Promise<Ran> {
-  const child = spawn(command[0]!, command.slice(1), { cwd: options.cwd, stdio: [options.script === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+async function pump(command: string[], options: { cwd: string; limit: number; job?: { script: string; wait: number } }): Promise<Ran> {
+  const { job } = options;
+  const child = spawn(command[0]!, command.slice(1), { cwd: options.cwd, stdio: [job ? "pipe" : "ignore", "pipe", "pipe"] });
   let output = "";
   const files = new Map<string, string>();
   let notRun: string | undefined;
+  let late: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const stopAfter = (limit: number, reason: () => string) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      late = reason();
+      const pids = job ? [child.pid!] : processTree(child.pid!);
+      if (job) child.stdin!.end();
+      else signalAll(pids, "SIGTERM");
+      kill = setTimeout(() => signalAll(pids, "SIGKILL"), 45_000);
+    }, limit * 1000);
+  };
+  const started = Date.now();
+  const runs = () => stopAfter(options.limit, () => limitReason(options.limit, output));
+  if (job) stopAfter(job.wait + WAIT_GRACE, () => `its turn did not come within the wait limit of ${job.wait}s`);
+  else runs();
   child.stdin?.on("error", () => {});
-  child.stdin?.write(options.script ?? "");
+  child.stdin?.write(job?.script ?? "");
   const lines = (stream: NodeJS.ReadableStream) => {
     let rest = "";
     const take = (line: string) => {
       const file = /^app-run-file (\w+) (\S+)$/.exec(line);
       if (file) {
         files.set(file[1]!, Buffer.from(file[2]!, "base64").toString("utf8"));
+        return;
+      }
+      if (line === "app-run-turn") {
+        if (late === undefined) runs();
+        say(`its turn came after ${Math.round((Date.now() - started) / 1000)}s`);
         return;
       }
       if (line.startsWith("app-run-not-run ")) {
@@ -138,15 +169,6 @@ async function pump(command: string[], options: { cwd: string; limit: number; sc
   };
   lines(child.stdout!);
   lines(child.stderr!);
-  let late = false;
-  let kill: ReturnType<typeof setTimeout> | undefined;
-  const timer = setTimeout(() => {
-    late = true;
-    const pids = options.script === undefined ? processTree(child.pid!) : [child.pid!];
-    if (options.script === undefined) signalAll(pids, "SIGTERM");
-    else child.stdin!.end();
-    kill = setTimeout(() => signalAll(pids, "SIGKILL"), 45_000);
-  }, options.limit * 1000);
   const code = await new Promise<number>((resolve) => {
     child.on("error", (error) => {
       output += `${error.message}\n`;
@@ -156,8 +178,8 @@ async function pump(command: string[], options: { cwd: string; limit: number; sc
   });
   clearTimeout(timer);
   clearTimeout(kill);
-  const red = code === 0 && !late ? [] : redInRun(output);
-  if (late && red.length === 0) throw new NotRun(limitReason(options.limit, output));
+  const red = code === 0 && late === undefined ? [] : redInRun(output);
+  if (late !== undefined && red.length === 0) throw new NotRun(late);
   // Red wins over whatever ended the run: the limit, a full disk, a lost simulator or connection.
   return { code: red.length > 0 ? 1 : code, output, files, red, ...(notRun === undefined ? {} : { notRun }) };
 }
@@ -166,14 +188,15 @@ const quote = (value: string | number) => `'${String(value).replaceAll("'", "'\\
 const SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
 
 /**
- * Tests `commit` through app-run-job.sh, in a checkout of its own. `deadline`: when everything must be over (ms);
- * `wait` and `run`: seconds to wait for the turn, and to run once it came, when they have limits of their own.
+ * Tests `commit` through app-run-job.sh, in a checkout of its own. `wait`: seconds until its turn, sending included;
+ * `run`: seconds from then on.
  */
-async function runJob(cwd: string, place: Place, commit: string, command: string, options: { deadline: number; wait?: number; run?: number }): Promise<Ran> {
+async function runJob(cwd: string, place: Place, commit: string, command: string, { wait, run }: { wait: number; run: number }): Promise<Ran> {
+  const deadline = Date.now() + wait * 1000;
   const second = place === "there" ? config()! : undefined;
   const target = second ?? { folder: join(homedir(), ".cache", "oppi-app-run"), lock: join(homedir(), ".cache", "oppi-app-run.lock"), setup: "" };
   const shell = second ? [...SSH, second.host, "bash", "-s"] : ["bash", "-s"];
-  const left = () => Math.max(1, Math.floor((options.deadline - Date.now()) / 1000));
+  const left = () => Math.max(1, Math.floor((deadline - Date.now()) / 1000));
   const repo = `${target.folder}/repo`;
   // Under a lock: lanes start together, and two git inits in one folder refuse each other.
   const made = spawnSync(shell[0]!, shell.slice(1), { input: `cd && mkdir -p ${quote(repo)} && lockf -k ${quote(`${repo}.init`)} git init --quiet ${quote(repo)}\n`, encoding: "utf8", timeout: Math.min(left(), 60) * 1000 });
@@ -187,19 +210,18 @@ async function runJob(cwd: string, place: Place, commit: string, command: string
     throw new NotRun(`could not send the commit to ${placeName(place)}: ${(error as Error).message}`);
   }
   const flakes = join(oppiDir(cwd), "test-flakes.jsonl");
-  const limit = left();
+  const turn = left();
   const variables = {
     FOLDER: target.folder, LOCK: target.lock, SHA: commit, REF: ref, TREE: git(cwd, ["rev-parse", `${commit}^{tree}`]), COMMAND: command,
-    // This side stops the job at the limit and says why; the job's own, later one is for a lost connection.
-    WAIT: options.wait ?? limit, LIMIT: limit + 60, RUN: options.run ?? limit, FLOOR_GB: seconds("OPPI_APP_RUN_FLOOR_GB", FLOOR_GB), OWN_SLOTS: second ? 1 : 0,
+    WAIT: turn, RUN: run, FLOOR_GB: seconds("OPPI_APP_RUN_FLOOR_GB", FLOOR_GB), OWN_SLOTS: second ? 1 : 0,
     FLAKES: existsSync(flakes) ? readFileSync(flakes).toString("base64") : "",
   };
   const script = [target.setup ?? "", ...Object.entries(variables).map(([name, value]) => `${name}=${quote(value)}`), readFileSync(join(import.meta.dir, "app-run-job.sh"), "utf8")].join("\n");
-  const ran = await pump(shell, { cwd, limit, script });
+  const ran = await pump(shell, { cwd, limit: run, job: { script, wait: turn } });
   if (ran.files.has("flakes")) appendFileSync(flakes, ran.files.get("flakes")!);
   if (ran.notRun !== undefined && ran.red.length > 0) say(`red, and the run ended early: ${ran.notRun}`);
   if (ran.code !== 0 && ran.red.length === 0) {
-    if (ran.notRun !== undefined) throw new NotRun(ran.notRun === JOB_LIMIT ? limitReason(options.run ?? limit, ran.output) : ran.notRun);
+    if (ran.notRun !== undefined) throw new NotRun(ran.notRun);
     if (ran.code === 255) throw new NotRun(`the connection to ${placeName(place)} broke`);
     if (ran.code > 128) throw new NotRun(`the job on ${placeName(place)} was stopped (exit ${ran.code})`);
     // The gate compiled this app: a build or a tool that fails there says something about that Mac, not about the change.
@@ -210,11 +232,7 @@ async function runJob(cwd: string, place: Place, commit: string, command: string
   return ran;
 }
 
-/** app-run-job.sh's word for its own limit. */
-const JOB_LIMIT = "its time is up";
-
 async function lane(command: string[]): Promise<number> {
-  const deadline = Date.now() + laneLimit() * 1000;
   const cwd = process.cwd();
   const why = noSimulatorsHere();
   const place: Place = why === undefined ? "here" : "there";
@@ -223,12 +241,12 @@ async function lane(command: string[]): Promise<number> {
   const started = Date.now();
   let ran: Ran;
   if (place === "here") {
-    ran = await pump(command, { cwd, limit: Math.floor((deadline - Date.now()) / 1000) });
+    ran = await pump(command, { cwd, limit: laneLimit() });
     // The screen may have locked meanwhile.
     const lost = ran.code !== 0 && ran.code !== NOT_RUN && ran.red.length === 0 ? noSimulatorsHere() : undefined;
     if (lost) throw new NotRun(`${lost} by the end of a run without a red test (exit ${ran.code}: ${lastWord(ran.output)})`);
   } else {
-    ran = await runJob(cwd, place, headOf(cwd), [`OPPI_UNIT_NAMED_TESTS=${quote(process.env.OPPI_UNIT_NAMED_TESTS ?? "")}`, ...command.map(quote)].join(" "), { deadline });
+    ran = await runJob(cwd, place, headOf(cwd), [`OPPI_UNIT_NAMED_TESTS=${quote(process.env.OPPI_UNIT_NAMED_TESTS ?? "")}`, ...command.map(quote)].join(" "), { wait: seconds("OPPI_APP_RUN_WAIT", LANE_WAIT), run: laneLimit() });
     // The runner here records its red run in the land queue's ledger itself; one on the second Mac cannot reach it.
     if (ran.code !== 0 && ran.code !== NOT_RUN && command.includes("scripts/unit-shards.ts")) {
       const red = { lane: "unit-full", profile: "iphone", exit: ran.code, seconds: Math.round((Date.now() - started) / 1000), tests: ran.red, output: ran.output };
@@ -291,8 +309,7 @@ async function full(cwd: string, name: string): Promise<number> {
     place = candidate;
     say(`full run of ${commit.slice(0, 12)} on ${placeName(place)}`);
     try {
-      const run = seconds("OPPI_APP_RUN_LIMIT", FULL_LIMIT);
-      ran = await runJob(cwd, place, commit, "bun scripts/unit-shards.ts --keep-timings", { deadline: Date.now() + (FULL_WAIT + run) * 1000, wait: FULL_WAIT, run });
+      ran = await runJob(cwd, place, commit, "bun scripts/unit-shards.ts --keep-timings", { wait: seconds("OPPI_APP_RUN_WAIT", FULL_WAIT), run: seconds("OPPI_APP_RUN_LIMIT", FULL_LIMIT) });
       if (ran.code === NOT_RUN) throw new NotRun("the runner had no simulator");
       break;
     } catch (error) {

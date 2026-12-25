@@ -7,12 +7,12 @@
 #   REF           the ref it was pushed to, deleted at the end
 #   COMMAND       run from clients/apple
 #   WAIT RUN      seconds to wait for the turn; seconds for the run once it came
-#   LIMIT         seconds for everything
 #   FLOOR_GB      free disk space needed before and during the run
 #   OWN_SLOTS     1: use simulators of its own (Oppi-App-Run-N, beside the machine's pool) and delete them afterwards
 #   FLAKES        the rerun ledger so far, base64
 #
 # Exits with the command's code; 75 and an `app-run-not-run <why>` line when it could not run or proves nothing.
+# `app-run-turn` says that the turn came: the caller counts RUN from there, and stops the job when it is over.
 # `app-run-file <name> <base64>` lines hand back what the run wrote: result, flakes, timings.
 {
 set -uo pipefail
@@ -53,6 +53,7 @@ still_wanted() {
 }
 room() { [[ "$(free_gb)" -ge "$FLOOR_GB" ]] || not_run "only $(free_gb) GB free $1; it needs $FLOOR_GB"; }
 
+LIMIT=$((WAIT + RUN))
 exec 9<&0 </dev/null
 cat <&9 >/dev/null & WATCH=$!
 trap finish EXIT
@@ -70,9 +71,11 @@ while true; do
     BUSY="another app run held the machine"
   fi
   still_wanted
-  ((SECONDS < WAIT)) || not_run "$BUSY for ${WAIT}s"
+  ((SECONDS < WAIT)) || not_run "its turn did not come within the wait limit of ${WAIT}s: $BUSY"
 done
-((SECONDS + RUN > LIMIT)) || LIMIT=$((SECONDS + RUN))
+echo "app-run-turn"
+# The caller stops the job in time and says why; this later limit is for a lost connection.
+LIMIT=$((SECONDS + RUN + 60))
 cd "$FOLDER/repo" || not_run "no folder $FOLDER/repo"
 # The machine's compile cache saves a few minutes and grows by gigabytes: it goes before the tests do, and a full run,
 # which takes about 11 GB with a new cache and 6 without, then makes none.
@@ -80,8 +83,9 @@ SHARDS=2
 if [[ "$OWN_SLOTS" == 1 && "$(free_gb)" -lt $((FLOOR_GB + 8)) ]]; then
   echo "[app-run] emptying the compile cache: only $(free_gb) GB free"
   rm -rf "${OPPI_XCODE_CACHE_DIR:-$HOME/Library/Caches/oppi-xcode}"/*/cas/*
-  # Each simulator takes about 3 GB while tests run, so with little room there is one, and the run takes longer.
-  [[ "$(free_gb)" -ge $((FLOOR_GB + 12)) ]] || { export OPPI_SIM_POOL_COMPILATION_CACHE=0; SHARDS=1; }
+  # Each simulator takes about 3 GB while tests run, so with little room there is one, and the run takes longer: all
+  # tests in one shard need about 1,050 s, more than the runner's cap of 900 s for a shard.
+  [[ "$(free_gb)" -ge $((FLOOR_GB + 12)) ]] || { export OPPI_SIM_POOL_COMPILATION_CACHE=0 OPPI_UNIT_SHARD_TIMEOUT=1800; SHARDS=1; }
 fi
 room "before the run"
 git checkout --quiet --detach --force "$SHA" && git clean -fdxq -e server/node_modules -e clients/apple/Vendor || not_run "could not check out $SHA"

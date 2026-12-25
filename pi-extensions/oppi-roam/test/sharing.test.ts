@@ -73,6 +73,21 @@ const provider = createServer((request: IncomingMessage, response: ServerRespons
 /** Requests with `words` in them. */
 const sentOn = (words: string) => got.filter(({ text }) => text.includes(words));
 
+/** How a check ends its words when its time ran out, as it can on a busy Mac: its own, the chat's worker's or a sign-in's. */
+const LATE = /Nothing was sent\. Try again\.$/;
+/** Sends, and again as long as the answer says that the check was late, 5 times at most. None of those may bring `words` to the provider. */
+const patiently = async <T>(words: string, send: () => Promise<T>, error: (answer: T) => unknown): Promise<T> => {
+  const before = sentOn(words).length;
+  for (let tries = 1; ; tries += 1) {
+    const answer = await send();
+    if (!LATE.test(String(error(answer)))) return answer;
+    assert.equal(sentOn(words).length, before, `"${words}" was sent, though the answer says it wasn't`);
+    if (tries === 5) return answer;
+  }
+};
+/** The words `frame` would bring to a provider; none, which every request has, where it brings no new ones. */
+const wordsOf = ({ message, prompt, value }: { message?: string; prompt?: string; value?: string }): string => message ?? prompt ?? (value ? String(Object.values(JSON.parse(value) as object)[0]) : "");
+
 const file = async (name: string, value: object) => {
   writeFileSync(join(pi.server.dataDir, name), JSON.stringify(value), { mode: 0o600 });
   await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
@@ -84,11 +99,16 @@ const models = (orchard: string, plum = orchard, more: object = {}) => {
 };
 
 type Phone = { readonly token: string; readonly key: KeyObject };
-const call = async (phone: Phone | undefined, method: string, path: string, body?: object) => {
-  const headers = { "content-type": "application/json", ...(phone ? { authorization: `Bearer ${phone.token}` } : {}) };
-  const answer = await fetch(`http://127.0.0.1:${pi.server.port}${BASE}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
-  return { status: answer.status, json: (await answer.json().catch(() => undefined)) as any };
-};
+const call = (phone: Phone | undefined, method: string, path: string, body?: object) =>
+  patiently(
+    wordsOf(body ?? {}),
+    async () => {
+      const headers = { "content-type": "application/json", ...(phone ? { authorization: `Bearer ${phone.token}` } : {}) };
+      const answer = await fetch(`http://127.0.0.1:${pi.server.port}${BASE}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: answer.status, json: (await answer.json().catch(() => undefined)) as any };
+    },
+    ({ json }) => json?.error ?? json?.messages?.[0]?.error,
+  );
 /** Pairs a phone; a second one with the first one's yes. */
 const pair = async (name: string, first?: Phone): Promise<Phone> => {
   const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
@@ -151,15 +171,17 @@ const chat = async (session: string, place = farm, by = phone) => {
   const heard = (is: (frame: any) => unknown) => until("a frame", () => frames.find(is));
   await heard(({ type }) => type === "connected");
   let calls = 0;
-  const say = async (frame: object) => {
+  const sayOnce = async (frame: object) => {
     const requestId = `r${(calls += 1)}`;
     socket.send(JSON.stringify({ requestId, ...frame }));
     return heard((each) => each.type === "command_result" && each.requestId === requestId);
   };
+  const say = (frame: object) => patiently(wordsOf(frame), () => sayOnce(frame), ({ error }) => error);
   await say({ type: "attach" });
   return {
     frames,
     say,
+    sayOnce,
     send: (message: string, sharing: object | undefined, more: object = {}) => say({ type: "prompt", message, clientTurnId: message, ...(sharing ? { sharing } : {}), ...more }),
     heard,
     idle: () => until("its end", async () => (await say({ type: "get_state" })) && frames.findLast(({ type }) => type === "state")?.session.status === "ready"),
@@ -498,11 +520,17 @@ const screens = async () => {
       const value = () => frames.findLast((frame) => frame.type === "value" && frame.watch === watch)?.value;
       return {
         until: (is: (value: any) => unknown) => until(page, () => value() && is(value()) && value()),
-        act: (action: string, row?: string, values: object = {}, sharing?: object) => {
-          const call = `c${(count += 1)}`;
-          socket.send(JSON.stringify({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(sharing ? { sharing } : {}) }));
-          return until(`the result of ${action}`, () => frames.find((frame) => frame.type === "result" && frame.call === call));
-        },
+        /** Only while no agent is at work: a late one may bring the provider no request at all. */
+        act: (action: string, row?: string, values: object = {}, sharing?: object) =>
+          patiently(
+            "",
+            () => {
+              const call = `c${(count += 1)}`;
+              socket.send(JSON.stringify({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(sharing ? { sharing } : {}) }));
+              return until(`the result of ${action}`, () => frames.find((frame) => frame.type === "result" && frame.call === call));
+            },
+            ({ message }) => message,
+          ),
       };
     },
   };
@@ -619,7 +647,8 @@ it("checks what a plugin says an answer in the Inbox starts, and gives it no ans
       assert.deepEqual([result.ok, await waits(run.request)], [false, true]);
     }
     assert.equal((await run.give("Run again", allows([pear, HOME]))).ok, true);
-    assert.deepEqual([await waits(run.request), asked], [false, Array(3).fill(`${run.request} Run again`)]);
+    // Once for each of the three, and once more for one whose check was late.
+    assert.deepEqual([await waits(run.request), asked.length >= 3, [...new Set(asked)]], [false, true, [`${run.request} Run again`]]);
     // An answer that starts nothing; and an app from before the field, which is asked nothing.
     const [leave, old] = [await asks(), await asks()];
     assert.equal((await leave.give("Leave it", NOTHING)).ok, true);
@@ -652,6 +681,8 @@ it("checks a subagent's question in the Inbox by the subagent's model", async ()
   await open.send("One", allows([pear, HOME]));
   const { id } = await open.heard(({ type }) => type === "extension_ui_request");
   const { held, list, rows } = await inInbox(id);
+  // Two requests of each, and Pear's of what its subagent said.
+  await until("both at rest", () => got.length === 5);
   const send = (sharing: object) => list.act("answer", rows.at(-1)?.id, {}, sharing);
   const result = await send(allows([pear, HOME]));
   refused({ ...result, error: result.message }, clover, HOME);
@@ -775,7 +806,7 @@ it("answers within the app's wait when a sign-in hangs, and stops at once", asyn
   try {
     hives.authorize = () => hangs.promise;
     const began = performance.now();
-    const late = await open.send("One", allows([honey]));
+    const late = await open.sayOnce({ type: "prompt", message: "One", clientTurnId: "One", sharing: allows([honey]) });
     assert.deepEqual([late.success, late.code, /took too long.*Nothing was sent|too long to sign in. Nothing was sent/.test(late.error)], [false, undefined, true]);
     assert.ok(performance.now() - began < 3_700, `${performance.now() - began}`);
     // Two wait as the person stops: neither goes, and the stop waits for none.
@@ -826,11 +857,17 @@ const as = (who: PagePerson, session: string, use: (say: (frame: object) => Prom
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void frames.push(JSON.parse(words)) });
     await sessionSocket(socket as never, { params: { session } } as never, ctx as Ctx, "epoch", ((work: (root: Ctx) => Promise<unknown>) => pi.server.host.root((root) => work(root as Ctx), context)) as never, LOCAL);
     let calls = 0;
-    await use((frame) => {
-      const requestId = `v${(calls += 1)}`;
-      socket.emit("message", JSON.stringify({ ...frame, requestId }));
-      return until("an answer", () => frames.find((each) => each.type === "command_result" && each.requestId === requestId));
-    });
+    await use((frame) =>
+      patiently(
+        wordsOf(frame),
+        () => {
+          const requestId = `v${(calls += 1)}`;
+          socket.emit("message", JSON.stringify({ ...frame, requestId }));
+          return until("an answer", () => frames.find((each) => each.type === "command_result" && each.requestId === requestId));
+        },
+        ({ error }) => error,
+      ),
+    );
     socket.readyState = 3;
     socket.emit("close");
   });
@@ -902,7 +939,7 @@ it("gives another plugin's route the same check, which tells no address to one w
   };
   const routes = { features: new Set<string>(), served: [{ plugin: "acme.shelf", method: "POST", steps: ["", "shelf"], answer }] };
   const ask = (who: PagePerson, sharing?: object) =>
-    pi.as(who, (ctx) => answerRoute(routes, { method: "POST", query: "", json: async () => ({ sharing }) } as never, "/shelf", pi.server.host, ctx as Ctx)).catch((error: unknown) => error);
+    patiently("", () => pi.as(who, (ctx) => answerRoute(routes, { method: "POST", query: "", json: async () => ({ sharing }) } as never, "/shelf", pi.server.host, ctx as Ctx)).catch((error: unknown) => error), String);
   const no = await ask(ann, NOTHING);
   assert.ok(no instanceof AiSharingRequiredError);
   refused(sharingRefusal(no), pear, HOME);

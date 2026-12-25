@@ -146,17 +146,17 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
     expect(existsSync(join(fx.root, "place"))).toBe(false);
   });
 
-  test.each([[27, false], [28, true]])("with %d GB free the machine's compile cache and the second simulator stay: %s", (free, stays) => {
+  test.each([[27, false], [28, true]])("with %d GB free the machine's compile cache and the second simulator stay, else one shard gets twice the time: %s", (free, stays) => {
     const fx = fixture();
     const blob = join(fx.home, "Library", "Caches", "oppi-xcode", "Xcode-1.app", "cas", "blob");
     mkdirSync(dirname(blob), { recursive: true });
     writeFileSync(blob, "");
     writeFileSync(join(fx.state, "free"), `${free}\n`);
-    fx.runner(`echo "cache: \${OPPI_SIM_POOL_COMPILATION_CACHE:-on}, simulators: $OPPI_UNIT_SHARDS"\n`);
-    const result = fx.lane({ OPPI_XCODE_CACHE_DIR: "", OPPI_SIM_POOL_COMPILATION_CACHE: "" });
+    fx.runner(`echo "cache: \${OPPI_SIM_POOL_COMPILATION_CACHE:-on}, simulators: $OPPI_UNIT_SHARDS, shard cap: \${OPPI_UNIT_SHARD_TIMEOUT:-900}"\n`);
+    const result = fx.lane({ OPPI_XCODE_CACHE_DIR: "", OPPI_SIM_POOL_COMPILATION_CACHE: "", OPPI_UNIT_SHARD_TIMEOUT: "" });
     expect(result.code).toBe(0);
     expect(existsSync(blob)).toBe(stays);
-    expect(result.out).toContain(stays ? "cache: on, simulators: 2" : "cache: 0, simulators: 1");
+    expect(result.out).toContain(stays ? "cache: on, simulators: 2, shard cap: 900" : "cache: 0, simulators: 1, shard cap: 1800");
   });
 
   test("a runner that ran no test is red, not not-run", () => {
@@ -227,13 +227,13 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
   test.each([
     ["another app run holds the lock", false, "another app run held the machine"],
     ["a build that takes no lock is running, without keeping the lock from it", true, "another build or suite was running"],
-  ] as const)("waits its turn only within the limit when %s", async (_name, others, reason) => {
+  ] as const)("waits its turn only within the wait limit, and says so, when %s", async (_name, others, reason) => {
     const fx = fixture();
     fx.runner("true\n");
     if (others) writeFileSync(join(fx.state, "others"), "");
     const holder = others ? undefined : Bun.spawn(["lockf", "-k", join(fx.home, "app.lock"), "sleep", "60"]);
     await fx.until(() => others || existsSync(join(fx.home, "app.lock")));
-    const lane = fx.start(["lane", "--", "bun", "scripts/unit-shards.ts"], { OPPI_APP_RUN_LIMIT: "9" });
+    const lane = fx.start(["lane", "--", "bun", "scripts/unit-shards.ts"], { OPPI_APP_RUN_WAIT: "9" });
     if (others) {
       await fx.until(() => existsSync(join(fx.home, "app.lock")));
       expect(Bun.spawnSync(["lockf", "-s", "-k", "-t", "7", join(fx.home, "app.lock"), "true"]).exitCode).toBe(0);
@@ -241,7 +241,17 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
     const result = { code: await lane.exited, out: await new Response(lane.stdout).text() };
     holder?.kill();
     expect(result.code).toBe(75);
-    expect(result.out).toMatch(new RegExp(`${reason}|reached the limit of \\d+s before any test started`));
+    expect(result.out).toMatch(new RegExp(`^\\[app-run\\] NOT RUN: its turn did not come within the wait limit of \\d+s: ${reason}$`, "m"));
+  });
+
+  test("its run limit counts from its turn: a wait before it takes nothing from it", async () => {
+    const fx = fixture();
+    fx.runner(`echo "[unit-shards] shard-1: ${TESTS_STARTED}"; sleep 5\n`);
+    const holder = Bun.spawn(["lockf", "-k", join(fx.home, "app.lock"), "sleep", "10"]);
+    await fx.until(() => existsSync(join(fx.home, "app.lock")));
+    const lane = fx.start(["lane", "--", "bun", "scripts/unit-shards.ts"], { OPPI_APP_RUN_LIMIT: "12" });
+    expect({ code: await lane.exited, out: await new Response(lane.stdout).text() }).toMatchObject({ code: 0, out: expect.stringMatching(/its turn came after \d+s/) });
+    await holder.exited;
   });
 
   test("at the limit the job there ends too", async () => {
@@ -249,15 +259,15 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
     fx.waits(`echo "[unit-shards] shard-1: ${TESTS_STARTED}"`);
     const late = fx.lane({ OPPI_APP_RUN_LIMIT: "6" });
     expect(late.code).toBe(75);
-    expect(late.out).toMatch(/^\[app-run\] NOT RUN: reached the limit of \d+s while testing, so perhaps a test hangs: 0 shards had passed with 0 tests$/m);
+    expect(late.out).toMatch(/^\[app-run\] NOT RUN: reached the run limit of 6s while testing, so perhaps a test hangs: 0 shards had passed with 0 tests$/m);
     expect(gone(Number(fx.read("pid")))).toBe(true);
   });
 
   test("the reason at the limit tells a possible hang from a missing simulator, with the tests that had passed", () => {
     const shards = "[unit-shards] 3 shards from x.xctestrun\n";
-    expect(limitReason(900, shards)).toBe("reached the limit of 900s before any test started");
+    expect(limitReason(900, shards)).toBe("reached the run limit of 900s before any test started");
     const started = `${shards}[unit-shards] shard-1: ${TESTS_STARTED}\n[unit-shards] shard 1/3: PASS exit=0 tests=120 60s output=/x\n[unit-shards] shard 3/3: PASS exit=0 tests=30 61s output=/y\n`;
-    expect(limitReason(900, started)).toBe("reached the limit of 900s while testing, so perhaps a test hangs: 2 shards had passed with 150 tests");
+    expect(limitReason(900, started)).toBe("reached the run limit of 900s while testing, so perhaps a test hangs: 2 shards had passed with 150 tests");
   });
 
   test("killing the lane ends the job there and frees its lock", async () => {
