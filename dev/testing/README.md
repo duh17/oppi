@@ -52,7 +52,7 @@ The `roam-plugins` lane (`scripts/roam-plugins.ts`; its header has the variables
 
 - **Touched:** a file in its folder. The shared server code, protocol and server packages touch every plugin. Markdown and `LICENSE` alone touch none. A plugin whose tests load another (`oppi-roam` loads `oppi-usage`, `oppi-schedule` loads `oppi-roam`) is not touched by it.
 - **How:** one after another in the `server-full` slot, on Pi Roam's own Node, page tests in Google Chrome.
-- **Red:** a failed check, one that ran no test, or one not over after 15 minutes; then it names the test files still running and ends every process the check started.
+- **Red:** a failed check, one that has tests and ran none, or one not over after 15 minutes; then it names the test files still running and ends every process the check started.
 - **`NOT RUN`:** no such Node, a failed `npm install`, no Chrome. The gate passes, says so at its end, does not cache it, and the queue records it. No later run makes up for it.
 
 ## App tests: before and after a landing

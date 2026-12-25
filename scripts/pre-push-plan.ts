@@ -185,7 +185,9 @@ const ROAM_PLUGIN_INPUT = /^(?:server\/src\/shared\/|protocol\/|server\/package(
 function touchedRoamPlugins(path: string, plugins: readonly string[]): readonly string[] {
   if (path.endsWith(".md") || basename(path) === "LICENSE") return [];
   if (ROAM_PLUGIN_INPUT.test(path)) return plugins;
-  return plugins.filter((plugin) => path.startsWith(`pi-extensions/${plugin}/`));
+  // A test of oppi-roam runs the example.
+  const example = path.startsWith("pi-extensions/example-recipes/");
+  return plugins.filter((plugin) => path.startsWith(`pi-extensions/${plugin}/`) || (example && plugin === "oppi-roam"));
 }
 
 /** Targets whose sources no OppiTests file can import. */

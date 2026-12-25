@@ -3,7 +3,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // npm starts twice in each run, and one run waits for its time limit.
 setDefaultTimeout(90_000);
@@ -48,11 +48,14 @@ function fixture(plugins: Record<string, { manifest: object; files?: Record<stri
   spawnSync("git", ["init", "--quiet", root]);
   for (const [name, { manifest, files = {} }] of Object.entries(plugins)) {
     const folder = join(root, "pi-extensions", name);
-    mkdirSync(join(folder, "test"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "plugin.json"), "{}");
     // An optional peer: npm installs nothing for it.
     writeFileSync(join(folder, "package.json"), JSON.stringify({ name, peerDependencies: { "@earendil-works/pi-roam": "*" }, peerDependenciesMeta: { "@earendil-works/pi-roam": { optional: true } }, ...manifest }));
-    for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), text);
+    }
   }
   const release = join(root, "release");
   mkdirSync(join(release, "node", "bin"), { recursive: true });
@@ -129,11 +132,16 @@ test("without Pi Roam's Node, its packages or a browser a plugin is not run; the
   expect(noBrowser.out).toContain("[roam-plugins] NOT RUN: orchard: page tests NOT RUN: no browser at");
 });
 
-test("a check that ran no test is red", () => {
+test("a check that has tests and ran none is red", () => {
   const fx = fixture({
-    garden: { manifest: { scripts: { check: "node --test \"test/*.test.mjs\"" } } },
-    orchard: { manifest: { scripts: { check: "true" } } },
+    garden: { manifest: { scripts: { check: "node --test \"test/*.test.mjs\"" } }, files: { "test/README": "" } },
+    orchard: { manifest: { scripts: { check: "true", test: "node --test" } } },
+    meadow: { manifest: { scripts: { check: "true" } } },
   });
+  const without = fx.run(["meadow"]);
+  expect(without.out).toContain("[roam-plugins] meadow: passed");
+  expect(without.out).toContain("no tests of its own");
+  expect(without.code).toBe(0);
   for (const plugin of ["garden", "orchard"]) {
     const run = fx.run([plugin]);
     expect(run.out).toContain(`[roam-plugins] ${plugin}: FAILED: no test ran`);

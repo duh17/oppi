@@ -4,7 +4,7 @@
 //   bun scripts/roam-plugins.ts <plugin folder>...        from the repository's root
 //   bun scripts/roam-plugins.ts --nodes <plugin folder>...   the Node version each would run on, for the hook's cache key
 //
-// Exit 0: every plugin passed. 1: one is red, or ran no test (the rest is not started). 75 (NOT_RUN): none is red, but one could not be
+// Exit 0: every plugin passed. 1: one is red, or has tests and ran none (the rest is not started). 75 (NOT_RUN): none is red, but one could not be
 // checked; its `[roam-plugins] NOT RUN: <plugin>: <why>` is what batch-gate.ts copies into the land queue's record.
 //
 // The checks run with the Node of the Pi Roam a plugin is built against, first in PATH: OPPI_ROAM_DEV_RELEASE, an
@@ -194,6 +194,11 @@ async function check(plugin: string, known: string[], log: string): Promise<bool
   const text = readFileSync(log, "utf8");
   if (run.code === 0) {
     const counts = [...text.matchAll(/^ℹ (tests|pass|fail|skipped) (\d+)$/gm)].slice(-4).map(([, name, count]) => `${name} ${count}`);
+    // The example has no tests of its own, one of oppi-roam runs it. Whoever has a `test` script must have run some.
+    if (JSON.parse(readFileSync(join(folder, "package.json"), "utf8")).scripts?.test === undefined && !existsSync(join(folder, "test"))) {
+      say(`${plugin}: passed in ${seconds} s (it has no tests of its own)`);
+      return true;
+    }
     if (!Number([...text.matchAll(/^ℹ tests (\d+)$/gm)].at(-1)?.[1] ?? 0)) {
       say(`${plugin}: FAILED: no test ran in ${seconds} s; full log: ${log}`);
       return false;
