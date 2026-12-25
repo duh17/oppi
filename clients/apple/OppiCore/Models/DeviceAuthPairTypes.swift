@@ -47,6 +47,8 @@ struct PairingApprovalRequired: Decodable, Equatable, Sendable {
 
 /// What this device shows while its pairing request waits for a yes.
 struct PairingWait: Hashable, Sendable {
+    /// The host the request went to, not a name the server or its link gives.
+    let host: String
     /// Epoch milliseconds.
     let expiresAt: Int64
     /// This request's code, to compare with the one on the approving device.

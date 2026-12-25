@@ -25,8 +25,7 @@ final class AppRootViewController: UIViewController {
 #endif
     private var content: UIViewController?
     private var contentKind: Content?
-    private var pairingWaitCover: PairingWaitCoverViewController?
-    private var pairingWait: PairingWait?
+    private var pairingWaitWindow: UIWindow?
     private weak var resourceChoiceAlert: UIAlertController?
     private var resourceChoiceShown: [String]?
     /// Workspace creation the shell starts (`oppi://workspace`, the guided first workspace):
@@ -84,6 +83,7 @@ final class AppRootViewController: UIViewController {
             controller.root.themeStore.followSystemAppearance(from: controller)
         }
         PairingApprovalController.shared.startSyncing(coordinator: root.coordinator)
+        root.opener.onInvitePairingWaitChange = { [weak self] in self?.showPairingWait($0) }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -93,6 +93,8 @@ final class AppRootViewController: UIViewController {
         phoneToolsApprovals.anchorDidAppear()
         workspaceCreation.anchorDidAppear()
         modals.anchorDidAppear()
+        // So does a pairing that waited before this root was there to show it.
+        if pairingWaitWindow == nil { showPairingWait(root.opener.invitePairingWait) }
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -124,8 +126,7 @@ final class AppRootViewController: UIViewController {
         // A Quick Session parked during launch/onboarding can run now that the
         // root shows the shell.
         root.opener.presentationDidUpdate()
-        showPairingWait(root.opener.invitePairingWait)
-        // The App Lock cover sits in its own window above this one.
+        // The App Lock cover sits in its own window above these.
         view.accessibilityElementsHidden = AppLockService.shared.isLocked
         showResourceChoice(root.opener.pendingResourceReferenceChoice)
     }
@@ -202,19 +203,39 @@ final class AppRootViewController: UIViewController {
         return screen
     }
 
+    /// The wait has a window of its own: whoever approves goes by what this
+    /// device shows, so no sheet or full-screen modal, open already or
+    /// presented meanwhile, may hide it.
     private func showPairingWait(_ wait: PairingWait?) {
-        guard wait != pairingWait else { return }
-        pairingWait = wait
-        if let pairingWaitCover {
-            unembed(pairingWaitCover)
-            self.pairingWaitCover = nil
+        let main = view.window ?? navigation.window
+        guard let wait else {
+            guard let window = pairingWaitWindow else { return }
+            pairingWaitWindow = nil
+            if window.isKeyWindow { main?.makeKey() }
+            window.isHidden = true
+            return
         }
-        guard let wait else { return }
         let cover = PairingWaitCoverViewController(wait: wait) { [weak opener = app.root.opener] in
             opener?.cancelInvitePairing()
         }
-        embed(cover, at: view.subviews.count)
-        pairingWaitCover = cover
+        if let pairingWaitWindow {
+            pairingWaitWindow.rootViewController = cover
+            return
+        }
+        guard let main, let scene = main.windowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .normal + 1
+        window.overrideUserInterfaceStyle = root.themeStore.userInterfaceStyle
+        window.accessibilityViewIsModal = true
+        window.rootViewController = cover
+        pairingWaitWindow = window
+        // The keyboard's window sits above this one.
+        main.endEditing(true)
+        window.isHidden = false
+        // A hardware keyboard must not reach the screens behind.
+        guard !AppLockService.shared.isLocked else { return }
+        window.makeKey()
+        UIAccessibility.post(notification: .screenChanged, argument: cover.view)
     }
 
     private func embed(_ child: UIViewController, at index: Int) {

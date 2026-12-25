@@ -1,14 +1,15 @@
 import UIKit
 
 /// Waiting chrome while another paired device approves this enrollment:
-/// a spinner, the message, the request's code when the server sent one, a
-/// countdown, and Cancel when `onCancel` is set.
+/// a spinner, the message, the host asked, the request's code when the server
+/// sent one, a countdown, and Cancel when `onCancel` is set.
 /// The countdown ticks from `show(_:)` while the view is visible in a
 /// window. The app-level cover and the SSH setup list row both host this view.
 @MainActor
 final class PairingApprovalWaitingView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let messageLabel = UILabel()
+    private let hostLabel = UILabel()
     private let codeLabel = UILabel()
     private let countdownLabel = UILabel()
     private let cancelButton = UIButton(configuration: .plain())
@@ -31,6 +32,13 @@ final class PairingApprovalWaitingView: UIView {
         messageLabel.textAlignment = .center
         messageLabel.accessibilityIdentifier = "pairing.waiting.message"
 
+        // One line whatever its length; both ends of a host say whose it is.
+        hostLabel.font = .scaled(.subheadline)
+        hostLabel.adjustsFontForContentSizeCategory = true
+        hostLabel.lineBreakMode = .byTruncatingMiddle
+        hostLabel.textAlignment = .center
+        hostLabel.accessibilityIdentifier = "pairing.waiting.host"
+
         codeLabel.font = .scaled(.largeTitle, .bold, monospacedDigits: true)
         codeLabel.adjustsFontForContentSizeCategory = true
         codeLabel.numberOfLines = 0
@@ -48,7 +56,7 @@ final class PairingApprovalWaitingView: UIView {
         cancelButton.isHidden = true
         cancelButton.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .primaryActionTriggered)
 
-        let stack = UIStackView(arrangedSubviews: [spinner, messageLabel, codeLabel, countdownLabel, cancelButton])
+        let stack = UIStackView(arrangedSubviews: [spinner, messageLabel, hostLabel, codeLabel, countdownLabel, cancelButton])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
@@ -73,6 +81,8 @@ final class PairingApprovalWaitingView: UIView {
         messageLabel.text = code == nil
             ? String(localized: "Waiting for approval on your other device")
             : String(localized: "Say yes on your computer or on your other device only if it shows this code.")
+        hostLabel.text = wait?.host
+        hostLabel.isHidden = wait == nil
         codeLabel.text = code.map(Self.grouped)
         codeLabel.accessibilityLabel = code.map { String(localized: "Code \(Self.spoken($0))") }
         codeLabel.isHidden = code == nil
@@ -87,6 +97,7 @@ final class PairingApprovalWaitingView: UIView {
     func apply(colors: ComposerThemeColors) {
         spinner.color = colors.comment
         messageLabel.textColor = colors.fg
+        hostLabel.textColor = colors.comment
         codeLabel.textColor = colors.fg
         countdownLabel.textColor = colors.comment
         cancelButton.configuration?.baseForegroundColor = colors.blue
@@ -139,7 +150,8 @@ final class PairingApprovalWaitingView: UIView {
     }
 }
 
-/// An invite waiting for approval on the user's other device covers the app.
+/// An invite waiting for approval on the user's other device covers the app,
+/// sheets included (`AppRootViewController` gives it its own window).
 @MainActor
 final class PairingWaitCoverViewController: UIViewController {
     private let wait: PairingWait
@@ -153,6 +165,13 @@ final class PairingWaitCoverViewController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// The App Lock cover is above this window: VoiceOver reads only the cover
+    /// while the app is locked, from the first moment of a wait that starts then.
+    override func updateProperties() {
+        super.updateProperties()
+        view.accessibilityElementsHidden = AppLockService.shared.isLocked
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

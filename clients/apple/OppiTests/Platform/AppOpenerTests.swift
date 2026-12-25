@@ -1323,7 +1323,29 @@ struct AppOpenerTests {
         harness.opener.follow(.invite(url))
         await harness.settle()
 
-        #expect(harness.connection("server-a").extensionToast == "Unsupported invite link format")
+        #expect(harness.connection("server-a").extensionToast == "This is not an Oppi pairing link.")
+    }
+
+    @Test func aNewerInviteEndsTheWaitOfTheOneBefore() async throws {
+        // The newer link has no pairing in it, so only taking over ends the wait.
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.addSession("child", workspaceId: "w1", to: "server-a")
+        let attempt = harness.opener.invitePairingGate.beginIncoming()
+        harness.opener.invitePairingGate.markStarted(attempt)
+        let pairing = Task { @MainActor in _ = try? await Task.sleep(for: .seconds(60)) }
+        harness.opener.invitePairingTask = pairing
+        harness.opener.invitePairingWait = PairingWait(host: "studio.example.com", expiresAt: 4_102_444_800_000, approvalCode: "482913")
+
+        harness.opener.follow(.invite(try #require(URL(string: "oppi://connect?v=3&invite=bogus"))))
+        await harness.settle()
+
+        #expect(harness.opener.invitePairingWait == nil)
+        #expect(pairing.isCancelled, "only a cancelled attempt revokes a credential that still arrives")
+        #expect(!harness.opener.invitePairingGate.inFlight)
+
+        harness.opener.follow(.session(SessionOpen(serverId: "server-a", sessionId: "child", origin: .external)))
+        await harness.settle()
+        harness.expectSessionRoute(serverId: "server-a", sessionId: "child")
     }
 
     @Test func sessionRequestDuringInviteBootstrapOpensAfterItFinishes() async throws {
@@ -1384,7 +1406,7 @@ struct AppOpenerTests {
 
         release.resume()
         await harness.settle()
-        #expect(harness.connection("server-a").extensionToast == "Unsupported invite link format")
+        #expect(harness.connection("server-a").extensionToast == "This is not an Oppi pairing link.")
     }
 
     /// Another server becomes active while the paired one's lists are read: each list keeps its own.
@@ -1424,7 +1446,7 @@ struct AppOpenerTests {
 
         #expect(await harness.appLock.unlock())
         await harness.settle()
-        #expect(harness.connection("server-a").extensionToast == "Unsupported invite link format")
+        #expect(harness.connection("server-a").extensionToast == "This is not an Oppi pairing link.")
     }
 
     @Test func quickSessionWaitsForUnlock() async throws {

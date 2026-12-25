@@ -118,6 +118,38 @@ struct ServerPagePaneSidebarTests {
         #expect(!shell.drawer.canToggleSidebar, "⌃⌘S waits for the root, as the button does")
     }
 
+    /// Settings, a place of the shell, goes with the pairing pages over it: who comes from a link
+    /// lands in the chats, with the whole navigation bar.
+    @Test func aPairingByLinkOverSettingsLandsInTheChatsWithTheDrawerButton() async throws {
+        let shell = try ShellWindow(size: CGSize(width: 402, height: 874), horizontalSizeClass: .compact)
+        defer { shell.hide() }
+        shell.root.navigation.window = shell.window
+        shell.root.navigation.open(.place(.utility(.appSettings)))
+        #expect(await shell.settles { shell.stack.topViewController is SettingsRootViewController })
+
+        let settings = try #require(shell.stack.topViewController)
+        let addServer = OnboardingViewController(root: shell.root, mode: .addServer, canScan: false)
+        Router.present(addServer, presentation: .sheet, from: settings, theme: shell.root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            addServer.view.window != nil && !addServer.isBeingPresented
+        })
+        let entry = ManualEntryViewController(deviceModel: "iPhone") { _, _ in }
+        Router.present(entry, presentation: .sheet.inNavigation(), from: addServer, theme: shell.root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            entry.view.window != nil && entry.navigationController?.isBeingPresented == false
+        })
+
+        await shell.root.opener.showPaired(InviteEnrollment(serverId: "sha256:paired", name: "Studio", selected: true))
+
+        #expect(await shell.settles {
+            shell.stack.viewControllers.count == 1 && shell.stack.topViewController is SessionInboxViewController
+        }, "All Sessions is the one screen")
+        #expect(shell.controller.presentedViewController == nil, "a pairing page is still open")
+        #expect(await shell.settles {
+            shell.stack.topViewController?.navigationItem.mainPaneSidebarItem != nil
+        }, "All Sessions has no sidebar button")
+    }
+
     @Test func aWideStackOpensTheDrawerFromAPushedScreen() async throws {
         let shell = try ShellWindow(size: CGSize(width: 744, height: 1133), horizontalSizeClass: .regular)
         defer { shell.hide() }

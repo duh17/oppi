@@ -581,8 +581,10 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 )
             }
         case "onboarding-add-server", "onboarding-tailscale":
-            // The simulator has no camera; show Scan QR Code as a phone would.
+            // The simulator has no camera; show scanning as a phone would.
             return OnboardingViewController(root: root, mode: .addServer, canScan: true)
+        case "onboarding-first-run":
+            return OnboardingViewController(root: root, canScan: true)
         case "pairing-approval":
             return stack { PairingApprovalPreviewScreen(root: root) }
         // Shell routes the router hosts directly: search lives in its bar.

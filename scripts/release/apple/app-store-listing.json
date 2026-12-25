@@ -74,7 +74,7 @@
       "Oppi is a native app for Pi, the open-source MIT coding agent (pi.dev), on the user's own Mac or Linux server. No account; no desktop mirroring.",
       "",
       "REVIEWER ACCESS (synthetic data)",
-      "1. In Oppi, tap Enter manually, keep Code selected, type review.oppi.chaosdonkey.dev and code <FILL: review code>. It pairs up to 3 devices until <FILL: code expiry date>; a pairing lasts.",
+      "1. In Oppi, tap More Ways to Connect, then Enter manually, keep Code selected, type review.oppi.chaosdonkey.dev and code <FILL: review code>. It pairs up to 3 devices until <FILL: code expiry date>; a pairing lasts.",
       "2. Oppi opens on the demo server. Pinned > What Oppi can draw is seven short pages. Or Pinned > Start here and say \"show me around\": Guide gives a nine-step tour with live tries. Allow OpenRouter when asked.",
       "If the code fails, reply in Resolution Center for a new one.",
       "Guide with screenshots: https://review.oppi.chaosdonkey.dev/guide/",

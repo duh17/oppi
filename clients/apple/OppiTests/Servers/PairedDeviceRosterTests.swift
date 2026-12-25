@@ -108,7 +108,7 @@ struct PairedDeviceRosterTests {
 
         #expect(rows[0].pairingMethod == "invite")
         #expect(rows[0].pairingSource == "100.64.0.7")
-        #expect(rows[0].caption.contains("Invite"))
+        #expect(rows[0].caption.contains("Code or link"))
         #expect(rows[0].caption.contains("100.64.0.7"))
         #expect(rows[0].caption.contains("Enrolled"))
         #expect(!rows[0].caption.hasPrefix("This device"))
@@ -133,7 +133,7 @@ struct PairedDeviceRosterTests {
         #expect(rows[0].pairingMethod == nil)
         #expect(rows[0].pairingSource == nil)
         #expect(rows[0].caption.hasPrefix("Enrolled"))
-        #expect(!rows[0].caption.contains("Invite"))
+        #expect(!rows[0].caption.contains("Code or link"))
         #expect(!rows[0].caption.contains("This device"))
     }
 }

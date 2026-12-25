@@ -8,35 +8,79 @@ enum OnboardingMode {
     case addServer
 }
 
-/// Idle pairing choices on first-run and Add Server onboarding.
+/// Idle pairing choices on first-run and Add Server onboarding: Pi Roam first,
+/// then two rows that open further choices in place.
 enum OnboardingIdlePairingCTA: Equatable {
+    /// The QR code Pi Roam's Settings → Oppi shows. The scanner reads every
+    /// Oppi code, whoever made it.
+    case scanRoamCode
+    /// In place of scanning on a device that can't: the link beside that code.
+    case enterRoamLink
+    /// Opens the choices for a computer that runs, or will run, `oppi-server`.
+    case oppiServer
+    /// Opens the remaining choices.
+    case moreWays
+
     /// Tailscale, then a machine, then install and pair: no terminal needed.
     case setUpComputer
     /// The QR code `oppi pair` shows on a computer that already runs the server.
     case scanQR
+    /// The public guide to installing and pairing an Oppi server.
+    case setupGuide
+
     /// A server address and pairing code, or a pasted pairing link or
     /// `oppi pair --json` output.
     case enterManually
+    /// Oppi without a computer (`AppState.chooseLocalMode`).
+    case withoutComputer
 
-    /// Scanning needs a camera, so without one the screen offers set-up and
-    /// manual entry only.
+    /// The rows that always show. Scanning needs a camera, so without one the
+    /// first row enters Pi Roam's link by hand.
     static func visible(canScan: Bool) -> [Self] {
-        canScan ? [.setUpComputer, .scanQR, .enterManually] : [.setUpComputer, .enterManually]
+        [canScan ? .scanRoamCode : .enterRoamLink, .oppiServer, .moreWays]
     }
+
+    /// The choices this row opens under itself; none for a row that acts.
+    func choices(canScan: Bool, mode: OnboardingMode) -> [Self] {
+        switch self {
+        case .oppiServer:
+            canScan ? [.setUpComputer, .scanQR, .setupGuide] : [.setUpComputer, .setupGuide]
+        case .moreWays:
+            // Add Server starts from a server or from the local home already.
+            mode == .initial ? [.enterManually, .withoutComputer] : [.enterManually]
+        case .scanRoamCode, .enterRoamLink, .setUpComputer, .scanQR, .setupGuide, .enterManually, .withoutComputer:
+            []
+        }
+    }
+
+    var opensChoices: Bool { self == .oppiServer || self == .moreWays }
 
     var title: String {
         switch self {
+        case .scanRoamCode: String(localized: "Scan the Code from Pi Roam")
+        case .enterRoamLink: String(localized: "Enter the Link from Pi Roam")
+        case .oppiServer: String(localized: "I Have an Oppi Server")
+        case .moreWays: String(localized: "More Ways to Connect")
         case .setUpComputer: String(localized: "Set Up a Computer")
         case .scanQR: String(localized: "Scan QR Code")
+        case .setupGuide: String(localized: "How to set up the server")
         case .enterManually: String(localized: "Enter manually")
+        case .withoutComputer: String(localized: "Continue Without a Computer")
         }
+    }
+
+    /// What Continue Without a Computer gives you (`LocalHomeViewController`).
+    var subtitle: String? {
+        self == .withoutComputer
+            ? String(localized: "Dictate text to edit, copy and share, on this device or through your own dictation server")
+            : nil
     }
 
     var systemImage: String? {
         switch self {
         case .setUpComputer: "desktopcomputer"
-        case .scanQR: "qrcode.viewfinder"
-        case .enterManually: nil
+        case .scanRoamCode, .scanQR: "qrcode.viewfinder"
+        case .enterRoamLink, .oppiServer, .moreWays, .setupGuide, .enterManually, .withoutComputer: nil
         }
     }
 
@@ -44,7 +88,11 @@ enum OnboardingIdlePairingCTA: Equatable {
         switch self {
         case .setUpComputer:
             String(localized: "Finds your Mac or Linux computer through Tailscale and sets up the Oppi server on it")
-        case .scanQR, .enterManually:
+        case .setupGuide:
+            String(localized: "Opens the public server setup and pairing guide")
+        case .withoutComputer:
+            String(localized: "You can connect a computer later.")
+        case .scanRoamCode, .enterRoamLink, .oppiServer, .moreWays, .scanQR, .enterManually:
             nil
         }
     }
@@ -52,9 +100,15 @@ enum OnboardingIdlePairingCTA: Equatable {
     /// `onboarding.tailscale` predates the Set Up a Computer label; UI tests use it.
     var accessibilityIdentifier: String {
         switch self {
+        case .scanRoamCode: "onboarding.scanRoamCode"
+        case .enterRoamLink: "onboarding.enterRoamLink"
+        case .oppiServer: "onboarding.oppiServer"
+        case .moreWays: "onboarding.moreWays"
         case .setUpComputer: "onboarding.tailscale"
         case .scanQR: "onboarding.scanQR"
+        case .setupGuide: "onboarding.setupHelp"
         case .enterManually: "onboarding.manual"
+        case .withoutComputer: "onboarding.local"
         }
     }
 
@@ -63,13 +117,16 @@ enum OnboardingIdlePairingCTA: Equatable {
         case bordered
         /// A text button under the others.
         case link
+        /// A text button in the card a row opened.
+        case choice
     }
 
     var prominence: Prominence {
         switch self {
-        case .setUpComputer: .primary
-        case .scanQR: .bordered
-        case .enterManually: .link
+        case .scanRoamCode, .enterRoamLink: .primary
+        case .oppiServer: .bordered
+        case .moreWays: .link
+        case .setUpComputer, .scanQR, .setupGuide, .enterManually, .withoutComputer: .choice
         }
     }
 }
@@ -135,7 +192,7 @@ struct OnboardingPairingFailure: Equatable {
     func hint(deviceModel: String) -> String? {
         switch recovery {
         case .newCode:
-            String(localized: "On your computer, run oppi pair for a new code, or choose Set Up a Computer.")
+            String(localized: "Get a new code on your computer: in Pi Roam under Settings, Oppi, or with oppi pair on an Oppi server.")
         case .reachability:
             String(localized: "Check that this \(deviceModel) and the computer are on the same network, or that Tailscale is on for both. Then try again.")
         case .confirmTrust:
@@ -148,9 +205,9 @@ struct OnboardingPairingFailure: Equatable {
 
 // MARK: - Screen
 
-/// The first-run and Add Server screen: what Oppi is, then the ways to pair a
-/// server. First run embeds it as the app root's content; Add Server
-/// presents it as a sheet, which closes itself after pairing or Cancel.
+/// The first-run and Add Server screen: the sentence that sets Oppi up from Pi
+/// Roam, then the ways to pair. First run embeds it as the app root's content;
+/// Add Server presents it as a sheet, which closes itself after pairing or Cancel.
 @MainActor
 final class OnboardingViewController: UIViewController, RouterModalContainer {
     var onDismissed: (() -> Void)?
@@ -185,10 +242,14 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private var pairingGeneration: UInt64 = 0
     /// The last attempt's credentials, for Retry.
     private var lastCredentials: ServerCredentials?
-    private weak var computerSetupScreen: UIViewController?
+    /// The page a choice opened last: the scanner, manual entry, or computer set-up.
+    private weak var openPage: UIViewController?
 
     private let scrollView = UIScrollView()
-    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let taglineLabel = UILabel()
+    private let roamCard = OnboardingRoamCard()
+    /// Heads the Oppi server choices.
     private let prerequisiteLabel = UILabel()
     private let pairingSpinner = UIActivityIndicatorView(style: .medium)
     private let pairingLabel = UILabel()
@@ -199,10 +260,12 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private let failureCard = OnboardingFailureCard()
     private let choicesStack = UIStackView()
     private var choiceButtons: [(cta: OnboardingIdlePairingCTA, button: UIButton)] = []
-    private let helpButton = UIButton(configuration: .plain())
+    /// The card each `opensChoices` row shows under itself.
+    private var choiceCards: [(cta: OnboardingIdlePairingCTA, card: UIView)] = []
+    /// The row whose card is open; one at a time.
+    private var openRow: OnboardingIdlePairingCTA? { didSet { setNeedsUpdateProperties() } }
+    private let roamHelpButton = UIButton(configuration: .plain())
     private let leaveButton = UIButton(configuration: .plain())
-    /// First run only: Oppi without a computer (`AppState.chooseLocalMode`).
-    private let localButton = UIButton(configuration: .plain())
 
     /// `canScan` defaults to whether this device can scan; screenshot previews
     /// pass true, since the simulator has no camera.
@@ -267,24 +330,39 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         let colors = ComposerThemeColors(palette: palette)
         view.backgroundColor = colors.bg
 
+        titleLabel.textColor = colors.fg
+        taglineLabel.textColor = colors.comment
         prerequisiteLabel.textColor = colors.comment
+        roamCard.apply(colors: colors)
         pairingSpinner.color = colors.comment
         pairingLabel.textColor = colors.fg
         connectedLabel.attributedText = Self.symbolText(
             root.windowConnection?.apiClient == nil ? String(localized: "Paired") : String(localized: "Connected"),
-            symbol: "checkmark.circle.fill",
+            icon: .icon(.statusConnected),
             color: colors.green,
             font: .scaled(.headline, .semibold)
         )
         waitingView.apply(colors: colors)
         for (cta, button) in choiceButtons {
-            button.configuration = Self.configuration(for: cta, colors: colors)
+            button.configuration = Self.configuration(
+                for: cta,
+                isOpen: cta == openRow,
+                colors: colors,
+                traits: traitCollection
+            )
+            if cta.opensChoices {
+                button.accessibilityExpandedStatus = cta == openRow ? .expanded : .collapsed
+            }
         }
-        helpButton.configuration = Self.linkConfiguration(
-            String(localized: "How to set up the server"),
-            color: colors.blue
+        for (cta, card) in choiceCards {
+            card.backgroundColor = colors.bgHighlight
+            card.isHidden = cta != openRow
+        }
+        roamHelpButton.configuration = Self.linkConfiguration(
+            String(localized: "What is Pi Roam?"),
+            color: colors.blue,
+            traits: traitCollection
         )
-        localButton.configuration = Self.localConfiguration(colors: colors)
         applyLeaveButton(colors: colors)
         applyPhase(colors: colors)
     }
@@ -292,35 +370,27 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     // MARK: Layout
 
     private func buildHierarchy() {
-        iconView.image = InstalledAppIcon.image
-            ?? UIImage(systemName: "bubble.left.and.text.bubble.right.fill")
-        iconView.contentMode = .scaleAspectFit
-        iconView.layer.cornerRadius = 22
-        iconView.layer.cornerCurve = .continuous
-        iconView.clipsToBounds = true
-        // The screen's heading for VoiceOver; the icon is the only visible "Oppi".
-        iconView.isAccessibilityElement = true
-        iconView.accessibilityLabel = "Oppi"
-        iconView.accessibilityTraits = .header
-        NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 96),
-            iconView.heightAnchor.constraint(equalToConstant: 96),
-        ])
-
-        prerequisiteLabel.text = String(
-            localized: "Pi runs on your own Mac or Linux computer. Set it up from here, or install Oppi there yourself and scan the pairing code it shows."
-        )
+        titleLabel.text = "Oppi"
+        titleLabel.font = .scaled(.largeTitle, .bold)
+        titleLabel.accessibilityTraits.insert(.header)
+        titleLabel.accessibilityIdentifier = "onboarding.title"
+        taglineLabel.text = String(localized: "Your Pi, on your \(deviceModel).")
+        taglineLabel.font = .scaled(.body)
+        taglineLabel.accessibilityIdentifier = "onboarding.tagline"
+        prerequisiteLabel.text = canScan
+            ? String(localized: "Pi runs on your own Mac or Linux computer. Set it up from here, or install Oppi there yourself and scan the pairing code it shows.")
+            : String(localized: "Pi runs on your own Mac or Linux computer. Set it up from here, or install Oppi there yourself, then open More Ways to Connect and enter the pairing code it shows.")
         prerequisiteLabel.font = .scaled(.footnote)
         prerequisiteLabel.accessibilityIdentifier = "onboarding.prerequisite"
-        prerequisiteLabel.numberOfLines = 0
-        prerequisiteLabel.textAlignment = .center
-        prerequisiteLabel.adjustsFontForContentSizeCategory = true
+        for label in [titleLabel, taglineLabel, prerequisiteLabel] {
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = true
+        }
 
-        let hero = UIStackView(arrangedSubviews: [iconView, prerequisiteLabel])
+        let hero = UIStackView(arrangedSubviews: [titleLabel, taglineLabel])
         hero.axis = .vertical
-        hero.alignment = .center
-        hero.spacing = 12
-        hero.setCustomSpacing(16, after: iconView)
+        hero.spacing = 8
 
         pairingLabel.text = String(localized: "Pairing…")
         pairingLabel.font = .scaled(.body)
@@ -349,29 +419,28 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
 
         choicesStack.axis = .vertical
         choicesStack.spacing = 12
-        for cta in OnboardingIdlePairingCTA.visible(canScan: canScan) {
-            let button = UIButton(configuration: .plain())
-            button.accessibilityIdentifier = cta.accessibilityIdentifier
-            button.accessibilityHint = cta.accessibilityHint
-            button.addAction(UIAction { [weak self] _ in self?.activate(cta) }, for: .primaryActionTriggered)
-            choicesStack.addArrangedSubview(button)
-            choiceButtons.append((cta, button))
+        roamCard.onShare = { [weak self] button in
+            guard let self else { return }
+            FileSharePresenter.share(text: OnboardingRoamCard.sentence, from: self, sourceItem: button)
         }
-        if mode == .initial {
-            localButton.accessibilityIdentifier = "onboarding.local"
-            localButton.accessibilityHint = String(
-                localized: "Use dictation on this device now. You can connect a computer later."
-            )
-            localButton.addAction(UIAction { [weak self] _ in self?.continueWithoutComputer() }, for: .primaryActionTriggered)
-            choicesStack.addArrangedSubview(localButton)
+        choicesStack.addArrangedSubview(roamCard)
+        for cta in OnboardingIdlePairingCTA.visible(canScan: canScan) {
+            choicesStack.addArrangedSubview(makeButton(for: cta))
+            guard cta.opensChoices else { continue }
+            let card = makeCard(for: cta)
+            choicesStack.addArrangedSubview(card)
+            choiceCards.append((cta, card))
         }
 
-        helpButton.accessibilityIdentifier = "onboarding.setupHelp"
-        helpButton.accessibilityHint = String(localized: "Opens the public server setup and pairing guide")
-        helpButton.addAction(UIAction { [weak self] _ in self?.openSetupGuide() }, for: .primaryActionTriggered)
+        roamHelpButton.accessibilityIdentifier = "onboarding.whatIsPiRoam"
+        roamHelpButton.accessibilityHint = String(localized: "Opens Pi Roam\u{2019}s web page")
+        roamHelpButton.addAction(
+            UIAction { [weak self] _ in self?.open(AppSupportLinks.piRoamURL) },
+            for: .primaryActionTriggered
+        )
         leaveButton.addAction(UIAction { [weak self] _ in self?.leave() }, for: .primaryActionTriggered)
 
-        let footer = UIStackView(arrangedSubviews: [helpButton, leaveButton])
+        let footer = UIStackView(arrangedSubviews: [roamHelpButton, leaveButton])
         footer.axis = .vertical
         footer.alignment = .center
         footer.spacing = 4
@@ -428,6 +497,39 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         ])
     }
 
+    private func makeButton(for cta: OnboardingIdlePairingCTA) -> UIButton {
+        let button = UIButton(configuration: .plain())
+        button.accessibilityIdentifier = cta.accessibilityIdentifier
+        button.accessibilityHint = cta.accessibilityHint
+        button.addAction(UIAction { [weak self] _ in self?.activate(cta) }, for: .primaryActionTriggered)
+        choiceButtons.append((cta, button))
+        return button
+    }
+
+    /// The choices `row` opens, in a card under it.
+    private func makeCard(for row: OnboardingIdlePairingCTA) -> UIView {
+        let stack = UIStackView(
+            arrangedSubviews: row.choices(canScan: canScan, mode: mode).map(makeButton(for:))
+        )
+        if row == .oppiServer {
+            stack.insertArrangedSubview(prerequisiteLabel, at: 0)
+        }
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = UIView()
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+        ])
+        return card
+    }
+
     private func applyPhase(colors: ComposerThemeColors) {
         var showsChoices = false
         var shown: UIView?
@@ -480,13 +582,15 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         // Once paired the screen is closing; there is nothing to leave.
         leaveButton.isHidden = title == nil || phase == .connected
         if let title {
-            leaveButton.configuration = Self.linkConfiguration(title, color: colors.blue)
+            leaveButton.configuration = Self.linkConfiguration(title, color: colors.blue, traits: traitCollection)
         }
     }
 
     private static func configuration(
         for cta: OnboardingIdlePairingCTA,
-        colors: ComposerThemeColors
+        isOpen: Bool,
+        colors: ComposerThemeColors,
+        traits: UITraitCollection
     ) -> UIButton.Configuration {
         var configuration: UIButton.Configuration
         let font: UIFont
@@ -499,24 +603,54 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
                 fg: colors.fg,
                 bg: colors.bg
             )
-            font = .scaled(.headline, .semibold)
+            font = .scaled(.headline, .semibold, traits: traits)
         case .bordered:
             configuration = .bordered()
             configuration.baseForegroundColor = colors.blue
-            font = .scaled(.headline, .semibold)
+            font = .scaled(.headline, .semibold, traits: traits)
         case .link:
             configuration = .plain()
             configuration.baseForegroundColor = colors.blue
-            font = .scaled(.body)
+            font = .scaled(.headline, .semibold, traits: traits)
+        case .choice:
+            configuration = .plain()
+            configuration.baseForegroundColor = colors.blue
+            font = .scaled(.body, traits: traits)
         }
         configuration.title = cta.title
+        configuration.titleAlignment = .center
         configuration.cornerStyle = .capsule
         configuration.buttonSize = .large
         configuration.titleLineBreakMode = .byWordWrapping
+        // At accessibility sizes the words need the whole width, or they break
+        // inside: a symbol that only repeats them goes, a chevron sits under them.
+        let wordsTakeTheWidth = traits.preferredContentSizeCategory.isAccessibilityCategory
         if let symbol = cta.systemImage {
-            configuration.image = UIImage(systemName: symbol)
+            if !wordsTakeTheWidth {
+                configuration.image = UIImage(systemName: symbol)
+                configuration.imagePadding = 8
+                configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: font)
+            }
+        } else if cta.opensChoices {
+            configuration.image = UIImage(systemName: isOpen ? "chevron.down" : "chevron.right")
+            configuration.imagePlacement = wordsTakeTheWidth ? .bottom : .trailing
             configuration.imagePadding = 8
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: font)
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+                font: .scaled(.footnote, .semibold, traits: traits)
+            )
+        }
+        if let subtitle = cta.subtitle {
+            let captionFont = UIFont.scaled(.footnote, traits: traits)
+            let captionColor = colors.comment
+            configuration.subtitle = subtitle
+            configuration.titlePadding = 2
+            configuration.subtitleLineBreakMode = .byWordWrapping
+            configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = captionFont
+                outgoing.foregroundColor = captionColor
+                return outgoing
+            }
         }
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
@@ -526,41 +660,16 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         return configuration
     }
 
-    /// A text button in the body font, like Enter manually above it, with a
-    /// caption that says what you get.
-    private static func localConfiguration(colors: ComposerThemeColors) -> UIButton.Configuration {
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = String(localized: "Continue Without a Computer")
-        configuration.subtitle = String(localized: "Dictation on this device only")
-        configuration.titleAlignment = .center
-        configuration.titlePadding = 2
-        configuration.baseForegroundColor = colors.blue
-        configuration.buttonSize = .large
-        configuration.titleLineBreakMode = .byWordWrapping
-        configuration.subtitleLineBreakMode = .byWordWrapping
-        let font = UIFont.scaled(.body)
-        let captionFont = UIFont.scaled(.footnote)
-        let captionColor = colors.comment
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = font
-            return outgoing
-        }
-        configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = captionFont
-            outgoing.foregroundColor = captionColor
-            return outgoing
-        }
-        return configuration
-    }
-
-    private static func linkConfiguration(_ title: String, color: UIColor) -> UIButton.Configuration {
+    private static func linkConfiguration(
+        _ title: String,
+        color: UIColor,
+        traits: UITraitCollection
+    ) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.plain()
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.titleLineBreakMode = .byWordWrapping
-        let font = UIFont.scaled(.footnote)
+        let font = UIFont.scaled(.footnote, traits: traits)
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = font
@@ -569,9 +678,9 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         return configuration
     }
 
-    fileprivate static func symbolText(_ text: String, symbol: String, color: UIColor, font: UIFont) -> NSAttributedString {
+    fileprivate static func symbolText(_ text: String, icon: UIImage?, color: UIColor, font: UIFont) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        if let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))?
+        if let image = icon?.withConfiguration(UIImage.SymbolConfiguration(font: font))
             .withTintColor(color, renderingMode: .alwaysOriginal) {
             result.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
             result.append(NSAttributedString(string: " "))
@@ -585,10 +694,29 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
 
     private func activate(_ cta: OnboardingIdlePairingCTA) {
         switch cta {
+        case .scanRoamCode, .scanQR: presentScanner()
+        case .enterRoamLink: presentManualEntry(method: .link)
+        case .oppiServer, .moreWays: toggleChoices(of: cta)
         case .setUpComputer: presentComputerSetup()
-        case .scanQR: presentScanner()
+        case .setupGuide: open(AppSupportLinks.setupURL)
         case .enterManually: presentManualEntry()
+        case .withoutComputer: continueWithoutComputer()
         }
+    }
+
+    /// Opens the row's card, closing the other row's, and scrolls to it.
+    private func toggleChoices(of row: OnboardingIdlePairingCTA) {
+        openRow = openRow == row ? nil : row
+        updatePropertiesIfNeeded()
+        view.layoutIfNeeded()
+        guard let button = choiceButtons.first(where: { $0.cta == row })?.button else { return }
+        if openRow == row, let card = choiceCards.first(where: { $0.cta == row })?.card {
+            var shown = choicesStack.convert(button.frame.union(card.frame), to: scrollView)
+            // A card taller than the screen starts at its row.
+            shown.size.height = min(shown.height, scrollView.bounds.height)
+            scrollView.scrollRectToVisible(shown, animated: true)
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: button)
     }
 
     private func presentScanner() {
@@ -596,27 +724,31 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             Router.finish(scanner)
             self?.startPairing(credentials)
         }
-        Router.present(scanner, presentation: .sheet.inNavigation(), from: self, theme: root.themeStore)
+        presentPage(scanner)
     }
 
-    private func presentManualEntry(address: String = "") {
+    private func presentPage(_ page: UIViewController) {
+        openPage = page
+        Router.present(page, presentation: .sheet.inNavigation(), from: self, theme: root.themeStore)
+    }
+
+    private func presentManualEntry(address: String = "", method: ManualEntryViewController.Method = .code) {
         let entry = ManualEntryViewController(
             deviceModel: deviceModel,
-            initialAddress: address
+            initialAddress: address,
+            initialMethod: method
         ) { [weak self] entry, credentials in
             Router.finish(entry)
             self?.startPairing(credentials)
         }
-        Router.present(entry, presentation: .sheet.inNavigation(), from: self, theme: root.themeStore)
+        presentPage(entry)
     }
 
     /// Computer set-up already saved the server it paired. Show the same
     /// success beat as QR and manual pairing, then leave onboarding.
     fileprivate func completeComputerSetup() {
         commitPairingFromLocalHome()
-        if let computerSetupScreen {
-            Router.finish(computerSetupScreen)
-        }
+        closeComputerSetup()
         phase = .connected
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
@@ -631,8 +763,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         root.navigation.app.chooseLocalMode()
     }
 
-    private func openSetupGuide() {
-        root.opener.follow(AppOpenRequest(url: AppSupportLinks.setupURL, origin: .link))
+    private func open(_ page: URL) {
+        root.opener.follow(AppOpenRequest(url: page, origin: .link))
     }
 
     private func leave() {
@@ -664,6 +796,35 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             root.navigation.app.showOnboarding = false
         case .addServer:
             finishAddServer()
+        }
+    }
+
+    /// A link from outside paired this device, so the pairing pages in `window`
+    /// have nothing left to do: Add Server closes with what stands on it, and
+    /// the first screen, which the root replaces, closes the page it opened.
+    /// They stay while they pair by themselves, or while a page above holds
+    /// itself open (a set-up that installs, a question that waits). Returns
+    /// once they are gone, so what shows next has a presenter.
+    static func closePairingPages(in window: UIWindow?) async {
+        guard let root = window?.rootViewController else { return }
+        let sheets = Array(sequence(first: root, next: { $0.presentedViewController }).dropFirst())
+        guard let screen = (sheets + root.children).lazy.compactMap({ $0 as? OnboardingViewController }).first,
+              !screen.isPairing else { return }
+        let first: UIViewController? = switch screen.mode {
+        case .addServer: screen
+        case .initial: screen.openPage?.navigationController
+        }
+        guard let first, !first.isBeingDismissed, let index = sheets.firstIndex(of: first),
+              !sheets[index...].contains(where: \.isModalInPresentation) else { return }
+        await withCheckedContinuation { closed in
+            Router.dismiss(first) { closed.resume() }
+        }
+    }
+
+    private var isPairing: Bool {
+        switch phase {
+        case .idle, .failed: false
+        case .pairing, .waitingForApproval, .connected: true
         }
     }
 
@@ -810,13 +971,12 @@ extension OnboardingViewController {
             onPaired: { [weak self] in self?.completeComputerSetup() },
             onClose: { [weak self] in self?.closeComputerSetup() }
         )
-        computerSetupScreen = screen
-        Router.present(screen, presentation: .sheet.inNavigation(), from: self, theme: root.themeStore)
+        presentPage(screen)
     }
 
     private func closeComputerSetup() {
-        if let computerSetupScreen {
-            Router.finish(computerSetupScreen)
+        if let openPage {
+            Router.finish(openPage)
         }
     }
 }
@@ -876,7 +1036,7 @@ private final class OnboardingFailureCard: UIView {
         backgroundColor = colors.bgHighlight
         titleLabel.attributedText = OnboardingViewController.symbolText(
             failure.title,
-            symbol: failure.recovery == .reachability ? "wifi.exclamationmark" : "xmark.circle.fill",
+            icon: failure.recovery == .reachability ? UIImage(systemName: "wifi.exclamationmark") : .icon(.statusFailed),
             color: colors.red,
             font: .scaled(.headline, .semibold)
         )

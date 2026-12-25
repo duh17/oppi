@@ -18,20 +18,26 @@ extension UIFont {
         scaled(style, weight, design: .monospaced)
     }
 
-    /// `scaled(style, weight)` for a navigation bar, which never grows: no larger than the largest
-    /// standard size, as the system's own bar titles.
-    static func barScaled(_ style: TextStyle, _ weight: Weight, traits: UITraitCollection) -> UIFont {
-        let category = traits.preferredContentSizeCategory
+    /// `scaled(style, weight)` at the text size of `traits`: a button's title, which
+    /// does not adjust itself for content size as a label does.
+    static func scaled(_ style: TextStyle, _ weight: Weight = .regular, traits: UITraitCollection) -> UIFont {
         let base = Self.preferredFont(
             forTextStyle: style,
             compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
         )
         return UIFontMetrics(forTextStyle: style).scaledFont(
             for: .systemFont(ofSize: base.pointSize, weight: weight),
-            compatibleWith: UITraitCollection(
-                preferredContentSizeCategory: category.isAccessibilityCategory ? .extraExtraExtraLarge : category
-            )
+            compatibleWith: traits
         )
+    }
+
+    /// `scaled(style, weight)` for a navigation bar, which never grows: no larger than the largest
+    /// standard size, as the system's own bar titles.
+    static func barScaled(_ style: TextStyle, _ weight: Weight, traits: UITraitCollection) -> UIFont {
+        let category = traits.preferredContentSizeCategory
+        return scaled(style, weight, traits: UITraitCollection(
+            preferredContentSizeCategory: category.isAccessibilityCategory ? .extraExtraExtraLarge : category
+        ))
     }
 
     private enum ScaledDesign: String {

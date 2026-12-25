@@ -134,8 +134,10 @@ final class AppLockCoverController {
             }
         } else if !cover.window.isHidden {
             cover.window.isHidden = true
-            contentWindows
-                .first { !$0.isHidden && $0.windowLevel == .normal }?
+            // A pairing wait is over the content, so the keys are its again.
+            let shown = contentWindows.filter { !$0.isHidden }
+            (shown.first { $0.rootViewController is PairingWaitCoverViewController }
+                ?? shown.first { $0.windowLevel == .normal })?
                 .makeKey()
         }
     }

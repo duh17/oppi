@@ -21,8 +21,88 @@
     "Couldn't read this map" : {
 
     },
+    "Dictate text to edit, copy and share, on this device or through your own dictation server" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "口述文字，然后编辑、复制和分享；可在本设备上识别，也可使用你自己的听写服务器"
+          }
+        }
+      }
+    },
+    "Enter the Link from Pi Roam" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入 Pi Roam 的链接"
+          }
+        }
+      }
+    },
+    "Get a new code on your computer: in Pi Roam under Settings, Oppi, or with oppi pair on an Oppi server." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电脑上获取新的配对码：在 Pi Roam 的 Settings、Oppi 中，或在 Oppi 服务器上运行 oppi pair。"
+          }
+        }
+      }
+    },
+    "I Have an Oppi Server" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我有 Oppi 服务器"
+          }
+        }
+      }
+    },
+    "More Ways to Connect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多连接方式"
+          }
+        }
+      }
+    },
     "No map to show" : {
 
+    },
+    "On your computer, write in Pi Roam:" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电脑上的 Pi Roam 中输入："
+          }
+        }
+      }
+    },
+    "Opens Pi Roam’s web page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Pi Roam 的网页"
+          }
+        }
+      }
+    },
+    "Scan the Code from Pi Roam" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫描 Pi Roam 的配对码"
+          }
+        }
+      }
     },
     "The GeoJSON is not valid." : {
 
@@ -2227,16 +2307,6 @@
         }
       }
     },
-    "On your computer, run oppi pair for a new code, or choose Set Up a Computer." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上运行 oppi pair 获取新的配对码，或选择“设置电脑”。"
-          }
-        }
-      }
-    },
     "On the machine, `ssh-keygen -lf /etc/ssh/ssh_host_%@_key.pub` prints the same value." : {
 
     },
@@ -2327,6 +2397,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待批准时，Oppi 与服务器失去了连接。"
+          }
+        }
+      }
+    },
+    "Oppi server: type its HTTPS address and the 12-character code from oppi pair --code.\n\nPi Roam: scan its code. If you can’t, choose Link here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oppi 服务器：输入它的 HTTPS 地址，以及 oppi pair --code 显示的 12 位配对码。\n\nPi Roam：扫描它的配对码。如果无法扫描，请在这里选择“链接”。"
           }
         }
       }
@@ -2465,12 +2545,42 @@
     "Pi Extensions" : {
 
     },
+    "Pi Roam: under Settings, Oppi, make a code, then choose Can’t scan? to copy its link. It works once, for ten minutes.\n\nOppi server: run oppi pair and paste the oppi://connect link, or the whole output of oppi pair --json. It works once and expires after 90 seconds unless you set --ttl.\n\nAway from the computer’s network, this %@ reaches it only through Tailscale or a public HTTPS address." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi Roam：在 Settings 的 Oppi 页面生成配对码，然后选择 Can’t scan? 复制它的链接。链接只能使用一次，十分钟内有效。\n\nOppi 服务器：运行 oppi pair，粘贴 oppi://connect 链接，或 oppi pair --json 的完整输出。只能使用一次，默认 90 秒后过期，可用 --ttl 修改。\n\n不在电脑所在的网络时，这台 %@ 只能通过 Tailscale 或公共 HTTPS 地址连接到它。"
+          }
+        }
+      }
+    },
+    "Pi Roam then shows a code for this %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "随后 Pi Roam 会为这台 %@ 显示一个配对码。"
+          }
+        }
+      }
+    },
     "Pi runs on your own Mac or Linux computer. Set it up from here, or install Oppi there yourself and scan the pairing code it shows." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pi 运行在你自己的 Mac 或 Linux 电脑上。你可以在这里设置，也可以自行在那台电脑上安装 Oppi，然后扫描它显示的配对码。"
+          }
+        }
+      }
+    },
+    "Pi runs on your own Mac or Linux computer. Set it up from here, or install Oppi there yourself, then open More Ways to Connect and enter the pairing code it shows." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi 运行在你自己的 Mac 或 Linux 电脑上。你可以在这里设置，也可以自行在那台电脑上安装 Oppi，然后打开“更多连接方式”，输入它显示的配对码。"
           }
         }
       }
@@ -2867,16 +2977,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行"
-          }
-        }
-      }
-    },
-    "Run oppi pair on your computer and paste what it prints: the oppi://connect link, or the whole output of oppi pair --json. A link works once and expires after 90 seconds unless you set --ttl.\n\nAway from the computer’s network, this %@ reaches it only through Tailscale or a public HTTPS address." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上运行 oppi pair，并粘贴它输出的内容：oppi://connect 链接，或 oppi pair --json 的完整输出。每个链接只能使用一次，默认 90 秒后过期，可用 --ttl 修改。\n\n不在电脑所在的网络时，这台 %@ 只能通过 Tailscale 或公共 HTTPS 地址连接到它。"
           }
         }
       }
@@ -3812,6 +3912,16 @@
     "wants to pair with %@" : {
 
     },
+    "What is Pi Roam?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "什么是 Pi Roam？"
+          }
+        }
+      }
+    },
     "What's New" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3880,6 +3990,16 @@
         }
       }
     },
+    "You can connect a computer later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你可以稍后再连接电脑。"
+          }
+        }
+      }
+    },
     "You can still enter an existing folder path or leave the folder empty and Oppi creates one." : {
 
     },
@@ -3889,6 +4009,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的新设备不显示代码。仅当它显示正在等待批准时才批准。"
+          }
+        }
+      }
+    },
+    "Your Pi, on your %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Pi，就在你的 %@ 上。"
           }
         }
       }

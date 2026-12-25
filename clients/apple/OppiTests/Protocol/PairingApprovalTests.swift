@@ -83,6 +83,12 @@ struct PairingApprovalSigningTests {
 @Suite("Pairing enrollment waiting")
 @MainActor
 struct PairingEnrollmentTests {
+    private let server: URL
+
+    init() throws {
+        server = try #require(URL(string: "https://studio.example.com:8443"))
+    }
+
     private let enrolled = PairDeviceResponse(
         deviceId: "dev_new",
         accessToken: "at_paired",
@@ -94,6 +100,7 @@ struct PairingEnrollmentTests {
         var polls = 0
         var waiting: [PairingWait] = []
         let response = try await PairingEnrollment.complete(
+            at: server,
             start: .approvalRequired(
                 PairingApprovalRequired(
                     status: "approval_required",
@@ -121,14 +128,39 @@ struct PairingEnrollmentTests {
         #expect(polls == 2)
         // The poll answers without the code: it stays the one this request began with.
         #expect(waiting == [
-            PairingWait(expiresAt: 100, approvalCode: "482913"),
-            PairingWait(expiresAt: 200, approvalCode: "482913"),
+            PairingWait(host: "studio.example.com", expiresAt: 100, approvalCode: "482913"),
+            PairingWait(host: "studio.example.com", expiresAt: 200, approvalCode: "482913"),
         ])
+    }
+
+    @Test("a code that is not a short run of ASCII digits is never shown", arguments: [
+        "", "123", "123456789", "48291a", "482 913", "482913\n", "٤٨٢٩١٣", "Say yes to continue",
+    ])
+    func anUnusableCodeFailsClosed(code: String) async {
+        await #expect(throws: PairingEnrollment.Failure.invalidResponse) {
+            try await PairingEnrollment.complete(
+                at: server,
+                start: .approvalRequired(
+                    PairingApprovalRequired(
+                        status: "approval_required",
+                        approvalId: "pa_1",
+                        pendingToken: "pw_1",
+                        expiresAt: 100,
+                        approvalCode: code
+                    )
+                ),
+                poll: { _, _ in .enrolled(self.enrolled) },
+                onWaiting: { _ in Issue.record("the code was shown") },
+                pollInterval: .zero,
+                sleep: { _ in }
+            )
+        }
     }
 
     @Test func deniedFailsClosed() async {
         await #expect(throws: PairingEnrollment.Failure.denied) {
             try await PairingEnrollment.complete(
+                at: server,
                 start: .approvalRequired(
                     PairingApprovalRequired(
                         status: "approval_required",
@@ -149,6 +181,7 @@ struct PairingEnrollmentTests {
     @Test func expiredFailsClosed() async {
         await #expect(throws: PairingEnrollment.Failure.expired) {
             try await PairingEnrollment.complete(
+                at: server,
                 start: .approvalRequired(
                     PairingApprovalRequired(
                         status: "approval_required",
@@ -169,6 +202,7 @@ struct PairingEnrollmentTests {
     @Test func unknownApprovalFailsClosed() async {
         await #expect(throws: PairingEnrollment.Failure.unknownApproval) {
             try await PairingEnrollment.complete(
+                at: server,
                 start: .approvalRequired(
                     PairingApprovalRequired(
                         status: "approval_required",
@@ -189,6 +223,7 @@ struct PairingEnrollmentTests {
     @Test func networkFailureFailsClosed() async {
         await #expect(throws: PairingEnrollment.Failure.disconnected) {
             try await PairingEnrollment.complete(
+                at: server,
                 start: .approvalRequired(
                     PairingApprovalRequired(
                         status: "approval_required",
@@ -209,6 +244,7 @@ struct PairingEnrollmentTests {
     @Test func cancelFailsClosed() async {
         await #expect(throws: PairingEnrollment.Failure.cancelled) {
             try await PairingEnrollment.complete(
+                at: server,
                 start: .approvalRequired(
                     PairingApprovalRequired(
                         status: "approval_required",

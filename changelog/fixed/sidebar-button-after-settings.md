@@ -1,0 +1,1 @@
+- **Client:** On iPhone, All Sessions keeps its sidebar button when a link or a pairing takes you there from Settings or another page.

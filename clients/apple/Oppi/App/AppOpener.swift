@@ -299,7 +299,14 @@ final class AppOpener {
 
     /// An invite waiting for approval on the user's other device. The root
     /// covers the app until it resolves or the user cancels.
-    var invitePairingWait: PairingWait?
+    @ObservationIgnored var invitePairingWait: PairingWait? {
+        didSet {
+            if invitePairingWait != oldValue { onInvitePairingWaitChange(invitePairingWait) }
+        }
+    }
+    /// The root sets it. A call, not observation: under a full-screen modal
+    /// the root's view is out of the window and its property passes stop.
+    @ObservationIgnored var onInvitePairingWaitChange: @MainActor (PairingWait?) -> Void = { _ in }
     /// A `[[link]]` that matched more than one resource. The root asks which.
     var pendingResourceReferenceChoice: PendingResourceReferenceChoice?
 

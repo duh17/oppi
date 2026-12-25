@@ -25,6 +25,8 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
    Install the plugin npm:oppi-roam and set up Oppi on my phone.
    ```
 
+   The app's first screen shows this sentence too, with **Copy** and **Share** to get it to your computer.
+
    This sentence is your yes to the installation: Pi Roam does not ask again when an agent installs a plugin for you. Like every Pi Roam plugin, `oppi-roam` then runs on this computer with access to all of your Pi's data.
 
 2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. The agent can take [the download](#when-pi-roam-has-no-npm) instead.
@@ -38,7 +40,7 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
    Go on when it says **Your phone can reach this Pi**.
 
-5. Press **Pair a phone…**. Scan the code in the Oppi app or with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone.
+5. Press **Pair a phone…**. In the Oppi app, choose **Scan the Code from Pi Roam**, or scan it with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone, or to paste in the app under **More Ways to Connect → Enter manually → Link**.
 
    The code is for one device and for ten minutes. Whoever scans it can use this Pi as you, so show it to nobody and send the link only to yourself.
 

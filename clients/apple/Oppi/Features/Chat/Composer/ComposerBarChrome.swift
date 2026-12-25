@@ -602,6 +602,15 @@ enum ComposerColorContrast {
         } ?? candidates[0]
     }
 
+    /// The first of `candidates` that reads as text on `fill` (WCAG AA), else
+    /// the one that reads best.
+    static func readable(on fill: UIColor, candidates: [UIColor]) -> UIColor {
+        let fillLum = relativeLuminance(of: fill)
+        return candidates.first {
+            contrastRatio(relativeLuminance(of: $0), fillLum) >= ThemeContrast.Level.text
+        } ?? contrastingForeground(on: fill, candidates: candidates)
+    }
+
     static func foreground(for fill: UIColor, fg: UIColor, bg: UIColor) -> UIColor {
         contrastingForeground(on: fill, candidates: [fg, bg])
     }

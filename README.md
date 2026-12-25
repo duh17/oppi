@@ -47,12 +47,12 @@ You need a Mac or Linux machine that stays on ([requirements](docs/onboarding.md
    ```
 
    The installer runs as your user and never asks for `sudo`. It uses Node.js 22.19+ from your `PATH` or downloads Node.js 22, starts Oppi as a background service, and prints a pairing QR code when the phone can reach the server. Run it again to upgrade. [Install](docs/onboarding.md#install) lists what it changes.
-3. In the app, choose **Scan QR Code**. An invite works once and expires after 90 seconds: `oppi pair` prints a new one or, when the server has no address the phone can reach, the steps to give it one. [Pair a device](docs/onboarding.md#pair-a-device) lists the other ways to pair.
+3. In the app, open **I Have an Oppi Server** and choose **Scan QR Code**. An invite works once and expires after 90 seconds: `oppi pair` prints a new one or, when the server has no address the phone can reach, the steps to give it one. [Pair a device](docs/onboarding.md#pair-a-device) lists the other ways to pair.
 4. Connect a model provider in **Server Settings → Providers**. The background service does not read your shell's environment: set an API key variable such as `ANTHROPIC_API_KEY` with `oppi config set runtimeEnv.ANTHROPIC_API_KEY <key>`, then run `oppi server restart` ([Connect a model provider](docs/onboarding.md#connect-a-model-provider)).
 
 Other ways to install:
 
-- **From the app:** **Set Up a Computer** runs the same installer over SSH on a machine on your tailnet, then pairs the phone ([Install from the app over SSH](docs/onboarding.md#install-from-the-app-over-ssh)).
+- **From the app:** **I Have an Oppi Server → Set Up a Computer** runs the same installer over SSH on a machine on your tailnet, then pairs the phone ([Install from the app over SSH](docs/onboarding.md#install-from-the-app-over-ssh)).
 - **With npm,** when you manage Node.js 22.19+ yourself: `npm install -g oppi-server`, then `oppi server install` for the background service. `oppi serve` runs the server in the foreground instead and prints the QR code when the phone can reach the server; keep it running while you pair.
 - **From source or with Docker:** [server/README.md](server/README.md).
 

@@ -67,9 +67,14 @@ enum AISharingConsentPrompt {
     }
 
     /// The foreground window's front-most controller, for an owner with no screen of its own
-    /// (dictation's voice manager).
+    /// (dictation's voice manager). A window over the app's own (a pairing wait, App Lock's cover) goes
+    /// away with what it shows, and a question on it would go unanswered: it waits on the app's window.
     private static func frontController() -> UIViewController? {
-        frontWindow?.rootViewController.map(Router.topPresenter(from:))
+        guard let front = frontWindow else { return nil }
+        let own = front.windowLevel == .normal
+            ? front
+            : front.windowScene?.windows.first { !$0.isHidden && $0.windowLevel == .normal }
+        return own?.rootViewController.map(Router.topPresenter(from:))
     }
 
     private static var frontWindow: UIWindow? {

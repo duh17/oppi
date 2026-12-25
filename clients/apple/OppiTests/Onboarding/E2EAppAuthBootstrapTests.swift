@@ -78,7 +78,7 @@ struct E2EAppAuthBootstrapTests {
         let pairingAPI = E2EAppAuthRecordingAPI(log: log, incompleteResponse: true)
 
         await #expect(throws: InviteBootstrapError(
-            message: "Server returned an invalid pairing response. Request a fresh invite and try again.",
+            message: "Server returned an invalid pairing response. Get a new code and try again.",
             recovery: .newCode,
             codeProblem: .invalidResponse
         )) {

@@ -474,7 +474,7 @@ final class PairingApprovalActionBar: UIView {
 enum PairingApprovalPromptFormatting {
     static func method(_ raw: String) -> String {
         switch raw.lowercased() {
-        case "invite": "Invite"
+        case "invite": "Code or link"
         case "tailscale": "Tailscale"
         case "custom": "Custom"
         case "local": "Local"

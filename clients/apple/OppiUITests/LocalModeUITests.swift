@@ -2,7 +2,7 @@ import XCTest
 
 /// Oppi without a computer, in the real app from a fresh install (sim-pool
 /// uninstalls the app and resets the Keychain, so nothing is paired):
-/// onboarding's Continue Without a Computer opens the local home, its text
+/// onboarding's Continue Without a Computer, under More Ways to Connect, opens the local home, its text
 /// survives a relaunch that skips onboarding, Settings lists only pages that
 /// work without a server, and Connect a Computer opens the pairing sheet,
 /// whose Cancel comes back to the local home. Pinned to the dark theme so the
@@ -23,9 +23,13 @@ final class LocalModeUITests: XCTestCase, PreviewUITestCase {
 
     func testContinueWithoutComputerDictationSettingsAndRelaunch() {
         launchApp()
-        let local = app.buttons["onboarding.local"]
-        XCTAssertTrue(local.waitUntilExists(timeout: 20), "Onboarding does not offer Continue Without a Computer")
+        let moreWays = app.buttons["onboarding.moreWays"]
+        XCTAssertTrue(moreWays.waitUntilExists(timeout: 20), "Onboarding does not offer More Ways to Connect")
         attachScreenshot("1-onboarding")
+        moreWays.tap()
+        let local = app.buttons["onboarding.local"]
+        XCTAssertTrue(local.waitUntilExists(timeout: 5), "More Ways to Connect does not offer Continue Without a Computer")
+        attachScreenshot("1-onboarding-more-ways")
 
         local.tap()
         let text = app.textViews["localHome.text"]
@@ -63,8 +67,10 @@ final class LocalModeUITests: XCTestCase, PreviewUITestCase {
         app.buttons["localHome.connect"].tap()
         let cancel = app.buttons["onboarding.cancel"]
         XCTAssertTrue(cancel.waitUntilExists(timeout: 5), "Connect a Computer did not open the pairing sheet")
-        XCTAssertFalse(app.buttons["onboarding.local"].exists, "Add Server offers Continue Without a Computer")
         attachScreenshot("6-connect-sheet")
+        moreWays.tap()
+        XCTAssertTrue(app.buttons["onboarding.manual"].waitUntilExists(timeout: 5), "More Ways to Connect does not offer manual entry")
+        XCTAssertFalse(local.exists, "Add Server offers Continue Without a Computer")
         cancel.tap()
         XCTAssertTrue(cancel.waitUntilGone(timeout: 5), "Cancel did not close the pairing sheet")
         XCTAssertTrue(mic.exists, "Cancel did not come back to the local home")
@@ -72,7 +78,7 @@ final class LocalModeUITests: XCTestCase, PreviewUITestCase {
         // Relaunch: the choice and the text stay, and onboarding does not show.
         launchApp()
         XCTAssertTrue(app.buttons["localHome.mic"].waitUntilExists(timeout: 20), "Relaunch did not open the local home")
-        XCTAssertFalse(app.buttons["onboarding.local"].exists, "Relaunch showed onboarding")
+        XCTAssertFalse(app.buttons["onboarding.moreWays"].exists, "Relaunch showed onboarding")
         XCTAssertEqual(app.textViews["localHome.text"].value as? String, Self.typed, "The text did not survive the relaunch")
         attachScreenshot("7-relaunch")
         assertRunning()

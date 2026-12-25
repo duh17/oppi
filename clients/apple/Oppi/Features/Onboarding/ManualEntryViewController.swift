@@ -1,6 +1,6 @@
 import UIKit
 
-/// What manual entry accepts: everything `oppi pair` prints.
+/// What manual entry accepts: Pi Roam's link, and everything `oppi pair` prints.
 enum ManualPairingEntry {
     /// A pasted pairing link (`oppi://connect…`), a QR payload, or the whole
     /// `oppi pair --json` output, whose `inviteURL` is the link.
@@ -158,8 +158,8 @@ enum PairingCodeEntry {
     }
 }
 
-/// Pairs from a server address and pairing code, or from what `oppi pair`
-/// printed, pasted into one field: a switch at the top shows one method at a
+/// Pairs from a server address and pairing code, or from Pi Roam's link or what
+/// `oppi pair` printed, pasted into one field: a switch at the top shows one method at a
 /// time. Either way the server's signed invite carries its identity.
 /// Presented in a navigation sheet; Connect hands the credentials back.
 @MainActor
@@ -175,7 +175,7 @@ final class ManualEntryViewController: ListScreenController<ManualEntryViewContr
     private var addressText = ""
     private var codeText = ""
     private var linkText = ""
-    private var method = Method.code
+    private var method: Method
     private var claimTask: Task<Void, Never>?
     /// Why the last claim failed, until either field changes.
     private var claimProblem: String?
@@ -190,11 +190,13 @@ final class ManualEntryViewController: ListScreenController<ManualEntryViewContr
     init(
         deviceModel: String,
         initialAddress: String = "",
+        initialMethod: Method = .code,
         onConnect: @escaping (ManualEntryViewController, ServerCredentials) -> Void
     ) {
         self.deviceModel = deviceModel
         self.onConnect = onConnect
         self.addressText = initialAddress
+        self.method = initialMethod
         super.init(
             title: String(localized: "Connect Manually"),
             listIdentifier: "onboarding.manual.list",
@@ -276,7 +278,7 @@ final class ManualEntryViewController: ListScreenController<ManualEntryViewContr
             ListSection<Section, Item>(
                 .code,
                 header: String(localized: "Server and Code"),
-                footer: String(localized: "Type your server’s HTTPS address and the 12-character code from oppi pair --code."),
+                footer: String(localized: "Oppi server: type its HTTPS address and the 12-character code from oppi pair --code.\n\nPi Roam: scan its code. If you can’t, choose Link here."),
                 items: codeProblem == nil ? [.address, .code] : [.address, .code, .codeProblem]
             )
         case .link:
@@ -358,7 +360,7 @@ final class ManualEntryViewController: ListScreenController<ManualEntryViewContr
     }
 
     private var linkFooterText: String {
-        String(localized: "Run oppi pair on your computer and paste what it prints: the oppi://connect link, or the whole output of oppi pair --json. A link works once and expires after 90 seconds unless you set --ttl.\n\nAway from the computer’s network, this \(deviceModel) reaches it only through Tailscale or a public HTTPS address.")
+        String(localized: "Pi Roam: under Settings, Oppi, make a code, then choose Can’t scan? to copy its link. It works once, for ten minutes.\n\nOppi server: run oppi pair and paste the oppi://connect link, or the whole output of oppi pair --json. It works once and expires after 90 seconds unless you set --ttl.\n\nAway from the computer’s network, this \(deviceModel) reaches it only through Tailscale or a public HTTPS address.")
     }
 
     private func configureField(_ cell: SSHTerminalTextFieldCell, item: Item) {

@@ -150,7 +150,7 @@
     "clients/apple/Oppi/Features/LiveVoice/LiveVoiceCallStripView.swift": 5,
     "clients/apple/Oppi/Features/LocalHome/LocalHomeViewController.swift": 7,
     "clients/apple/Oppi/Features/ObjectScan/ObjectScanViewController.swift": 2,
-    "clients/apple/Oppi/Features/Onboarding/OnboardingViewController.swift": 4,
+    "clients/apple/Oppi/Features/Onboarding/OnboardingViewController.swift": 3,
     "clients/apple/Oppi/Features/Onboarding/QRScannerView.swift": 2,
     "clients/apple/Oppi/Features/Onboarding/WhatsNewView.swift": 3,
     "clients/apple/Oppi/Features/PhoneTools/SettingsPhoneToolsViewController.swift": 2,

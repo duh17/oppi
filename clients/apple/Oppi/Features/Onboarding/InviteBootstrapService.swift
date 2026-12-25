@@ -115,7 +115,7 @@ enum InviteBootstrapService {
         }
         guard credentials.resolvedScheme == .https, let baseURL = credentials.baseURL else {
             throw InviteBootstrapError(
-                message: "HTTPS is required. Ask the server owner for an HTTPS/Tailscale invite.",
+                message: "HTTPS is required. Ask the server owner for an HTTPS or Tailscale link.",
                 recovery: .serverSetup
             )
         }
@@ -123,7 +123,7 @@ enum InviteBootstrapService {
            !ServerTLSTrustPolicy.allowsPinnedLeaf(forHost: credentials.host) {
             throw InviteBootstrapError(
                 message: "\(credentials.host) uses a self-signed certificate, which iOS does not allow on Tailscale names. "
-                    + "On the server, run `oppi config set tls.mode tailscale`, restart, and create a new invite.",
+                    + "On the server, run `oppi config set tls.mode tailscale`, restart, and make a new code.",
                 recovery: .serverSetup
             )
         }
@@ -152,6 +152,7 @@ enum InviteBootstrapService {
                 )
                 if case .approvalRequired = start { didRequireApproval = true }
                 pairResult = try await PairingEnrollment.complete(
+                    at: baseURL,
                     start: start,
                     poll: { approvalId, pendingToken in
                         try await bootstrapAPI.pollPairingApprovalStatus(
@@ -201,7 +202,7 @@ enum InviteBootstrapService {
     }
 
     static let unsignedFailure = InviteBootstrapError(
-        message: "This pairing code is not signed by an Oppi server, so Oppi cannot verify it. Run `oppi pair` on the server for a new one.",
+        message: "This pairing code is not signed by an Oppi server, so Oppi cannot verify it. Get a new one in Pi Roam under Settings, Oppi, or with `oppi pair` on an Oppi server.",
         recovery: .newCode,
         codeProblem: .unsigned
     )
@@ -209,7 +210,7 @@ enum InviteBootstrapService {
     static let invalidResponseFailure = Self.failure(PairingEnrollment.Failure.invalidResponse)
 
     static let unexplainedFailure = InviteBootstrapError(
-        message: "Pairing failed. Request a fresh invite and try again.",
+        message: "Pairing failed. Get a new code and try again.",
         recovery: .newCode,
         codeProblem: .unexplained
     )
@@ -268,7 +269,7 @@ enum InviteBootstrapService {
         }
         if APIClientAvailabilityFailure(error: error) != nil {
             return InviteBootstrapError(
-                message: "Pairing may have completed, but its response was lost. Open Oppi to check, or request a fresh invite before trying again.",
+                message: "Pairing may have completed, but its response was lost. Open Oppi to check, or get a new code before trying again.",
                 recovery: .newCode,
                 codeProblem: .responseLost
             )
@@ -314,13 +315,13 @@ enum InviteBootstrapService {
                 return invalidResponseFailure
             case .server(401, let message) where message.localizedCaseInsensitiveContains("invalid or expired pairing token"):
                 return InviteBootstrapError(
-                    message: "Invite link expired or was already used. Request a fresh invite.",
+                    message: "This code or link expired or was already used. Get a new one.",
                     recovery: .newCode,
                     codeProblem: .expiredOrUsed
                 )
             case .server(429, _):
                 return InviteBootstrapError(
-                    message: "Too many invalid pairing attempts. Wait a moment, request a fresh invite, and try again.",
+                    message: "Too many invalid pairing attempts. Wait a moment, get a new code, and try again.",
                     recovery: .newCode,
                     codeProblem: .tooManyAttempts
                 )
@@ -340,7 +341,7 @@ enum InviteBootstrapService {
                 )
             case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .serverCertificateUntrusted, .clientCertificateRejected, .clientCertificateRequired:
                 return InviteBootstrapError(
-                    message: "Secure connection to \(host) failed. Verify the invite host and certificate, then try again.",
+                    message: "Secure connection to \(host) failed. Check the address and certificate, then try again.",
                     recovery: .serverSetup
                 )
             default: break
@@ -373,7 +374,7 @@ enum InviteBootstrapService {
     ) async throws -> InviteEnrollment {
         guard let credentials = ServerCredentials.decodeInviteURLString(inviteURL) else {
             throw InviteBootstrapError(
-                message: "The pairing invite was not usable. Request a fresh one and try again.",
+                message: "The pairing link was not usable. Get a new one and try again.",
                 recovery: .newCode
             )
         }
@@ -487,7 +488,7 @@ enum InviteBootstrapService {
             throw InviteBootstrapError(message: "Connection blocked by server transport policy", recovery: .serverSetup)
         case .notSaved:
             throw InviteBootstrapError(
-                message: "This device could not save the pairing. Request a fresh invite and try again.", recovery: .newCode
+                message: "This device could not save the pairing. Get a new code and try again.", recovery: .newCode
             )
         case .selected, .pairedWithoutSelection:
             return InviteEnrollment(serverId: pairedServer.id, name: pairedServer.name, selected: outcome == .selected)
@@ -569,6 +570,7 @@ enum E2EAppAuthBootstrap {
                 devicePublicKey: try deviceKeyProvider().publicKey
             )
             pairResult = try await PairingEnrollment.complete(
+                at: baseURL,
                 start: start,
                 poll: { approvalId, pendingToken in
                     try await pairingAPI.pollPairingApprovalStatus(

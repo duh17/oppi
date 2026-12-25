@@ -24,7 +24,7 @@ struct PairingApprovalWaitingViewTests {
     @Test("A code shows in groups of three, says when to say yes, and is read digit by digit")
     func showsTheCode() throws {
         let view = PairingApprovalWaitingView()
-        view.show(PairingWait(expiresAt: Self.expiresAt, approvalCode: "048213"))
+        view.show(PairingWait(host: "studio.example.com", expiresAt: Self.expiresAt, approvalCode: "048213"))
 
         let code = try label("code", in: view)
         #expect(!code.isHidden)
@@ -36,22 +36,37 @@ struct PairingApprovalWaitingViewTests {
     @Test("Each request shows its own code, and one without a code shows none and today's words")
     func showsOnlyThePresentRequest() throws {
         let view = PairingApprovalWaitingView()
-        view.show(PairingWait(expiresAt: Self.expiresAt, approvalCode: "482913"))
-        view.show(PairingWait(expiresAt: Self.expiresAt, approvalCode: "175306"))
+        view.show(PairingWait(host: "studio.example.com", expiresAt: Self.expiresAt, approvalCode: "482913"))
+        view.show(PairingWait(host: "studio.example.com", expiresAt: Self.expiresAt, approvalCode: "175306"))
         let code = try label("code", in: view)
         #expect(code.text == "175 306")
         #expect(code.accessibilityLabel == "Code 1 7 5 3 0 6")
 
-        view.show(PairingWait(expiresAt: Self.expiresAt, approvalCode: nil))
+        view.show(PairingWait(host: "studio.example.com", expiresAt: Self.expiresAt, approvalCode: nil))
         #expect(code.isHidden)
         #expect(code.text == nil)
         #expect(try label("message", in: view).text == "Waiting for approval on your other device")
     }
 
+    @Test("The host asked shows on one line, cut in the middle however long it is")
+    func namesTheHost() throws {
+        let long = "studio." + String(repeating: "long-label.", count: 12) + "example.com"
+        let view = PairingApprovalWaitingView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        view.show(PairingWait(host: long, expiresAt: Self.expiresAt, approvalCode: nil))
+        view.layoutIfNeeded()
+
+        let host = try label("host", in: view)
+        #expect(!host.isHidden)
+        #expect(host.text == long)
+        #expect(host.lineBreakMode == .byTruncatingMiddle)
+        #expect(host.bounds.width <= 320)
+        #expect(host.numberOfLines == 1)
+    }
+
     @Test("At the largest text on a small iPhone the code is whole and Cancel can be scrolled to")
     func largestTextOnASmallPhone() throws {
         let cover = PairingWaitCoverViewController(
-            wait: PairingWait(expiresAt: Self.expiresAt, approvalCode: "482913"), onCancel: {}
+            wait: PairingWait(host: "studio.example.com", expiresAt: Self.expiresAt, approvalCode: "482913"), onCancel: {}
         )
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -73,5 +88,225 @@ struct PairingApprovalWaitingViewTests {
         let cancel = try #require(Self.find(UIButton.self, "pairing.waiting.cancel", in: cover.view))
         #expect(content.contains(cancel.convert(cancel.bounds, to: scroll)))
         #expect(scroll.contentSize.width <= scroll.bounds.width)
+    }
+}
+
+/// A pairing link opened from outside while the app's own pairing sheets are
+/// open: the wait and its outcome are in front of them.
+@Suite("Pairing by a link over the pairing sheets", .serialized, .timeLimit(.minutes(1)))
+@MainActor
+struct InvitePairingOverSheetsTests {
+    private let wait = PairingWait(host: "studio.example.com", expiresAt: 4_102_444_800_000, approvalCode: "482913")
+
+    @Test("The code and Cancel are in front, once, over what is open and what opens meanwhile; Cancel ends this pairing alone")
+    func waitIsInFront() async throws {
+        let shown = try await showManualEntry()
+        let window = shown.window
+        let opener = shown.app.root.opener
+        defer { hide(window) }
+        let attempt = opener.invitePairingGate.beginIncoming()
+        opener.invitePairingGate.markStarted(attempt)
+        let pairing = Task { @MainActor in _ = try? await Task.sleep(for: .seconds(60)) }
+        opener.invitePairingTask = pairing
+
+        opener.invitePairingWait = wait
+        for identifier in ["pairing.waiting.message", "pairing.waiting.code", "pairing.waiting.cancel"] {
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                found(identifier, over: window).count == 1 && isInFront(identifier, over: window)
+            }, "\(identifier) is not in front, or not once")
+        }
+        #expect((found("pairing.waiting.code", over: window).first as? UILabel)?.text == "482 913")
+
+        let later = UIViewController()
+        Router.present(later, presentation: .fullScreen.inNavigation(), from: shown.root, theme: shown.app.root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            later.view.window != nil && later.navigationController?.isBeingPresented == false
+        })
+        #expect(isInFront("pairing.waiting.code", over: window), "a modal presented meanwhile hides the code")
+        // The next answer of the server arrives while the root's view is out of the window.
+        opener.invitePairingWait = PairingWait(host: "studio.example.com", expiresAt: wait.expiresAt, approvalCode: "175306")
+        #expect((found("pairing.waiting.code", over: window).first as? UILabel)?.text == "175 306")
+
+        let cancel = try #require(found("pairing.waiting.cancel", over: window).first as? UIButton)
+        cancel.sendActions(for: .primaryActionTriggered)
+        #expect(pairing.isCancelled)
+        #expect(!opener.invitePairingGate.shouldRun(attempt))
+        #expect(!opener.invitePairingGate.inFlight)
+        #expect(opener.invitePairingWait == nil)
+        #expect(found("pairing.waiting.code", over: window).isEmpty)
+        #expect(later.view.window != nil, "Cancel closed what was open behind")
+    }
+
+    @Test("What a pairing came to shows in front of the pairing sheets once the wait is over")
+    func outcomeIsInFront() async throws {
+        let shown = try await showManualEntry()
+        let window = shown.window
+        let opener = shown.app.root.opener
+        defer { hide(window) }
+
+        opener.invitePairingWait = wait
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { isInFront("pairing.waiting.code", over: window) })
+        // As a denied pairing ends: the words, then the wait, in one turn.
+        opener.toast("Denied")
+        opener.invitePairingWait = nil
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            found("extension.notice.text", over: window).count == 1 && isInFront("extension.notice.text", over: window)
+        }, "the failure is not in front of the pairing sheets")
+        #expect(found("pairing.waiting.code", over: window).isEmpty)
+        #expect(shown.entry.view.window != nil, "the pairing sheet stays for another try")
+    }
+
+    @Test(
+        "A pairing that succeeded closes Add Server and what stands on it, not the sheet under them, and nothing while a page holds itself open",
+        arguments: [false, true]
+    )
+    func successClosesThePairingPages(holdsItselfOpen: Bool) async throws {
+        let under = UIViewController()
+        let shown = try await showManualEntry(over: under)
+        defer { hide(shown.window) }
+        // As a computer set-up does while it installs.
+        shown.entry.navigationController?.isModalInPresentation = holdsItselfOpen
+        shown.app.root.navigation.window = shown.window
+        // The app under test must not remember this server.
+        shown.app.root.navigation.app.onServerChosen = { _ in }
+
+        await shown.app.root.opener.showPaired(InviteEnrollment(serverId: "sha256:paired", name: "Studio", selected: true))
+
+        let front = Router.topPresenter(from: shown.root)
+        #expect(front === (holdsItselfOpen ? shown.entry : under).navigationController)
+        #expect(under.view.window != nil)
+    }
+
+    @Test("A wait that began before the window's root was built shows once the root appears")
+    func waitFromBeforeTheRoot() async throws {
+        let app = OppiApp()
+        app.root.opener.invitePairingWait = wait
+        let window = makeSceneWindow()
+        window.rootViewController = AppRootViewController(app: app)
+        window.makeKeyAndVisible()
+        defer {
+            app.root.opener.invitePairingWait = nil
+            hide(window)
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            found("pairing.waiting.code", over: window).count == 1 && isInFront("pairing.waiting.code", over: window)
+        }, "the wait never shows")
+    }
+
+    @Test("Unlocking the app gives the keys back to the wait, and the end of the wait to the app")
+    func theWaitHasTheKeysAfterAppLock() async throws {
+        let app = OppiApp()
+        let window = makeSceneWindow()
+        window.rootViewController = AppRootViewController(app: app)
+        window.makeKeyAndVisible()
+        defer { hide(window) }
+        app.root.opener.invitePairingWait = wait
+        let waiting = try #require(found("pairing.waiting.code", over: window).first?.window)
+        #expect(waiting.isKeyWindow)
+
+        let suite = "InvitePairingOverSheetsTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        AppLockSettings.setTimeout(.immediately, in: defaults)
+        let appLock = AppLockService(
+            defaults: defaults,
+            availability: { .available },
+            method: { .faceID },
+            authenticator: { _, _ in .success },
+            didTurnOn: {},
+            isProtectedDataAvailable: { true }
+        )
+        let covers = AppLockCoverController(
+            service: appLock,
+            scopedLocks: ScopedLockService(defaults: defaults, appLock: appLock, didLock: { _ in }, isProtectedDataAvailable: { true })
+        )
+        covers.start()
+        let scene = try #require(window.windowScene)
+        // The scene connecting is when the cover installs.
+        NotificationCenter.default.post(name: UIScene.willConnectNotification, object: scene)
+        let cover = try #require(scene.windows.first { !$0.isHidden && $0.rootViewController is AppLockCoverViewController })
+        defer { cover.isHidden = true }
+        #expect(cover.isKeyWindow)
+
+        #expect(await appLock.unlock())
+        #expect(cover.isHidden)
+        #expect(waiting.isKeyWindow, "a hardware keyboard reaches the screens behind the wait")
+
+        app.root.opener.invitePairingWait = nil
+        #expect(window.isKeyWindow)
+    }
+
+    // MARK: Fixtures
+
+    private struct Shown {
+        let app: OppiApp
+        let root: AppRootViewController
+        let window: UIWindow
+        let entry: ManualEntryViewController
+    }
+
+    /// Add Server with Enter manually over it, as a person who pairs again has them open,
+    /// both over a sheet that shows `under` (Settings) when given.
+    private func showManualEntry(over under: UIViewController? = nil) async throws -> Shown {
+        let app = OppiApp()
+        let window = makeSceneWindow()
+        let root = AppRootViewController(app: app)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.view.layoutIfNeeded()
+
+        if let under {
+            Router.present(under, presentation: .sheet.inNavigation(), from: root, theme: app.root.themeStore)
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                under.view.window != nil && under.navigationController?.isBeingPresented == false
+            })
+        }
+        let onboarding = OnboardingViewController(root: app.root, mode: .addServer, canScan: false)
+        Router.present(onboarding, presentation: .sheet, from: root, theme: app.root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            onboarding.view.window != nil && !onboarding.isBeingPresented
+        })
+        let entry = ManualEntryViewController(deviceModel: "iPhone") { _, _ in }
+        Router.present(entry, presentation: .sheet.inNavigation(), from: onboarding, theme: app.root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            entry.view.window != nil && entry.navigationController?.isBeingPresented == false
+        })
+        return Shown(app: app, root: root, window: window, entry: entry)
+    }
+
+    private func hide(_ window: UIWindow) {
+        window.rootViewController?.dismiss(animated: false)
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    /// `window` and the app's windows above it, the front one first.
+    private func windows(over window: UIWindow) -> [UIWindow] {
+        (window.windowScene?.windows ?? [])
+            .filter { !$0.isHidden && ($0 === window || $0.windowLevel > window.windowLevel) }
+            .sorted { $0.windowLevel > $1.windowLevel }
+    }
+
+    private func found(_ identifier: String, over window: UIWindow) -> [UIView] {
+        func matches(in view: UIView) -> [UIView] {
+            guard !view.isHidden else { return [] }
+            return (view.accessibilityIdentifier == identifier ? [view] : []) + view.subviews.flatMap(matches)
+        }
+        return windows(over: window).flatMap(matches)
+    }
+
+    /// Whether a touch on the view's middle lands on its screen, not on one in front of it.
+    private func isInFront(_ identifier: String, over window: UIWindow) -> Bool {
+        guard let view = found(identifier, over: window).first, let own = view.window,
+              let screen = view.nearestViewController?.view else { return false }
+        own.layoutIfNeeded()
+        let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: own)
+        for front in windows(over: window) {
+            guard let hit = front.hitTest(front.convert(point, from: own), with: nil) else { continue }
+            return hit.isDescendant(of: screen)
+        }
+        return false
     }
 }

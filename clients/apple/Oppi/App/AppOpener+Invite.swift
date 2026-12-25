@@ -1,8 +1,8 @@
 import Foundation
 
 /// Generation is the lock for invite overlay pairing. A new invite cancels the
-/// previous task and must run even if the previous attempt's in-flight flag is
-/// still set.
+/// previous attempt first: superseded, that one can no longer clear its own
+/// in-flight flag.
 struct InvitePairingGate {
     private(set) var generation: UInt64 = 0
     private(set) var inFlight = false
@@ -46,7 +46,7 @@ extension AppOpener {
     /// The launch invite is launch: it runs in place instead of waiting for
     /// launch to finish.
     func runInviteForLaunch(_ url: URL) async {
-        invitePairingTask?.cancel()
+        cancelInvitePairing()
         let attempt = invitePairingGate.beginIncoming()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -58,7 +58,9 @@ extension AppOpener {
 
     func startInvite(_ url: URL, generation: UInt64) {
         guard generation == self.generation else { return }
-        invitePairingTask?.cancel()
+        // A newer invite takes over: the old one's code goes at once, so it is
+        // never compared for the new one and covers none of its questions.
+        cancelInvitePairing()
         let attempt = invitePairingGate.beginIncoming()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -79,7 +81,7 @@ extension AppOpener {
         guard invitePairingGate.shouldRun(attempt) else { return }
         guard let credentials = ServerCredentials.decodeInviteURL(url) else {
             if InAppInviteLink.claims(url) {
-                toast("Unsupported invite link format")
+                toast(String(localized: "This is not an Oppi pairing link."))
             }
             return
         }
@@ -143,13 +145,13 @@ extension AppOpener {
             ).showsNoServerContent {
                 navigation.app.showOnboarding = true
             }
-            toast("Invite link failed: \(error.localizedDescription)")
+            toast("Couldn’t pair: \(error.localizedDescription)")
         }
     }
 
     /// Shows the server just paired in this window, its connection reset and its lists read anew: the
-    /// window could still show the previous server during deep-link handling. All by the server's id,
-    /// since another may become active while its lists are read.
+    /// window could still show the previous server during deep-link handling. The pairing pages that
+    /// were open close. All by the server's id, since another may become active while its lists are read.
     func showPaired(_ enrollment: InviteEnrollment) async {
         navigation.recordChosenServer(enrollment.serverId)
         let connection = coordinator.connectionOrStandIn(for: enrollment.serverId)
@@ -162,6 +164,9 @@ extension AppOpener {
         // inbox dismisses it, so its claim release is a no-op and the
         // re-synced list shows.
         navigation.open(.place(.allSessions))
+        // Settings, when Add Server was opened there, went with the open above: who comes from a link
+        // lands in the chats, not back in Settings.
+        await OnboardingViewController.closePairingPages(in: navigation.window)
         await coordinator.refreshServer(enrollment.serverId)
     }
 

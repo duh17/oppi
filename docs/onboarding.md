@@ -39,7 +39,7 @@ If you already manage Node.js, `npm install -g oppi-server` followed by `oppi se
 
 ### Install from the app over SSH
 
-The app can run the installer for you. In onboarding choose **Set Up a Computer** (later: **Settings → Tailscale**), sign in to Tailscale, choose **Set Up a Mac or Linux Computer**, pick the machine, and sign in over SSH (Remote Login on a Mac, `sshd` on Linux). **Install & Start Oppi** runs the same installer and then pairs this device. The app asks before the installer adds a line to your shell profile.
+The app can run the installer for you. On the app's first screen, open **I Have an Oppi Server** and choose **Set Up a Computer** (later: **Settings → Tailscale**), sign in to Tailscale, choose **Set Up a Mac or Linux Computer**, pick the machine, and sign in over SSH (Remote Login on a Mac, `sshd` on Linux). **Install & Start Oppi** runs the same installer and then pairs this device. The app asks before the installer adds a line to your shell profile.
 
 The SSH sign-in is password only; an account with only a key cannot use **Set Up a Computer**. On Linux, the app's setup stops with the exact command if systemd lingering cannot be turned on and no other local session would keep the server running; any other install warns with the same command.
 
@@ -120,10 +120,10 @@ Current limits:
 ## Pair a device
 
 1. On the server, run `oppi pair`. When it can mint an invite it prints a QR code and an `oppi://connect` invite link; when it cannot, it prints the exact steps from [Reach the server from the phone](#reach-the-server-from-the-phone).
-2. In Oppi, choose one:
-   - **Scan QR Code** reads the code.
-   - **Enter manually** has two methods. **Link** is what `oppi pair` gives: paste the QR code's contents, the `oppi://connect` link, or the output of `oppi pair --json`. **Code** is for a code minted with `oppi pair --code` ([Pair by code](#pair-by-code)).
-   - **Set Up a Computer** signs in to Oppi's in-app Tailscale connection and pairs over SSH. It does not install the Tailscale VPN app.
+2. In Oppi, on the first screen or in **Settings → Add Server**, choose one:
+   - **I Have an Oppi Server → Scan QR Code** reads the code. **Scan the Code from Pi Roam** opens the same scanner and reads it too. A device that can't scan shows neither.
+   - **More Ways to Connect → Enter manually** has two methods. **Link** is what `oppi pair` gives: paste the QR code's contents, the `oppi://connect` link, or the output of `oppi pair --json`. **Code** is for a code minted with `oppi pair --code` ([Pair by code](#pair-by-code)).
+   - **I Have an Oppi Server → Set Up a Computer** signs in to Oppi's in-app Tailscale connection and pairs over SSH. It does not install the Tailscale VPN app.
 3. Confirm that you trust the server. With **Settings → Privacy & Security → Confirm New Servers** on, iOS asks for Face ID, Touch ID, or the passcode first. On a device with no passcode, Oppi asks in the app instead.
 
 Oppi then opens **All Sessions**. A server with no workspaces opens **Create Workspace**. Next: [Sessions](sessions.md).
@@ -135,7 +135,7 @@ An invite works once and expires after 90 seconds. `oppi pair --ttl <duration>` 
 When you cannot scan or send a link, type a code instead. The server needs an HTTPS address the phone already trusts: a `publicUrl`, Tailscale TLS, or a manual certificate from a trusted authority. A server on a self-signed certificate with no `publicUrl` cannot mint codes; use `oppi pair` there, since its invite pins the certificate.
 
 1. On the server, run `oppi pair --code`. It prints the server address and a code like `7K3M-Q9TD-2XHP`.
-2. In Oppi, choose **Enter manually**, switch to **Code**, and type the address and the code. Case, spaces and dashes do not matter, and `O`, `I` and `L` read as `0`, `1` and `1`.
+2. In Oppi, choose **More Ways to Connect → Enter manually**, stay on **Code**, and type the address and the code. Case, spaces and dashes do not matter, and `O`, `I` and `L` read as `0`, `1` and `1`.
 
 A code pairs one device and expires after 10 minutes. [Pairing codes](server-admin.md#pairing-codes) covers codes for more devices, other lifetimes, preapproval, labels, revoking, and JSON output.
 

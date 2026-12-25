@@ -809,10 +809,10 @@ struct WireGuardRoutingTests {
             onboarding.updatePropertiesIfNeeded()
             let pairing = Self.descendant("onboarding.pairing", in: onboarding.view)
             let failure = Self.descendant("onboarding.failure", in: onboarding.view)
-            let manual = Self.descendant("onboarding.manual", in: onboarding.view)
+            let choices = Self.descendant("onboarding.moreWays", in: onboarding.view)
             return pairing.map(Self.isVisible) == false
                 && failure.map(Self.isVisible) == false
-                && manual.map(Self.isVisible) == true
+                && choices.map(Self.isVisible) == true
         }, "Cancel returns onboarding to idle with no error card")
         #expect(bridge.events.isEmpty)
         #expect(coordinator.serverStore.server(for: serverId) == nil)

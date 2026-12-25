@@ -756,7 +756,7 @@ final class SSHPreflightViewController: ListScreenController<
         case .none, .completed:
             switch report.nextStep {
             case .pair:
-                parts.append(String(localized: "Oppi is running on this \(computer). Pair signs this \(deviceName) in with a one-time invite."))
+                parts.append(String(localized: "Oppi is running on this \(computer). Pair signs this \(deviceName) in with a one-time code."))
             case .install:
                 parts.append(String(localized: "Installs Oppi and the Node.js it runs on in your home folder on this \(computer), keeps Oppi running in the background, then pairs this \(deviceName). Downloads come from nodejs.org and npm, so it can take a few minutes. No administrator password is needed."))
             case .unsupported:
@@ -1015,7 +1015,7 @@ final class SSHPreflightViewController: ListScreenController<
     private static func pairingMessage(for error: any Error, host: String) -> String {
         switch error {
         case let failure as SSHPreflightFailure: failure.message
-        case let error as InviteBootstrapError: error.errorDescription ?? "Pairing failed. Request a fresh invite and try again."
+        case let error as InviteBootstrapError: error.errorDescription ?? "Pairing failed. Get a new code and try again."
         case is CancellationError: ""
         default: InviteBootstrapService.pairingFailureMessage(for: error, host: host)
         }

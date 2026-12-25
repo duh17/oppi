@@ -514,9 +514,9 @@ enum SSHPreflightFailure: Error, Equatable, Sendable {
         case .serverNotServingHTTPS:
             "Oppi is not running with HTTPS on this computer. Check again, then use Install & Start."
         case .inviteRefused:
-            "Oppi on this computer did not issue a pairing invite. Check the computer again, then try again."
+            "Oppi on this computer did not make a pairing code. Check the computer again, then try again."
         case .inviteInvalid:
-            "The server's pairing invite was not usable. Request a fresh one and try again."
+            "The server's pairing code was not usable. Get a new one and try again."
         case .installerMissing:
             "This copy of Oppi is missing its installer."
         case .installFailed(let code, let detail):

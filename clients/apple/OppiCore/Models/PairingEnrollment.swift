@@ -19,15 +19,15 @@ enum PairingEnrollment {
             case .denied:
                 "Pairing was denied on your other device."
             case .expired:
-                "The pairing request expired. Request a fresh invite."
+                "The pairing request expired. Get a new code."
             case .unknownApproval:
-                "This pairing request is no longer valid. Request a fresh invite."
+                "This pairing request is no longer valid. Get a new code."
             case .cancelled:
                 "Pairing cancelled."
             case .disconnected:
-                "Lost contact while waiting for approval. Request a fresh invite and try again."
+                "Lost contact while waiting for approval. Get a new code and try again."
             case .invalidResponse:
-                "Server returned an invalid pairing response. Request a fresh invite and try again."
+                "Server returned an invalid pairing response. Get a new code and try again."
             case .server(let message):
                 message
             }
@@ -71,8 +71,10 @@ enum PairingEnrollment {
     /// Returns an enrolled credential even when the task was cancelled as the
     /// poll answered: the server already enrolled this device, so the caller
     /// must see the credential to revoke it before reporting the cancel.
+    /// `server` is the address `start` and `poll` talk to.
     @MainActor
     static func complete(
+        at server: URL,
         start: PairDeviceStart,
         poll: (String, String) async throws -> PairingApprovalPoll,
         onWaiting: ((PairingWait) -> Void)? = nil,
@@ -85,10 +87,12 @@ enum PairingEnrollment {
         case .approvalRequired(let required):
             guard required.status == "approval_required",
                   !required.approvalId.isEmpty,
-                  !required.pendingToken.isEmpty else {
+                  !required.pendingToken.isEmpty,
+                  required.approvalCode.map(isApprovalCode) ?? true else {
                 throw Failure.invalidResponse
             }
-            onWaiting?(PairingWait(expiresAt: required.expiresAt, approvalCode: required.approvalCode))
+            let host = server.host() ?? server.absoluteString
+            onWaiting?(PairingWait(host: host, expiresAt: required.expiresAt, approvalCode: required.approvalCode))
             while true {
                 try Task.checkCancellation()
                 do {
@@ -109,9 +113,15 @@ enum PairingEnrollment {
                 case .enrolled(let response):
                     return response
                 case .pending(let expiresAt):
-                    onWaiting?(PairingWait(expiresAt: expiresAt, approvalCode: required.approvalCode))
+                    onWaiting?(PairingWait(host: host, expiresAt: expiresAt, approvalCode: required.approvalCode))
                 }
             }
         }
+    }
+
+    /// The code is shown large, so it may be only a short run of ASCII digits
+    /// (Pi Roam sends six), never words a server picks.
+    private static func isApprovalCode(_ code: String) -> Bool {
+        (4...8).contains(code.utf8.count) && code.utf8.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
     }
 }

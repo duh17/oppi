@@ -221,7 +221,7 @@ extension TailnetSameUserPairing.Failure: LocalizedError {
         case .unreachable:
             return "Could not reach Oppi on this machine."
         case .invalidInvite:
-            return "Server returned an invalid pairing invite."
+            return "Server returned an invalid pairing code."
         case .pairingFailed(let message):
             return message
         }

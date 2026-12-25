@@ -65,7 +65,7 @@ struct InviteBootstrapServiceTests {
         var factoryTokens: [String] = []
 
         await #expect(throws: InviteBootstrapError(
-            message: "Server returned an invalid pairing response. Request a fresh invite and try again.",
+            message: "Server returned an invalid pairing response. Get a new code and try again.",
             recovery: .newCode,
             codeProblem: .invalidResponse
         )) {
@@ -121,7 +121,7 @@ struct InviteBootstrapServiceTests {
 
         await #expect(throws: InviteBootstrapError(
             message: "\(tailnetHost) uses a self-signed certificate, which iOS does not allow on Tailscale names. "
-                + "On the server, run `oppi config set tls.mode tailscale`, restart, and create a new invite.",
+                + "On the server, run `oppi config set tls.mode tailscale`, restart, and make a new code.",
             recovery: .serverSetup
         )) {
             _ = try await InviteBootstrapService.validateAndBootstrap(
@@ -148,7 +148,7 @@ struct InviteBootstrapServiceTests {
         var factoryCalls = 0
 
         await #expect(throws: InviteBootstrapError(
-            message: "Pairing may have completed, but its response was lost. Open Oppi to check, or request a fresh invite before trying again.",
+            message: "Pairing may have completed, but its response was lost. Open Oppi to check, or get a new code before trying again.",
             recovery: .newCode,
             codeProblem: .responseLost
         )) {
@@ -198,7 +198,7 @@ struct InviteBootstrapServiceTests {
         )
 
         await #expect(throws: InviteBootstrapError(
-            message: "Invite link expired or was already used. Request a fresh invite.",
+            message: "This code or link expired or was already used. Get a new one.",
             recovery: .newCode,
             codeProblem: .expiredOrUsed
         )) {
@@ -222,7 +222,7 @@ struct InviteBootstrapServiceTests {
         var factoryCalled = false
 
         await #expect(throws: InviteBootstrapError(
-            message: "This pairing code is not signed by an Oppi server, so Oppi cannot verify it. Run `oppi pair` on the server for a new one.",
+            message: "This pairing code is not signed by an Oppi server, so Oppi cannot verify it. Get a new one in Pi Roam under Settings, Oppi, or with `oppi pair` on an Oppi server.",
             recovery: .newCode,
             codeProblem: .unsigned
         )) {
@@ -261,7 +261,7 @@ struct InviteBootstrapServiceTests {
         #expect(InviteBootstrapService.pairingFailureMessage(
             for: URLError(.serverCertificateUntrusted),
             host: host
-        ) == "Secure connection to pairing.example.test failed. Verify the invite host and certificate, then try again.")
+        ) == "Secure connection to pairing.example.test failed. Check the address and certificate, then try again.")
     }
 
     @Test func cancelledTransportIsNotClassifiedAsUnreachableOrTLS() {
@@ -437,7 +437,7 @@ struct InviteBootstrapServiceTests {
         coordinator._serverInfoBootstrapForTesting = { _, _ in pairingTestServerInfo() }
 
         await #expect(throws: InviteBootstrapError(
-            message: "This device could not save the pairing. Request a fresh invite and try again.", recovery: .newCode
+            message: "This device could not save the pairing. Get a new code and try again.", recovery: .newCode
         )) {
             _ = try await InviteBootstrapService.enroll(
                 credentials: credentials(serverFingerprint: id),

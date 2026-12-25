@@ -345,6 +345,9 @@ final class ShellNavigationController: UINavigationController, UINavigationContr
         animated: Bool
     ) {
         ownTransitionPending = false
+        // While an animated change of the whole stack runs, UIKit can keep the outgoing screen under the
+        // one it returns to: a root is not at index 0 then and loses its sidebar button.
+        setNeedsUpdateProperties()
         let remaining = routedScreens.map(\.route)
         forgetScreens(notIn: viewControllers)
         if remaining.count < shownRoutes.count, Array(shownRoutes.prefix(remaining.count)) == remaining {

@@ -841,8 +841,11 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
 
     func testOnboardingManualEntrySheet() {
         launch(page: "onboarding-add-server")
+        let moreWays = app.buttons["onboarding.moreWays"]
+        XCTAssertTrue(moreWays.waitUntilExists(timeout: 10), "Onboarding did not load")
+        moreWays.tap()
         let manual = app.buttons["onboarding.manual"]
-        XCTAssertTrue(manual.waitUntilExists(timeout: 10), "Onboarding did not load")
+        XCTAssertTrue(manual.waitUntilExists(timeout: 5), "More Ways to Connect does not offer manual entry")
         let entry = app.navigationBars["Connect Manually"]
 
         manual.tap()
@@ -908,13 +911,16 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
-    /// Onboarding's Set Up a Computer opens Tailscale as a sheet in a navigation
+    /// Onboarding's Set Up a Computer, under I Have an Oppi Server, opens Tailscale as a sheet in a navigation
     /// controller: its Set Up a Mac or Linux Computer row pushes the Set Up a
     /// Computer screen inside the sheet, and Cancel closes it.
     func testOnboardingTailscaleSheetPushesSetUpAComputer() {
         launch(page: "onboarding-tailscale")
+        let oppiServer = app.buttons["onboarding.oppiServer"]
+        XCTAssertTrue(oppiServer.waitUntilExists(timeout: 10), "Onboarding did not load")
+        oppiServer.tap()
         let connect = app.buttons["onboarding.tailscale"]
-        XCTAssertTrue(connect.waitUntilExists(timeout: 10), "Onboarding did not load")
+        XCTAssertTrue(connect.waitUntilExists(timeout: 5), "I Have an Oppi Server does not offer Set Up a Computer")
         connect.tap()
         let tailscale = app.navigationBars["Tailscale"]
         XCTAssertTrue(tailscale.waitUntilExists(timeout: 5), "Tailscale did not open in a navigation bar")

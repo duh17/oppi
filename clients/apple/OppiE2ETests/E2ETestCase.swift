@@ -450,7 +450,7 @@ class E2ETestCase: XCTestCase {
 
     private func pairingFailureToast(in application: XCUIApplication) -> String? {
         let toast = application.staticTexts.matching(
-            NSPredicate(format: "label BEGINSWITH %@", "Invite link failed:")
+            NSPredicate(format: "label BEGINSWITH %@", "Couldn’t pair:")
         ).firstMatch
         guard toast.exists else { return nil }
         return toast.label
