@@ -39,8 +39,12 @@ const makeQuestion = (conversation: string, question: string, raisedAt = 1_700_0
     conversation: { session: "sess-1", key: conversation },
   }) as unknown as RequestView;
 
+type Section = { readonly id: string; readonly header?: string; readonly collapsed?: boolean; readonly rows: JsonRecord[]; readonly more?: JsonRecord };
+const sectionsOf = (page: JsonRecord) => page.sections as Section[];
+const sectionOf = (page: JsonRecord, id: string) => sectionsOf(page).find((section) => section.id === id);
+
 describe("oppi.subagents page layout and classification", () => {
-  it("counts Needs you, Working, Failed, Done in order, omits zeros, and puts each subagent in exactly one count", () => {
+  it("lists Needs You, Working and a folded Done, questions before failures, each subagent once with its state as a word", () => {
     const rows: SubagentRow[] = [
       // Busy subagent with an open Inbox question belongs ONLY in Needs you.
       makeRow("10", {
@@ -79,90 +83,74 @@ describe("oppi.subagents page layout and classification", () => {
       { title: "Done", value: 2, tone: "secondary" },
     ]);
 
-    const sections = page.sections as { id: string; rows: JsonRecord[] }[];
-    const countsRow = sections[0]?.rows[0] as JsonRecord;
-    assert.equal(countsRow.kind, "counts");
-    assert.deepEqual(countsRow.closed, ["sub:10", "sub:11"]);
-    const counts = countsRow.counts as JsonRecord[];
+    const sections = sectionsOf(page);
     assert.deepEqual(
-      counts.map(({ id, title, value }) => [id, title, value]),
+      sections.map(({ id, header, collapsed }) => [id, header, collapsed]),
       [
-        ["needs", "Needs you", 1],
-        ["working", "Working", 2],
-        ["failed", "Failed", 1],
-        ["done", "Done", 2],
+        ["needs-you", "Needs You", undefined],
+        ["working", "Working", undefined],
+        ["done", "Done \u00b7 2", true],
+        ["archived", undefined, undefined],
       ],
     );
-    // Needs you: question whole, not also in Working, with link to the subagent's chat.
-    const needsRows = counts[0]?.rows as JsonRecord[];
-    assert.equal(needsRows.length, 1);
-    assert.equal(needsRows[0]?.title, "planner");
-    assert.equal(needsRows[0]?.subtitle, "Should we drop the legacy index before running the migration?");
-    assert.equal(needsRows[0]?.link, "oppi://session/sess-1.10");
-
-    // Working: current step and startedAt.
-    const workingRows = counts[1]?.rows as JsonRecord[];
-    assert.deepEqual(
-      workingRows.map(({ title, subtitle, since, link }) => [title, subtitle, since, link]),
-      [
-        ["builder", "Running bash", 1_700_000_000_200, "oppi://session/sess-1.11"],
-        ["reviewer", "Thinking", 1_700_000_000_300, "oppi://session/sess-1.12"],
-      ],
-    );
-
-    // Failed: Roam's reason whole.
-    const failedRows = counts[2]?.rows as JsonRecord[];
-    assert.equal(failedRows[0]?.title, "migrator");
-    assert.equal(failedRows[0]?.subtitle, "Provider returned 503 Service Unavailable after 3 retries");
-    assert.equal(failedRows[0]?.link, "oppi://session/sess-1.13");
-
-    // Done: no inline rows, always pushes its own page.
-    assert.equal(counts[3]?.rows, undefined);
-    assert.equal(counts[3]?.push, "done");
-
-    // Stopped is under Done with "Stopped" on its row.
-    const donePage = buildStatePage({ sessionId: "sess-1", state: "done", from: 0, rows, asking, canArchive: true });
-    const doneRows = (donePage.sections as { rows: JsonRecord[] }[])[0]?.rows ?? [];
-    assert.deepEqual(
-      doneRows.map(({ title, status, link }) => [title, (status as JsonRecord | undefined)?.text, link]),
-      [
-        ["cleaner", "Stopped", "oppi://session/sess-1.14"],
-        ["helper", undefined, "oppi://session/sess-1.15"],
-      ],
-    );
+    const shown = (id: string) =>
+      sectionOf(page, id)?.rows.map(({ kind, title, subtitle, symbol, status, since, at, link }) => ({ kind, title, subtitle, symbol, status, since, at, link }));
+    const row = { kind: "item", symbol: "person", subtitle: undefined, since: undefined, at: undefined };
+    // The question whole and first, then the failure with Roam's reason whole.
+    assert.deepEqual(shown("needs-you"), [
+      {
+        ...row,
+        title: "planner",
+        subtitle: "Should we drop the legacy index before running the migration?",
+        status: { text: "Needs you", tone: "warning" },
+        since: 1_700_000_001_000,
+        link: "oppi://session/sess-1.10",
+      },
+      {
+        ...row,
+        title: "migrator",
+        subtitle: "Provider returned 503 Service Unavailable after 3 retries",
+        status: { text: "Failed", tone: "danger" },
+        link: "oppi://session/sess-1.13",
+      },
+    ]);
+    // What each does now, and since when.
+    const working = { text: "Working", tone: "accent" };
+    assert.deepEqual(shown("working"), [
+      { ...row, title: "builder", subtitle: "Running bash", status: working, since: 1_700_000_000_200, link: "oppi://session/sess-1.11" },
+      { ...row, title: "reviewer", subtitle: "Thinking", status: working, since: 1_700_000_000_300, link: "oppi://session/sess-1.12" },
+    ]);
+    // Newest first, a stopped one saying so.
+    assert.deepEqual(shown("done"), [
+      { ...row, title: "cleaner", status: { text: "Stopped", tone: "secondary" }, at: 1_700_000_000_150, link: "oppi://session/sess-1.14" },
+      { ...row, title: "helper", status: { text: "Done", tone: "success" }, at: 1_700_000_000_100, link: "oppi://session/sess-1.15" },
+    ]);
+    // A chat locked on the phone hides `subtitle`, `status`, `since` and `at`, never a title or a header.
+    const kept = JSON.stringify(sections.map(({ header, rows }) => [header, rows.map(({ title }) => title)]));
+    for (const secret of ["legacy index", "Provider returned", "Running"]) assert.ok(!kept.includes(secret), secret);
 
     // Archived link appears when archivedCount > 0.
-    assert.equal(sections[1]?.id, "archived");
-    assert.equal(sections[1]?.rows[0]?.push, "archived");
+    assert.equal(sectionOf(page, "archived")?.rows[0]?.push, "archived");
   });
 
-  it("sets closed to Needs you rows then newest working row, or newest working alone, never failed", () => {
-    const workingOnly = buildListPage({
-      sessionId: "sess-1",
-      active: [
-        makeRow("21", { name: "older", run: { kind: "busy" }, lastActivityAt: 1_700_000_000_100 as never }),
-        makeRow("22", { name: "newest", run: { kind: "busy" }, lastActivityAt: 1_700_000_000_900 as never }),
-        makeRow("23", { name: "broken", run: { kind: "failed", reason: "model_error" }, lastActivityAt: 1_700_000_001_000 as never }),
-      ],
-      archivedCount: 0,
-      asking: new Map(),
-      canArchive: true,
-    });
-    const workingRow = (workingOnly.sections as { rows: JsonRecord[] }[])[0]?.rows[0] as JsonRecord;
-    assert.deepEqual(workingRow.closed, ["sub:22"]);
-
-    const failedOnly = buildListPage({
-      sessionId: "sess-1",
-      active: [
-        makeRow("31", { name: "broken", run: { kind: "failed", reason: "model_error" }, lastActivityAt: 1_700_000_000_500 as never }),
-        makeRow("32", { name: "finished", run: { kind: "idle" }, lastActivityAt: 1_700_000_000_400 as never }),
-      ],
-      archivedCount: 0,
-      asking: new Map(),
-      canArchive: true,
-    });
-    const failedRow = (failedOnly.sections as { rows: JsonRecord[] }[])[0]?.rows[0] as JsonRecord;
-    assert.equal(failedRow.closed, undefined);
+  it("is one row under Working for one working subagent, without a step Roam doesn't name", () => {
+    const page = buildListPage({ sessionId: "sess-1", active: [makeRow("21", { run: { kind: "busy" } })], archivedCount: 0, asking: new Map(), canArchive: false });
+    assert.deepEqual(page.sections, [
+      {
+        id: "working",
+        header: "Working",
+        rows: [
+          {
+            kind: "item",
+            id: "sub:21",
+            title: "agent-21",
+            symbol: "person",
+            status: { text: "Working", tone: "accent" },
+            link: "oppi://session/sess-1.21",
+          },
+        ],
+      },
+    ]);
   });
 
   it("caps inline rows at 8 with Show all (push) and paginates large state pages", () => {
@@ -174,12 +162,19 @@ describe("oppi.subagents page layout and classification", () => {
       }),
     );
     const list = buildListPage({ sessionId: "sess-1", active: rows, archivedCount: 0, asking: new Map(), canArchive: true });
-    const counts = ((list.sections as { rows: JsonRecord[] }[])[0]?.rows[0]?.counts ?? []) as JsonRecord[];
-    // Zero counts are omitted: only Working is present.
-    assert.deepEqual(counts.map(({ id }) => id), ["working"]);
-    assert.equal((counts[0]?.rows as JsonRecord[]).length, 8);
-    assert.equal(counts[0]?.value, 65);
-    assert.equal(counts[0]?.push, "working");
+    assert.deepEqual(sectionsOf(list).map(({ id }) => id), ["working"]);
+    assert.equal(sectionOf(list, "working")?.rows.length, 9);
+    assert.deepEqual(sectionOf(list, "working")?.rows[8], { kind: "item", id: "all:working", title: "Show all 65 working", push: "working" });
+
+    // Many failures leave every shown question above them; each state is cut, counted and opened by itself.
+    const failed = rows.slice(0, 20).map((row) => ({ ...row, run: { kind: "failed", reason: "model_error" } }) as SubagentRow);
+    const asking = new Map(failed.slice(0, 9).map(({ conversation }) => [conversation as string, makeQuestion(conversation, "Which?")]));
+    const needsYou = sectionOf(buildListPage({ sessionId: "sess-1", active: failed, archivedCount: 0, asking, canArchive: true }), "needs-you")?.rows ?? [];
+    assert.deepEqual(
+      needsYou.map(({ title, status, push }) => push ?? (status as JsonRecord | undefined)?.text ?? title),
+      [...Array(8).fill("Needs you"), "needs", ...Array(8).fill("Failed"), "failed"],
+    );
+    assert.deepEqual([needsYou[8]?.title, needsYou[17]?.title], ["Show all 9 questions", "Show all 11 failed"]);
 
     const first = buildStatePage({ sessionId: "sess-1", state: "working", from: 0, rows, asking: new Map(), canArchive: true });
     const firstSection = (first.sections as { rows: JsonRecord[]; more?: JsonRecord }[])[0];
@@ -193,7 +188,7 @@ describe("oppi.subagents page layout and classification", () => {
     assert.equal(secondSection?.more, undefined);
   });
 
-  it("shows a quiet line when only done subagents exist, and nothing when there are no subagents", () => {
+  it("opens Done when only done subagents exist, and nothing when there are no subagents", () => {
     const onlyDone = buildListPage({
       sessionId: "sess-1",
       active: [makeRow("1", { name: "alpha" }), makeRow("2", { name: "beta" })],
@@ -201,11 +196,10 @@ describe("oppi.subagents page layout and classification", () => {
       asking: new Map(),
       canArchive: true,
     });
-    const rows = (onlyDone.sections as { rows: JsonRecord[] }[])[0]?.rows ?? [];
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]?.kind, "item");
-    assert.equal(rows[0]?.title, "2 subagents done");
-    assert.equal(rows[0]?.push, "done");
+    assert.deepEqual(
+      sectionsOf(onlyDone).map(({ header, collapsed, rows }) => [header, collapsed, rows.map(({ title }) => title)]),
+      [["Done \u00b7 2", false, ["alpha", "beta"]]],
+    );
     assert.equal((onlyDone.summary as JsonRecord)?.subtitle, "2 done");
 
     const none = buildListPage({ sessionId: "sess-1", active: [], archivedCount: 0, asking: new Map(), canArchive: true });
@@ -413,7 +407,7 @@ describe("oppi.subagents in Pi Roam", () => {
     await unreadableIndex.until((_v, frame) => frame.type === "ended" && frame.reason === "gone");
   });
 
-  it("tracks live Needs you, Working, Done transitions, quiet done line, and Archive/Restore", async () => {
+  it("tracks live Needs you, Working, Done transitions, and Archive/Restore", async () => {
     const held = heldRun();
     try {
       const scoutProvider = await makeProvider(askCall("Keep the wooden fence?"), "Fence kept.");
@@ -443,17 +437,14 @@ describe("oppi.subagents in Pi Roam", () => {
 
       // Wait until scout is in Needs you (with full question) and builder is in Working (Running bash + since).
       const activePage = await listWatch.until((v) => {
-        const counts = v.sections?.[0]?.rows?.[0]?.counts as JsonRecord[] | undefined;
-        if (!counts) return false;
-        const needs = counts.find((c) => c.id === "needs");
-        const working = counts.find((c) => c.id === "working");
-        const workingRow = (working?.rows as JsonRecord[] | undefined)?.[0];
+        const asks = sectionOf(v, "needs-you")?.rows ?? [];
+        const works = sectionOf(v, "working")?.rows ?? [];
         return (
-          needs?.value === 1 &&
-          working?.value === 1 &&
-          (needs?.rows as JsonRecord[] | undefined)?.[0]?.subtitle === "Keep the wooden fence?" &&
-          workingRow?.subtitle === "Running bash" &&
-          typeof workingRow?.since === "number"
+          asks.length === 1 &&
+          works.length === 1 &&
+          asks[0]?.subtitle === "Keep the wooden fence?" &&
+          works[0]?.subtitle === "Running bash" &&
+          typeof works[0]?.since === "number"
         );
       });
       assert.deepEqual(
@@ -472,14 +463,13 @@ describe("oppi.subagents in Pi Roam", () => {
 
       // Viewer can read the page, gets no Archive action, and is refused if trying to archive.
       const viewerWatch = viewerPhone.watch(SUBAGENTS, "list", [], scope);
-      const viewerPage = await viewerWatch.until((v) => v.sections?.[0]?.rows?.[0]?.kind === "counts");
-      const viewerWorkingCount = (viewerPage.sections[0].rows[0].counts as JsonRecord[]).find((c) => c.id === "working");
-      const viewerWorkingRow = (viewerWorkingCount?.rows as JsonRecord[] | undefined)?.[0] as JsonRecord;
+      const viewerPage = await viewerWatch.until((v) => sectionOf(v, "working") !== undefined);
+      const viewerWorkingRow = sectionOf(viewerPage, "working")?.rows[0] as JsonRecord;
       assert.equal(viewerWorkingRow.actions, undefined);
       const viewerAct = await viewerWatch.act("archive", String(viewerWorkingRow.id));
       assert.equal(viewerAct.ok, false);
 
-      // Answer scout's question and release builder's bash run so both finish -> quiet done line.
+      // Answer scout's question and release builder's bash run so both finish.
       await pi.as(ann, async (ctx) => {
         const cards = await cardsNow(session, ctx as Ctx);
         assert.equal(cards.length, 1);
@@ -487,11 +477,7 @@ describe("oppi.subagents in Pi Roam", () => {
       });
       held.release();
 
-      const quietPage = await listWatch.until((v) => {
-        const row = v.sections?.[0]?.rows?.[0];
-        return row?.kind === "item" && row?.id === "done" && row?.title === "2 subagents done";
-      });
-      assert.equal(quietPage.sections[0].rows[0].push, "done");
+      await listWatch.until((v) => v.sections?.length === 1 && sectionOf(v, "done")?.rows.length === 2);
 
       // Push the Done page, archive one subagent, then restore it from the Archived page.
       const doneWatch = annPhone.watch(SUBAGENTS, "done", [], scope);

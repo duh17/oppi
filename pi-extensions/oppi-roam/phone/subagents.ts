@@ -1,4 +1,5 @@
-// A session's subagents as a chat view (`oppi.subagents`), in Oppi's page vocabulary (`counts` row and per-state pages).
+// A session's subagents as a chat view (`oppi.subagents`), drawn as an Oppi server's Subagents view:
+// Needs You, Working and Done, with a page per state for long lists.
 // Reads run as the signed-in person through Roam's API (never waking the session's worker), so who may open the session
 // sees them; the app itself hides the details of a chat locked on the device.
 
@@ -31,7 +32,7 @@ export const SUBAGENTS = "oppi.subagents";
 /** At most one page frame per second per watch while subagents churn; the last state always arrives. */
 export const SUBAGENT_PACE: Pace = { quiet: 100, most: 1000 };
 
-/** Rows shown in place under an open count before **Show all**. */
+/** Rows of one state on the main page before **Show all**. */
 const INLINE_MAX = 8;
 /** Rows per pushed page before **Load more**, staying well inside Oppi's 200-row / 64 KB budget. */
 const PAGE_SIZE = 50;
@@ -51,9 +52,9 @@ const BUCKETS: readonly BucketMeta[] = [
   { id: "done", title: "Done", tone: "secondary" },
 ];
 
-/** What a busy subagent is doing right now, in plain words. */
-export function stepWords(run: RunState): string {
-  if (run.kind !== "busy" || run.work === undefined) return "Working";
+/** What a busy subagent is doing right now, in plain words; undefined when Roam names no step. */
+export function stepWords(run: RunState): string | undefined {
+  if (run.kind !== "busy" || run.work === undefined) return undefined;
   const { step } = run.work;
   switch (step.kind) {
     case "thinking":
@@ -61,9 +62,9 @@ export function stepWords(run: RunState): string {
     case "compacting":
       return "Compacting";
     case "tools":
-      return step.names.length > 0 ? `Running ${step.names.join(", ")}` : "Working";
+      return step.names.length > 0 ? `Running ${step.names.join(", ")}` : undefined;
     default:
-      return "Working";
+      return undefined;
   }
 }
 
@@ -123,52 +124,43 @@ type RowOptions = {
   readonly asking: ReadonlyMap<string, RequestView>;
 };
 
-/** Draws one active subagent row for its state. */
-function activeRow(row: SubagentRow, state: SubagentState, { sessionId, canArchive, asking }: RowOptions): JsonRecord {
-  const link = chatLink(sessionId, row.conversation);
-  const actions = canArchive ? { actions: [archiveAction(row.conversation)] } : {};
+/** What a row says under its title, and its state as a word: the details a locked chat hides. */
+function stateParts(row: SubagentRow, state: SubagentState, asking: ReadonlyMap<string, RequestView>): JsonRecord {
   if (state === "needs") {
     const view = asking.get(row.conversation);
-    const question = view ? (questionOf(view)?.question ?? view.description) : undefined;
+    const question = view && (questionOf(view)?.question ?? view.description);
     return {
-      kind: "item",
-      id: rowId(row.conversation),
-      title: row.name,
       ...(question ? { subtitle: question } : {}),
-      link,
-      ...actions,
+      status: { text: "Needs you", tone: "warning" },
+      ...(view && view.raisedAt > 0 ? { since: view.raisedAt } : {}),
     };
   }
   if (state === "working") {
-    const startedAt = row.run.kind === "busy" && row.run.work && row.run.work.startedAt > 0 ? row.run.work.startedAt : undefined;
+    const step = stepWords(row.run);
+    const startedAt = row.run.kind === "busy" ? (row.run.work?.startedAt ?? 0) : 0;
     return {
-      kind: "item",
-      id: rowId(row.conversation),
-      title: row.name,
-      subtitle: stepWords(row.run),
-      ...(startedAt !== undefined ? { since: startedAt } : {}),
-      link,
-      ...actions,
+      ...(step ? { subtitle: step } : {}),
+      status: { text: "Working", tone: "accent" },
+      ...(startedAt > 0 ? { since: startedAt } : {}),
     };
   }
-  if (state === "failed" && row.run.kind === "failed") {
-    return {
-      kind: "item",
-      id: rowId(row.conversation),
-      title: row.name,
-      subtitle: failedWords(row.run),
-      link,
-      ...actions,
-    };
-  }
+  if (row.run.kind === "failed") return { subtitle: failedWords(row.run), status: { text: "Failed", tone: "danger" } };
+  return {
+    status: row.run.kind === "stopped" ? { text: "Stopped", tone: "secondary" } : { text: "Done", tone: "success" },
+    ...(row.lastActivityAt > 0 ? { at: row.lastActivityAt } : {}),
+  };
+}
+
+/** Draws one active subagent row for its state. */
+function activeRow(row: SubagentRow, state: SubagentState, { sessionId, canArchive, asking }: RowOptions): JsonRecord {
   return {
     kind: "item",
     id: rowId(row.conversation),
     title: row.name,
-    ...(row.run.kind === "stopped" ? { status: { text: "Stopped", tone: "secondary" } } : {}),
-    ...(row.lastActivityAt > 0 ? { at: row.lastActivityAt } : {}),
-    link,
-    ...actions,
+    symbol: "person",
+    ...stateParts(row, state, asking),
+    link: chatLink(sessionId, row.conversation),
+    ...(canArchive ? { actions: [archiveAction(row.conversation)] } : {}),
   };
 }
 
@@ -181,6 +173,7 @@ function archivedRow(
     kind: "item",
     id: rowId(row.conversation),
     title: row.name,
+    symbol: "person",
     link: chatLink(sessionId, row.conversation),
     ...(row.lastActivityAt > 0 ? { at: row.lastActivityAt } : {}),
     ...actions,
@@ -211,88 +204,34 @@ export function buildListPage(input: {
   }
 
   const groups = groupSubagents(active, asking);
-  const onlyDone =
-    groups.needs.length === 0 &&
-    groups.working.length === 0 &&
-    groups.failed.length === 0 &&
-    groups.done.length > 0;
-
-  if (onlyDone) {
-    const count = groups.done.length;
-    return {
-      title: "Subagents",
-      summary: {
-        title: "Subagents",
-        symbol: "person.2",
-        subtitle: `${count} done`,
-        tallies: [{ title: "Done", value: count, tone: "secondary" }],
-      },
-      sections: [
-        {
-          id: "subagents",
-          rows: [
-            {
-              kind: "item",
-              id: "done",
-              title: count === 1 ? "1 subagent done" : `${count} subagents done`,
-              symbol: "person.2",
-              push: "done",
-            },
-          ],
-        },
-        ...(archivedCount > 0 ? [archivedSection(archivedCount)] : []),
-      ],
-    };
-  }
-
   const options: RowOptions = { sessionId, canArchive, asking };
-  const counts: JsonRecord[] = [];
-  const tallies: JsonRecord[] = [];
-  const closed: string[] = [];
-
-  for (const { id, title, tone } of BUCKETS) {
-    const bucket = groups[id];
-    if (bucket.length === 0) continue;
-    tallies.push({ title, value: bucket.length, tone });
-    if (id === "done") {
-      counts.push({ id, title, value: bucket.length, tone, push: "done" });
-      continue;
-    }
-    const inline = bucket.slice(0, INLINE_MAX).map((row) => activeRow(row, id, options));
-    if (id === "needs") closed.push(...inline.map((row) => String(row.id)));
-    if (id === "working" && inline[0]) closed.push(String(inline[0].id));
-    counts.push({
-      id,
-      title,
-      value: bucket.length,
-      tone,
-      rows: inline,
-      ...(bucket.length > INLINE_MAX ? { push: id } : {}),
-    });
-  }
-
-  const fallback = tallies.map(({ title, value }) => `${value} ${String(title).toLowerCase()}`).join(", ");
+  /** The newest of one state, then a row that says how many there are and opens them all. */
+  const rowsOf = (state: SubagentState, noun: string): JsonRecord[] => {
+    const all = groups[state];
+    return [
+      ...all.slice(0, INLINE_MAX).map((row) => activeRow(row, state, options)),
+      ...(all.length > INLINE_MAX ? [{ kind: "item", id: `all:${state}`, title: `Show all ${all.length} ${noun}`, push: state }] : []),
+    ];
+  };
+  // Questions first: a failure must never push one out of sight.
+  const needsYou = [...rowsOf("needs", "questions"), ...rowsOf("failed", "failed")];
+  const working = rowsOf("working", "working");
+  const done = rowsOf("done", "done");
+  const onlyDone = needsYou.length === 0 && working.length === 0;
 
   return {
     title: "Subagents",
     summary: {
       title: "Subagents",
       symbol: "person.2",
-      tallies,
+      ...(onlyDone ? { subtitle: `${groups.done.length} done` } : {}),
+      tallies: BUCKETS.flatMap(({ id, title, tone }) => (groups[id].length > 0 ? [{ title, value: groups[id].length, tone }] : [])),
     },
     sections: [
-      {
-        id: "subagents",
-        rows: [
-          {
-            kind: "counts",
-            id: "states",
-            ...(closed.length ? { closed } : {}),
-            counts,
-            fallback,
-          },
-        ],
-      },
+      ...(needsYou.length > 0 ? [{ id: "needs-you", header: "Needs You", rows: needsYou }] : []),
+      ...(working.length > 0 ? [{ id: "working", header: "Working", rows: working }] : []),
+      // Folded, its header says how many; alone on the page, it opens.
+      ...(done.length > 0 ? [{ id: "done", header: `Done \u00b7 ${groups.done.length}`, collapsed: !onlyDone, rows: done }] : []),
       ...(archivedCount > 0 ? [archivedSection(archivedCount)] : []),
     ],
   };
