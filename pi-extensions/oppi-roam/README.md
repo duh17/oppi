@@ -182,6 +182,7 @@ Links, files outside the project's folder and files on a computer that is switch
 
 - **Each row** says whether it is on, and "Set here" or "From" and the place, a folder for a file. What a nearer setting replaces isn't listed. What is disabled here has a list of its own, at the end. A long list shows its first rows, those set here before the others, and "All 12 skills" leads to the rest, with a search. The last row leads to what comes from above and is only a name here, such as the vault.
 - **A tap** opens the text of instructions, a skill, a prompt or an AGENTS.md file in the app's reader (of a skill and a prompt without the front matter, which the row says), and for the others a page: which tools are on, an MCP server's state and tools, a provider's models, a plugin's version. What the phone knows no more of than its name says "on your computer". With `"pages": true` that opens Pi Roam's own page, and every setting's page has a way there.
+- **Who has access** is there too, as Pi Roam's own Share says it: people, groups and sessions' agents, each with the role and where it is set, and a line when the place is Private. More than two sessions' agents stand behind one row. Whoever may share the place also sees that invite links are open and until when, by this computer's clock, never the link, its note or who made it.
 - **You see what you may see in Pi Roam**, and no more: plugins are for owners.
 - **No secrets.** Of an MCP server's address you see the host, of its program the bare name. Keys, headers, variables, what a program is started with, and an error's own words stay on the computer, and a file that holds credentials isn't shown. The text of instructions and of such files comes as it was written, so a key somebody wrote into one shows, as it does to every agent there.
 - **An MCP server's page connects to it**, as in Pi Roam: a program starts, and ends once nobody uses it. The list starts none, so it doesn't say which servers can't connect.
@@ -312,6 +313,8 @@ Things are held by their kind's name, never by an imported contract, so a plugin
 
 Of its settings, a place's page shows only Session defaults itself; all are behind its last row, **Settings** (`<id>/settings`, a section's whole list `<id>/settings/<section>`, one of them `<id>/setting/<thing>`). They are drawn from `inbox/effects.ts`, which has the words of Pi Roam's own kinds, and from the interface a kind implements: Pi Roam's agent tools, model providers and machines. A kind of yours stands there by its name, and with its place. A text there is an item of its own, `<what>.<place>.<key>`, that leads only to what the lists have at that moment. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
 
+In `oppi.places`, `private: true` marks a place that is Private in Pi Roam itself. One inside it isn't marked, and neither is one the person only passes through. It says who may see a place, and has nothing to do with the app's lock.
+
 **A link's thing.** `capabilities.things` (`{ "version": 1, "origins": […] }`) says that this Pi answers the two requests below, and under which web origins its own addresses may appear. Both answer 404 with the same words for whatever is gone, not the person's to see, or malformed.
 
 | Request | Answers |
@@ -434,9 +437,9 @@ const { found } = await host.root(async (ctx) => {
 
 ### Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-nine objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Forty objects:
 
-- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `ManagedThingsList`, `TargetNames`, `ShareList`, and `ControlPlugins` for the plugins.
+- Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `ManagedThingsList`, `TargetNames`, `ShareList`, `InviteLinks`, and `ControlPlugins` for the plugins.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
 - Places and sessions: `Workspace`, `Locate`, `AgentKind`, `SessionDefaultsKind`, `AgentConversation`, `ConversationChoice`, `SessionModels`, `SessionSearch`, `SessionAccess`, and `SessionInbox` of its agent to agent plugin, which Pi Roam doesn't export: should it change, the phone answers only while nobody else uses this Pi.
 - A failed session: `SessionHere`.

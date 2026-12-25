@@ -28,16 +28,17 @@ import { ControlPlugins, type PluginEntry } from "@earendil-works/pi-roam/v1/con
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
-import { fileType, type JsonRecord, redactLogString } from "../core/oppi.js";
+import { fileType, type JsonRecord } from "../core/oppi.js";
 import { type Kind, type Part, type Switches, switchesOf, switchFields, titled } from "../inbox/effects.ts";
+import { openAccess } from "./access.ts";
 import { CREDENTIAL_REFUSED, type LocalMachine, openRoot } from "./browse.ts";
 import { holdsKey } from "./credentials.ts";
 import { bytesAnswer } from "./files.ts";
-import { followed, Gone, keep, type Page, refused } from "./follow.ts";
+import { followed, Gone, keep, orRefused, type Page, refused } from "./follow.ts";
 import { AgentsFilesList, isCommand, isMentionable, offered, SkillsList, TemplatesList, type Workplace, workplaceFor } from "./found.ts";
 import { fileName, inTime, itemOf, Late, named, opens, READ_TRIES, type Roam, wordOf } from "./items.ts";
 import { openPlaces, placesOf } from "./places.ts";
-import { cut } from "./text.ts";
+import { count, FULL, PART, plain, SHORT, words } from "./rows.ts";
 
 /** What these pages need beside the registries: this computer's own folders, for the rule on credentials. */
 export type Texts = Roam & { readonly local: () => LocalMachine };
@@ -72,21 +73,11 @@ const SYMBOLS: Readonly<Record<Exclude<PartName, "above">, string>> = {
   machines: "server.rack",
   other: "gearshape",
 };
-/** Rows a section of the page has before it shows only the first of them, and the way to all. */
-const FULL = 5;
-const SHORT = 4;
-/** Rows of a page behind a section, and of each part after it. */
-const PART = 100;
 /** Rows of one thing's own list, a server's tools say: these, the first of them before a tap. */
 const LIST_MAX = 200;
 const LIST_FIRST = 20;
 const COMPUTER = "on your computer";
 
-/** An address without its login, also one with a "/" or "?" in the password, and without what follows "?" or "#": each can be a key. */
-const bare = (address: string): string => address.replace(/^([^/]*:\/\/)(?:[^/?#]*@|[^/?#:]*:(?!\d*(?:[/?#]|$)).*@)/, "$1").replace(/[?#].*$/, "");
-/** `text` in one line, without what looks like a key and with its addresses `bare`, at most `max` long. */
-export const plain = (text: string, max = 160): string => cut(redactLogString(text.replace(/\s+/g, " ").trim()).replace(/[a-z][a-z\d+.-]*:\/\/\S+/gi, bare), max);
-const words = (...parts: (string | false | undefined)[]): string => parts.filter(Boolean).join(" · ");
 const keyOf = (text: string): string => createHash("sha256").update(text).digest("base64url").slice(0, 16);
 
 
@@ -236,7 +227,6 @@ function providerIn({ info, models }: Values): { readonly info: Provider; readon
 /** What a provider lacks, never in an error's own words. */
 const providerTrouble = ({ status, catalog }: Provider, { problem }: Values): string | undefined =>
   status !== "signedIn" ? "Needs you to sign in" : problem ? "Its key can't be read" : catalog.kind === "failed" ? "Its models can't be listed" : undefined;
-const count = (many: number, one: string): string => `${many.toLocaleString("en")} ${many === 1 ? one : `${one}s`}`;
 const warning = (text: string): JsonRecord => ({ status: { text, symbol: "exclamationmark.triangle", tone: "warning" } });
 
 /** The settings of a part that are things alone, with what is told of each. */
@@ -278,17 +268,6 @@ async function openThings(held: Held, part: PartName, ctx: Ctx, tries: number): 
     draw: (shown) => ({ lines: shown.toSorted((a, b) => compareNames(a.row, b.row)).map(lineOf) }),
   };
 }
-
-/** What `work` holds; undefined where the person may not. */
-const orRefused = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
-  try {
-    return await work();
-  } catch (error) {
-    if (refused(error)) return undefined;
-    throw error;
-  }
-};
-
 
 /** A text the app's reader opens: `<what>.<place>.<key>`, where the key is a thing's id, or stands for the path of a file that Roam's list has at that moment. */
 const TEXT = /^(text|agents|skill|prompt)\.([\w-]{1,64})\.([\w-]{1,64})$/;
@@ -519,7 +498,8 @@ const settingsPage =
     const held = await hold(ctx, id, roam);
     const names = Object.keys(PARTS) as PartName[];
     const parts = (await Promise.all(names.map(async (name) => ({ name, opened: await open(held, name, false, ctx, tries) })))).flatMap(({ name, opened }) => (opened ? [{ name, opened }] : []));
-    await keep([...held.sources, ...parts.flatMap(({ opened }) => opened.sources)], ctx, () => {
+    const access = await openAccess(ctx, held.workspace, (above) => held.title(above));
+    await keep([...held.sources, ...parts.flatMap(({ opened }) => opened.sources), ...(access?.sources ?? [])], ctx, () => {
       if (!held.current() || parts.some(({ opened }) => opened.moved?.())) return undefined;
       const shown = held.shown();
       let rest = 0;
@@ -550,11 +530,12 @@ const settingsPage =
         ].join(" "),
         sections: [
           ...sections,
+          ...(access ? [{ id: "access", header: "Who has access", rows: access.section(id) }] : []),
           ...(off.length ? [{ id: "off", header: "Disabled here", rows: off.slice(0, LIST_MAX).map((row) => ({ kind: "value", id: `off-${row.thing}`, label: plain(row.name, 60) || wordOf(row.kind, roam), value: from(held, { row }) })) }] : []),
           ...(rest ? [{ id: "rest", rows: [{ kind: "item", id: "rest", title: `${rest} more from above`, ...(roam.webPages() ? {} : { subtitle: "On your computer" }), symbol: "list.bullet", push: `${id}/settings/rest` }] }] : []),
         ],
       };
-    }, tell);
+    }, tell, undefined, () => access?.next());
   };
 
 /** `<id>/settings/rest`: what comes from above and is no more than a name here. */

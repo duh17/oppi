@@ -23,6 +23,16 @@ export function refused(error: unknown): boolean {
   return details !== null && details?.message?.key !== "catchingUp";
 }
 
+/** What `work` holds; undefined where the person may not. */
+export const orRefused = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (refused(error)) return undefined;
+    throw error;
+  }
+};
+
 /** `source`, followed as long as `ctx` lasts: Roam's lists have a value only while something follows them. */
 export async function followed<S extends NativeWatchable<unknown>>(source: S, ctx: Ctx): Promise<S> {
   (await source.watch(ctx)).start(async () => {});
@@ -35,13 +45,42 @@ export async function followed<S extends NativeWatchable<unknown>>(source: S, ct
  */
 export type Page = (ctx: Ctx, tell: (value: JsonRecord) => void, tries: number) => Promise<void>;
 
-/** Tells `draw`'s value now and after each change of `sources`, until `draw` gives none; throws when a source fails or ends. */
+/** `source` as `pick` puts it in a text, told only when that is another: a list that changes often for its other fields costs no more than the pick. */
+export const picked = <T>(source: NativeWatchable<T>, pick: (value: T) => string): NativeWatchable<string> => ({
+  get value() {
+    return pick(source.value);
+  },
+  watch: async (ctx) => {
+    const watch = await source.watch(ctx);
+    let last = pick(watch.value);
+    return {
+      get value() {
+        return last;
+      },
+      start: (listener) =>
+        watch.start(async (call, context) => {
+          if (call.kind === "failed") return listener(call, context);
+          const now = pick(call.value);
+          if (now === last) return;
+          last = now;
+          await listener({ kind: "value", value: now }, context);
+        }),
+      stop: () => watch.stop(),
+      closed: watch.closed,
+    };
+  },
+});
+
+/** The longest a timer runs. */
+const TIMER_MAX = 2 ** 31 - 1;
+/** Tells `draw`'s value now, after each change of `sources` and at the time `next` names, until `draw` gives none; throws when a source fails or ends. */
 export async function keep(
   sources: readonly NativeWatchable<unknown>[],
   ctx: Ctx,
   draw: () => Promise<JsonRecord | undefined> | JsonRecord | undefined,
   tell: (value: JsonRecord) => void,
   { quiet, most }: Pace = LISTS,
+  next: () => number | undefined = () => undefined,
 ): Promise<void> {
   let changed = false;
   let trouble: { readonly error: unknown } | undefined;
@@ -81,7 +120,8 @@ export async function keep(
     if (value === undefined) return;
     tell(value);
     const told = Date.now();
-    await change();
+    const at = next();
+    await change(at === undefined ? undefined : Math.min(Math.max(1, at - told + 1), TIMER_MAX));
     check();
     const first = Date.now();
     do changed = false;

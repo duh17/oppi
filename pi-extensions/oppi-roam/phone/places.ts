@@ -2,14 +2,18 @@
 
 import {
   attention,
+  type ChildRow,
   type Ctx,
   compareNames,
+  type NativeWatchable,
   PI_WORKSPACE,
   RolePlaces,
   SelectionList,
   type SelectionRow,
+  type Static,
   ThingsList,
   until,
+  Workspace,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -25,7 +29,7 @@ import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
 import { lastTotals } from "./context.ts";
-import { Gone, isGone, keep, type Page, refused } from "./follow.ts";
+import { Gone, isGone, keep, orRefused, type Page, picked, refused } from "./follow.ts";
 import { type Item, itemOf, type Roam } from "./items.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, parseChatId, sessionAt, subagentName } from "./session.ts";
@@ -381,15 +385,36 @@ export async function workspacesNow(ctx: Ctx, home: string, icons?: ChosenIcons)
   };
 }
 
+/**
+ * The ids of the Private places right inside place `id`, followed, from what Roam says of each to who is let in there; none
+ * of one they only pass through. Sessions are among a place's children too, and change with every turn: only another set
+ * of ids is told.
+ */
+async function privatesIn(ctx: Ctx, id: string): Promise<NativeWatchable<string> | undefined> {
+  const at = await orRefused(() => ctx.get(Workspace, { workspace: id as WorkspaceId }));
+  const ids = (rows: readonly Static<typeof ChildRow>[]) => rows.flatMap(({ workspace, leaf, presence }) => (!leaf && presence.kind === "present" && presence.access.private ? [workspace] : []));
+  return at && picked(at.children, ({ rows }) => ids(rows).join());
+}
+/** Global, and the places with places inside: whose children tell which places are Private. */
+const holders = (live: ReadonlyMap<string, Place>): string[] => {
+  const [global] = live.keys();
+  return [...new Set([...live.values()].flatMap(({ id, parent }) => (id === global ? [id] : parent ? [parent] : [])))];
+};
+
 /** Entry `oppi.places`: every place a person sees, then the archived ones, the newest first. */
 export const treePage = ({ icons }: Pick<Roam, "icons">, draws: readonly unknown[]): Page => async (ctx, tell) => {
   const drawn = draws.includes(DRAWS_ICONS);
   // First, for its refusal: someone without any role is refused the others too.
   const places = await openPlaces(ctx);
-  const [archive, inbox] = await Promise.all([archivedIn(ctx, PI_WORKSPACE), openInbox(ctx)]);
-  await keep([places, archive, inbox.revision, icons], ctx, async () => {
+  const asked = new Set(holders(placesOf((await until(places, () => true, ctx)).rows)));
+  const [archive, inbox, held] = await Promise.all([archivedIn(ctx, PI_WORKSPACE), openInbox(ctx), Promise.all([...asked].map((id) => privatesIn(ctx, id)))]);
+  const privates = held.filter((each) => each !== undefined);
+  await keep([places, archive, inbox.revision, icons, ...privates], ctx, async () => {
     const { rows } = places.value;
     const live = placesOf(rows);
+    // The first place inside another: that one is asked too.
+    if (holders(live).some((id) => !asked.has(id))) return undefined;
+    const closed = new Set(privates.flatMap(({ value }) => value.split(",")));
     const [global] = live.keys();
     const waiting = new Map<string, number>();
     // What a session asks waits at the session's place.
@@ -407,6 +432,7 @@ export const treePage = ({ icons }: Pick<Roam, "icons">, draws: readonly unknown
           ...(place.id === global ? { symbol: "globe" } : {}),
           ...asIcon(iconOf(place, icons.value), drawn),
           ...(waiting.has(place.id) ? { waiting: waiting.get(place.id) } : {}),
+          ...(closed.has(place.id) ? { private: true } : {}),
         })),
         ...archive.value.rows
           .filter(({ kind }) => kind !== SessionWorkspace.name)

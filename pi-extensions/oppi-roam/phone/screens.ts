@@ -6,6 +6,7 @@
 import { type Ctx, type Host, type PiRoamPrincipal, reportError, sleep, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { AiSharingRequiredError, type JsonRecord, sharingRefusal } from "../core/oppi.js";
+import { accessScreen } from "./access.ts";
 import { archiveAct, archiveScreen } from "./archive.ts";
 import { placeAct, placeScreen } from "./defaults.ts";
 import { CHAT_INDEX_ID, type PhoneEntry } from "./part-pages.ts";
@@ -97,7 +98,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = archiveScreen(page, screens.server()) ?? settingsScreen(page, screens) ?? placeScreen(page, screens, draws);
+      const found = archiveScreen(page, screens.server()) ?? settingsScreen(page, screens) ?? accessScreen(page) ?? placeScreen(page, screens, draws);
       return found ? { page: found } : { ended: "gone" };
     }
     if (entryId === "oppi.item") return { page: textPage(page, draws, screens) ?? itemPage(page, draws, screens) };

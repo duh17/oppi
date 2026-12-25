@@ -31,7 +31,8 @@ import type { JsonRecord } from "../core/oppi.js";
 import { isGone } from "../phone/follow.ts";
 import { SkillsList } from "../phone/found.ts";
 import { placesNow } from "../phone/places.ts";
-import { inEffect, plain, reachOf, settingsScreen, stateOf, textContent, textPage, type Texts } from "../phone/project-settings.ts";
+import { plain } from "../phone/rows.ts";
+import { inEffect, reachOf, settingsScreen, stateOf, textContent, textPage, type Texts } from "../phone/project-settings.ts";
 import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
 
 const CODING = "pi.tools.coding";
@@ -136,7 +137,7 @@ after(async () => {
 it("says of each setting whether it is on and where it is set: here, or in which place above", async () => {
   const page = await settings(ann, greenhouse);
   assert.deepEqual([page.title, page.note], ["Settings", "What agents here get, and where it is set. To change it, use Pi Roam on your computer."]);
-  assert.deepEqual(page.sections.map(({ header }) => header), ["Instructions", "Skills", "Prompts", "Plugins", "MCP servers", "Tools", "Models and providers", "Other settings", "Things from above", "Disabled here", undefined]);
+  assert.deepEqual(page.sections.map(({ header }) => header), ["Instructions", "Skills", "Prompts", "Plugins", "MCP servers", "Tools", "Models and providers", "Other settings", "Things from above", "Who has access", "Disabled here", undefined]);
   assert.deepEqual(linesIn(page, "instructions"), ["Glass | On · Set here", "AGENTS.md | On · From the project's folder", "Tree names | On · From Orchard", "House rules | On · From Global", `AGENTS.md | On · From ${folder}`, "Folders for AGENTS.md files | On · From Global"]);
   assert.deepEqual(linesIn(page, "mcp"), ["Pump | On · Set here", "mcp.json | 1 of 2 on · From Global", "Weather | On · From Global"]);
   assert.deepEqual(linesIn(page, "models"), ["Hive | 1 model · From Global"]);
@@ -356,7 +357,7 @@ it("lets no secret through, whatever field holds it", async () => {
         return value;
       };
       const { sections } = await read(`${place}/settings`);
-      const lists = await Promise.all(sections.flatMap(({ id }) => (id === "off" ? [] : [read(`${place}/settings/${id}`)])));
+      const lists = await Promise.all(sections.flatMap(({ id }) => (["off", "access"].includes(id) ? [] : [read(`${place}/settings/${id}`)])));
       for (const { push } of lists.flatMap((list) => list.sections.flatMap(({ rows }) => rows))) if (push?.includes("/setting/")) await read(push);
     }
   await setting(ann, greenhouse, ids.Weather!, (page) => linesIn(page, "setting")[0] === "State | Can't connect");

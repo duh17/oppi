@@ -662,6 +662,11 @@ export interface PlaceNode {
   icon?: PlaceIcon;
   /** How many things here wait on the person; those in the places inside are not counted. */
   waiting?: number;
+  /**
+   * The host closes it to people and agents who only have a role in a place above. Set on the place
+   * itself: one inside it is not marked. It is about who may see the place, not a lock on a device.
+   */
+  private?: true;
   archived?: true;
 }
 
