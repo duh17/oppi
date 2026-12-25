@@ -65,10 +65,10 @@ The `roam-plugins` lane (`scripts/roam-plugins.ts`; its header has the variables
 
 ## Heavy-job slots
 
-`scripts/heavy.sh <class> -- <command...>` is a machine-wide counting semaphore (BSD `lockf`): `xcode-build` 2, `server-full` 1, `ui-suite` 8 (sim-pool's test phases), `sim-first-boot` 1 (env knobs: its header). Full server suite by hand: `scripts/heavy.sh server-full -- npm run test:bun` from `server/`.
+`scripts/heavy.sh <class> -- <command...>` is a machine-wide counting semaphore (BSD `lockf`): `xcode-build` 2, `server-full` 2, `ui-suite` 8 (sim-pool's test phases), `sim-first-boot` 1 (env knobs: its header). Full server suite by hand: `scripts/heavy.sh server-full -- npm run test:bun` from `server/`.
 
 - No queue: a waiting land-gate job (`LAND_QUEUE_BATCH`) goes before non-gate newcomers of its class (markers in `$OPPI_HEAVY_DIR/gate-waiting`).
-- Non-gate jobs wait while load exceeds the cores (`OPPI_HEAVY_MAX_LOAD`) or memory pressure is up, at most `OPPI_HEAVY_LOAD_WAIT` (1800 s; `0` off). Status and wait-log files: its header.
+- Non-gate jobs wait while load exceeds twice the cores (`OPPI_HEAVY_MAX_LOAD`) or memory pressure is up, at most `OPPI_HEAVY_LOAD_WAIT` (1800 s; `0` off). Status and wait-log files: its header.
 - A waiter exits 143 once `OPPI_HEAVY_PARENT_PID` dies or it is orphaned; nested use runs directly.
 - `sim-pool run` takes an `xcode-build` slot around its build only, never while holding a simulator, and honours `OPPI_HEAVY_HELD`.
 

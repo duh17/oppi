@@ -35,9 +35,10 @@ function env(extra: Record<string, string> = {}): Record<string, string> {
     base[key] = value;
   }
   // Load admission off unless a test turns it on: the machine running the tests may be busy.
+  // One server-full slot, so that a second job has to wait.
   // OPPI_CALLER_SESSION_ID is the caller's own session, which the status files record.
   delete base.OPPI_CALLER_SESSION_ID;
-  return { ...base, OPPI_HEAVY_DIR: join(dir, "slots"), OPPI_HEAVY_POLL: "0.05", OPPI_HEAVY_LOAD_WAIT: "0", ...extra };
+  return { ...base, OPPI_HEAVY_DIR: join(dir, "slots"), OPPI_HEAVY_POLL: "0.05", OPPI_HEAVY_LOAD_WAIT: "0", OPPI_HEAVY_SERVER_FULL: "1", ...extra };
 }
 
 function run(args: string[], extra: Record<string, string> = {}) {

@@ -588,7 +588,7 @@ type HeavyWaitReason = "slots" | "gate" | "load";
 
 /**
  * heavy.sh's load admission: why the machine is too busy to start a non-gate job, or null. The
- * 1-minute load above `maxLoad` (OPPI_HEAVY_MAX_LOAD, default the core count) or a memory pressure
+ * 1-minute load above `maxLoad` (OPPI_HEAVY_MAX_LOAD, default twice the core count) or a memory pressure
  * level other than 1, normal. A reading that fails never blocks.
  */
 function heavyPressureReason(maxLoad: number | null): string | null {
@@ -639,7 +639,7 @@ export async function acquireHeavySlot(
   if (!Number.isInteger(loadWaitSeconds) || loadWaitSeconds < 0) {
     throw new Error(`invalid OPPI_HEAVY_LOAD_WAIT '${env.OPPI_HEAVY_LOAD_WAIT}'`);
   }
-  const maxLoad = env.OPPI_HEAVY_MAX_LOAD === undefined ? cpus().length || null : Number(env.OPPI_HEAVY_MAX_LOAD);
+  const maxLoad = env.OPPI_HEAVY_MAX_LOAD === undefined ? cpus().length * 2 || null : Number(env.OPPI_HEAVY_MAX_LOAD);
   if (maxLoad !== null && !(maxLoad >= 0)) {
     throw new Error(`invalid OPPI_HEAVY_MAX_LOAD '${env.OPPI_HEAVY_MAX_LOAD}'`);
   }

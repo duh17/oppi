@@ -6,7 +6,7 @@
 #
 # Classes and slot counts (env override in parentheses):
 #   xcode-build  2   build / build-for-testing phases      (OPPI_HEAVY_XCODE_BUILD)
-#   server-full  1   full vitest suite                     (OPPI_HEAVY_SERVER_FULL)
+#   server-full  2   full vitest suite, plugin checks      (OPPI_HEAVY_SERVER_FULL)
 #   ui-suite     8   simulator test phases (sim-pool takes it) (OPPI_HEAVY_UI_SUITE)
 #   sim-first-boot 1 sim-pool's first boot of a new or erased simulator (OPPI_HEAVY_SIM_FIRST_BOOT)
 # ui-suite matches the default iPhone pool's 8 run slots, so a land gate's 6 unit shards fit beside
@@ -27,7 +27,8 @@
 # jobs never defer to each other or to themselves, and a held class still runs nested use directly.
 #
 # Load admission: a non-gate job takes no slot while the 1-minute load average is above
-# OPPI_HEAVY_MAX_LOAD (default the core count, `sysctl hw.ncpu`) or the memory pressure level
+# OPPI_HEAVY_MAX_LOAD (default twice the core count, `sysctl hw.ncpu`: at a load of 48 on 32 cores
+# 40% of the processor was idle) or the memory pressure level
 # (`kern.memorystatus_vm_pressure_level`) is not 1, normal: the land queue's memory rule, with load
 # in place of its CPU-idle sample, which takes seconds to read. A reading that fails never blocks.
 # Like the land queue, a job that has waited OPPI_HEAVY_LOAD_WAIT seconds (default 1800) for the
@@ -61,7 +62,7 @@ class="$1"; shift
 [[ $# -ge 1 ]] || { echo "heavy.sh: missing command" >&2; exit 2; }
 case "$class" in
   xcode-build) slots="${OPPI_HEAVY_XCODE_BUILD:-2}" ;;
-  server-full) slots="${OPPI_HEAVY_SERVER_FULL:-1}" ;;
+  server-full) slots="${OPPI_HEAVY_SERVER_FULL:-2}" ;;
   ui-suite) slots="${OPPI_HEAVY_UI_SUITE:-8}" ;;
   sim-first-boot) slots="${OPPI_HEAVY_SIM_FIRST_BOOT:-1}" ;;
   *) echo "heavy.sh: unknown class $class" >&2; exit 2 ;;
@@ -153,7 +154,7 @@ pressure_reason() {
 admission=0
 if [[ $is_gate -eq 0 && "$load_wait" -gt 0 ]]; then
   admission=1
-  [[ -n "$max_load" ]] || max_load="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  [[ -n "$max_load" ]] || { max_load="$(sysctl -n hw.ncpu 2>/dev/null || true)"; [[ -z "$max_load" ]] || max_load=$((max_load * 2)); }
 fi
 wait_start=""; last_reason=""; last_tick=0; status_reason=""; announced=" "
 waited_slots=0; waited_gate=0; waited_load=0
