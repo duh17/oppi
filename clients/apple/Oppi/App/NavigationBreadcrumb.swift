@@ -45,7 +45,8 @@ struct FrontScreens {
         // An active search is presented by UIKit but is not a screen of its own.
         if let presented = screen.presentedViewController, !(presented is UISearchController) {
             collect(presented, into: &fronts)
-        } else if screen is ChatRouteViewController {
+        } else if screen is ChatRouteViewController || screen is ServerPlaceViewController {
+            // A screen of its own that draws with children.
             fronts.append(screen)
         } else if let navigation = screen as? UINavigationController {
             if let top = navigation.topViewController { collect(top, into: &fronts) }

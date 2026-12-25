@@ -43,10 +43,15 @@ extension PluginScreenViewController {
     }
 
     func sessionRowActions(_ row: PluginScreenRow) -> SessionListRowActions {
+        sessionRowActions { [weak self] _ in self?.openItem(row) }
+    }
+
+    /// What any session listed on the page offers; `open` is its tap.
+    func sessionRowActions(open: @escaping (Session) -> Void) -> SessionListRowActions {
         let connection = connection
         let serverId = connection?.currentServerId
         return SessionListRowActions(
-            open: { [weak self] _ in self?.openItem(row) },
+            open: open,
             rename: { [weak self] session in
                 guard let self else { return nil }
                 return SessionListLifecycle.renameAction(session, connection: connection, from: self) { [weak self] in
@@ -72,7 +77,7 @@ extension PluginScreenViewController {
         )
     }
 
-    private func chat(_ session: Session) -> WorkspaceSessionNavTarget? {
+    func chat(_ session: Session) -> WorkspaceSessionNavTarget? {
         connection?.currentServerId.map {
             WorkspaceSessionNavTarget(serverId: $0, sessionId: session.id, workspaceId: session.workspaceId, routeScope: session.routeScope)
         }

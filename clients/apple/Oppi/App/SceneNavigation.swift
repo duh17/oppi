@@ -1175,10 +1175,12 @@ final class SceneNavigation {
 }
 
 /// Which session list keeps a search: the pane it is drawn in, and the
-/// workspace it lists (nil for All Sessions).
+/// workspace it lists (nil for All Sessions). A project's page names its server
+/// too: two servers can use one id for different projects.
 struct SessionListSearchKey: Hashable {
     let pane: PaneID
     let workspaceId: String?
+    var serverId: String?
 }
 
 struct QuickSessionLaunchContext: Equatable, Sendable {

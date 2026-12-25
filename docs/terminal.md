@@ -28,7 +28,7 @@ The **Terminal** page lists saved hosts. Tap one to connect; its **…** offers 
 
 ### Open Terminal here
 
-A workspace's or a chat's **Terminal** button opens that folder on the saved host whose address matches the workspace's server. A chat opens its own worktree when it has one. With no matching host, **Add Host** opens with the server's address filled in.
+A workspace's or a chat's **Terminal** button opens that folder on the saved host whose address matches the workspace's server. On a [Pi Roam](pi-roam.md) project's page it is in the title menu. A chat opens its own worktree when it has one. With no matching host, **Add Host** opens with the server's address filled in.
 
 | The host runs | The folder opens |
 |---|---|

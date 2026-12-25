@@ -35,12 +35,19 @@ final class PlaceReading<Value: Decodable & Equatable> {
     }
 
     func read() -> Shown {
+        let connection = PaneEntries.connection(place.serverId, root.coordinator)
+        let servesPlaces = connection.map { $0.serverCapabilities == nil || $0.offersPlaces } ?? false
+        if let connection, servesPlaces {
+            if tree?.connection !== connection { tree = connection.placeTree }
+            tree?.resume()
+        }
+        // Behind the lock only the tree is followed, which has the name for the cover.
         guard !ScopedLockService.shared.isLocked(place.lockTarget) else {
             pause()
             return .locked
         }
-        guard let connection = PaneEntries.connection(place.serverId, root.coordinator) else { return .says(.serverUnavailable, isGone: false) }
-        if connection.serverCapabilities != nil, !connection.offersPlaces {
+        guard let connection else { return .says(.serverUnavailable, isGone: false) }
+        if !servesPlaces {
             (watch, tree) = (nil, nil)
             return .says(.empty(
                 title: String(localized: "Not Available Here"),
@@ -48,8 +55,6 @@ final class PlaceReading<Value: Decodable & Equatable> {
                 message: String(localized: "This server doesn\u{2019}t serve project pages.")
             ), isGone: false)
         }
-        if tree?.connection !== connection { tree = connection.placeTree }
-        tree?.resume()
         if tree?.value?.isArchived(place.placeId) == true {
             // Made anew once the place is restored.
             watch = nil

@@ -107,7 +107,8 @@ struct ProjectLockTests {
         #expect(screen.navigationItem.titleView?.accessibilityValue == "Unlocked")
     }
 
-    /// A lock from before the menu had one, on a page opened locked.
+    /// A lock from before the menu had one, on a page that comes back locked with the app: nothing else follows
+    /// the tree yet.
     @Test func anOlderLockIsInReachOnAPageThatOpensLocked() async throws {
         let fixture = try await open()
         defer { fixture.end() }
@@ -118,13 +119,9 @@ struct ProjectLockTests {
         #expect(await eventually { menu(of: screen).map(\.title) == ["Unlock for Now", "Remove Lock"] })
         let title = try #require(screen.navigationItem.titleView)
         #expect(title.intrinsicContentSize.width > 44, "a name to tap, also before the tree says which")
-        #expect(!fixture.places.watched.contains("\(ServerPlaces.placeEntry)/g"))
-        let tree = try #require(fixture.root.coordinator.connection(for: Self.serverId)).placeTree
-        tree.resume()
-        #expect(await eventually { tree.value != nil })
-        screen.setNeedsUpdateProperties()
         #expect(await eventually { title.accessibilityLabel == "Greenhouse" })
         #expect((screen.content as? ScopedLockCoverViewController)?.coverTitle == "Greenhouse")
+        #expect(!fixture.places.watched.contains("\(ServerPlaces.placeEntry)/g"), "the locked page is not read")
     }
 
     @Test func removingAsksAndACancelKeepsTheLock() async throws {

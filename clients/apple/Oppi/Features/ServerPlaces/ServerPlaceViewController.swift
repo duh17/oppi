@@ -1,14 +1,14 @@
 import UIKit
 
 /// One place of a server's tree: the server's page of what it holds, drawn from its rows
-/// (`PluginScreenViewController`), under a title that leads up the tree and over a Message bar that starts
-/// a session here.
+/// (`PluginScreenViewController`), under a title that leads up the tree and a search of its sessions, and over a
+/// Message bar that starts a session here.
 final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     private var columnWidth: CGFloat = 0 { didSet { if columnWidth != oldValue { setNeedsUpdateProperties() } } }
     private lazy var bottomBar = SessionListBottomBar(
         root: root,
-        onStart: { [weak self] in self?.startSession(.message) },
-        onDictate: { [weak self] in self?.startSession(.dictation) },
+        onStart: { [weak self] in self?.startQuickSession(dictate: false) },
+        onDictate: { [weak self] in self?.startQuickSession(dictate: true) },
         onNowPlaying: { [weak self] in
             guard let self, let player = PaneEntries.connection(place.serverId, root.coordinator)?.audioPlayer else { return }
             InAppNowPlayingChrome.presentPlayer(player, from: self)
@@ -16,6 +16,8 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     )
     private let titleButton = WorkspaceTitleButton()
     private weak var gitPanel: GitPanelViewController?
+    private var sessionSearch: PlaceSessionSearch?
+    private var hasAppeared = false
     /// What the bars were last built from.
     private var bars: [Bool]?
     /// The way up shows projects' pictures, which may arrive after it is drawn.
@@ -47,16 +49,29 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
         navigationController?.setToolbarHidden(toolbarItems?.isEmpty ?? true, animated: animated)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hasAppeared = true
+        sessionSearch?.pageAppeared()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        hasAppeared = false
+        sessionSearch?.pageLeft()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if hasAppeared { sessionSearch?.settleBar() }
+        sessionSearch?.setBottomInset(content?.additionalSafeAreaInsets.bottom ?? 0)
         columnWidth = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
     }
 
     override func updateProperties() {
         super.updateProperties()
-        // Locked, it watches nothing itself; the sidebar's tree has the name.
-        let connection = PaneEntries.connection(place.serverId, root.coordinator)
-        if title == nil { title = connection?.heldPlaceTree?.value?[place.placeId]?.title }
+        // A page that opens locked is not read: the tree has its name.
+        if title == nil { title = reading.tree?.value?[place.placeId]?.title }
         if let cover = content as? ScopedLockCoverViewController {
             let name = title ?? String(localized: "Project")
             cover.coverTitle = name
@@ -68,19 +83,28 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
 
     override func draw(_ page: PluginScreenPage, connection: ServerConnection) {
         title = page.title
-        if let screen = content as? PluginScreenViewController {
+        let screen: PluginScreenViewController
+        if let shown = content as? PluginScreenViewController {
+            screen = shown
             screen.show(page)
         } else {
-            show(PluginScreenViewController(
+            screen = PluginScreenViewController(
                 entry: ServerPlaces.placeEntry, page: place.placeId, title: page.title, root: root, connection: connection,
                 given: page, refresh: { [reading] in await reading.retry() }
-            ))
+            )
+            show(screen)
+        }
+        if sessionSearch?.screen !== screen {
+            sessionSearch?.end()
+            sessionSearch = PlaceSessionSearch(on: self, over: screen, root: root, connection: connection)
         }
         showTitle(page.title, connection)
         showBars(connection)
     }
 
     override func pageWent() {
+        sessionSearch?.end()
+        sessionSearch = nil
         guard bars != nil else { return }
         bars = nil
         navigationItem.trailingItemGroups = []
@@ -90,11 +114,11 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     // MARK: Bars
 
     /// The name, over the places it is inside; a tap on it goes up to one of them, chooses the project's
-    /// icon, or locks it.
+    /// icon, opens a terminal in its folder, or locks it.
     private func showTitle(_ name: String, _ connection: ServerConnection) {
         let above = reading.tree?.value?.ancestors(of: place.placeId) ?? []
-        let offersIcon = ProjectIcons.offersChoice(of: place.placeId, on: connection)
-        var items: [UIMenuElement] = above.reversed().map { up in
+        var own: [UIMenuElement] = []
+        let places: [UIMenuElement] = above.reversed().map { up in
             UIAction(
                 title: up.title, image: ServerPlaceRows.image(up.icon, symbol: up.symbol, assets: connection.iconAssetCache)
             ) { [weak self] _ in
@@ -102,15 +126,24 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
                 root.navigation.open(.place(.utility(.serverPlace(.init(serverId: place.serverId, placeId: up.id)))))
             }
         }
-        if offersIcon {
+        if ProjectIcons.offersChoice(of: place.placeId, on: connection) {
             let choose = UIAction(title: ProjectIcons.choiceTitle, image: .icon(ProjectIcons.choiceIcon)) { [weak self] _ in
                 guard let self else { return }
                 IconPickerViewController.chooseIcon(ofProject: place, from: self, root: root)
             }
             choose.accessibilityIdentifier = "serverPlace.icon"
-            items = [UIMenu(options: .displayInline, children: items), choose]
+            own.append(choose)
         }
-        showTitle(name, above: above, menu: items)
+        // As a chat of the project offers it (`ChatViewController.hasUsableTerminalFolder`).
+        if let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == place.placeId }),
+           SSHTerminalFolderAvailability.offers(workspace: workspace, connection: connection) {
+            let terminal = UIAction(
+                title: ChatTopBarAction.terminal.label, image: ChatTopBarAction.terminal.image(textStyle: nil)
+            ) { [weak self] _ in self?.openTerminal() }
+            terminal.accessibilityIdentifier = "serverPlace.terminal"
+            own.append(terminal)
+        }
+        showTitle(name, above: above, menu: own.isEmpty ? places : [UIMenu(options: .displayInline, children: places)] + own)
     }
 
     /// `menu` over the lock's items; behind the cover those alone.
@@ -133,7 +166,8 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
 
     private func showBars(_ connection: ServerConnection) {
         let hasPlayback = connection.audioPlayer.hasActivePlayback
-        let toolbar = InAppNowPlayingChrome.sessionListToolbar(hasActivePlayback: hasPlayback, isSearchPresented: false)
+        let toolbar = sessionSearch?.update(hasActivePlayback: hasPlayback)
+            ?? InAppNowPlayingChrome.sessionListToolbar(hasActivePlayback: hasPlayback)
         let showsDictation = SessionInboxComposeChrome.showsDictationShortcut(hasActivePlayback: hasPlayback)
             && !root.liveVoiceCalls.ownsMicrophone
         let showsFiles = connection.offersFiles
@@ -206,6 +240,18 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
         root.navigation.open(.page(.fileBrowser(target)))
     }
 
+    private func openTerminal() {
+        guard let (workspace, host) = PaneEntries.workspace(
+            place.placeId, serverId: place.serverId, coordinator: root.coordinator
+        ) else { return }
+        SSHTerminalFolderEntry.open(
+            SSHTerminalFolderTarget(
+                serverHost: host, folder: SSHTerminalFolderTarget.workspace(workspace) ?? "", label: workspace.name
+            ),
+            from: self
+        )
+    }
+
     private func openGit() {
         guard gitPanel == nil, let connection = PaneEntries.connection(place.serverId, root.coordinator) else { return }
         let placeId = place.placeId
@@ -246,10 +292,13 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
         )
     }
 
-    private func startSession(_ mode: QuickSessionMode) {
+    func startQuickSession(dictate: Bool) {
         guard isFrontOfNavigationStack else { return }
         root.navigation.presentQuickSession(
-            QuickSessionStart(context: QuickSessionLaunchContext(serverId: place.serverId, workspaceId: place.placeId), mode: mode),
+            QuickSessionStart(
+                context: QuickSessionLaunchContext(serverId: place.serverId, workspaceId: place.placeId),
+                mode: dictate ? .dictation : .message
+            ),
             from: .workspaceBar
         )
     }

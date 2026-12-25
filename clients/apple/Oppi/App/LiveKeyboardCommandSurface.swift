@@ -9,6 +9,7 @@ protocol QuickSessionStarting: UIViewController {
 
 extension SessionInboxViewController: QuickSessionStarting {}
 extension WorkspaceDetailViewController: QuickSessionStarting {}
+extension ServerPlaceViewController: QuickSessionStarting {}
 
 /// One window's owners behind the keyboard commands (`KeyboardCommand`) and the
 /// system Find; the window (`AppWindow`) asks for the commands typed in it. Each finds the owner a touch control runs and returns its
