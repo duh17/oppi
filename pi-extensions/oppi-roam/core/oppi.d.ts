@@ -12,7 +12,7 @@ export type AiSharing = { providers: { id: string; hosts?: string[] }[] };
 /** A request's `sharing`; undefined when it has none. A malformed one throws. */
 export declare function readAiSharing(value: unknown): AiSharing | undefined;
 /** Who would get it: `provider` as a permission names it. */
-export type ModelRecipient = { provider: string; name: string; host?: string | undefined; destination: unknown };
+export type ModelRecipient = { provider: string; name: string; providerName?: string; host?: string | undefined; destination: unknown };
 /** Where `models` would send a request of `model` to now. It throws when a sign-in that alone says it takes over 3 seconds. */
 export declare function modelRecipient(
   models: {

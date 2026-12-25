@@ -165,7 +165,10 @@ export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at:
       if (row === undefined) throw gone();
       const definition = await definitionOf(offers, choice, root);
       const recipient = await recipients.of({ provider: row.provider, definition, ...(at.agents === "own" ? { session: at.workspace } : {}) }, root);
-      requireSharing(sharing, { ...recipient, provider: row.id });
+      // Allowed by `provider` and `host`; asked about by the name the model list shows.
+      const named = { ...recipient, name: row.name, providerName: row.name };
+      const destination = recipient.destination as { readonly kind: string };
+      requireSharing(sharing, { ...named, provider: row.id, destination: destination.kind === "cloud" ? { ...destination, name: row.name } : destination });
     }
   };
   await inTime(limit, asServer(check), ctx);

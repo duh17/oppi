@@ -22,6 +22,9 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
 
     private struct ProviderGroup {
         let provider: String
+        /// Its name with the models themselves, as the AI sharing question gives it; nil from a
+        /// server that sends none.
+        let name: String?
         let models: [ModelInfo]
         /// All the provider's models, not just those a search shows.
         let modelCount: Int
@@ -292,6 +295,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         return providers.map { provider in
             ProviderGroup(
                 provider: provider,
+                name: allByProvider[provider]?.first?.providerName?.trimmedNonEmpty,
                 models: grouped[provider] ?? [],
                 modelCount: counts[provider] ?? grouped[provider]?.count ?? 0,
                 destination: Self.uniformDestination(for: allByProvider[provider] ?? [])
@@ -354,7 +358,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             } ?? String(localized: "This server")
             header.configure(
                 provider: provider,
-                displayName: providerDisplayNames[provider],
+                displayName: group.name ?? providerDisplayNames[provider],
                 plan: providerPlans[provider],
                 destination: group.destination,
                 hostLabel: hostLabel,

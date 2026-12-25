@@ -263,6 +263,8 @@ export interface ModelRecipient {
   /** The provider id a permission names (`AiSharing.providers[].id`). */
   provider: string;
   name: string;
+  /** As `ModelInfo.providerName`. */
+  providerName?: string;
   /** As `ModelInfo.endpointHost`; absent when unknown. */
   host?: string;
   destination: ModelDestination;
@@ -1311,6 +1313,11 @@ export interface ModelInfo {
    * Absent when unknown. An app's permission to send names it (`AiSharing`).
    */
   endpointHost?: string;
+  /**
+   * What the person who set the provider up calls it, on a host where they name it. The app shows it wherever it
+   * names the provider; no permission is bound to it. Oppi servers leave it out.
+   */
+  providerName?: string;
 }
 
 // ── Server info capabilities (GET /server/info) ──

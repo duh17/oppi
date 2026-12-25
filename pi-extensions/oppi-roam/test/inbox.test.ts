@@ -251,6 +251,9 @@ it("shows an app that draws cards a failed session with its error, its chat and 
   const list = await cards();
   const [head, seen, ...more] = section(await list.until(section))!.rows as unknown as JsonRecord[];
   assert.deepEqual([head?.title, head?.subtitle, head?.state, head?.link, more], ["Failed: “Fix login”", "Its model isn't available", "failed", `oppi://session/${session}`, []]);
+  // No plugin asks for anything here, and the headline names the session.
+  assert.deepEqual(head?.from, { title: "Pi Roam", symbol: "bubble.left", place: "Shop" });
+  assert.equal(section(await (await pi.phone(ann)).watch("oppi.inbox", "list").until(section))?.header, "Pi Roam · Shop");
   assert.deepEqual([seen?.kind, seen?.title, seen?.undo], ["button", "Seen", undefined]);
   assert.equal((await list.act("seen", String(seen?.id))).ok, true);
   await list.until((page) => !section(page) && past(page, "Failed: “Fix login”"));

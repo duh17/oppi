@@ -234,7 +234,7 @@ private final class ComposerSuggestionCell: UICollectionViewCell {
     /// provider's picker icon. The row's id is scoped by that canonical id.
     func applyModel(_ model: ModelInfo, colors: ComposerThemeColors, showsDivider: Bool) {
         let fullID = ModelSwitchPolicy.fullModelID(for: model)
-        let providerName = providerDisplayLabel(model.provider)
+        let providerName = model.providerName?.trimmedNonEmpty ?? providerDisplayLabel(model.provider)
         iconView.image = EntityIcon.image(.provider(model.provider), size: 14)
         titleLabel.attributedText = nil
         titleLabel.text = model.name

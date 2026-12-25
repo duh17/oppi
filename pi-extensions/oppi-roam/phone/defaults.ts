@@ -437,8 +437,8 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
     const hosts = (await mayStartIn(ctx, workspace)) ? await asServer(ctx)((root) => endpointHosts(root, { workspace, agents: "new" }, models)) : new Map<string, string>();
     return {
       // A model that can't think offers no levels: without a word of it, the app offers all.
-      models: models.map(({ id, name, provider, contextWindow, reasoning }) => ({
-        id, name, provider, contextWindow,
+      models: models.map(({ id, name, provider, providerName, contextWindow, reasoning }) => ({
+        id, name, provider, providerName, contextWindow,
         ...(reasoning ? {} : { thinkingLevels: ["off"] }),
         ...(id === start?.model?.id ? { isDefault: true } : {}),
         ...(hosts.has(id) ? { endpointHost: hosts.get(id) } : {}),

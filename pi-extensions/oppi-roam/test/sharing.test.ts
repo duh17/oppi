@@ -157,7 +157,7 @@ const configuring = <T>(thing: string, kind: string, work: (held: any, ctx: Ctx)
     return work(await ctx.get(contract as never, { workspace: GLOBAL, thing } as never), ctx as Ctx);
   });
 
-type Listed = { id: string; provider: string; name: string; endpointHost?: string; isDefault?: boolean };
+type Listed = { id: string; provider: string; providerName: string; name: string; endpointHost?: string; isDefault?: boolean };
 const listed = async (place?: string): Promise<Listed[]> => (await call(phone, "GET", `/models${place ? `?place=${place}` : ""}`)).json.models;
 const model = async (name: string, place?: string) => until(name, async () => (await listed(place)).find((each) => each.id.endsWith(`/${name}`)));
 /** What an app says its person allowed: each of `models` at the hosts given. */
@@ -257,6 +257,12 @@ it("names the host of a provider with an address of its own, also a project's ow
   const body = { prompt: "Turn the hay", model: hay.id };
   const refusal = await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: allows([hay, HOME]) });
   refused(refusal.json, hay, AWAY);
+  // One name in the model list and in the question: its person's own, with the host beside it.
+  const { name, providerName } = refusal.json.sharingRequired;
+  assert.deepEqual([hay.providerName, name, providerName], ["Barn", "Barn", "Barn"]);
+  assert.match(refusal.json.error, /sending to Barn \(0\.0\.0\.0\)/);
+  // The name allows nothing.
+  refused((await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: { providers: [{ id: "Barn", hosts: [AWAY] }] } })).json, hay, AWAY);
   assert.equal((await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: allows([hay, AWAY]) })).status, 201);
   assert.equal((await until("the hay", () => sentOn("Turn the hay")[0])).host, AWAY);
 });

@@ -12,6 +12,7 @@ import { refused } from "../phone/follow.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { type AskedBy, askers } from "./askers.ts";
 import { allowed, sessionAt } from "../phone/session.ts";
+import { SessionFailed } from "./failed-request.ts";
 
 /** How Roam names a session's agent: after the session's name. */
 const AGENT = "'s agent";
@@ -62,26 +63,29 @@ export type Source = {
   readonly plugin?: AskedBy;
 };
 const STEP = " › ";
-export async function sourceOf({ request, asker, place, workspace, conversation }: RequestView, ctx: Ctx): Promise<Source> {
+export async function sourceOf({ request, type, asker, place, workspace, conversation }: RequestView, ctx: Ctx): Promise<Source> {
+  // Nobody asks: this plugin tells of a session that failed.
+  const failed = asker === PLUGIN && type === SessionFailed.name;
   // Only for what Roam says a plugin asked: its word never hides a person's or an agent's name.
-  const plugin = asker === PLUGIN ? askers.now(request) : undefined;
+  const plugin = asker === PLUGIN && !failed ? askers.now(request) : undefined;
   const name = asker.endsWith(AGENT) ? asker.slice(0, -AGENT.length) : undefined;
   const steps = place.split(STEP);
   if (steps[0] === "Root") steps.shift();
-  // A session's own request waits in the session: its project is the step above.
-  if (name !== undefined && steps.at(-1) === name) steps.pop();
   const asking = await sessionHere(conversation?.session ?? workspace, ctx);
+  // A session's own request waits in the session, as does the word that it failed: its project is the step above.
+  const own = failed ? asking?.name : name;
+  if (own !== undefined && steps.at(-1) === own) steps.pop();
   const session = conversation?.session ?? asking?.workspace;
   const project = asking ? asking.parent : conversation ? undefined : (workspace as string);
   const subagent = conversation && (await subagentOf(conversation, ctx));
-  const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : (plugin?.title ?? name ?? asker);
+  const who = subagent ? `${subagent}, a subagent of ${name ?? asker}` : failed ? "Pi Roam" : (plugin?.title ?? name ?? asker);
   return { who, place: steps.join(STEP) || "Global", ...(session ? { session } : {}), ...(project ? { project } : {}), ...(plugin ? { plugin } : {}) };
 }
 /** `workspace` when it is a session: where a plugin's or a person's request in a chat leads, and the project it is in. */
-async function sessionHere(workspace: string, ctx: Ctx): Promise<{ readonly workspace: string; readonly parent?: string } | undefined> {
+async function sessionHere(workspace: string, ctx: Ctx): Promise<{ readonly workspace: string; readonly name: string; readonly parent?: string } | undefined> {
   try {
-    const { workspace: session, parent } = (await sessionAt(ctx, workspace)).info.value;
-    return { workspace: session, ...(parent ? { parent } : {}) };
+    const { workspace: session, name, parent } = (await sessionAt(ctx, workspace)).info.value;
+    return { workspace: session, name, ...(parent ? { parent } : {}) };
   } catch {
     return undefined;
   }

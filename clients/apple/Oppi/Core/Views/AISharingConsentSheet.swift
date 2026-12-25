@@ -10,6 +10,7 @@ extension AISharingConsent.Recipient {
                 AISharingConsent.CatalogModel(
                     id: $0.id,
                     provider: $0.provider,
+                    providerName: $0.providerName,
                     isDefault: $0.isDefault,
                     isLocal: $0.authKind == "local",
                     destination: $0.destination.map {

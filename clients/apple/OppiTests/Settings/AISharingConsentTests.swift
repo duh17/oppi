@@ -395,6 +395,29 @@ struct AISharingConsentTests {
         #expect(!AISharingConsentSheetViewController.Copy.message(for: try lab([Self.here])).contains("localhost"))
     }
 
+    /// A provider the server's person named: that name and the host, before a send and in a refusal.
+    /// The grant stays with the provider's id and host, whatever it is called later.
+    @Test func aProviderIsAskedAboutByTheNameTheServersPersonGaveIt() throws {
+        let listed = try lab([#""endpointHost":"b.example.com","providerName":" harbor ""#])
+        let refused = try #require(JSONDecoder().decode(AISharingRequired.self, from: Data(#"""
+        {"provider":"lab","name":"harbor","providerName":"harbor","host":"b.example.com",
+         "destination":{"kind":"cloud","name":"harbor"}}
+        """#.utf8)).recipient)
+        for recipient in [listed, refused] {
+            #expect(AISharingConsentSheetViewController.Copy.title(for: recipient) == "Send to harbor?")
+            #expect(AISharingConsentSheetViewController.Copy.message(for: recipient)
+                .hasPrefix("Your server sends what you give this session to harbor (b.example.com), a third-party AI model provider"))
+        }
+
+        consent.grant(listed, serverId: "s1")
+        let renamed = try lab([#""endpointHost":"b.example.com","providerName":"pier""#])
+        #expect(consent.decide([renamed, refused], serverId: "s1", canAsk: false) == .send)
+        #expect(consent.sharing(serverId: "s1").providers == [.init(id: "lab", hosts: ["b.example.com"])])
+        let moved = try lab([#""endpointHost":"c.example.com","providerName":"harbor""#])
+        #expect(consent.decide([moved], serverId: "s1", canAsk: true) == .ask(moved), "the same name at another host asks")
+        #expect(try lab([#""providerName":" ""#]).name == "Lab", "a blank name is none")
+    }
+
     @Test func aKnownLocalAddressReadsTheSameBeforeASendAndInARefusal() throws {
         // Pi Roam lists the host alone; its refusal of a model switch names the same one.
         let listed = try lab([#""endpointHost":"localhost""#])

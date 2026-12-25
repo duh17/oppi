@@ -95,17 +95,20 @@ struct AISharingConsent {
         private enum CodingKeys: String, CodingKey { case kind, id, name, isOnServerComputer, destination }
 
         /// The model provider `providerKey` names (`anthropic`, `openrouter`), or nil for none.
-        /// `isOnServerComputer` marks one whose models run on the host's own machine.
+        /// `isOnServerComputer` marks one whose models run on the host's own machine. `name` is what
+        /// the server's person calls it, display only: a grant is bound to the key and the hosts.
         static func modelProvider(
             _ providerKey: String?,
+            name: String? = nil,
             isOnServerComputer: Bool = false,
             destination: Destination? = nil
         ) -> Self? {
             guard let key = normalizedProviderKey(providerKey) else { return nil }
+            let given = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return Self(
                 kind: .modelProvider,
                 id: key,
-                name: providerDisplayLabel(key),
+                name: given.isEmpty ? providerDisplayLabel(key) : given,
                 isOnServerComputer: isOnServerComputer,
                 destination: destination?.normalized
             )
@@ -113,9 +116,11 @@ struct AISharingConsent {
 
         /// The model provider the server names at one host, as it refuses a send or lists a side
         /// model.
-        static func modelProvider(_ providerKey: String, host: String?, destination: Destination?) -> Self? {
+        static func modelProvider(
+            _ providerKey: String, name: String? = nil, host: String?, destination: Destination?
+        ) -> Self? {
             var recipient = modelProvider(
-                providerKey, isOnServerComputer: host == serverComputer, destination: destination
+                providerKey, name: name, isOnServerComputer: host == serverComputer, destination: destination
             )
             recipient?.hosts = host.map { [$0] } ?? []
             return recipient
@@ -168,6 +173,7 @@ struct AISharingConsent {
             }
             var recipient = modelProvider(
                 first.provider,
+                name: first.providerName,
                 isOnServerComputer: matches.allSatisfy(\.isLocal),
                 destination: uniformDestination
             )
@@ -253,6 +259,8 @@ struct AISharingConsent {
     struct CatalogModel: Decodable, Equatable, Sendable {
         let id: String
         let provider: String
+        /// What the server's person calls the provider, when the server says.
+        var providerName: String? = nil
         var isDefault: Bool = false
         /// The model runs on the server's own machine, not at a third party: `endpointHost` says
         /// so, or `authKind: "local"` from a server that sends no host. Never inferred from
@@ -267,6 +275,7 @@ struct AISharingConsent {
         init(
             id: String,
             provider: String,
+            providerName: String? = nil,
             isDefault: Bool = false,
             isLocal: Bool = false,
             destination: Destination? = nil,
@@ -274,6 +283,7 @@ struct AISharingConsent {
         ) {
             self.id = id
             self.provider = provider
+            self.providerName = providerName
             self.isDefault = isDefault
             self.isLocal = endpointHost.map { $0 == Recipient.serverComputer } ?? isLocal
             self.destination = destination
@@ -281,13 +291,14 @@ struct AISharingConsent {
                 ?? (isLocal || destination?.kind == "host" ? Recipient.serverComputer : nil)
         }
 
-        private enum CodingKeys: String, CodingKey { case id, provider, isDefault, authKind, destination, endpointHost }
+        private enum CodingKeys: String, CodingKey { case id, provider, providerName, isDefault, authKind, destination, endpointHost }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(
                 id: try c.decode(String.self, forKey: .id),
                 provider: try c.decode(String.self, forKey: .provider),
+                providerName: try c.decodeIfPresent(String.self, forKey: .providerName),
                 isDefault: try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false,
                 isLocal: try c.decodeIfPresent(String.self, forKey: .authKind) == "local",
                 destination: try c.decodeIfPresent(Destination.self, forKey: .destination),

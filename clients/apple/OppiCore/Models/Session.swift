@@ -900,6 +900,9 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     let destination: ModelDestination?
     /// The host its requests go to, which AI-sharing consent is bound to. Nil from older servers.
     let endpointHost: String?
+    /// What the server's person calls the provider ("harbor"). Nil from a server whose provider ids
+    /// say enough.
+    let providerName: String?
 
     init(
         id: String,
@@ -910,7 +913,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         isDefault: Bool = false,
         authKind: String? = nil,
         destination: ModelDestination? = nil,
-        endpointHost: String? = nil
+        endpointHost: String? = nil,
+        providerName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -921,6 +925,7 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         self.authKind = authKind
         self.destination = destination
         self.endpointHost = endpointHost
+        self.providerName = providerName
     }
 
     init(from decoder: Decoder) throws {
@@ -938,9 +943,10 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         authKind = try c.decodeIfPresent(String.self, forKey: .authKind)
         destination = try c.decodeIfPresent(ModelDestination.self, forKey: .destination)
         endpointHost = try c.decodeIfPresent(String.self, forKey: .endpointHost)
+        providerName = try c.decodeIfPresent(String.self, forKey: .providerName)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination, endpointHost
+        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination, endpointHost, providerName
     }
 }

@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - A chat you pin in the app is pinned in Pi Roam, and the other way round. It needs the app's next version; until then the app shows no pins, as before.
+- The app's question before your words go to a model provider names it as you named it in Pi Roam, with its host, as the model list does. It needs the app's next version.
+- In the Inbox on the phone, a failed session comes from "Pi Roam" and names its project, no longer from "Plugin".
 
 ## [0.61.0]
 

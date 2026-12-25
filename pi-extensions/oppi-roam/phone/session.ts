@@ -204,6 +204,8 @@ export async function archive(ctx: Ctx, session: string): Promise<void> {
 export type Model = {
   readonly id: string;
   readonly provider: string;
+  /** What its person calls that provider, in Roam as in the app: for the eye alone, nothing is bound to it. */
+  readonly providerName: string;
   readonly thing: string;
   readonly model: string;
   readonly name: string;
@@ -219,6 +221,7 @@ const MODELS_WAIT_MS = 5_000;
 
 type ProviderRow = {
   readonly provider: unknown;
+  readonly name: string;
   readonly providerName: string;
   readonly models: readonly { readonly model: unknown; readonly name: string; readonly contextWindow: number; readonly reasoning: boolean }[];
 };
@@ -241,6 +244,7 @@ function flattenModels(rows: readonly (ProviderRow & { readonly id: string })[])
     row.models.map((model) => ({
       id: `${row.id}/${model.model}`,
       provider: row.id,
+      providerName: row.name,
       thing: row.provider as string,
       model: model.model as string,
       name: model.name,

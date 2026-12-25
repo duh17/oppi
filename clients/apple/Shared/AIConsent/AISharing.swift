@@ -30,11 +30,13 @@ struct AISharingRequired: Codable, Equatable, Sendable {
     let target: String?
     let host: String?
     let destination: AISharingConsent.Destination?
+    /// What the server's person calls the provider; nil where the app's own name for it stands.
+    var providerName: String?
 
     /// The one the sheet asks about; nil for a kind this build does not know.
     var recipient: AISharingConsent.Recipient? {
         if let provider {
-            return .modelProvider(provider, host: host, destination: destination)
+            return .modelProvider(provider, name: providerName, host: host, destination: destination)
         }
         return feature.flatMap(AISharingConsent.Recipient.Kind.init(rawValue:)).map { .voice($0, target: target) }
     }
