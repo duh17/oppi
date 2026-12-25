@@ -50,7 +50,7 @@
   },
   "appStoreVersionLocalization": {
     "whatsNew": [
-      "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “Install the plugin npm:oppi-roam and set up Oppi on my phone.”",
+      "Oppi now works with Pi Roam: your projects and chats there, on your iPhone and iPad. In a Pi Roam chat, write: “Install the plugin npm:oppi-roam and set up Oppi on my phone.”",
       "",
       "• Scan an object with LiDAR and send it as a 3D model.",
       "• GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.",
@@ -58,11 +58,13 @@
       "• If you run an Oppi server, please update it to 0.61.0: it fixes security problems."
     ],
     "keywords": "pi,coding,agent,terminal,developer,programming,code review,git,ssh,self-hosted,remote,llm,schedule",
-    "promotionalText": "Your Pi Roam projects and chats, on your iPhone and iPad. Follow the work on your own computer, answer questions and start something new while you are away.",
+    "promotionalText": "Follow the chats on your own computer from your iPhone and iPad. Answer questions and start something new while you are away. Works with Pi Roam.",
     "supportUrl": "https://github.com/duh17/oppi/blob/main/docs/support.md",
     "marketingUrl": "https://github.com/duh17/oppi",
     "description": [
-      "Oppi puts Pi Roam on your iPhone and iPad. Pi Roam is a program for your own Mac or Linux computer: you describe a task in a chat, and an agent there writes code, edits files and runs commands. With Oppi you follow those chats, answer the agent's questions and start new work while you are away from the computer.",
+      "Oppi is an iPhone and iPad app for the agents on your own computer. You describe a task in a chat, and an agent there writes code, edits files and runs commands. With Oppi you follow those chats, answer the agent's questions and start new work while you are away from the computer.",
+      "",
+      "Oppi works with Pi Roam, a program for your own Mac or Linux computer. Oppi is independent: it is not made by Earendil, the maker of Pi and Pi Roam.",
       "",
       "GETTING STARTED",
       "In a chat in Pi Roam, write: “Install the plugin npm:oppi-roam and set up Oppi on my phone.” The agent sets it up and opens a card with a code: scan it with Oppi. Settings > Oppi in Pi Roam shows one too.",
@@ -88,7 +90,7 @@
       "YOUR DATA",
       "Your projects, chats and model keys are kept on your computer. To get an answer, your computer sends your messages, the files you attach and what the agent read to the model provider you use. Oppi names that provider and asks before your first chat message goes to it. We don't run a server that stores your chats.",
       "",
-      "Oppi is an independent open-source app. It is not made by Earendil, the maker of Pi and Pi Roam.",
+      "Oppi is open source.",
       "",
       "Privacy policy: https://github.com/duh17/oppi/blob/main/docs/privacy.md",
       "Support: https://github.com/duh17/oppi/blob/main/docs/support.md"
