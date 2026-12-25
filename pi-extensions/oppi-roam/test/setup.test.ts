@@ -16,7 +16,8 @@ import { watchNotices } from "../pairing/notices.ts";
 import type { PairedPhone } from "../phone/phones.ts";
 import { certificate, httpsFront, namedFront } from "./front.ts";
 import { changing } from "./roam.ts";
-import { freePort, inbox, inviteIn, oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, state, until, wait } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { inbox, inviteIn, oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, state, until, wait } from "./setup.ts";
 
 // The page "Oppi" as its server half sees it, on a real Pi Roam's port, with a made-up Tailscale and an https front.
 

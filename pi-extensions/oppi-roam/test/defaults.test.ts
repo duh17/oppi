@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, idOf, ThingsList, until as untilWatch } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
 import { type SessionDefaults, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { defaultsRoutes } from "../phone/defaults.ts";
 import { isGone } from "../phone/follow.ts";
 import { placesNow } from "../phone/places.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // Session defaults on a real Pi Roam with a second, switched-off computer that sorts first. Garden is a made-up kind of
 // place, which inherits them; a project has its own from the start.
@@ -321,12 +320,7 @@ it("keeps a place's page when the person may not see what is on their way, and e
 });
 
 it("serves a paired phone, and nobody once its sign-in ended", async () => {
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
   const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
   const { url } = await until("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
   const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());

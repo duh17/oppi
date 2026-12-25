@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until as untilWatch } from "@earendil-works/pi-roam/v1";
@@ -10,7 +9,7 @@ import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // A paired phone at the gate of a real Pi Roam, and the real Usage plugin beside it, put in, switched and taken out as
 // its owner would. The sign-in and what OpenCode answers are made up, and nothing goes out.
@@ -82,12 +81,7 @@ before(async () => {
   pi = await roam();
   ann = await owner(pi.server, context);
   global = await pi.at(ann, GLOBAL, async (held) => (held as unknown as { info: { value: { workspace: string } } }).info.value.workspace);
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  gate = (free.address() as AddressInfo).port;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port: gate }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  gate = await phonePort(pi.server);
   const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
   const { url } = await until("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
   const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());

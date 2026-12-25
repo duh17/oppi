@@ -3,12 +3,15 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, plugin } from "@earendil-works/pi-roam/v1";
 import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { openGate } from "../../oppi-roam/test/port.ts";
 import { eventually, ROOT, type Roam } from "./roam.ts";
 
+/** What it says of its gate, where phones come in (`oppi-roam/phone/phones.ts`). */
+type Side = { readonly gate: { readonly value: { readonly port: number; readonly open: boolean } | undefined } };
+const PhoneSide = plugin("oppi.mobile").registry<Side, Side | undefined>("phone-side", { version: 1 });
 /** Its folder, to start a Roam with. */
 export const OPPI = join(ROOT, "../oppi-roam");
 /** Why tests with it can't run. */
@@ -22,10 +25,8 @@ export const setting = async (r: Roam, name: string, value: object): Promise<voi
 
 /** Pairs a phone of Ann's with `r`. */
 export async function paired(r: Roam) {
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const gate = (free.address() as AddressInfo).port;
-  await new Promise((resolve) => free.close(resolve));
+  const side = await r.server.host.registry(PhoneSide, context);
+  const gate = await openGate((port) => setting(r, "oppi.mobile.json", { url: "https://pi.example", port }), () => side.value?.gate.value);
   let token = "";
   const ask = async (method: string, path: string, body?: unknown) => {
     const answer = await fetch(`http://127.0.0.1:${gate}${path}`, {
@@ -35,7 +36,6 @@ export async function paired(r: Roam) {
     });
     return { status: answer.status, json: (await answer.json()) as any };
   };
-  await setting(r, "oppi.mobile.json", { url: "https://pi.example", port: gate });
   const command = (await r.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
   const { url } = await eventually("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
   const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());

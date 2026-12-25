@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
-import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, until as untilWatch, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
@@ -20,7 +17,7 @@ import { openSession } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { BASE } from "../plugin.ts";
 import { Scribe } from "./plugins/scribe/contract.ts";
-import { GLOBAL, LOCAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, LOCAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // The outline of long made-up chats, and pages of their history from anywhere, on a real Pi Roam with a second computer that is off.
 
@@ -299,12 +296,7 @@ it("gives pages of a chat from anywhere in it, both ways, as long as the app ask
 it("serves it to a paired phone, until its sign-in ends", async () => {
   const chat = await chatNamed("On the phone");
   await write(chat, Array.from({ length: 20 }, (_, n) => turn(n + 1)).flat());
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
   const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
   let invite: string | undefined;
   for (const end = Date.now() + 10_000; !invite && Date.now() < end; await wait(20)) invite = ((await command?.run(context).catch(() => undefined)) as { url: string } | undefined)?.url;

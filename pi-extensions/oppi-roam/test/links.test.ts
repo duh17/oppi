@@ -8,7 +8,8 @@ import { PhoneLinks } from "../pairing/contract.ts";
 import { originsOf, targetIn, thingHome } from "../phone/links.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL } from "./roam.ts";
-import { calls, chat, freePort, oppiPair, type Pi, pi, scripted, until } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { calls, chat, oppiPair, type Pi, pi, scripted, until } from "./setup.ts";
 
 // A paired phone asks a real Pi Roam where things live and what Roam's own addresses name.
 

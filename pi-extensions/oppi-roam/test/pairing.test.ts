@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, it } from "node:test";
@@ -21,7 +19,8 @@ import { PairDevice } from "../phone/pair-request.ts";
 import { PairedPhones } from "../phone/phones.ts";
 import { placesNow } from "../phone/places.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { freePort } from "./port.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // Scripted devices on a real Pi Roam's port, by the app's own calls.
 
@@ -42,12 +41,7 @@ before(async () => {
   ann = await owner(pi.server, context);
   const global = await pi.at(ann, GLOBAL, async (held) => (held as unknown as { info: { value: { workspace: string } } }).info.value.workspace);
   eve = await person(pi.server, { name: "Eve", in: [global as never], role: "admin" }, context);
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
 });
 after(async () => {
   await pi.close();
@@ -423,10 +417,7 @@ it("tells the owner when state is locked on startup and recovers by itself once 
   const initial = new Devices(stateDir);
   const originalFingerprint = initial.identity.fingerprint;
   new AlertStore(join(stateDir, "alerts.json")).want("p1", "requests", { since: 1 });
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
+  const port = await freePort();
   writeFileSync(join(dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
   writeFileSync(join(dataDir, "oppi.mobile.alerts.json"), JSON.stringify({ relay: "http://127.0.0.1:9999" }), { mode: 0o600 });
   chmodSync(stateDir, 0o000);
@@ -501,10 +492,7 @@ it("keeps PairedPhones undefined while devices.json is unreadable and runs endMi
   alertsStore.want("p-owner", "requests", { since: 1 });
   assert.deepEqual(alertsStore.devices, [dev1]);
 
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
+  const port = await freePort();
   writeFileSync(join(dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
   writeFileSync(join(dataDir, "oppi.mobile.alerts.json"), JSON.stringify({ relay: "http://127.0.0.1:9999" }), { mode: 0o600 });
 
@@ -538,10 +526,7 @@ it("drops revoked phones in memory and PairedPhones when devices.json is read-on
   const pluginDir = join(root, "oppi");
   cpSync(join(import.meta.dirname, ".."), pluginDir, { recursive: true, filter: (p) => !/\/(node_modules|test|scripts)$/.test(p) });
   mkdirSync(dataDir, { recursive: true });
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
+  const port = await freePort();
   writeFileSync(join(dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
 
   const pairOn = async (srv: Awaited<ReturnType<typeof testServer>>, name: string, approver?: { token: string; key: KeyObject }) => {

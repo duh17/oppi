@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, RequestInbox, type RequestView, ShareList, ThingsList, until as untilWatch, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
@@ -20,7 +17,7 @@ import { PairedPhones, PairingNews } from "../phone/phones.ts";
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // Agents of a real Pi Roam ask for a thing or for Admin; scripted phones say yes, by the app's own calls.
 
@@ -46,12 +43,7 @@ before(async () => {
   // A second computer, switched off.
   await pi.at(ann, GLOBAL, (held, ctx) => held.makeThing({ kind: "pi.ssh.host", name: "Attic", input: { address: { host: "127.0.0.1", port: 1 }, hostKeys: [], signIn: { kind: "system" } } }, ctx));
   eve = await person(pi.server, { name: "Eve", in: [shop as never], role: "participant" }, context);
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
 });
 after(async () => {
   await pi.close();

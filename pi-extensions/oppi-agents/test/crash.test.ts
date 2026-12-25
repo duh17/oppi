@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -37,14 +36,13 @@ const data = join(dir, "pi");
 const halt = join(dir, "halt");
 
 let model: Awaited<ReturnType<typeof scriptedModel>>;
-let port: number;
 let roam: ChildProcess | undefined;
 let page: Awaited<ReturnType<typeof signIn>> | undefined;
 
-/** Starts the Pi in the foreground, and signs in by the owner's link it prints. */
+/** Starts the Pi in the foreground, at any port, and signs in by the owner's link it prints. */
 async function start() {
   const main = realpathSync(join(ROOT, "node_modules/@earendil-works/pi-roam/dist/pi-roam.js"));
-  roam = spawn(process.execPath, [main, "server", "--dir", data, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: join(dir, "home") } });
+  roam = spawn(process.execPath, [main, "server", "--dir", data, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: join(dir, "home") } });
   let said = "";
   for (const stream of [roam.stdout!, roam.stderr!]) stream.on("data", (chunk) => (said += chunk));
   page = await signIn(await eventually("the owner's link", () => (roam!.exitCode === null ? /http:\S+#\S+/.exec(said)?.[0] : assert.fail(said))));
@@ -138,12 +136,6 @@ export const haltAt = async (point: string) => {
   await new Promise(() => {});
 };
 `);
-  port = await new Promise((resolve) => {
-    const free = createServer().listen(0, "127.0.0.1", () => {
-      const { port: found } = free.address() as { port: number };
-      free.close(() => resolve(found));
-    });
-  });
   await start();
 });
 // Also when the test itself is stopped.

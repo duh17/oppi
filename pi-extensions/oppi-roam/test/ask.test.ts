@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, Question, withTicks } from "@earendil-works/pi-roam/v1";
@@ -27,7 +26,7 @@ import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { Extras } from "../pairing/extras.ts";
 import { BASE } from "../plugin.ts";
-import { beforeTicks, LOCAL, GLOBAL, NO_AGENTS, type Roam, roam, switchable } from "./roam.ts";
+import { beforeTicks, GLOBAL, LOCAL, NO_AGENTS, phonePort, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -360,12 +359,8 @@ it("stops the chat while a picked file is still being read, and then takes the p
 
 /** Runs `use` with a paired phone's reads of the plugin's routes. */
 async function paired(use: (read: (path: string) => Promise<any>, token: string) => Promise<void>) {
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
   const file = join(pi.server.dataDir, "oppi.mobile.json");
-  writeFileSync(file, JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
+  await phonePort(pi.server);
   try {
     const invite = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
     const { url } = await wait("an invite", async () => (await invite?.run(context).catch(() => undefined)) as { url: string } | undefined);

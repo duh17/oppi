@@ -10,7 +10,8 @@ import { ProjectIcons } from "../icons/contract.ts";
 import { OPEN_TOOL } from "../pairing/help-contract.ts";
 import { certificate, httpsFront, names, serving } from "../test/front.ts";
 import { GLOBAL } from "../test/roam.ts";
-import { calls, chat, freePort, openPage, oppiPair, type Pi, pi, scripted, state, until, wait } from "../test/setup.ts";
+import { freePort } from "../test/port.ts";
+import { calls, chat, openPage, oppiPair, type Pi, pi, scripted, state, until, wait } from "../test/setup.ts";
 
 const [folder = "/tmp/oppi-setup", only = ""] = process.argv.slice(2);
 mkdirSync(folder, { recursive: true });

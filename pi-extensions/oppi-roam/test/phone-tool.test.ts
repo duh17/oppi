@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { after, afterEach, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, isChordError, obj, Server, SessionId, ThingsList, until, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { MessagesKind } from "@earendil-works/pi-roam/v1/agent-to-agent";
 import { INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
-import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, ids, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider, thingsStore } from "@earendil-works/pi-roam/v1/testing";
@@ -19,7 +17,7 @@ import { PhoneAsk, PhoneKind } from "../phone/tool-kind.ts";
 import { SessionInbox, whyNot } from "../phone/tool-who.ts";
 import { sendersOf } from "../phone/tool-worker.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // Sessions with an agent of their own on a real Pi Roam, and paired phones that serve made-up calendars as the app does.
 
@@ -147,12 +145,7 @@ before(async () => {
   pi = await roam(TEST_MODEL_PROVIDER);
   ann = await owner(pi.server, context);
   // A port of its own: without one the gate takes the one a person's own Pi has.
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
   // A second computer, which is off and listed first.
   await pi.at(ann, GLOBAL, (held, ctx) =>
     held.makeThing({ kind: "pi.ssh.host", name: "Attic", input: { address: { host: "127.0.0.1", port: 1, user: "alex" }, hostKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpMadeUpMadeUpMadeUpMadeUpMadeUpMade"], signIn: { kind: "system" } } }, ctx),

@@ -39,7 +39,7 @@ import {
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -153,12 +153,7 @@ before(async () => {
   ann = await owner(pi.server, context);
 
   // Configure gate address so `oppi-pair` works on this test server.
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
 
   scratchDir = mkdtempSync(join(tmpdir(), "oppi-browse-test-"));
   projectDir = join(scratchDir, "project");

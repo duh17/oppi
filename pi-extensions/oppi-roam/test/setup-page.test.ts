@@ -5,7 +5,8 @@ import { after, before, describe, it } from "node:test";
 import { type Browser, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
 import { WRITING_GUIDE } from "../phone/writing-guide.ts";
 import { certificate, httpsFront, namedFront } from "./front.ts";
-import { freePort, inviteIn, openPage, otherAdmin, otherOwner, type Pi, pi, scripted, state } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { inviteIn, openPage, otherAdmin, otherOwner, type Pi, pi, scripted, state } from "./setup.ts";
 
 describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
   let its: Pi;

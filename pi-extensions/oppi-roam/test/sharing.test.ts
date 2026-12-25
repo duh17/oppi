@@ -29,7 +29,7 @@ import { REPLACED_HOST, requireAllowed, requireReplyAllowed, SIGN_IN_NAMES_ADDRE
 import { sessionSocket } from "../phone/socket.ts";
 import { BASE } from "../plugin.ts";
 import { hives } from "./plugins/hives/world.ts";
-import { changing, GLOBAL, LOCAL, type Roam, roam } from "./roam.ts";
+import { changing, GLOBAL, LOCAL, phonePort, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -205,11 +205,7 @@ before(async () => {
   ann = await owner(pi.server, context);
   [global = ""] = (await pi.as(ann, placesNow)).keys();
   farm = await project("Farm");
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const gate = (free.address() as AddressInfo).port;
-  await new Promise((resolve) => free.close(resolve));
-  await file("oppi.mobile.json", { url: "https://pi.example", port: gate });
+  await phonePort(pi.server);
   phone = await pair("Ann's iPhone");
 });
 beforeEach(async () => {

@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { AllPeople, BACKGROUND_CONTEXT as context, type Ctx, type PiRoamPrincipal, RequestInbox, type RequestView, SIGN_IN_STORAGE, withTicks } from "@earendil-works/pi-roam/v1";
 import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
@@ -27,13 +26,6 @@ export const until = async <T>(what: string, is: () => T | Promise<T>): Promise<
     if (found) return found as Exclude<NonNullable<T>, false>;
     if (Date.now() > end) throw new Error(`Never came: ${what}`);
   }
-};
-export const freePort = async () => {
-  const server = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => server.once("listening", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 };
 
 /** A Pi Roam with this plugin, a made-up Tailscale, and its owner's browser. */

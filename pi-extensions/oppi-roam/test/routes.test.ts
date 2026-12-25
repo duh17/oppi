@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { type IncomingHttpHeaders, request } from "node:http";
-import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, it, mock } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
@@ -12,7 +11,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ARCHIVED } from "../archived/chat.ts";
 import { composeRoutes } from "../phone/routes.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // A paired phone at the gate of a real Pi Roam, with two made-up plugins that give it routes: `shelf` and `wall`.
 
@@ -67,12 +66,7 @@ before(async () => {
   await pi.server.apply(context);
   ann = await owner(pi.server, context);
   eve = await person(pi.server, { name: "Eve", in: [], role: "viewer" }, context);
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  gate = (free.address() as AddressInfo).port;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port: gate }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  gate = await phonePort(pi.server);
   const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
   const { url } = await until("an address", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
   const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());

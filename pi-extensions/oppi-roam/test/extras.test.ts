@@ -12,7 +12,8 @@ import { Extras } from "../pairing/extras.ts";
 import { DeviceStore } from "../pairing/store.ts";
 import { PhoneCapabilities } from "../phone/phones.ts";
 import { beforeTicks, GLOBAL } from "./roam.ts";
-import { freePort, oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, until, wait } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, until, wait } from "./setup.ts";
 
 // Agents' questions and project icons: off on a new install, on where the plugin ran before it had their ticks.
 

@@ -13,7 +13,8 @@ import { Writing } from "../phone/writing.ts";
 import { WRITING_GUIDE } from "../phone/writing-guide.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL, LOCAL } from "./roam.ts";
-import { chat, freePort, oppiPair, otherOwner, type Pi, pi, scripted, until } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { chat, oppiPair, otherOwner, type Pi, pi, scripted, until } from "./setup.ts";
 
 // "Write for the phone": what a chat's prompt has, read from the prompts its model was sent.
 

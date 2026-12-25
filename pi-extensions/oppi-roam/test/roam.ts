@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, type NativeWatchable, PI_WORKSPACE, type PiRoamPrincipal, until, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ThingKinds } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { Chosen } from "../icons/chosen.ts";
@@ -16,7 +16,9 @@ import type { Agents } from "../phone/agents.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { Fingerprint } from "../phone/links.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
+import { PhoneSide } from "../phone/phones.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
+import { openGate } from "./port.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -134,6 +136,16 @@ export function heldRun() {
   };
 }
 export type Roam = Awaited<ReturnType<typeof roam>>;
+/** Gives phones an address at `server`'s Pi, and answers the port they come in by, open. `pick`: how a port is found. */
+export async function phonePort(server: TestServer, pick?: () => Promise<number>): Promise<number> {
+  const side = await server.host.registry(PhoneSide, context);
+  const { config } = (await server.host.registry(ServerRuntime, context)).value;
+  const set = async (port: number) => {
+    writeFileSync(join(server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
+    await config.check(context);
+  };
+  return openGate(set, () => side.value?.gate.value, pick);
+}
 export const GLOBAL: string = PI_WORKSPACE;
 /** An app event stream's `Agents` where no plugin has any. */
 export const NO_AGENTS: Agents = { host: { root: () => Promise.reject(new Error("nobody to ask")) }, given: () => [] };

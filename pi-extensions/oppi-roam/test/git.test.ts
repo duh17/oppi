@@ -5,13 +5,12 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, idOf, PI_WORKSPACE, ThingsList, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { type HttpRequest, type HttpResponse, ServerCommands, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { type HttpRequest, type HttpResponse, ServerCommands, Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -20,7 +19,7 @@ import { getCommitDetail, getCommitGraph, getGitStatus, type JsonRecord, type Re
 import { gitFor } from "../phone/git.ts";
 import { placesNow } from "../phone/places.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 const REAL_GIT = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 /** The temporary folder of all this file runs, so that no other run's reads show in it. */
@@ -172,12 +171,7 @@ before(async () => {
 
   pi = await roam(TEST_MODEL_PROVIDER);
   ann = await owner(pi.server, context);
-  const free = createServer().listen(0, "127.0.0.1");
-  await new Promise((resolve) => free.once("listening", resolve));
-  const { port } = free.address() as AddressInfo;
-  await new Promise((resolve) => free.close(resolve));
-  writeFileSync(join(pi.server.dataDir, "oppi.mobile.json"), JSON.stringify({ url: "https://pi.example", port }), { mode: 0o600 });
-  await (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  await phonePort(pi.server);
   place = await makeProject("Garden", project);
   ({ token } = await pair());
 });

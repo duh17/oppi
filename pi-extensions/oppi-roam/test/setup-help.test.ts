@@ -9,7 +9,8 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { OPEN_TOOL, SetupHelp, STATUS_TOOL } from "../pairing/help-contract.ts";
 import { certificate, httpsFront, namedFront, names, serving } from "./front.ts";
 import { GLOBAL } from "./roam.ts";
-import { calls, chat, freePort, inviteIn, openPage, oppiPair, otherOwner, type Pi, pi, scripted, state, until, wait } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { calls, chat, inviteIn, openPage, oppiPair, otherOwner, type Pi, pi, scripted, state, until, wait } from "./setup.ts";
 
 // The agent that helps to set up Oppi, on a real Pi Roam with a scripted model: what it reads, what it can't, and the card
 // it opens (`PI_ROAM_BROWSER_TESTS=1 CHROMIUM_BIN=…`; else that part is skipped).

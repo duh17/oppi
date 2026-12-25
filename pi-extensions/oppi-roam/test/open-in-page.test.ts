@@ -10,7 +10,8 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type Browser, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
 import { GLOBAL } from "./roam.ts";
-import { freePort, openPage, oppiPair, otherOwner, type Pi, pi, scripted, wait } from "./setup.ts";
+import { freePort } from "./port.ts";
+import { openPage, oppiPair, otherOwner, type Pi, pi, scripted, wait } from "./setup.ts";
 
 describe("Open in Oppi…", { skip: BROWSER_SKIP }, () => {
   let its: Pi;
