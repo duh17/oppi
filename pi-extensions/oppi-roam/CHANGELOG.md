@@ -1,11 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-- A chat you pin in the app is pinned in Pi Roam, and the other way round. It needs the app's next version; until then the app shows no pins, as before.
-- The app's question before your words go to a model provider names it as you named it in Pi Roam, with its host, as the model list does. It needs the app's next version.
-- In the Inbox on the phone, a failed session comes from "Pi Roam" and names its project, no longer from "Plugin".
-
 ## [0.61.0]
 
 The first release on npm.
@@ -18,5 +12,6 @@ The first release on npm.
 - Agents can ask you questions with formatted answers, pictures and files to choose from. Off until you turn it on in Settings, Oppi.
 - Before your words go to an AI provider you have not allowed on that phone, the app asks.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
+- A chat you pin in the app is pinned in Pi Roam too, and the other way round.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
 - Other plugins can show their things in the app and give their messages a name.
