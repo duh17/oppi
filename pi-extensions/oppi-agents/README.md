@@ -1,16 +1,58 @@
 # Agents
 
-Saved agents for Pi Roam: each has a role, a model, a thinking level and tools, and is started by its name. You start one in a project and it gets a session of its own there. An agent may start those you allow it to.
+Saved agents for Pi Roam: each has a role, a model, a thinking level and tools, and is started by its name. You start one in a project and it gets a session, a chat of its own, there. An agent may start those you allow it to, and hears by itself how that ended.
 
-In development: the desktop works, with starts by name, reports of results and who is working now. The phone is not here yet.
+Pictures: [the page with Working now](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/agents.png), [a result in a chat](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/report.png).
+
+## What you need
+
+- Pi Roam 1.10 or newer, running, with a model provider signed in.
+- A project to start an agent in. A chat in a folder is none: on the start page, choose **New project…** where it says "without a project".
+- A folder with your agents. Three examples to begin with come with this plugin.
+
+## Install
+
+```sh
+pi-roam plugin install npm:oppi-agents
+```
+
+If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+
+**First step:** bring a folder of agents. These commands copy the three examples to `~/agents` and tell Pi Roam where they are:
+
+```sh
+mkdir -p ~/agents ~/.config/pi/server/default
+curl -fsSL https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-agents-0.61.0.tgz | tar -xzf - -C ~/agents --strip-components=2 oppi-agents/example
+echo '{ "folder": "~/agents" }' > ~/.config/pi/server/default/oppi.agents.json
+```
+
+Then open Pi Roam in your browser, choose **Coding** and press **Agents** in the sidebar. You see Foreman, Picker and Taster:
+
+| Example | What it does |
+|---|---|
+| Foreman | Takes one job from the first look to the last check. It may start the other two |
+| Picker | Makes one clear change and shows that it works |
+| Taster | Tries what others made and says what is wrong with it |
+
+They run on `anthropic/claude-opus-5-6`. If you have no such model, their pages say so: change the line `"model"` in the files `~/agents/agents/*.json`. The page shows the change at once.
+
+**It works when** you choose Foreman, a project and a task, and a new session called "Foreman: …" answers.
+
+## Settings
+
+There is one file, `oppi.agents.json` in Pi Roam's config folder, with the full path of your folder, or one that begins with `~/`. For the default Pi the config folder is `~/.config/pi/server/default`; `pi-roam paths` names it for any other. `pi-roam config check` says whether the file was read. All else is in your folder.
+
+## Remove
+
+```sh
+pi-roam plugin remove npm:oppi-agents
+```
+
+Your folder of agents and `oppi.agents.json` are yours and stay; delete them if you want. The sessions stay in their projects, each with the role it began with. In Pi Roam's data stay a list of the starts, which says who started which session, and the entry "Agents", shown as not available. They do nothing. Install the plugin again and the page is back.
 
 ## Your folder
 
-The plugin reads one folder and never writes in it. Name it in `oppi.agents.json`, in Pi Roam's config folder (`config` in what `pi-roam paths` says; `~/.config/pi/server/default` on a Mac). `pi-roam config check` says whether it was read:
-
-```json
-{ "folder": "/Users/ann/orchard" }
-```
+The plugin reads this folder and never writes in it.
 
 | In the folder | What it is |
 |---|---|
@@ -40,7 +82,7 @@ It is the format of Oppi's saved agents. What Pi Roam has no counterpart for, su
 {
   "agents": {
     "grower": { "offered": true, "whenAgentStarts": "session", "worksIn": "everywhere", "mayStart": ["picker"], "picture": "grower.webp" },
-    "picker": { "offered": true, "whenAgentStarts": "subagent", "worksIn": ["/Users/ann/orchard-site"], "otherModels": ["openrouter/some-model"] }
+    "picker": { "offered": true, "whenAgentStarts": "subagent", "worksIn": ["~/orchard-site"], "otherModels": ["openrouter/some-model"] }
   },
   "plugins": { "almanac": ["ann__almanac__tools"] }
 }
@@ -50,7 +92,7 @@ It is the format of Oppi's saved agents. What Pi Roam has no counterpart for, su
 |---|---|
 | `offered` | `false`: Pi Roam doesn't show or start it. So does no entry at all |
 | `whenAgentStarts` | What it gets when another agent starts it: a `session` of its own, or a `subagent` in the other's session. You always get a session |
-| `worksIn` | Full folder paths of projects, or `everywhere`: every project outside a closed one |
+| `worksIn` | Full folder paths of projects, `~/` for your home folder, or `everywhere`: every project outside a closed one |
 | `mayStart` | Whom it may start, by id. Its own file has to have `"subagent": true` |
 | `otherModels` | Models an agent that starts it as a subagent may name, though their provider is neither this one's nor its own |
 | `lasting` | `true`: a session you start with it is named after it alone, for the one you keep |
@@ -98,4 +140,4 @@ A session of an agent has that agent's picture in Pi Roam's sidebar. The row sta
 
 ## Tests
 
-`npm test`, with the Node that Pi Roam brings (`node/bin/node` in its release): its SQLite can differ from yours. The page's tests run only with `PI_ROAM_BROWSER_TESTS=1 CHROMIUM_BIN=<Chrome>`.
+In a checkout of [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-agents), not in the installed package: `npm test`, with the Node that Pi Roam brings (`node/bin/node` in its release): its SQLite can differ from yours. The page's tests run only with `PI_ROAM_BROWSER_TESTS=1 CHROMIUM_BIN=<Chrome>`.

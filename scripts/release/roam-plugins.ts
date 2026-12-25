@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Packs the three Pi Roam plugins from a clean checkout of one commit, and refuses what must not
+// Packs the Pi Roam plugins from a clean checkout of one commit, and refuses what must not
 // be published. It uploads nothing: `npm publish` takes the tarballs it writes, never a plugin's
 // folder, whose `.npmrc` turns `prepack` off and whose package.json has devDependencies.
 //
@@ -30,7 +30,8 @@ import { findHomePathViolations } from "../../server/scripts/check-home-paths";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const GITHUB = "https://github.com/duh17/oppi";
 const ROAM = "node_modules/@earendil-works/pi-roam/dist/pi-roam.js";
-export const ROAM_PLUGINS = ["oppi-roam", "oppi-schedule", "oppi-usage"] as const;
+/** `oppi-roam` first: the checks of `oppi-chats` load the one beside it, as it was built. */
+export const ROAM_PLUGINS = ["oppi-roam", "oppi-schedule", "oppi-usage", "oppi-agents", "oppi-chats"] as const;
 /** The oldest Pi Roam the plugins support. What `latest` names on npm must install there. */
 export const ROAM_FLOOR = "1.10.0";
 export const pluginFolder = (name: string): string => `pi-extensions/${name}`;

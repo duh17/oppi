@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "oppi.agents",
-  "version": "0.1.0",
+  "version": "0.61.0",
   "title": "Agents",
-  "description": "Your saved agents: each with its role, model, thinking level and tools, started by name.",
+  "description": "Saved agents for Pi Roam: each has its role, model, thinking level and tools. Start one by name in a project, and let agents give work to each other.",
   "icon": "group"
 }

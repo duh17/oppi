@@ -1,0 +1,16 @@
+{
+  "name": "Picker",
+  "description": "Makes one clear change and shows that it works.",
+  "instructions": {
+    "mode": "append",
+    "files": ["picker.md"]
+  },
+  "capabilities": {
+    "tools": ["read", "bash", "edit", "write"],
+    "subagent": false
+  },
+  "sessionDefaults": {
+    "model": "anthropic/claude-opus-5-6",
+    "thinkingLevel": "medium"
+  }
+}

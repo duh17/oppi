@@ -81,6 +81,12 @@ test("the page with the download commands follows the version, and must have the
   expect(() => docs(page("0.61.0").replaceAll("oppi-usage-0.61.0", "oppi-usage"))).toThrow("no download link for oppi-usage");
 });
 
+test("a README's own download command follows the version too", () => {
+  const readme = `${pluginFolder("oppi-agents")}/README.md`;
+  const text = "curl -fsSL https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-agents-0.61.0.tgz | tar -xzf -\n";
+  expect(withVersion("9.8.7", (path) => (path === readme ? text : beforeRelease(path))).get(readme)).toBe(text.replaceAll("0.61.0", "9.8.7"));
+});
+
 test("a plugin with nothing new written down stops the release", () => {
   const changelog = `${pluginFolder("oppi-usage")}/CHANGELOG.md`;
   expect(() => withVersion("9.8.7", (path) => (path === changelog ? "# Changelog\n\n## [9.8.6]\n" : beforeRelease(path)))).toThrow("write what is new in 9.8.7");

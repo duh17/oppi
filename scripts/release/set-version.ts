@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Sets one version for every npm package of a release: oppi-server with its lockfile, oppi-mirror, the
 // Pi Roam plugins (package.json, plugin.json, changelog), the download links in
-// docs/pi-roam.md and release/intent.json. It commits nothing.
+// docs/pi-roam.md and in the plugins' READMEs, and release/intent.json. It commits nothing.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,15 +49,17 @@ export function withVersion(version: string, find: (path: string) => string | un
     if (!entry.split(/^## /m)[0]!.trim()) throw new Error(`${path} has nothing under "${UNRELEASED}": write what is new in ${version}`);
     changed.set(path, text.replace(UNRELEASED, `## [${version}]`));
   }
-  // The page with the download commands, once it is there.
-  let docs = find(DOCS);
-  if (docs !== undefined) {
+  // The page with the download commands, once it is there, and a README that has one of them.
+  for (const path of [DOCS, ...ROAM_PLUGINS.map((name) => `${pluginFolder(name)}/README.md`)]) {
+    const before = find(path);
+    if (before === undefined) continue;
+    let text = before;
     for (const name of ROAM_PLUGINS) {
       const link = new RegExp(`/v\\d+\\.\\d+\\.\\d+/${name}-\\d+\\.\\d+\\.\\d+\\.tgz`, "g");
-      if (!link.test(docs)) throw new Error(`${DOCS} has no download link for ${name}`);
-      docs = docs.replace(link, `/v${version}/${name}-${version}.tgz`).replace(new RegExp(`\\b${name}-\\d+\\.\\d+\\.\\d+\\.tgz`, "g"), `${name}-${version}.tgz`);
+      if (path === DOCS && !link.test(text)) throw new Error(`${DOCS} has no download link for ${name}`);
+      text = text.replace(link, `/v${version}/${name}-${version}.tgz`).replace(new RegExp(`\\b${name}-\\d+\\.\\d+\\.\\d+\\.tgz`, "g"), `${name}-${version}.tgz`);
     }
-    changed.set(DOCS, docs);
+    if (text !== before) changed.set(path, text);
   }
   json<ReleaseIntent>("release/intent.json", ({ components }) => {
     for (const part of [components.server, components.mirror, components.plugins]) Object.assign(part, { release: true, version });

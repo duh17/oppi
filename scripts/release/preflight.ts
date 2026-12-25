@@ -9,7 +9,7 @@ export type ReleaseIntent = {
   components: {
     server: { release: boolean; version: string };
     mirror: { release: boolean; version: string };
-    /** The three Pi Roam plugins, always one version. */
+    /** The Pi Roam plugins, always one version. */
     plugins: { release: boolean; version: string };
     ios: {
       release: boolean;

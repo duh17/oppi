@@ -25,7 +25,7 @@ You need Pi Roam 1.10 or newer on a Mac or Linux computer, [Tailscale](https://t
 Install the plugin npm:oppi-roam and set up Oppi on my phone.
 ```
 
-The agent says what is still missing and opens a card with the code to scan. The page **Settings → Oppi** in Pi Roam does the same without an agent. [Oppi for Pi Roam](docs/pi-roam.md) has each step, the plugins for schedules and usage limits, what is not there yet, and [a part for agents](docs/pi-roam.md#for-agents).
+The agent says what is still missing and opens a card with the code to scan. The page **Settings → Oppi** in Pi Roam does the same without an agent. [Oppi for Pi Roam](docs/pi-roam.md) has each step, the plugins for schedules, usage limits, saved agents and other chats, what is not there yet, and [a part for agents](docs/pi-roam.md#for-agents).
 
 ## Oppi server
 

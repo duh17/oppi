@@ -1,11 +1,11 @@
 {
   "name": "oppi-chats",
-  "version": "0.1.0",
-  "description": "Pi Roam plugin with which agents find, list and read your other chats, archived ones too. Off until you turn it on for a place.",
+  "version": "0.61.0",
+  "description": "Lets agents in Pi Roam find, list and read your other chats, archived ones too. Off until you turn it on for a place. Needs the plugin oppi-roam.",
   "type": "module",
   "license": "MIT",
   "author": "Chaos Donkey",
-  "keywords": ["pi-roam-plugin", "pi-roam", "oppi", "search", "history", "coding-agent"],
+  "keywords": ["pi-roam-plugin", "pi-roam", "oppi", "chats", "search", "history", "coding-agent"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duh17/oppi.git",
@@ -20,6 +20,6 @@
     "check": "npm run typecheck && npm test",
     "prepack": "npm run check"
   },
-  "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0" },
+  "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
   "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12" }
 }

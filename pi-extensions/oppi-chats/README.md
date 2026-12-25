@@ -1,21 +1,36 @@
 # Other chats
 
-Lets agents in Pi Roam look up your other chats: find them by words, list them, and read a part of one, archived chats too. Off until you turn it on.
+Lets agents in Pi Roam look up your other chats: find them by words, list them, and read a part of one, archived chats too. Ask "What did we decide about the footer?" in a new chat, and the agent looks it up. Off until you turn it on.
 
-In development, not on npm yet.
+Pictures: [the switch](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-chats/pictures/switch.png), [an agent that looked something up](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-chats/pictures/chat.png).
 
 ## What you need
 
-- Pi Roam 1.11 or newer.
-- The plugin [Oppi](../oppi-roam/README.md) (`oppi-roam`) in the same Pi, turned on and up to date. It reads the chats. No phone has to be paired. Without it, an agent that asks is told so in one sentence.
+- Pi Roam 1.10 or newer, running.
+- The plugin [Oppi](https://www.npmjs.com/package/oppi-roam) (`oppi-roam`), in the same version, in the same Pi and turned on. It reads the chats. No phone has to be paired. Without it, an agent that asks is told so in one sentence.
+
+## Install
+
+```sh
+pi-roam plugin install npm:oppi-roam
+pi-roam plugin install npm:oppi-chats
+```
+
+If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+
+**First step:** [turn it on](#turn-it-on). Read there first what you allow with it.
+
+**It works when** you ask an agent in a new chat about something from another one, and the steps of its answer show "Searched other chats".
 
 ## Turn it on
+
+Pi Roam itself lets only people search across chats, not agents. This plugin goes round that: where you turn it on, agents ask in your name.
 
 Open a place's **Settings** in Pi Roam. Under **Agent tools**, **Other chats**, turn on "Read other chats, with your rights": in Global for every place, or with **Override here** for one place and the places in it. Only who is Admin there can; in a chat of their own, that is whoever began it. Where it is off, agents' prompts don't mention it.
 
 **An agent that you made Admin of a place can turn this on there**, or take away an "off" that you set. Pi Roam's own tool switches work the same way, and it lets no plugin keep an Admin from that. An ordinary agent is no Admin and can do neither.
 
-**What you allow with it:** agents there read every chat that you may read yourself, archived ones too if you own this Pi. Pi Roam lets only people search what was said, so this plugin asks as you.
+**What you allow with it:** agents there read every chat that you may read yourself, archived ones too if you own this Pi.
 
 **Where the words go:** what an agent reads stands in its own chat from then on, and goes to that chat's model provider, also to one you switch the chat to later. That can be another provider than the chat it read had. With tool output, which an agent can ask for, that may be anything a tool ever printed there, a password too.
 
@@ -38,6 +53,16 @@ Nothing is changed, and no session is woken. Your chat shows each call, and whic
 
 A chat's agents ask one question at a time; a second one meanwhile is refused in words. A question has twelve words at most. When what was said takes longer than five seconds to search, only names are found, and the answer says so.
 
+## Settings
+
+The switch is the only one: there is no settings file.
+
 ## Remove
 
-Turn it off in Settings first, then remove the plugin. It keeps no table, no file and no copy of a chat. Pi Roam keeps the switches of every plugin that was removed, for when it comes back: "Other chats" stays in its database and in the list of things as not available, and does nothing. What agents have read stays in their chats.
+Turn it off in Settings first, then remove the plugin:
+
+```sh
+pi-roam plugin remove npm:oppi-chats
+```
+
+It keeps no table, no file and no copy of a chat. Pi Roam keeps the switches of every plugin that was removed, for when it comes back: "Other chats" stays in its database and in the list of things as not available, and does nothing. What agents have read stays in their chats.

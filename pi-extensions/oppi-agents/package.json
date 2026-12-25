@@ -1,11 +1,11 @@
 {
   "name": "oppi-agents",
-  "version": "0.1.0",
-  "description": "Pi Roam plugin for saved agents: each with its role, model, thinking level and tools, started by name.",
+  "version": "0.61.0",
+  "description": "Saved agents for Pi Roam: each has its role, model, thinking level and tools. Start one by name in a project, and let agents give work to each other.",
   "type": "module",
   "license": "MIT",
   "author": "Chaos Donkey",
-  "keywords": ["pi-roam-plugin", "oppi", "agents", "coding-agent"],
+  "keywords": ["pi-roam-plugin", "pi-roam", "oppi", "agents", "subagents", "saved agents", "coding-agent"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duh17/oppi.git",
@@ -14,12 +14,13 @@
   "bugs": "https://github.com/duh17/oppi/issues",
   "homepage": "https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-agents#readme",
   "exports": { "./contract": "./contract.ts" },
-  "files": ["*.ts", "*.tsx", "*.css", "plugin.json", "README.md", "LICENSE"],
+  "files": ["*.ts", "*.tsx", "*.css", "example/**", "plugin.json", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --import ./test/home.ts --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=600000 \"test/*.test.ts\"",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "prepack": "npm run check"
   },
-  "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0" },
+  "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
   "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12" }
 }
