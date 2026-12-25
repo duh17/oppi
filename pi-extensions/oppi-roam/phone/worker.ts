@@ -1,7 +1,7 @@
 // The phone part in a session's worker: `SessionContext`, what the agent's prompt and tools are made of, `AnsweringModel`,
 // and the mention that marks comments.
 
-import { allow, constant, deny, type FacetHost, type FacetSelf, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import { allow, constant, deny, type FacetHost, type FacetSelf, type PiRoamPrincipal, sleep, until } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import {
   type Agent,
@@ -17,6 +17,8 @@ import { type Comments, CommentsMention } from "./comments.ts";
 import { AnsweringModel, type ContextParts, SessionContext } from "./context.ts";
 
 type Section = ContextParts["sections"][number];
+/** How often it is looked whether the agent has its parts again. */
+const AGAIN_MS = 50;
 
 export function phoneWorker(host: FacetHost<PiRoamPrincipal>): void {
   host.serve(
@@ -26,12 +28,18 @@ export function phoneWorker(host: FacetHost<PiRoamPrincipal>): void {
       const settings = self.registry(HarnessSettings);
       return {
         read: async ({ conversation }, ctx) => {
-          const open = (await until(harness, (found) => found !== undefined, ctx))!;
-          await open.ready(ctx);
-          const found = await open.durable.conversation(conversationId(conversation), ctx);
-          if (found === undefined) throw new Error("This session has no such conversation.");
-          const [agent, view] = [await found.agent(ctx), await found.context(ctx)];
-          return partsOf(agent, view, settings.value.compaction);
+          for (;;) {
+            const open = (await until(harness, (found) => found !== undefined, ctx))!;
+            await open.ready(ctx);
+            const { objects } = open;
+            const found = await open.durable.conversation(conversationId(conversation), ctx);
+            if (found === undefined) throw new Error("This session has no such conversation.");
+            const [agent, view] = [await found.agent(ctx), await found.context(ctx)];
+            // Without them Roam has taken all parts and tools from the agent, as while the session's own state is away for a
+            // moment, and `ready` doesn't wait for that.
+            if (objects !== undefined && open.objects === objects) return partsOf(agent, view, settings.value.compaction);
+            await sleep(AGAIN_MS, ctx);
+          }
         },
       };
     },
@@ -92,6 +100,14 @@ function sourceOf(extension: string | undefined): Section["source"] {
   return { kind: name.startsWith("pi.") || !name.includes(".") ? "pi" : "plugin", name };
 }
 
+/** The kind that gave a section of Roam's which the agent has no more: its thing or file is gone since it was sent. */
+function kindBefore(key: string, text: string): string | undefined {
+  if (key === "project_context" || PROJECT_FILE.test(text)) return AGENTS_FILES;
+  return key === "skills" ? SKILLS : key === "workspace_instructions" ? INSTRUCTIONS : undefined;
+}
+/** How the section of an AGENTS.md file starts. */
+const PROJECT_FILE = /^\s*<project_instructions\b/;
+
 /** What compaction keeps free, in the order of Durable's `compactionPolicy`, which it doesn't export; undefined when it is off. */
 function reserveOf({ compaction: own, model }: Agent, general: Agent["compaction"]): number | undefined {
   const key = model && `${model.provider}/${model.modelId}`;
@@ -106,7 +122,7 @@ function reserveOf({ compaction: own, model }: Agent, general: Agent["compaction
 export function partsOf(agent: Agent, view: Pick<ContextView, "messages">, general: Agent["compaction"]): ContextParts {
   const system = getCurrentSystemMessage(view.messages);
   const owner = new Map(agent.extensions.flatMap(({ name, sections }) => (sections ?? []).map(({ key }) => [key, name] as const)));
-  const sent = Object.entries(system?.sections ?? {}).flatMap(([key, text]) => (text === null ? [] : [{ key, text, source: sourceOf(owner.get(key)) }]));
+  const sent = Object.entries(system?.sections ?? {}).flatMap(([key, text]) => (text === null ? [] : [{ key, text, source: sourceOf(owner.get(key) ?? kindBefore(key, text)) }]));
   // The heading and each file are sections of Roam's; the app reads them as one, and lists the files under it.
   const files = sent.filter(({ source }) => source.kind === "agents");
   const [heading] = files;
@@ -118,7 +134,7 @@ export function partsOf(agent: Agent, view: Pick<ContextView, "messages">, gener
   return {
     sections,
     promptChars: system ? getSystemMessageText(system).length : 0,
-    agentsFiles: files.filter(({ text }) => /^<project_instructions\b/.test(text.trimStart())).map(({ key, text }) => ({ path: key, chars: text.length })),
+    agentsFiles: files.filter(({ text }) => PROJECT_FILE.test(text)).map(({ key, text }) => ({ path: key, chars: text.length })),
     tools: [...agent.tools, ...agent.callable.filter(({ name }) => !offered.has(name))].map(({ name, description, parameters, namespace }) => {
       const from = toolsOf.get(name) ?? "";
       return {

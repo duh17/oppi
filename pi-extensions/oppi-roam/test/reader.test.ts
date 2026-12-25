@@ -73,8 +73,11 @@ const chat = () => {
   const page = (session: string, own = context) => ask("page", { session, conversation: "1", before: 9, limit: 9, bytes: 999 }, own).then(({ entries }) => entries.map(({ id }) => id));
   return { db, from: file(open), to: file(closing), page: (own = context) => page(closing, own), pageOfOpen: () => page(open) };
 };
-/** The states a file goes through as SQLite closes it, each as `enter` makes it, and how each ends. */
-const MOMENTS: { what: string; enter(at: ReturnType<typeof chat>): () => void }[] = [
+/**
+ * The states a file goes through as SQLite closes it, each as `enter` makes it, and how each ends: the `-shm` goes first,
+ * and the rest once every read that still saw it is over.
+ */
+const MOMENTS: { what: string; enter(at: ReturnType<typeof chat>): () => void | Promise<void> }[] = [
   {
     what: "its -shm is gone, its -wal not yet",
     enter: ({ db, from, to }) => {
@@ -91,7 +94,11 @@ const MOMENTS: { what: string; enter(at: ReturnType<typeof chat>): () => void }[
       for (const end of ["", "-wal"]) copyFileSync(`${from}${end}`, `${to}${end}`);
       writeFileSync(`${to}-shm`, "");
       chmodSync(`${to}-shm`, 0);
-      return () => ["-shm", "-wal"].forEach((end) => rmSync(`${to}${end}`));
+      return async () => {
+        rmSync(`${to}-shm`);
+        await wait(300);
+        rmSync(`${to}-wal`);
+      };
     },
   },
   {
@@ -102,9 +109,10 @@ const MOMENTS: { what: string; enter(at: ReturnType<typeof chat>): () => void }[
       const closes = new DatabaseSync(to);
       closes.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
       writeFileSync(`${to}-shm`, "");
-      return () => {
+      return async () => {
         // As SQLite does it: the lock goes last.
         rmSync(`${to}-shm`);
+        await wait(300);
         closes.exec("COMMIT");
         closes.close();
       };
@@ -119,7 +127,7 @@ for (const { what, enter } of MOMENTS)
       const leave = enter(at);
       const read = at.page().catch((error: Error) => error);
       await wait(400);
-      leave();
+      await leave();
       assert.deepEqual(await read, [1]);
       assert.deepEqual(readdirSync(join(at.to, "..")), ["store.sqlite"]);
       // Beside it, one that is open is read with its log.

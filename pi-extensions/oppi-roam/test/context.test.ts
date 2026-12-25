@@ -4,18 +4,19 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, ThingsList, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, idOf, type PiRoamPrincipal, ThingsList, until, withAbortSignal, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, OneThing, ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { contextTokens } from "../phone/chat.ts";
-import { spent } from "../phone/context.ts";
+import { type ContextParts, SessionContext, spent } from "../phone/context.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
 import { type Model, type OpenSession, openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
-import { partsOf } from "../phone/worker.ts";
-import { LOCAL, NO_AGENTS } from "./roam.ts";
+import { partsOf, phoneWorker } from "../phone/worker.ts";
+import { changing, LOCAL, NO_AGENTS } from "./roam.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const usage = (input: number, cost = 0) => ({ input, output: 10, cacheRead: 5, cacheWrite: 0, totalTokens: input + 15, cost: { total: cost } });
@@ -57,6 +58,33 @@ describe("the parts of a prompt", () => {
       { kind: "mcp", name: "my_notes" },
       { kind: "extension", name: "pi.mcp.server" },
     ]);
+  });
+
+  it("names what was sent by what it is, when the agent has nothing any more that says so", () => {
+    const sent = { workspace_instructions: "Be brief.", project_context: "Guidelines:", "/orchard/AGENTS.md": '<project_instructions path="/orchard/AGENTS.md">\nPrune.\n</project_instructions>', skills: "<available_skills>", where: "Here." };
+    const { sections, agentsFiles } = partsOf({ model, extensions: [], tools: [], callable: [] } as never, { messages: [{ role: "system", content: "", sections: sent, timestamp: 1 }] } as never, undefined);
+    assert.deepEqual(sections.map(({ key, source }) => [key, source.kind]), [["workspace_instructions", "workspace"], ["project_context", "agents"], ["skills", "skills"], ["where", "pi"]]);
+    assert.deepEqual(agentsFiles.map(({ path }) => path), ["/orchard/AGENTS.md"]);
+  });
+
+  it("answers once the agent has its parts again, when Pi Roam has just taken them all from it", async () => {
+    const tool = { name: "bash", description: "", parameters: {} };
+    const held = { extensions: [{ name: "pi.tools.coding", tools: [tool] }], tools: [tool] };
+    let has = false;
+    const objects = {};
+    const conversation = { agent: async () => ({ model, extensions: [], tools: [], callable: [], ...(has ? held : {}) }), context: async () => ({ messages: [] }) };
+    // Its `ready` doesn't wait for them.
+    const harness = { ready: async () => {}, durable: { conversation: async () => conversation }, get objects() { return has ? objects : undefined; } };
+    let read: ((args: object, ctx: Ctx) => Promise<ContextParts>) | undefined;
+    const self = { registry: (which: unknown) => changing(which === SessionHarness ? harness : {}) };
+    phoneWorker({ serve: (contract: unknown, make: (...given: unknown[]) => { read: typeof read }) => void (contract === SessionContext && ({ read } = make({}, {}, {}, self))) } as never);
+    const answer = read!({ conversation: "1" }, context as Ctx);
+    setTimeout(() => (has = true), 200);
+    const { tools, extensions } = await answer;
+    assert.deepEqual([tools.map(({ name }) => name), extensions], [["bash"], ["pi.tools.coding"]]);
+    // Nobody waits for it longer than they ask.
+    has = false;
+    await assert.rejects(read!({ conversation: "1" }, withAbortSignal(AbortSignal.timeout(200), context) as Ctx));
   });
 
   it("finds what compaction keeps free in Durable's order", () => {
@@ -171,6 +199,7 @@ async function openedOn(server: TestServer, dir: string) {
   return {
     chat,
     list,
+    folder,
     /** The session's agent, as Roam's own page has it. */
     onPage: <T>(work: (open: OpenSession, ctx: Ctx) => Promise<T>) =>
       server.host.root(async (ctx) => work(await openSession(ctx as never, session), ctx as never), context, { principal: me }),
@@ -228,6 +257,17 @@ describe("the Context panel of a session in a real Pi Roam", () => {
     const { data } = await ask("get_prompt_section", { key: "project_context" });
     assert.match(data.text, /Prune in winter\./);
     assert.equal((await ask("get_prompt_section", { key: "nothing" })).success, false);
+  });
+
+  it("lists an AGENTS.md the model was sent also once the file is gone", async () => {
+    const parts = async () => {
+      const { promptSections, agentsFiles, agentsChars } = (await ask("get_session_stats")).data.contextComposition;
+      return { promptSections, agentsFiles, agentsChars };
+    };
+    const before = await parts();
+    rmSync(join(open.folder, "AGENTS.md"));
+    // Pi Roam hears of it a moment later, and tells nobody.
+    for (const end = Date.now() + 2_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 50))) assert.deepEqual(await parts(), before);
   });
 
   it("keeps the tokens in the app's list when the session's row changes", async () => {
