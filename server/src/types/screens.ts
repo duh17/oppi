@@ -500,7 +500,9 @@ export interface ScreenSummary {
 /**
  * One page. A page with `submit` is a form: the app keeps a local draft of its toggles, choices
  * and fields, so typing never round-trips, and sends it with `submit.action`. Submit stays off
- * until every field `requires` names is filled, among the sections the draft shows.
+ * until every field `requires` names is filled, and one of the rows `requiresAny` names holds an
+ * answer: a field words, a toggle on, a choice a pick. Both count among the sections the draft
+ * shows. An app from before `requiresAny` ignores it, so the action checks its values too.
  */
 export interface ScreenPage {
   title: string;
@@ -531,7 +533,13 @@ export interface ScreenPage {
   edit?: { action: string };
   bar?: ScreenBarItem[];
   sections: ScreenSection[];
-  submit?: { title: string; action: string; requires?: string[]; symbol?: string };
+  submit?: {
+    title: string;
+    action: string;
+    requires?: string[];
+    requiresAny?: string[];
+    symbol?: string;
+  };
   /**
    * Buttons that stay in reach, by their rows' ids: they float over the end of the page, which is about
    * one thing, and are not drawn in their own place. On a form the page's `submit` floats there

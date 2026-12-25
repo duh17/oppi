@@ -319,6 +319,14 @@ self.contribute(Askers, { title: "Recipes", symbol: "book", asked: (request: str
 
 `symbol` is one of the names in Oppi's `extension-surface-icons.ts`. `asked` gets a request's id, the one `raiseAsServer` gave you, and answers at once, from memory. Instead of `true` it may say more: `{ state: "failed", main: "Run again", mainSymbol: "arrow.clockwise" }`, how it stands (`failed`, `waiting` or `done`) and which choice, word for word, is the main button. Name no `main` where a yes is consent.
 
+If an answer makes you start a session, say so with `starts`, or it sends the person's words to a model they never allowed:
+
+```ts
+starts: async (request: string, answer: string, ctx) => (answer === "Run again" ? { place, model: { provider, model } } : undefined),
+```
+
+It is asked for every answer given on the phone to a plugin's request, right before you get it. `answer` is the choice, word for word, or what was typed. `place` is the project's id and `model` as in a `ModelChoice`. Start with that very model: only it was checked. If the person hasn't allowed its provider yet, the app asks them first and sends the answer again after a yes; until then you get none. Return `undefined` when the answer starts nothing, and for a request that isn't yours. If you throw, the answer isn't given and your words are shown. An app from before this check sends its answer unchecked.
+
 ### Pi Roam contracts it imports
 
 They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Thirty-four objects:

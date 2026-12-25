@@ -476,8 +476,46 @@ struct PluginScreenCardsTests {
         beds.forEach { $0.sendActions(for: .touchUpInside) }
         #expect(screen.page.draft["beds.leeks"] == .bool(false) && screen.page.draft["beds.beans"] == .bool(true))
         #expect(screen.page.draft["beds.picks"] == nil)
+        // Send is off while none of its answers is there: no pick, no box, no words.
+        func send() -> Bool? {
+            screen.layout()
+            return foot.descendants(of: UIButton.self).first { $0.accessibilityLabel == "Send answer" }?.isEnabled
+        }
+        #expect(send() == true)
+        screen.page.change("beds.beans", to: .bool(false))
+        #expect(send() == false)
+        #expect(foot.descendants(of: UIButton.self).first { $0.accessibilityLabel == "Decline" }?.isEnabled == true)
+        for (words, isOn) in [(" ", false), ("Darker", true), ("", false)] {
+            screen.page.type(words, into: "remark")
+            #expect(send() == isOn, "\(words)")
+        }
+        screen.page.change("pick", to: .string("1"))
+        #expect(send() == true)
         // The list scrolls clear of the row.
         #expect(screen.page.collectionView.contentInset.bottom > 40)
+    }
+
+    @Test("a form in rows needs one switch on, or words")
+    func aFormInRows() async throws {
+        let screen = try Screen(undoTime: .seconds(60))
+        defer { hideTestWindow(screen.window) }
+        try await screen.draw(.object([
+            "title": .string("Question"),
+            "sections": .array([.object(["id": .string("a"), "rows": .array([
+                .object(["kind": .string("toggle"), "id": .string("leeks"), "label": .string("Leeks"), "value": .bool(false)]),
+                .object(["kind": .string("field"), "id": .string("words"), "placeholder": .string("A remark")]),
+            ])])]),
+            "submit": .object(["title": .string("Send"), "action": .string("submit"), "requiresAny": .array([.string("leeks"), .string("words")])]),
+        ]))
+        func send() -> Bool? {
+            screen.layout()
+            return screen.page.navigationItem.rightBarButtonItems?.first { $0.title == "Send" }?.isEnabled
+        }
+        #expect(send() == false)
+        screen.page.change("leeks", to: .bool(true))
+        #expect(send() == true)
+        screen.page.change("leeks", to: .bool(false))
+        #expect(send() == false)
     }
 
     @Test("a page without the new fields draws as it did: a row for each button, its header, no card")

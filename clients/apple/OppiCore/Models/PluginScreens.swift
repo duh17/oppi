@@ -212,6 +212,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         let action: String
         /// Fields that must be filled, among the shown sections, before Submit turns on.
         var requires: [String]?
+        /// Rows of which one must hold an answer.
+        var requiresAny: [String]?
     }
 
     let title: String

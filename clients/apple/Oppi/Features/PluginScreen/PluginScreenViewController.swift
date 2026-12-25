@@ -713,16 +713,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         content?.search != nil && !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// Whether every field the submit requires, among the shown sections, holds text.
-    var requirementsMet: Bool {
-        guard let content, let required = content.submit?.requires else { return true }
-        let shown = Set(content.sections.filter(shows).flatMap(\.rows).map(\.id))
-        return required.filter(shown.contains).allSatisfy { id in
-            if case .string(let text) = draft[id] { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            return false
-        }
-    }
-
     /// A field's text, kept in the draft. The bar redraws only when Submit turns on or off, so
     /// typing never redraws the list.
     func type(_ text: String, into id: String) {

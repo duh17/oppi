@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, type RequestView, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
-import { type AskAnswer, AskedFiles } from "../ask/contract.ts";
+import { type AskAnswer, AskedFiles, type AskInput, answerWords } from "../ask/contract.ts";
 import { errorLine, redactLogString } from "../core/oppi.js";
 import { DevicePaired } from "../pairing/paired-request.ts";
 import { refused } from "../phone/follow.ts";
@@ -17,6 +17,7 @@ import { allowed, sessionAt } from "../phone/session.ts";
 const AGENT = "'s agent";
 /** How it names every plugin. */
 const PLUGIN = "Plugin";
+export const askedByPlugin = ({ asker }: RequestView): boolean => asker === PLUGIN;
 
 export const openInbox = (ctx: Ctx) => ctx.get(RequestInbox, {});
 export type Inbox = Awaited<ReturnType<typeof openInbox>>;
@@ -120,14 +121,15 @@ export async function openRequest(id: string, ctx: Ctx) {
 
 /**
  * Answers request `id` once, as `ctx`'s person; throws, in words the app shows, when it can't be or is no more what the
- * phone showed (`print`). `check` may refuse an answer, not a decline: it is asked last, once the person may give this one.
+ * phone showed (`print`). `check` may refuse an answer, by its words, not a decline: it is asked last, once the person may give
+ * this one.
  */
-export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx, check: (view: RequestView) => Promise<void> = async () => {}): Promise<void> {
+export async function answer(id: string, print: string | undefined, reply: Reply, ctx: Ctx, check: (view: RequestView, answer: string) => Promise<void> = async () => {}): Promise<void> {
   const { view, respond } = await openRequest(id, ctx);
   if (print !== undefined && print !== printOf(view)) throw new Error("This request changed. Read it again before you answer.");
   if (reply === "decline") return void (await respond.decline({}, ctx));
   if (typeof reply === "object" && "answers" in reply) {
-    await check(view);
+    await check(view, answerWords(view.input as unknown as AskInput, reply));
     const trouble = await (await ctx.get(AskedFiles, { request: view.request })).trouble(reply, ctx);
     if (trouble !== null) throw new Error(trouble);
     return void (await respond.answer({ answer: reply }, ctx));
@@ -136,6 +138,6 @@ export async function answer(id: string, print: string | undefined, reply: Reply
   if (asked === undefined) throw new Error("Answer this in Pi Roam on your computer.");
   const text = "choice" in reply ? asked.choices?.[reply.choice] : reply.text;
   if (!text?.trim()) throw new Error("The answer is empty.");
-  await check(view);
+  await check(view, text);
   await respond.answer({ answer: { text } }, ctx);
 }

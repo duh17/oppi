@@ -38,6 +38,13 @@ describe("cards, their buttons and previews", () => {
     ).toMatch(/submit among them/);
   });
 
+  it("takes the rows of which a form needs one answered by their ids", () => {
+    const any = (ids: unknown) =>
+      problemOf(cardQuestion, (page) => (page.submit.requiresAny = ids));
+    expect(any(["pick"])).toBeUndefined();
+    expect(any("pick")).toMatch(/requiresAny/);
+  });
+
   it("takes several picks as switches of the page, each by its option's value", () => {
     const change = (fields: Row) =>
       problemOf(cardQuestion, (page) => Object.assign(page.sections[3].rows[0], fields));

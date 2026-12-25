@@ -293,6 +293,22 @@ extension PluginScreenViewController {
         return row.stringValue ?? ""
     }
 
+    /// Whether, among the shown sections, every field the submit requires holds text and one of those it
+    /// requires any of an answer.
+    var requirementsMet: Bool {
+        guard let content, let submit = content.submit, submit.requires != nil || submit.requiresAny != nil else { return true }
+        let shown = content.sections.filter(shows).flatMap(\.rows)
+        func holdsText(_ id: String) -> Bool {
+            guard case .string(let text) = draft[id] else { return false }
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let any = shown.filter { submit.requiresAny?.contains($0.id) == true }
+        return shown.allSatisfy { submit.requires?.contains($0.id) != true || holdsText($0.id) }
+            && (any.isEmpty || any.contains { row in
+                row.several == true ? !picks(of: row).isEmpty : holdsText(row.id) || draft[row.id] == .bool(true)
+            })
+    }
+
     /// A toggle or choice changed: a form keeps it in its draft, any other page acts on it.
     func change(_ id: String, to value: JSONValue) {
         if isForm {

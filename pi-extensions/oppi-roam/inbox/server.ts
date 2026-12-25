@@ -53,6 +53,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
   contribute(host, oppiMobile.id("askers-now"), (own) => {
     const told = own.registry(AskersOf);
     askers.now = (request) => told.value(request);
+    askers.starts = (...asked) => told.value.starts(...asked);
   });
 
   contribute(host, oppiMobile.id("inbox"), (own) => {

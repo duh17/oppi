@@ -1,12 +1,12 @@
 // Routes another plugin gives the phone, so the app's own screens show its things (`README.md`, "Give the app's screens
 // your plugin's data"). They are asked only where this plugin has no route, as the person whose phone it is.
 
-import { type ComposeContext, type Ctx, type Host, type PiRoamPrincipal, type RegistryTable, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type ComposeContext, type Ctx, type Host, type PiRoamPrincipal, type RegistryTable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type HttpRequest, isJsonValue } from "@earendil-works/pi-roam/v1/server";
 import { readAiSharing } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
-import { type AsServer, type ModelChoice, placeForNewSession } from "./session.ts";
-import { requireAllowed } from "./sharing.ts";
+import { type AsServer, type ModelChoice } from "./session.ts";
+import { requireStartAllowed } from "./sharing.ts";
 
 /** What a handler learns of a request: never its headers, which carry the phone's access. */
 export type PhoneRequest = {
@@ -133,13 +133,11 @@ export async function answerRoute({ served }: Routes, request: HttpRequest, path
   const limit = AbortSignal.timeout(LONGEST_MS);
   const late = new Promise<never>((_, reject) => limit.addEventListener("abort", () => reject(new Error(method === "GET" ? "This took too long. Try again." : "This took too long. Look whether it was done before you try again.")), { once: true }));
   const asked = { method, path, params, query: new URLSearchParams(request.query), json: () => request.json() };
-  const checks = (own: Ctx): PhoneRequest["requireAllowed"] => async (sharing, { place, model }) => {
+  const checks = (own: Ctx): PhoneRequest["requireAllowed"] => async (sharing, to) => {
     const given = readAiSharing(sharing);
     if (given === undefined) return;
-    // Only who may start one there learns where it would send.
-    await placeForNewSession(own, place);
     const asServer: AsServer = (work) => host.root((root) => work(root as Ctx), own) as never;
-    await requireAllowed(asServer, given, { workspace: place as WorkspaceId, agents: "new" }, () => [model], own);
+    await requireStartAllowed(asServer, given, to, own);
   };
   // A root of its own, as the same person: what the plugin holds goes when the time is up or the phone hangs up.
   const answering = host.root((own) => route({ ...asked, requireAllowed: checks(own as Ctx) }, own as Ctx), withAbortSignal(limit, ctx), { principal: ctx.principal as PiRoamPrincipal });

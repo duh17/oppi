@@ -51,6 +51,12 @@ export function listRows(ask: AskInput, id: Id, page: string, cards = false): Js
   return [...(one.context?.trim() ? [textRow(id("context"), one.context)] : []), ...buttons(one.options, id, page, cards)];
 }
 
+/** Send, off until something is answered. `picks`: the rows of question `at` that take one. */
+const sending = ({ questions }: AskInput, picks: (question: AskQuestion, at: number) => string[]): JsonRecord => ({
+  title: "Send answer", action: "submit",
+  ...(questions.length === 1 && questions[0]!.options.length === 0 ? { requires: ["q0words"] } : { requiresAny: questions.flatMap((question, at) => [...picks(question, at), `q${at}words`]) }),
+});
+
 /** The answer a tap on the option at `at` gives. */
 export function tapped(ask: AskInput, at: number): AskAnswer {
   const label = tapOf(ask)?.options[at]?.label;
@@ -104,7 +110,7 @@ export function askPage(ask: AskInput, header: string, chat: JsonRecord, id: Id,
         },
       ];
     }),
-    submit: { title: "Send answer", action: "submit", ...(alone && questions[0]!.options.length === 0 ? { requires: ["q0words"] } : {}) },
+    submit: sending(ask, ({ options, several }, at) => (several ? options.map((_, index) => `q${at}o${index}`) : options.length ? [`q${at}pick`] : [])),
   };
 }
 
@@ -146,7 +152,7 @@ export function askCards(ask: AskInput, head: (at: number, headline: string) => 
       }),
       { id: "decline", rows: [decline] },
     ],
-    submit: { title: "Send answer", symbol: "arrow.up", action: "submit", ...(alone && questions[0]!.options.length === 0 ? { requires: ["q0words"] } : {}) },
+    submit: { ...sending(ask, ({ options }, at) => (options.length ? [`q${at}pick`] : [])), symbol: "arrow.up" },
     foot: [decline.id],
   };
 }

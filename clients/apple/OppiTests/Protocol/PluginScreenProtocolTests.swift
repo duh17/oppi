@@ -147,7 +147,7 @@ struct PluginScreenProtocolTests {
         #expect(files.map(\.session) == ["8a7f2c31", nil] && files.map(\.kind) == ["picture", nil])
 
         let question = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["cardQuestion"]))
-        #expect(question.foot == ["decline"] && question.submit?.symbol == "arrow.up")
+        #expect(question.foot == ["decline"] && question.submit?.symbol == "arrow.up" && question.submit?.requiresAny == ["pick", "remark", "beds.picks"])
         let several = try #require(question.sections.flatMap(\.rows).first { $0.several == true })
         #expect(several.drawsAsItself && several.pickedValues == ["beds.leeks"] && several.stringValue == nil)
         let pick = try #require(question.sections.flatMap(\.rows).first { $0.kind == "choice" })

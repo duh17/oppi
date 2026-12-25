@@ -153,11 +153,11 @@ function checkScreenVocabulary(value: unknown): string | undefined {
       return "submit needs a title and an action";
     if (submit.symbol !== undefined && !isIcon(submit.symbol))
       return `submit's symbol ${JSON.stringify(submit.symbol)} is not allowed`;
-    if (
-      submit.requires !== undefined &&
-      (!Array.isArray(submit.requires) || !submit.requires.every(isText))
-    )
-      return "submit's requires must list field ids";
+    for (const name of ["requires", "requiresAny"]) {
+      const ids = submit[name];
+      if (ids !== undefined && (!Array.isArray(ids) || !ids.every(isText)))
+        return `submit's ${name} must list field ids`;
+    }
   }
   if (!Array.isArray(value.sections)) return "the page has no sections";
   const reorderable = value.sections.some(

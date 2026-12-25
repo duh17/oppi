@@ -2,8 +2,9 @@
 // plugin" asks. Given by name, as `PhoneRoutes` is: `plugin("oppi.mobile").registry("askers", { version: 1 })`. Where this
 // plugin isn't installed nobody reads it, and one that says nothing stays "Plugin".
 
-import type { ComposeContext, RegistryTable } from "@earendil-works/pi-roam/v1";
+import type { ComposeContext, Ctx, RegistryTable } from "@earendil-works/pi-roam/v1";
 import { oppiMobile } from "../plugin.ts";
+import type { ModelChoice } from "../phone/session.ts";
 
 /** How what a request tells of stands; `waiting` when its plugin doesn't say. */
 export type AskedState = "failed" | "waiting" | "done";
@@ -14,6 +15,8 @@ export type AskedAs = {
   /** Its symbol, of the names in Oppi's `extension-surface-icons.ts`. */
   readonly mainSymbol?: string;
 };
+/** A new session an answer would start, and the model it would send to. */
+export type Start = { readonly place: string; readonly model: Pick<ModelChoice, "provider" | "model"> };
 export type Asker = {
   /** What the person knows the plugin by: "Schedules". */
   readonly title: string;
@@ -21,10 +24,18 @@ export type Asker = {
   readonly symbol: string;
   /** What it says of request `id`; undefined or false for one that isn't its own. Asked often: it answers from memory. */
   readonly asked: (request: string) => AskedAs | boolean | undefined;
+  /**
+   * What answer `answer`, word for word, to request `id` would start; undefined for nothing, and for a request that isn't its
+   * own. Asked right before the answer is given, which it only is where the person allows what `model` would send to. What it
+   * throws refuses the answer, in its words. `ctx` acts as the person.
+   */
+  readonly starts?: (request: string, answer: string, ctx: Ctx) => Start | undefined | Promise<Start | undefined>;
 };
 export type AskedBy = Pick<Asker, "title" | "symbol"> & AskedAs;
 /** Who raised request `id`, by the plugins' own word. */
-export type Askers = (request: string) => AskedBy | undefined;
+type Who = (request: string) => AskedBy | undefined;
+type Starts = (request: string, answer: string, ctx: Ctx) => Promise<readonly Start[]>;
+export type Askers = Who & { readonly starts: Starts };
 
 export const AskersOf = oppiMobile.registry<Asker, Askers>("askers", { version: 1 });
 
@@ -40,7 +51,18 @@ export function composeAskers(table: RegistryTable<Asker>, { report }: ComposeCo
     report({ message: "An asker needs a title, a symbol and asked().", plugins: [plugin] });
     return [];
   });
-  return (request) => {
+  // Roam doesn't say which plugin asked, and one may not know its request yet: each is asked, and any that fails refuses.
+  const starts: Starts = async (request, answer, ctx) => {
+    const said: unknown[] = await Promise.all(askers.map(async (each) => (each.starts === undefined ? undefined : each.starts(request, answer, ctx))));
+    return said.flatMap((start) => {
+      if (start === undefined) return [];
+      const { place, model } = (isPlain(start) ? start : {}) as Partial<Record<keyof Start, unknown>>;
+      const { provider, model: name } = (isPlain(model) ? model : {}) as Partial<Record<keyof Start["model"], unknown>>;
+      if (!isText(place) || !isText(provider) || !isText(name)) throw new Error("The plugin that asks doesn't say which model this would use. Nothing was sent.");
+      return [{ place, model: { provider, model: name } }];
+    });
+  };
+  const who: Who = (request) => {
     for (const { title, symbol, asked } of askers) {
       let said: unknown;
       try {
@@ -60,7 +82,8 @@ export function composeAskers(table: RegistryTable<Asker>, { report }: ComposeCo
     }
     return undefined;
   };
+  return Object.assign(who, { starts });
 }
 
 /** The plugins' word as it is now, for whoever reads requests (`sourceOf`); set while the Inbox part runs. */
-export const askers: { now: Askers } = { now: () => undefined };
+export const askers: { now: Who; starts: Starts } = { now: () => undefined, starts: async () => [] };

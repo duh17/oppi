@@ -7,9 +7,10 @@ import { ModelId, ProviderId, type RequestAuth, SessionModels } from "@earendil-
 import { ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { type AiSharing, type JsonRecord, modelRecipient, readAiSharing, requireSharing } from "../core/oppi.js";
 import { askedNow } from "../inbox/asks.ts";
-import { hidesSession, openInbox } from "../inbox/requests.ts";
+import { askers, type Start } from "../inbox/askers.ts";
+import { askedByPlugin, hidesSession, openInbox } from "../inbox/requests.ts";
 import { oppiMobile } from "../plugin.ts";
-import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, namedProviders, parseChatId } from "./session.ts";
+import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, namedProviders, parseChatId, placeForNewSession } from "./session.ts";
 
 /** Of a thing's model, defined as Pi Roam sends it: where that goes. Its sign-in, asked for only where it alone may say, stays in here. */
 const Recipients = oppiMobile.local("recipients", {
@@ -189,11 +190,24 @@ async function requireAskerAllowed(asServer: AsServer, sharing: AiSharing, { ses
   await requireAllowed(asServer, sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, key as never), ctx, limit);
 }
 
-/** The same for an answer in the Inbox to request `view`, which the person may answer. What a person or a plugin asked goes to no model. */
-export async function requireReplyAllowed(asServer: AsServer, view: RequestView, sharing: unknown, ctx: Ctx): Promise<void> {
+/** The same for a new session in `place` that would send to `model`. */
+export async function requireStartAllowed(asServer: AsServer, sharing: AiSharing, { place, model }: Start, ctx: Ctx, limit?: AbortSignal): Promise<void> {
+  // Only who may start one there learns where it would send.
+  await placeForNewSession(ctx, place);
+  await requireAllowed(asServer, sharing, { workspace: place as WorkspaceId, agents: "new" }, () => [model] as Choices, ctx, limit);
+}
+
+/**
+ * The same for `answer` in the Inbox to request `view`, which the person may give. What a person or a plugin asked goes to no
+ * model, but for what the plugin says it would start (`askers.ts`).
+ */
+export async function requireReplyAllowed(asServer: AsServer, view: RequestView, answer: string, sharing: unknown, ctx: Ctx): Promise<void> {
   const given = readAiSharing(sharing);
   if (given === undefined) return;
   // No word of whether it would be allowed: tried with one list after another, that would tell them the provider.
   if (hidesSession(view)) throw new Error("Pi Roam can't tell you now which AI service gets this answer. Nothing was sent. Try again, or answer it in Pi Roam on your computer.");
   if (view.conversation) await requireAskerAllowed(asServer, given, view.conversation, ctx, checkLimit());
+  if (!askedByPlugin(view)) return;
+  const limit = checkLimit();
+  for (const start of await inTime(limit, askers.starts(view.request, answer, ctx), ctx)) await requireStartAllowed(asServer, given, start, ctx, limit);
 }

@@ -9,11 +9,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type Ctx, idOf, ThingsList, until as untilWatch } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, idOf, Question, ThingsList, until as untilWatch } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { BUILT_IN_PROVIDERS } from "@earendil-works/pi-roam/v1/providers";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing, ServerCommands, ServerRuntime, ThingKinds } from "@earendil-works/pi-roam/v1/server";
+import { OneThing, raiseAsServer, ServerCommands, ServerRuntime, ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
@@ -178,7 +178,7 @@ before(async () => {
   provider.listen(0, "127.0.0.1");
   await new Promise((resolve) => provider.once("listening", resolve));
   ({ port } = provider.address() as AddressInfo);
-  pi = await roam(TEST_MODEL_PROVIDER, "hives");
+  pi = await roam(TEST_MODEL_PROVIDER, "hives", "plants");
   ann = await owner(pi.server, context);
   [global = ""] = (await pi.as(ann, placesNow)).keys();
   farm = await project("Farm");
@@ -592,7 +592,50 @@ it("names no provider in the Inbox to one who may not answer, for an unknown que
   // The same words whatever was allowed, and the server isn't asked.
   const never = () => assert.fail("The server was asked.");
   for (const sharing of [NOTHING, allows([pear, HOME])])
-    await assert.rejects(requireReplyAllowed(never as never, { asker: "Agent" } as never, sharing, context as never), (error: Error) => !(error instanceof AiSharingRequiredError) && /can't tell you.*Nothing was sent/.test(error.message));
+    await assert.rejects(requireReplyAllowed(never as never, { asker: "Agent" } as never, "The red one", sharing, context as never), (error: Error) => !(error instanceof AiSharingRequiredError) && /can't tell you.*Nothing was sent/.test(error.message));
+});
+
+it("checks what a plugin says an answer in the Inbox starts, and gives it no answer before", async () => {
+  const pear = await model("pear");
+  const { thing: provider, model: name } = (await pi.server.host.root((root) => modelsIn(root as Ctx, farm as never, "new"), context)).find(({ id }) => id === pear.id)!;
+  const plants = globalThis as { startsOfPlants?: (request: string, answer: string) => unknown };
+  const asks = async () => {
+    const { request } = await pi.server.host.root(async (root) =>
+      raiseAsServer(await root.get(Things, {}), Question, { workspace: farm as never, input: { question: "The schedule failed.", choices: ["Run again", "Leave it"] }, why: "", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root), context);
+    const { held, list, rows } = await inInbox(request);
+    return { request, held, give: (title: string, sharing?: object) => list.act("answer", rows.find((row) => row.title === title)?.id, {}, sharing) };
+  };
+  const asked: string[] = [];
+  plants.startsOfPlants = (request, answer) => {
+    asked.push(`${request} ${answer}`);
+    return answer === "Run again" ? { place: farm, model: { provider, model: name } } : undefined;
+  };
+  try {
+    const run = await asks();
+    for (const sharing of [NOTHING, allows([pear, AWAY])]) {
+      const result = await run.give("Run again", sharing);
+      refused({ ...result, error: result.message }, pear, HOME);
+      assert.deepEqual([result.ok, await waits(run.request)], [false, true]);
+    }
+    assert.equal((await run.give("Run again", allows([pear, HOME]))).ok, true);
+    assert.deepEqual([await waits(run.request), asked], [false, Array(3).fill(`${run.request} Run again`)]);
+    // An answer that starts nothing; and an app from before the field, which is asked nothing.
+    const [leave, old] = [await asks(), await asks()];
+    assert.equal((await leave.give("Leave it", NOTHING)).ok, true);
+    assert.equal((await old.give("Run again")).ok, true);
+    // No word of what it starts, or a wrong one: no answer.
+    const lost = await asks();
+    for (const [says, words] of [[() => { throw new Error("The schedule is gone."); }, /^The schedule is gone\.$/], [async () => ({ place: farm }), /doesn't say which model.*Nothing was sent/]] as const) {
+      plants.startsOfPlants = says;
+      const { ok, code, message } = await lost.give("Run again", allows([pear, HOME]));
+      assert.deepEqual([ok, code, words.test(String(message)), await waits(lost.request)], [false, undefined, true, true]);
+    }
+    delete plants.startsOfPlants;
+    assert.equal((await lost.give("Run again", NOTHING)).ok, true);
+    for (const { held } of [run, leave, old, lost]) held.close();
+  } finally {
+    delete plants.startsOfPlants;
+  }
 });
 
 it("checks a subagent's question in the Inbox by the subagent's model", async () => {

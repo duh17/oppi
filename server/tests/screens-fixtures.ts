@@ -755,7 +755,12 @@ function cardQuestionPage(): ScreenPage {
         ],
       },
     ],
-    submit: { title: "Send answer", symbol: "arrow.up", action: "submit" },
+    submit: {
+      title: "Send answer",
+      symbol: "arrow.up",
+      action: "submit",
+      requiresAny: ["pick", "remark", "beds.picks"],
+    },
     foot: ["decline"],
   };
 }

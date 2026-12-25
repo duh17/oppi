@@ -589,7 +589,8 @@ it("answers on the phone's Inbox: a short one by a tap, another on its page, and
   const [, open] = rowsOf(await list.until((page) => rowsOf(page, second.id).length > 0), second.id);
   assert.equal(open?.title, "Answer 2 questions…");
   const page = phone.watch("oppi.inbox", open?.push ?? "");
-  await page.until(({ submit }) => submit);
+  // Off in the app until one of these holds an answer; an app from before that is told.
+  assert.deepEqual((await page.until(({ submit }) => submit)).submit.requiresAny, ["q0o0", "q0o1", "q0o2", "q0words", "q1pick", "q1words"]);
   assert.match(String((await page.act("submit", undefined, {})).message), /Pick an answer/);
   assert.match(String((await page.act("submit", undefined, { q0words: " ", q1pick: "" })).message), /Pick an answer/);
   assert.equal((await page.act("submit", undefined, { q0o0: true, q0o2: true, q0words: " Half each ", q1words: "" })).ok, true);
@@ -652,7 +653,7 @@ it("shows an app that draws cards every option with its picture, and Send and De
   const page = phone.watch("oppi.inbox", open?.push ?? "", ["cards"]);
   const drawn = await page.until(({ submit }) => submit);
   assert.deepEqual(drawn.sections.map(({ id }: JsonRecord) => id), ["q0", "q0context", "q0answer", "q0own", "decline"]);
-  assert.deepEqual([drawn.foot, drawn.submit.title], [[drawn.sections.at(-1).rows[0].id], "Send answer"]);
+  assert.deepEqual([drawn.foot, drawn.submit.title, drawn.submit.requiresAny], [[drawn.sections.at(-1).rows[0].id], "Send answer", ["q0pick", "q0words"]]);
   const [pick] = rowsOf(drawn, "q0answer") as unknown as (JsonRecord & { options: JsonRecord[] })[];
   assert.deepEqual([pick?.open, pick?.options.map(({ value, title }) => [value, title])], [true, [["", "None"], ["0", "Leaf"], ["1", "Glass house"]]]);
   const file = pick?.options[1]?.file as JsonRecord;

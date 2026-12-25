@@ -28,8 +28,11 @@ const Askers = plugin("oppi.mobile").registry<object, unknown>("askers", { versi
 /** What a test says it asked. */
 const asked = ((globalThis as { asksOfPlants?: Map<string, unknown> }).asksOfPlants ??= new Map());
 
+/** What a test says an answer starts. */
+const starts = globalThis as { startsOfPlants?: (request: string, answer: string) => unknown };
+
 export default defineFacet((host, self) => {
-  self.contribute(Askers, { title: "Plants", symbol: "heart", asked: (request: string) => asked.get(request) });
+  self.contribute(Askers, { title: "Plants", symbol: "heart", asked: (request: string) => asked.get(request), starts: (request: string, answer: string) => starts.startsOfPlants?.(request, answer) });
   serveRequestTypes(self, [Water]);
   thingServer(host, Plant, {
     values: [Leaves],

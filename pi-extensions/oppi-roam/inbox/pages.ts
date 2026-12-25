@@ -354,7 +354,7 @@ export const inboxEntry = (alerts: () => Alerts | undefined, icons: () => Chosen
       return undefined;
     }
     if (action === "seen") return void (await markSeen(parse(row).request, ctx));
-    const check = (view: RequestView) => requireReplyAllowed(asServer(ctx), view, sharing, ctx);
+    const check = (view: RequestView, answer: string) => requireReplyAllowed(asServer(ctx), view, answer, sharing, ctx);
     const { request, print, what } = parse(action === "submit" ? page.slice("answer:".length) : row);
     const view = action === "submit" || action === "answer" ? await readRequest(request, ctx) : undefined;
     const ask = view && askOf(view);

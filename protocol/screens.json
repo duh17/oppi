@@ -1852,7 +1852,12 @@
       "submit": {
         "title": "Send answer",
         "symbol": "arrow.up",
-        "action": "submit"
+        "action": "submit",
+        "requiresAny": [
+          "pick",
+          "remark",
+          "beds.picks"
+        ]
       },
       "foot": [
         "decline"
