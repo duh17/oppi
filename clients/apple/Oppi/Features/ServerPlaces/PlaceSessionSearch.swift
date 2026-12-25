@@ -113,10 +113,13 @@ final class PlaceSessionSearch {
         SessionListSearchKey(pane: pane, workspaceId: place.placeId, serverId: place.serverId)
     }
 
-    /// Something opened on the page in the main pane.
+    /// Something opened on the page in its pane. A side pane's first page can stand under its link in the route.
     private var isCovered: Bool {
-        guard page?.paneLeaf == nil else { return false }
         let mine = WorkspaceStackRouteElement.utility(.serverPlace(place))
+        if let leaf = page?.paneLeaf {
+            let shown = root.navigation.panes.stack(of: leaf)?.elements ?? []
+            return shown.count > 1 && shown.last != mine
+        }
         let shown = root.navigation.workspaceStackRouteElements
         return shown.last != mine && shown.contains(mine)
     }
@@ -218,5 +221,6 @@ final class PlaceSessionSearch {
         reduce(.willOpenDestination)
         connection.sessionStore.cacheSessionForNavigation(session, askedAt: askedAt)
         root.navigation.open(.chat(chat), from: .row(pane))
+        reduce(.didOpenDestination)
     }
 }

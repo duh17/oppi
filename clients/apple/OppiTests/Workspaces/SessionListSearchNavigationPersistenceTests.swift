@@ -92,6 +92,28 @@ struct SessionListSearchNavigationPersistenceTests {
         #expect(state == SessionListSearchNavigationPersistence.State())
     }
 
+    /// The session opened in another pane, so no Back will come to end the hold.
+    @Test func aResultThatCoversNothingLetsTheQueryBeCleared() {
+        var state = searching("usdz")
+        state = reduce(state, .willOpenDestination, covered: false)
+        state = reduce(state, .didOpenDestination, covered: false)
+        #expect(state.searchText == "usdz")
+
+        state = reduce(state, .searchTextChanged(""), covered: false)
+        #expect(state.searchText.isEmpty)
+        state = reduce(state, .searchPresentationChanged(true), covered: false)
+        #expect(state.searchText.isEmpty)
+    }
+
+    @Test func aResultThatCoversTheListKeepsTheQueryThroughItsDismissal() {
+        var state = searching("usdz")
+        state = reduce(state, .willOpenDestination, covered: false)
+        state = reduce(state, .didOpenDestination, covered: true)
+        state = reduce(state, .searchPresentationChanged(false), covered: true)
+        state = reduce(state, .searchTextChanged(""), covered: true)
+        #expect(state.searchText == "usdz")
+    }
+
     @Test func openingWithoutAQueryDoesNotArmPreserve() {
         var state = SessionListSearchNavigationPersistence.State(isSearchPresented: true)
 

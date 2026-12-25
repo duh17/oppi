@@ -170,6 +170,7 @@ extension WorkspaceDetailViewController {
         guard let connection else { return }
         let askedAt = searchStore.askedAt(for: session.id)
         applySearchNavigation(.willOpenDestination)
+        defer { applySearchNavigation(.didOpenDestination) }
         if let scope = session.routeScope, scope != .workspace(workspaceId) {
             connection.sessionStore.cacheSessionForNavigation(session, askedAt: askedAt)
             navigation.open(
@@ -266,6 +267,7 @@ extension WorkspaceDetailViewController {
             state.isImportingLocal = false
             applySearchNavigation(.willOpenDestination)
             routeToSession(session)
+            applySearchNavigation(.didOpenDestination)
         } catch {
             showError("Resume failed: \(error.localizedDescription)")
             state.isImportingLocal = false

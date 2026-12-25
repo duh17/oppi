@@ -46,6 +46,17 @@ struct SceneNavigationShellRoutingTests {
         }
     }
 
+    /// A side pane's list is its first screen, whatever the main pane shows.
+    @Test func aSidePanesListIsCoveredByWhatThatPaneOpened() throws {
+        let navigation = SceneNavigation()
+        let chat = WorkspaceSessionNavTarget(serverId: "server-1", sessionId: "chat", workspaceId: "workspace-1")
+        let side = try #require(navigation.panes.split(navigation.panes.mainLeafID, axis: .row))
+        navigation.panes.show(PaneStackEntry(serverId: "server-1", route: .sessions(workspace: nil)), in: side)
+        #expect(!navigation.sessionListCovered(workspaceId: nil, in: side))
+        navigation.open(.chat(chat), from: .row(side))
+        #expect(navigation.sessionListCovered(workspaceId: nil, in: side))
+    }
+
     @Test func pairedLaunchRevealNeverShowsOnboarding() {
         let navigation = SceneNavigation()
         navigation.app.showOnboarding = true

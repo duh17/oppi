@@ -990,6 +990,7 @@ final class SessionInboxViewController: UIViewController {
             .chat(chat),
             from: .row(paneLeaf ?? navigation.panes.mainLeafID, workspace: workspaceTarget)
         )
+        applySearchNavigation(.didOpenDestination)
     }
 
     /// The row's record with its workspace filled from the row when it has

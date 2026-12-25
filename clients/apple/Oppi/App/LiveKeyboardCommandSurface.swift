@@ -204,11 +204,18 @@ final class LiveKeyboardCommandSurface {
     }
 
     /// A session list in front starts it from its bar, with its own context
-    /// and guard; with a chat or another screen in front the window presents it
-    /// on its own server.
+    /// and guard: the focused pane's, else the first in the window. With a chat
+    /// focused, whatever is beside it, or no list in front, the window presents
+    /// it on its own server.
     private func newSession() -> (@MainActor () -> Void)? {
         guard isInteractive, topPresented == nil else { return nil }
-        if let starter = FrontScreens.screens(in: window).lazy.compactMap({ $0 as? any QuickSessionStarting }).first {
+        // The focused screen may be a part of the list or the chat.
+        let focused = Router.focusedScreen(in: window).flatMap { screen in
+            sequence(first: screen, next: \.parent).first { $0 is any QuickSessionStarting || $0 is ChatRouteViewController }
+        }
+        let starter = focused is ChatRouteViewController ? nil : focused as? any QuickSessionStarting
+            ?? FrontScreens.screens(in: window).lazy.compactMap { $0 as? any QuickSessionStarting }.first
+        if let starter {
             guard starter.isFrontOfNavigationStack else { return nil }
             return { starter.startQuickSession(dictate: false) }
         }

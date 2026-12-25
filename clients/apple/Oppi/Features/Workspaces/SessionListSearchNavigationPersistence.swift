@@ -21,6 +21,9 @@ enum SessionListSearchNavigationPersistence {
         /// system dismiss that races the path update does not look like
         /// Cancel.
         case willOpenDestination
+        /// The session is open. In another pane it covers nothing here, so what
+        /// `willOpenDestination` armed would hold a query the person clears.
+        case didOpenDestination
         case coverageChanged(isCovered: Bool)
         case reset
     }
@@ -73,6 +76,9 @@ enum SessionListSearchNavigationPersistence {
                 next.heldQuery = state.searchText
                 next.preservesSearchAcrossDismiss = true
             }
+
+        case .didOpenDestination:
+            if !isCoveredByDestination { next.preservesSearchAcrossDismiss = false }
 
         case .coverageChanged(let covered):
             if covered {

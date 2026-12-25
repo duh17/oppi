@@ -528,10 +528,10 @@ final class SceneNavigation {
     /// nil), for its search: All Sessions (`workspaceId` nil) or a
     /// workspace's. The place's list is covered by anything opened on it; All
     /// Sessions also by any place on the compact stack, which keeps it
-    /// underneath. A side leaf's list is its route's root, so nothing in the
-    /// window's route covers it.
+    /// underneath. A side leaf's list is its route's root, covered by what
+    /// that leaf opened over it.
     func sessionListCovered(workspaceId: String?, in pane: PaneID? = nil) -> Bool {
-        if let pane, pane != panes.mainLeafID { return false }
+        if let pane, pane != panes.mainLeafID { return (panes.stack(of: pane)?.elements.count ?? 0) > 1 }
         if case .sessions(let shown) = currentPlace, shown?.workspace.id == workspaceId {
             return !mainPaneRoute.stack.isEmpty
         }

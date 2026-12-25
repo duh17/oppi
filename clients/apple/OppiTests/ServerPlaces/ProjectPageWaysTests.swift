@@ -19,6 +19,8 @@ struct ProjectPageWaysTests {
     private struct Fixture {
         let root: AppRootEnvironment
         let connection: ServerConnection
+        /// The server's side: nothing else holds it, and a page opened later asks it too.
+        let places: ScriptedPlaces
         let screen: ServerPlaceViewController
         let window: UIWindow
         let routes: TestURLProtocol.RouteScope
@@ -64,7 +66,7 @@ struct ProjectPageWaysTests {
         connection.setSplitStreamCapabilitiesForTesting()
         let places = ScriptedPlaces(on: connection)
         try places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.tree)
-        try places.set(ServerPlaces.placeEntry, place, Self.page)
+        for id in ["g", "o", "global"] { try places.set(ServerPlaces.placeEntry, id, Self.page) }
         let target = ServerPlaceNavTarget(serverId: Self.serverId, placeId: place)
         root.navigation.open(.place(.utility(.serverPlace(target))))
         let screen = ServerPlaceViewController(target: target, root: root)
@@ -72,7 +74,7 @@ struct ProjectPageWaysTests {
         window.traitOverrides.appRootEnvironment = root
         window.rootViewController = UINavigationController(rootViewController: screen)
         window.makeKeyAndVisible()
-        let fixture = Fixture(root: root, connection: connection, screen: screen, window: window, routes: routes, asked: asked)
+        let fixture = Fixture(root: root, connection: connection, places: places, screen: screen, window: window, routes: routes, asked: asked)
         #expect(await eventually { screen.content is PluginScreenViewController && screen.isFrontOfNavigationStack })
         return fixture
     }
@@ -99,6 +101,35 @@ struct ProjectPageWaysTests {
     private func menu(_ fixture: Fixture) -> [String] {
         func titles(_ element: UIMenuElement) -> [String] { (element as? UIMenu)?.children.flatMap(titles) ?? [element.title] }
         return (fixture.screen.navigationItem.titleView as? UIButton)?.menu.map(titles) ?? []
+    }
+
+    /// The page of `fixture` as the main pane of a wide window, with `route` in a pane beside it.
+    private func pane(
+        showing route: WorkspaceStackRouteElement, beside fixture: Fixture
+    ) async throws -> (host: PaneHostController, side: PaneID) {
+        let stack = try #require(fixture.screen.navigationController)
+        let panes = fixture.root.navigation.panes
+        fixture.window.rootViewController = nil
+        let host = PaneHostController(primary: stack, panes: panes)
+        host.traitOverrides.appRootEnvironment = fixture.root
+        fixture.root.navigation.paneArea = host
+        fixture.window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        fixture.window.traitOverrides.horizontalSizeClass = .regular
+        fixture.window.rootViewController = host
+        fixture.window.layoutIfNeeded()
+        let side = try #require(panes.split(panes.mainLeafID, axis: .row))
+        #expect(await eventually { host.frontScreen(ofCell: side) is PaneLauncherViewController })
+        panes.show(route, in: side)
+        #expect(await eventually {
+            fixture.window.layoutIfNeeded()
+            let front = host.frontScreen(ofCell: side)
+            return front.map { !($0 is PaneLauncherViewController) && $0.isFrontOfNavigationStack } == true && fixture.screen.isFrontOfNavigationStack
+        })
+        return (host, side)
+    }
+
+    private func place(_ id: String) -> WorkspaceStackRouteElement {
+        .utility(.serverPlace(ServerPlaceNavTarget(serverId: Self.serverId, placeId: id)))
     }
 
     // MARK: Search
@@ -153,6 +184,44 @@ struct ProjectPageWaysTests {
         stack.popViewController(animated: false)
         #expect(await eventually { hit() != nil })
         #expect(fixture.screen.navigationItem.searchController?.searchBar.text == "walnut")
+    }
+
+    /// A result opened once must not hold the query for good: cleared, it stays cleared.
+    @Test func aSidePanesSearchClearsAfterAResultWasOpened() async throws {
+        let fixture = try await open("o")
+        defer { fixture.end() }
+        let (host, side) = try await pane(showing: place("g"), beside: fixture)
+        let screen = try #require(host.frontScreen(ofCell: side) as? ServerPlaceViewController)
+        #expect(await eventually { screen.navigationItem.searchController != nil })
+        let search = try #require(screen.navigationItem.searchController)
+        type("walnut", in: search)
+        func results() -> UICollectionView? { screen.view.subviews.compactMap { $0 as? UICollectionView }.first { !$0.isHidden } }
+        func hit() -> IndexPath? {
+            fixture.window.layoutIfNeeded()
+            return results()?.visibleCells.first { Self.labels(in: $0).contains("Fence of g · Archived") }.flatMap { results()?.indexPath(for: $0) }
+        }
+        #expect(await eventually { hit() != nil })
+        let list = try #require(results())
+        list.delegate?.collectionView?(list, didSelectItemAt: try #require(hit()))
+        let stack = try #require(screen.navigationController)
+        #expect(await eventually { stack.topViewController !== screen && stack.transitionCoordinator == nil && screen.view.window == nil })
+        stack.popViewController(animated: false)
+        #expect(await eventually { screen.isFrontOfNavigationStack && hit() != nil })
+        #expect(search.searchBar.text == "walnut", "Back finds the results")
+
+        type("", in: search)
+        #expect(await eventually { shownIn(screen, fixture).contains("Seedlings") })
+        #expect(search.searchBar.text?.isEmpty == true)
+        // Cmd-F, or a tap into the field.
+        search.delegate?.didPresentSearchController?(search)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { search.searchBar.text?.isEmpty == true })
+        let kept = fixture.root.navigation.search(of: SessionListSearchKey(pane: side, workspaceId: "g", serverId: Self.serverId))
+        #expect(kept.searchText.isEmpty && kept.heldQuery == nil)
+    }
+
+    private func shownIn(_ screen: UIViewController, _ fixture: Fixture) -> [String] {
+        fixture.window.layoutIfNeeded()
+        return Self.labels(in: screen.view)
     }
 
     @Test func aLockedProjectHasNoSearchAndNoTerminal() async throws {
@@ -226,6 +295,54 @@ struct ProjectPageWaysTests {
         let start = try #require(fixture.root.navigation.pendingQuickSessionStart)
         #expect(start.context?.serverId == Self.serverId && start.context?.workspaceId == place)
         #expect(start.mode == .message)
+    }
+
+    /// Each kind of page that starts sessions, focused or beside the focus; a focused chat starts as one alone does.
+    @Test func newSessionFromTheKeyboardStartsInTheFocusedPane() async throws {
+        let fixture = try await open("o")
+        defer { fixture.end() }
+        let navigation = fixture.root.navigation
+        navigation.app.revealPairedServerShell()
+        let (host, side) = try await pane(showing: place("g"), beside: fixture)
+        let main = navigation.panes.mainLeafID
+        func started(in pane: PaneID) throws -> QuickSessionLaunchContext? {
+            host.focus(cell: pane)
+            navigation.pendingQuickSessionStart = nil
+            try #require(LiveKeyboardCommandSurface(root: fixture.root, window: fixture.window).resolve(.newSession)).run()
+            navigation.showQuickSession = false
+            return try #require(navigation.pendingQuickSessionStart).context
+        }
+        #expect(try started(in: side)?.workspaceId == "g")
+        #expect(try started(in: main)?.workspaceId == "o")
+
+        // A workspace's page, as an Oppi server has.
+        navigation.panes.show(
+            .workspace(WorkspaceNavTarget(serverId: Self.serverId, workspace: makeTestWorkspace(id: "w", name: "Notes"))), in: side
+        )
+        #expect(await eventually {
+            fixture.window.layoutIfNeeded()
+            return host.frontScreen(ofCell: side) is WorkspaceDetailViewController && host.frontScreen(ofCell: side)?.isFrontOfNavigationStack == true
+        })
+        #expect(try started(in: side)?.workspaceId == "w")
+        #expect(try started(in: main)?.workspaceId == "o")
+
+        // All Sessions names no project.
+        navigation.panes.show(PaneStackEntry(serverId: Self.serverId, route: .sessions(workspace: nil)), in: side)
+        #expect(await eventually {
+            fixture.window.layoutIfNeeded()
+            return host.frontScreen(ofCell: side) is SessionInboxViewController && host.frontScreen(ofCell: side)?.isFrontOfNavigationStack == true
+        })
+        let all = try started(in: side)
+        #expect(all?.serverId == Self.serverId && all?.workspaceId == nil)
+
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "chat", workspaceId: "g", name: "Seedlings"))
+        navigation.panes.show(
+            .session(WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "chat", workspaceId: "g")), in: side
+        )
+        #expect(await eventually { host.frontScreen(ofCell: side) is ChatRouteViewController })
+        let chat = try started(in: side)
+        #expect(chat?.serverId == Self.serverId && chat?.workspaceId == nil)
+        #expect(try started(in: main)?.workspaceId == "o")
     }
 
     @Test func findFromTheKeyboardOpensTheProjectsSearch() async throws {
