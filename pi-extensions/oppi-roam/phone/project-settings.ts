@@ -827,10 +827,11 @@ export const textPage = (id: string, draws: readonly unknown[], roam: Texts): Pa
         await keep(opened.sources, ctx, async () => {
           const text = await opened.read();
           if (text === undefined) return undefined;
-          const { title } = text;
-          if (text.text === undefined || !draws.includes("file")) return { title, show: "elsewhere", message: text.message ?? "Open it in Pi Roam on your computer." };
+          // No thing of Roam's, and pins are of those (`pins.ts`).
+          const said = { title: text.title, pinnable: false };
+          if (text.text === undefined || !draws.includes("file")) return { ...said, show: "elsewhere", message: text.message ?? "Open it in Pi Roam on your computer." };
           const bytes = Buffer.from(text.text);
-          return { title, show: "file", name: fileName(title, "md"), rev: createHash("sha256").update(bytes).digest("base64url").slice(0, 16), bytes: bytes.length };
+          return { ...said, show: "file", name: fileName(text.title, "md"), rev: createHash("sha256").update(bytes).digest("base64url").slice(0, 16), bytes: bytes.length };
         }, tell);
       }
     : undefined;

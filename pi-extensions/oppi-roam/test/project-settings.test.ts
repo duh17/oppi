@@ -195,6 +195,10 @@ it("opens the text of instructions, skills, prompts and AGENTS.md files in the a
   const reader = phone.watch("oppi.item", rules.placeItem!);
   const first = await reader.until(({ show }) => show === "file");
   assert.deepEqual([first.title, first.name, first.bytes, await said(rules.placeItem!)], ["House rules", "House rules.md", 9, "Be brief."]);
+  // The page says of each such text that it takes no pin, and of a thing of Roam's nothing.
+  for (const [part, title] of [["instructions", "House rules"], ["instructions", "AGENTS.md"], ["skills", "weigh"], ["prompts", "/review"]] as const)
+    for (const draws of [["file"], []]) await phone.watch("oppi.item", row(part, title, await settings(ann, greenhouse)).placeItem!, draws).until(({ show, pinnable }) => show && pinnable === false);
+  await phone.watch("oppi.item", ids["Planting plan"]!).until((value) => value.show && !("pinnable" in value));
   await pi.as(ann, async (ctx) => {
     const kind = pi.kinds.kinds.value.get(INSTRUCTIONS as never)!.value;
     const held = withTicks((await ctx.get(kind.contract, { workspace: orchard, thing: ids["House rules"] } as never)) as never, "edit" as never) as unknown as { set(args: object, ctx: object): Promise<unknown> };
@@ -276,7 +280,7 @@ it("connects to another machine only where somebody asked to see its files", asy
   assert.ok(calls > 0);
   // A text that is there while its computer isn't.
   const reader = phone.watch("oppi.item", `skill.${yard}.AAAAAAAAAAAAAAAA`);
-  assert.deepEqual(await reader.until(({ show }) => show), { title: "Skill", show: "elsewhere", message: "It can't be read now." });
+  assert.deepEqual(await reader.until(({ show }) => show), { title: "Skill", pinnable: false, show: "elsewhere", message: "It can't be read now." });
 });
 
 it("keeps an open text while its computer is away, and ends it once the file is gone", async (t) => {
@@ -307,7 +311,7 @@ it("keeps an open text while its computer is away, and ends it once the file is 
   assert.equal((await next(1)).show, "file");
   skills.value = { rows: [] };
   status.set("failed");
-  assert.deepEqual(await next(2), { title: "prune", show: "elsewhere", message: "It can't be read now." });
+  assert.deepEqual(await next(2), { title: "prune", pinnable: false, show: "elsewhere", message: "It can't be read now." });
   skills.value = { rows: [skill] };
   status.set("found");
   assert.equal((await next(3)).show, "file");

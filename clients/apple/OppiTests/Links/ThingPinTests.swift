@@ -104,6 +104,36 @@ struct ThingPinTests {
         #expect(item() == nil)
     }
 
+    /// The page says so, and nothing else: not its id, and not what draws it.
+    @Test func aThingWhosePageSaysItCannotBePinnedOffersNoPin() async throws {
+        let rig = try await Rig(pins: [])
+        defer { rig.end() }
+        rig.answers["GET /items/plan/content"] = "# Plan"
+        func file(_ title: String, _ more: String = "") -> String { ##"{"title":"\##(title)","show":"file","name":"Plan.md","rev":"1","bytes":6\##(more)}"## }
+        try rig.places.set(ServerPlaces.itemEntry, "plan", file("House rules", #","pinnable":false"#))
+        let screen = ServerItemViewController(itemId: "plan", title: "Plan", in: ServerPlaceNavTarget(serverId: rig.serverId, placeId: "p-1"), root: rig.root)
+        rig.show(screen)
+        func item() -> UIBarButtonItem? { screen.navigationItem.pinnedTrailingGroup?.barButtonItems.first }
+        func readerMenu() -> [UIMenuElement]? { (screen.content as? FileViewerViewController)?.reader?.readerBar.documentActions }
+        #expect(await eventually { readerMenu() != nil })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { readerMenu()?.isEmpty == true && item() == nil }, "the reader's menu or the bar offers Pin")
+
+        // The same file, by a page that doesn't say it, as an older server's: Pin as ever, and gone again.
+        try rig.places.set(ServerPlaces.itemEntry, "plan", file("Plan"))
+        #expect(await eventually { readerMenu()?.isEmpty == false && item() != nil })
+        try rig.places.set(ServerPlaces.itemEntry, "plan", file("House rules", #","pinnable":false"#))
+        #expect(await eventually { readerMenu()?.isEmpty == true && item() == nil })
+
+        try rig.places.set(ServerPlaces.itemEntry, "plan", #"{"title":"Keys","show":"elsewhere","pinnable":false}"#)
+        #expect(await eventually { screen.content == nil && screen.title == "Keys" })
+        #expect(item() == nil)
+
+        try rig.places.set(ServerPlaces.itemEntry, "text.p-1.rules", #"{"title":"Rules","show":"elsewhere"}"#)
+        let older = ServerItemViewController(itemId: "text.p-1.rules", title: "Rules", in: ServerPlaceNavTarget(serverId: rig.serverId, placeId: "p-1"), root: rig.root)
+        rig.show(older)
+        #expect(await eventually { older.navigationItem.pinnedTrailingGroup?.barButtonItems.first?.accessibilityIdentifier == "serverItem.pin" })
+    }
+
     @Test func aThingsLinkPinsItAndAProjectsOffersNoPinWhereTheServerPinsNoPlaces() async throws {
         let rig = try await Rig(pins: [])
         defer { rig.end() }

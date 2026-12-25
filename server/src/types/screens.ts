@@ -729,7 +729,13 @@ export type PageDraws = "cards";
  * reads as `elsewhere`.
  * @public
  */
-export type PlaceItemPage =
+export type PlaceItemPage = PlaceItemShown & {
+  /** `false`: `POST /pins` takes no pin of this one, so the app offers none. Absent: as for any item. */
+  pinnable?: false;
+};
+
+/** An item at one step. */
+type PlaceItemShown =
   /**
    * The app's own reader, by the file's name, over `GET /items/<id>/content?rev=`. The app reads
    * it again when `rev` changes. `bytes` is its size.

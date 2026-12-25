@@ -75,7 +75,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let audioPlayer: AudioPlayerService?
         let sessionStore: SessionStore?
         /// The server's pins, where it takes the route, for the … menu's Pin.
-        let pins: @MainActor (PaneRoute) -> PinStore?
+        var pins: @MainActor (PaneRoute) -> PinStore?
 
         init(connection: ServerConnection) {
             apiClient = { connection.apiClient }

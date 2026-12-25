@@ -209,12 +209,15 @@ struct PlaceItemPage: Decodable, Equatable, Sendable {
 
     let title: String
     let step: Step
+    /// Whether the server takes a pin of it: all but those it says it doesn't.
+    let isPinnable: Bool
 
-    private enum CodingKeys: CodingKey { case title, show, name, rev, bytes, page, path, message }
+    private enum CodingKeys: CodingKey { case pinnable, title, show, name, rev, bytes, page, path, message }
 
     init(from decoder: Decoder) throws {
         let item = try decoder.container(keyedBy: CodingKeys.self)
         title = try item.decode(String.self, forKey: .title)
+        isPinnable = try item.decodeIfPresent(Bool.self, forKey: .pinnable) ?? true
         step = switch try item.decode(String.self, forKey: .show) {
         case "file": .file(
             name: try item.decode(String.self, forKey: .name),

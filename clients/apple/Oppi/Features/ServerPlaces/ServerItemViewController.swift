@@ -10,6 +10,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     private let home: ThingHomeReading?
     private lazy var pinItem = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in self?.pin?.run() })
     private var pin: PinMenu.Toggle?
+    /// What the item's page says of pins.
+    private(set) var isPinnable = true
     /// The lock `hideNameWhenLocked` follows.
     private var followedLock: ScopedLockTarget?
 
@@ -103,6 +105,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     override func draw(_ page: PlaceItemPage, connection: ServerConnection) {
         title = page.title
         defer { showPin(connection) }
+        readPinnable(page)
         if followedLock != place.lockTarget { hideNameWhenLocked() }
         switch (page.step, content) {
         case let (.file(name, rev, bytes), viewer as FileViewerViewController)
@@ -114,7 +117,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
                     workspaceId: place.placeId, serverId: place.serverId, filePath: name, fileName: name, title: page.title,
                     source: .item(id: itemId, rev: rev), fileSize: bytes
                 ),
-                services: .init(connection: connection)
+                services: readerServices(connection)
             )
             viewer.onNextVersionChange = { [weak self] in self?.setNeedsUpdateProperties() }
             show(viewer)
@@ -149,7 +152,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     private func showPin(_ connection: ServerConnection?) {
         pin = connection.flatMap { connection in
             let route = PaneRoute.thing(itemId)
-            guard connection.takesPin(route), let api = connection.apiClient else { return nil }
+            guard isPinnable, connection.takesPin(route), let api = connection.apiClient else { return nil }
             return PinMenu.toggle(
                 route: route, identifiers: ("serverItem.pin", "serverItem.unpin"), pins: connection.pins, api: api, view: view
             )
@@ -163,6 +166,18 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
         pinItem.accessibilityIdentifier = pin.identifier
         guard navigationItem.pinnedTrailingGroup == nil else { return }
         navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [pinItem], representativeItem: nil)
+    }
+
+    private func readPinnable(_ page: PlaceItemPage) {
+        guard isPinnable != page.isPinnable else { return }
+        isPinnable = page.isPinnable
+        content?.setNeedsUpdateProperties()
+    }
+
+    private func readerServices(_ connection: ServerConnection) -> FileViewerViewController.Services {
+        var services = FileViewerViewController.Services(connection: connection)
+        services.pins = { [weak self, pins = services.pins] in self?.isPinnable == false ? nil : pins($0) }
+        return services
     }
 
     override func willRemove(_ content: UIViewController) {

@@ -659,6 +659,7 @@ extension PaneHostController {
     /// every kind of pane (`pane.menu.pin`, `pane.menu.unpin`).
     private func pinItem(for id: PaneID) -> PaneMenuItem? {
         let entry = panes.topEntry(of: id)
+        if case .thing = entry.route, (frontScreen(ofCell: id) as? ServerItemViewController)?.isPinnable == false { return nil }
         guard entry.route.isPinnable, let root = AppRootEnvironment.near(self),
               let (pins, api) = PaneEntries.pins(for: entry.route, on: entry.serverId, coordinator: root.coordinator) else { return nil }
         let toggle = PinMenu.toggle(

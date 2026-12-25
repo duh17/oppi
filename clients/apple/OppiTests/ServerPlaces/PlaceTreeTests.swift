@@ -177,6 +177,8 @@ struct PlaceTreeTests {
         #expect(try step("elsewhere") == .elsewhere(message: "Open it on the computer this server runs on."))
         guard case .page(let rows) = try step("page") else { Issue.record("not a page"); return }
         #expect(rows.sections.first?.rows.first?.label == "Tomato")
+        // All but what the server says takes none can be pinned.
+        #expect(try contract.items.filter { try !Self.decode(PlaceItemPage.self, $0.value).isPinnable }.map(\.key) == ["unpinnable"])
         // A step from a newer server.
         #expect(try Self.decode(PlaceItemPage.self, .object(["title": .string("T"), "show": .string("hologram")])).step == .elsewhere(message: nil))
     }
