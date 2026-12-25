@@ -1,7 +1,8 @@
 // What a person sees of their agents, and how they start one: the kind `oppi.agents.agents`, one of it in Global, whose
 // page lists them. Data only. What a session's own agents may do is in `crew.ts`.
 
-import { arr, bytes, method, nul, obj, oneOf, opt, SessionId, type Static, str, union, viewer, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { arr, bytes, EpochMs, method, nul, obj, oneOf, opt, SessionId, type Static, str, union, viewer, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { agentsPlugin } from "./plugin.ts";
 
@@ -70,6 +71,39 @@ export const Start = obj({
 });
 export type Start = Static<typeof Start>;
 
+/** `needsYou`: something it asked waits for an answer, also while it or a subagent goes on. */
+export const WorkState = oneOf("working", "needsYou", "failed", "stopped", "done");
+export type WorkState = Static<typeof WorkState>;
+
+/** A session started with an agent, as its reader may see it. */
+export const Work = obj({
+  session: SessionId,
+  /** "Lead: Fix the stamps". */
+  name: str(),
+  /** Whose picture it has; the list may no longer have that agent. */
+  agent: AgentId,
+  /** The name of the project it is in. */
+  project: str(),
+  state: WorkState,
+  /** When something last happened there. */
+  at: EpochMs,
+  /** The session that started it, which is in the same answer; null: a person did, or its reader may not see it. */
+  starter: union([SessionId, nul()]),
+  /** What became of the report to its starter, where that isn't told; else null. */
+  note: union([str(), nul()]),
+  /** `agent` null: one started without a name of an agent. */
+  subagents: arr(obj({ conversation: ConversationKey, name: str(), agent: union([AgentId, nul()]), state: WorkState })),
+});
+export type Work = Static<typeof Work>;
+
+/** How a session ended that another agent started. `cutOff`: Pi Roam stopped in the middle; `gone`: it was put away. */
+export const Outcome = oneOf("done", "failed", "stopped", "cutOff", "gone");
+export type Outcome = Static<typeof Outcome>;
+/** What a person sees of a report in the starter's chat. The app on the phone shows `name` and `note` of any plugin's entry. */
+export type Report = { readonly session: SessionId; readonly name: string; readonly outcome: Outcome; readonly note: string };
+/** Its message for the model names the session by its id, which only the model needs, to answer it. */
+export const ReportEntry = agentsPlugin.entry<Report>("report");
+
 export const AgentsView = agentsPlugin.view("agents");
 
 /**
@@ -86,6 +120,8 @@ export const AgentsKind = agentsPlugin.thing("agents", {
   methods: {
     /** Those Pi Roam offers and the caller may start somewhere; for an Admin of Global all that Pi Roam offers. */
     list: method(obj({}), Agents),
+    /** Who needs the caller, works or failed, and who was done in the last hour, in that order. A page that shows it asks again every few seconds. */
+    working: method(obj({}), arr(Work)),
     picture: method(obj({ agent: AgentId }), Picture),
     /**
      * Makes the session as the caller, with the agent's role, model, thinking level and tools, and sends nothing: the first
@@ -94,7 +130,7 @@ export const AgentsKind = agentsPlugin.thing("agents", {
     start: method(Start, obj({ session: SessionId })),
   },
   ticks: {
-    see: { label: messages.message("tickSee"), for: "people", gives: ["revision", "list", "picture", "start"], atLeast: viewer },
+    see: { label: messages.message("tickSee"), for: "people", gives: ["revision", "list", "working", "picture", "start"], atLeast: viewer },
     use: { label: messages.message("tickUse"), for: "agents", gives: [], atLeast: viewer },
   },
   seed: { name: "Agents", input: {} },

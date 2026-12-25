@@ -30,7 +30,7 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
     await r?.close();
   });
   beforeEach(async () => {
-    Object.assign(world, { agents: agentsOf(r.projects), problem: null, listFails: undefined, listWaits: undefined, startWaits: undefined, refuses: undefined, asked: [] });
+    Object.assign(world, { agents: agentsOf(r.projects), problem: null, work: [], listFails: undefined, listWaits: undefined, startWaits: undefined, refuses: undefined, asked: [] });
     await browser.size(WIDE);
     await media("light");
   });
@@ -131,6 +131,33 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
     await browser.click("[data-agents-failed] button");
     await there(LIST);
     assert.equal(await visible("[data-agents-failed]"), false);
+  });
+
+  it("shows who works now, each under whoever started it, with its state in words", async () => {
+    const work = (session: string, name: string, agent: string, more: object) => ({ session, name, agent, project: "Orchard", state: "working", at: Date.now() - 120_000, starter: null, note: null, subagents: [], ...more });
+    world.work = [
+      work("s1", "Gardener: Fix the gate", "gardener", { starter: "s0", state: "needsYou", subagents: [{ conversation: "7", name: "Grafter: hinge", agent: "grafter", state: "working" }, { conversation: "9", name: "notes", agent: null, state: "failed" }] }),
+      work("s0", "Seed Keeper", "seed-keeper", { state: "done", project: "Desk" }),
+      work("s2", "Gardener: Water", "gardener", { state: "failed", note: "Whoever started it was put away, so no agent was told" }),
+    ] as never;
+    await r.open();
+    await there("[data-agents-working]");
+    const rows = () => browser.evaluate<string[]>("[...document.querySelectorAll('[data-agents-work], [data-agents-subagent]')].map((row) => row.innerText.replaceAll('\\n', '|'))");
+    const shown = await rows();
+    assert.deepEqual(shown.map((row) => row.split("|")[0]), ["Seed Keeper", "Gardener: Fix the gate", "Grafter: hinge", "notes", "Gardener: Water"]);
+    assert.deepEqual(shown.map((row) => row.split("|").at(-1)), ["Done", "Needs you", "Working", "Failed", "Failed"]);
+    const order = async () => {
+      const words = await browser.evaluate<string>("document.querySelector('[data-agents-page]').innerText");
+      return ["Working now", "All agents", "Choose one to start", "Beekeeper"].map((each) => words.indexOf(each));
+    };
+    const below = await order();
+    assert.ok(below[0]! >= 0 && below.every((at, index) => index === 0 || at > below[index - 1]!));
+    await shots("working");
+    // It goes on while the page is open, and then the page is as without it.
+    world.work = [];
+    await browser.wait("document.querySelector('[data-agents-working]') === null");
+    const without = await order();
+    assert.deepEqual([without[0], without[1], without[2]! > 0], [-1, -1, true]);
   });
 
   it("shows one agent, the instructions folded, and leads to those it can start", async () => {

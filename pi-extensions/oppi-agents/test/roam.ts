@@ -8,8 +8,9 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, ROOT_MAIN, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { type Agents, AgentsKind, type Start } from "../contract.ts";
+import { Crew } from "../crew.ts";
 import { agentsPlugin } from "../plugin.ts";
-import { type StartRow, Store } from "../store.ts";
+import { type ReportRow, type StartRow, Store } from "../store.ts";
 import { type Asked, scriptedModel } from "./model.ts";
 import { writeWorld } from "./orchard.ts";
 
@@ -28,7 +29,8 @@ export const copyPlugin = (to: string) => cpSync(ROOT, to, { recursive: true, fi
 /** The role texts of the made-up agents in a request, as the model got it. */
 export const rolesIn = ({ system }: Asked) => [...system.matchAll(/ROLE-[A-Z]+/g)].map(([role]) => role);
 
-export async function roam() {
+/** `plugins`: more of them, by their folder in `test/plugins`; they are off until `switched` turns them on. */
+export async function roam({ plugins = [] as string[] } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "oppi-agents-test-")));
   const [data, folder, shared] = ["data", "agents", "shared"].map((name) => join(dir, name)) as [string, string, string];
   for (const made of [data, folder, shared]) mkdirSync(made, { mode: 0o700 });
@@ -38,6 +40,14 @@ export async function roam() {
   writeWorld(folder);
   // In a shared folder: one given as under test can't be turned off.
   copyPlugin(join(shared, "agents"));
+  for (const name of plugins) cpSync(join(ROOT, "test/plugins", name), join(shared, name), { recursive: true });
+  // What a plugin reports goes to the console alone, not among the server's errors.
+  const reported: string[] = [];
+  const { error } = console;
+  console.error = (...args: unknown[]) => {
+    if (/ agents: /.test(String(args[0]))) reported.push(String(args[0]));
+    error(...args);
+  };
   const server: TestServer = await testServer({ plugins: [], dataDir: data, sharedRoot: shared }, context);
   const ann = await owner(server, context);
   const as = <T>(principal: PiRoamPrincipal | undefined, work: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(work, context, principal ? { principal } : undefined);
@@ -91,25 +101,31 @@ export async function roam() {
     },
     /** The first request of the conversation whose first message has `words`. */
     first: (words: string) => eventually(`a request of ${words}`, () => model.of(words)[0]),
+    /** Has the server start one as `session`'s agent, without a turn of its model. */
+    starting: (session: string, agent: string, project: string, title: string) =>
+      as({ kind: "worker", session } as never, async (ctx) => (await ctx.get(Crew, { session: session as never })).start({ agent, project: project as WorkspaceId, title, task: title, request: title }, ctx)),
+    reports: (): Promise<ReportRow[]> => as(undefined, async (ctx) => (await ctx.get(Store, {})).reports({}, ctx as Ctx)),
     row: (session: string): Promise<StartRow | null> => as(undefined, async (ctx) => (await ctx.get(Store, {})).of({ session }, ctx as Ctx)),
     mainModel: (session: string) => as(undefined, async (ctx) => {
       const row = (await until((await ctx.get(ThingsList, { workspace: session as WorkspaceId, kind: AgentKind.name, from: "" })).list, ({ rows }) => rows.length > 0, ctx)).rows[0]!;
       return (await until<any>((await ctx.get(AgentKind.contract, { workspace: session as WorkspaceId, thing: idOf(AgentKind, row)! })).model, () => true, ctx)) as { provider: string; model: string };
     }),
     /** Turns the plugin on or off while Roam runs. */
-    switched: async (on: boolean) => {
+    switched: async (on: boolean, plugin: string = agentsPlugin.name) => {
       const { plugins } = (await server.host.registry(ServerRuntime, context)).value;
-      const change = await plugins.change({ kind: "switch", request: { plugins: [agentsPlugin.name as never], on } }, context);
+      const change = await plugins.change({ kind: "switch", request: { plugins: [plugin as never], on } }, context);
       if (change.kind === "refused") throw new Error(`The switch was refused: ${JSON.stringify(change)}`);
     },
-    /** What Roam reported in the background. */
-    errors: () => server.errors.map((each) => (each.kind === "host" ? each.error : each)),
+    /** What Roam and the plugin reported in the background. */
+    errors: (): unknown[] => [...server.errors.map((each) => (each.kind === "host" ? each.error : each)), ...reported],
     close: async () => {
+      console.error = error;
       model.close();
       await server.close(context);
       rmSync(dir, { recursive: true, force: true });
     },
   };
+  for (const name of plugins) await self.switched(false, `zz.${name}`);
   // Roam makes the providers of `models.json` a moment after its start.
   await eventually("the models", async () => (await self.list()).agents.some(({ model: name }) => name === "Pear")).catch(async (error: unknown) => {
     await self.close();

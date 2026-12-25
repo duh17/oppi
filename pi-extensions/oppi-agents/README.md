@@ -2,7 +2,7 @@
 
 Saved agents for Pi Roam: each has a role, a model, a thinking level and tools, and is started by its name. You start one in a project and it gets a session of its own there. An agent may start those you allow it to.
 
-In development: the page on the desktop and starting by name work. The phone, who is working now and reports of results are not here yet.
+In development: the desktop works, with starts by name, reports of results and who is working now. The phone is not here yet.
 
 ## Your folder
 
@@ -53,6 +53,7 @@ It is the format of Oppi's saved agents. What Pi Roam has no counterpart for, su
 | `worksIn` | Full folder paths of projects, or `everywhere`: every project outside a closed one |
 | `mayStart` | Whom it may start, by id. Its own file has to have `"subagent": true` |
 | `otherModels` | Models an agent that starts it as a subagent may name, though their provider is neither this one's nor its own |
+| `lasting` | `true`: a session you start with it is named after it alone, for the one you keep |
 | `picture`, `chatStyle` | The name of a file in `pictures/`; `chat` or `full` |
 | `plugins` | Beside `agents`: what a plugin in an agent's file is called in Pi Roam, by the namespaces of its tools. An agent with a tool list can't have `pi__control__plugins` or `pi__control__tools`: with them it could switch off what limits it |
 
@@ -66,6 +67,27 @@ A change counts for the next session; one at work keeps what it began with. When
 - A subagent is Pi Roam's own, started with its `spawn` tool and `agent`. Only its model, its thinking level and its folder may be others than saved. Another model has to be of its own provider, of the provider the starting agent runs on, or in `otherModels`: what an agent is told goes to nobody else without your word.
 - **A closed project** is one with an Agent to agent of its own. An agent starts nothing into it or out of it, whatever role it has there.
 - When Pi Roam stops in the middle of a start, the session is put away if nobody had written in it yet. Otherwise the start goes on, and its message arrives once.
+
+## Results
+
+An agent that started a session is told how that ended, without asking:
+
+- It gets the last answer once the session, its subagents and the sessions it started itself have come to rest, or why it failed or was stopped. While a question there waits for you, nothing is told.
+- When a session's own agent archives it, its answer is told first. When somebody else puts it away, the starter hears that alone: the answer can't be read any more.
+- After a failure the session is watched on, until an answer has been told. A starter hears of three failures in a row at most, also when it starts a new session after each. So a provider without credit doesn't keep it awake. An answer, a word from you to the starter, or twelve hours begin the count anew. The page then says "Not told: three failures in a row".
+- Nothing is told across a closed project, also when one of the two was moved or put away meanwhile, nor to a starter that has no role at the session any more. That is asked before the answer is read, and again right before it is sent, when the starter is awake. What isn't certain is withheld, and the page says "Report withheld" or "Not told". The answer itself is never stored by this plugin.
+- Pi Roam makes a session Private when its agent gets a role outside of it, such as Editor in a project to start others there. Its starter is then let in no more, and isn't told of it either, until you give it a role in that session under Share.
+- One moment is left: a session moved into a closed project in the few hundredths of a second that the sending itself takes is still told of.
+- When whoever started it was put away, nobody is woken. The page says that too.
+- In the chat a report is a card with the session's name, which opens it. Only the agent's model gets the session's id, to answer there.
+
+Only sessions started by name are reported. What you do in such a session after its answer was told is yours.
+
+## Who works now
+
+The page begins with **Working now**: each session started with an agent, below whoever started it, with its subagents and whether it works, needs you, failed or is done. One that is done or was stopped leaves the list after an hour. A failed one stays until somebody writes to it or puts it away, and one that needs you until you answer. You see only sessions you may open.
+
+A session of an agent has that agent's picture in Pi Roam's sidebar. The row stays Pi Roam's, with Pin and its menu; when another plugin draws these rows, ours adds nothing. A subagent started by name is called after its agent, "Picker: row 7", since Pi Roam has no place for a picture there.
 
 ## What is a wall, and what is not
 

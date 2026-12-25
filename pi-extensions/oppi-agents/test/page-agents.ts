@@ -1,11 +1,12 @@
 // The made-up agents of the page's tests, and what the stand-in server does with them. Pi Roam bundles the plugin, so a test
 // and the stand-in have this module twice and share one world.
 
-import type { Agent, Picture, Start } from "../contract.ts";
+import type { Agent, Picture, Start, Work } from "../contract.ts";
 
 type World = {
   agents: Agent[];
   problem: string | null;
+  work: Work[];
   pictures: Record<string, Picture>;
   /** Asking for the list fails with these words. */
   listFails: string | undefined;
@@ -22,7 +23,7 @@ type World = {
   model: unknown;
 };
 
-export const world: World = ((globalThis as { oppiAgentsWorld?: World }).oppiAgentsWorld ??= { agents: [], problem: null, pictures: {}, listFails: undefined, listWaits: undefined, startWaits: undefined, refuses: undefined, asked: [], sessions: {}, model: undefined });
+export const world: World = ((globalThis as { oppiAgentsWorld?: World }).oppiAgentsWorld ??= { agents: [], problem: null, work: [], pictures: {}, listFails: undefined, listWaits: undefined, startWaits: undefined, refuses: undefined, asked: [], sessions: {}, model: undefined });
 
 type Project = Agent["projects"][number];
 export type Projects = { readonly orchard: Project; readonly greenhouse: Project; readonly website: Project };

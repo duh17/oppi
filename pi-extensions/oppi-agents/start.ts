@@ -119,7 +119,7 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
         await undo(row, ctx);
         throw refusal(APART);
       }
-      await store.put({ ...row, state: "started", task: "" }, ctx);
+      await store.started(row, ctx);
     };
 
     const make = async (agent: SavedAgent, asked: Asked, key: string, by: PiRoamPrincipal, ctx: Ctx): Promise<{ session: SessionId }> => {
@@ -152,7 +152,7 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       const [{ provider, model }] = await offered(agent, project, "new", ctx);
 
       const title = oneLine(about);
-      let row: StartRow = { key, asked: digest, start: randomUUID(), agent: agent.id, name: title === "" ? agent.name : `${agent.name}: ${title}`, project, starter, starterName, network, state: "begun", session: "", task, at: Date.now() as EpochMs };
+      let row: StartRow = { key, asked: digest, start: randomUUID(), agent: agent.id, name: title === "" || (agent.lasting && starter === "") ? agent.name : `${agent.name}: ${title}`, project, starter, starterName, network, state: "begun", session: "", task, at: Date.now() as EpochMs };
       await store.put(row, ctx);
       try {
         const { workspace: session } = (await asAsker((place, own) =>

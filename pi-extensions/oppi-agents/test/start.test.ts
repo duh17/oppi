@@ -33,6 +33,13 @@ describe("a person's start", () => {
     assert.deepEqual((await r.sessions(orchard)).map(({ name }) => name), ["Picker: Pick the"]);
   });
 
+  it("names a lasting one after its agent alone, however it begins", async () => {
+    r.write({ foreman: { entry: { lasting: true } } });
+    const session = await r.start("foreman", desk, "", { about: "What is new?" });
+    assert.equal((await r.sessions(desk)).find(({ workspace }) => workspace === session)!.name, "Foreman");
+    r.write();
+  });
+
   it("is one session for one request, also twice at once, and never another one's", async () => {
     const before = (await r.sessions(orchard)).length;
     const [one, two] = await Promise.all([1, 2].map(() => r.start("taster", orchard, "", { request: "same" })));

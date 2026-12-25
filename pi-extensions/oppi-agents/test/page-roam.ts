@@ -20,7 +20,7 @@ const ROOT = join(import.meta.dirname, "..");
 function copyPage(dir: string): string {
   const to = join(dir, "agents");
   mkdirSync(join(to, "test"), { recursive: true });
-  for (const file of ["package.json", "plugin.json", "plugin.ts", "contract.ts", "messages.ts", "place.ts", "agents.module.css", "web.tsx", "agents-view.tsx", "agent-view.tsx", "new-session.tsx", "picture.tsx", "start-link.tsx", "test/page-server.ts", "test/page-agents.ts"]) cpSync(join(ROOT, file), join(to, file));
+  for (const file of ["package.json", "plugin.json", "plugin.ts", "contract.ts", "messages.ts", "place.ts", "agents.module.css", "web.tsx", "agents-view.tsx", "agent-view.tsx", "new-session.tsx", "picture.tsx", "working-now.tsx", "start-card.tsx", "state.tsx", "report-entry.tsx", "session-faces.tsx", "faces.ts", "start-link.tsx", "test/page-server.ts", "test/page-agents.ts"]) cpSync(join(ROOT, file), join(to, file));
   writeFileSync(join(to, "server.ts"), 'export { default } from "./test/page-server.ts";\n');
   return to;
 }

@@ -9,6 +9,7 @@ import type { Agent, Agents, AgentsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Picture, type PictureOf, usePictures } from "./picture.tsx";
 import { PLACE, type Place } from "./place.ts";
+import { useWork, WorkingNow } from "./working-now.tsx";
 
 export const AGENTS_READ = ["revision"] as const;
 export type AgentsProps = ThingViewProps<typeof AgentsKind, typeof AGENTS_READ, Place>;
@@ -39,6 +40,7 @@ export function AgentsPage({ workspace, thing, held, route }: AgentsProps) {
     };
   }, [see, overlap, revision, agent, again]);
   const pictureOf = usePictures(held, found?.agents);
+  const work = useWork(held) ?? [];
   const to: LinkTo = (place) => ({
     href: links.href({ kind: "thing", workspace, thing }, { kind: "piece", piece: PLACE.format(place) }),
     onClick: (event) => {
@@ -56,13 +58,25 @@ export function AgentsPage({ workspace, thing, held, route }: AgentsProps) {
   );
   if (agent !== undefined && found !== undefined)
     return <AgentView key={agent} agent={found.agents.find(({ id }) => id === agent)} agents={found.agents} held={held} pictureOf={pictureOf} project={project} choose={(chosen) => route.replace({ agent, project: chosen })} to={to} />;
+  const subtitle = found?.agents.length !== 0 && <Text className={styles.muted}>{t("subtitle")}</Text>;
   return (
     <div className={styles.page} data-agents-page="">
       <div className={styles.lines}>
         <Heading level={1} size={2}>{t("agents")}</Heading>
-        {found?.agents.length !== 0 && <Text className={styles.muted}>{t("subtitle")}</Text>}
+        {work.length === 0 && subtitle}
       </div>
       {failed}
+      {work.length > 0 && (
+        <>
+          <WorkingNow work={work} agents={found?.agents ?? []} pictureOf={pictureOf} />
+          {subtitle && (
+            <div className={styles.lines} data-agents-all="">
+              <Heading level={2} size={4}>{t("allAgents")}</Heading>
+              {subtitle}
+            </div>
+          )}
+        </>
+      )}
       {found === undefined ? !failed && <Text role="status">{t("loading")}</Text> : <List found={found} pictureOf={pictureOf} project={project} to={to} />}
     </div>
   );

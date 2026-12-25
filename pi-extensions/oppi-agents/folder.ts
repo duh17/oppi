@@ -28,6 +28,8 @@ export type Saved = Pick<Agent, "id" | "name" | "purpose" | "whenAgentStarts" | 
   readonly mayStart: readonly string[];
   readonly otherModels: readonly string[];
   readonly pictureFile: string | undefined;
+  /** A person keeps one session with it, named after it alone. */
+  readonly lasting: boolean;
 };
 export type Read = { readonly agents: readonly Saved[]; readonly problem: string | null; readonly revision: string };
 
@@ -43,6 +45,7 @@ const ENTRY: Fields = {
   mayStart: { is: arr(AgentId), words: "a list of agents, by the names of their files" },
   picture: { is: str({ pattern: PICTURE_NAME.source }), words: "the plain name of a file in the folder pictures" },
   chatStyle: { is: str({ pattern: "^(chat|full)$" }), words: "“chat” or “full”" },
+  lasting: { is: bool(), words: "true or false" },
   otherModels: { is: arr(ModelName), words: "a list of models such as “provider/model”" },
 };
 const FILE: Fields = {
@@ -161,7 +164,7 @@ async function readAll(folder: string): Promise<Omit<Read, "revision">> {
       const read = parsed.get(id);
       const found = read && "value" in read ? await fromFile(folder, paths[0]!, read.value) : undefined;
       const said = typeof found === "object" ? found : undefined;
-      const { whenAgentStarts, worksIn, mayStart = [], picture, chatStyle, otherModels = [] } = (isObject(entry) ? entry : {}) as Record<string, any>;
+      const { whenAgentStarts, worksIn, mayStart = [], picture, chatStyle, otherModels = [], lasting } = (isObject(entry) ? entry : {}) as Record<string, any>;
       const unknown = isObject(entry) ? Object.keys(entry).find((field) => field !== "worksIn" && !Object.hasOwn(ENTRY, field)) : undefined;
       const works = pathsOf(worksIn);
       const inRoam = (tool: string) => Object.hasOwn(TOOLS, tool);
@@ -196,7 +199,7 @@ async function readAll(folder: string): Promise<Omit<Read, "revision">> {
         tools: all ? ["Every tool of its project"] : [...(said?.tools ?? []).filter(inRoam).map((tool) => TOOLS[tool as keyof typeof TOOLS]), ...mapped],
         without: [...(said?.tools ?? []).filter((tool) => !inRoam(tool)), ...(said?.plugins ?? []).filter((each) => !mapped.includes(each)), ...(said?.missing ?? [])],
         worksIn: works ?? [], mayStart: cant === null ? mayStart : [], otherModels: cant === null ? otherModels : [],
-        picture: version, pictureFile: version === null ? undefined : picture, chatStyle: (chatStyle === "chat" || chatStyle === "full" ? chatStyle : undefined) ?? said?.chatStyle ?? null,
+        picture: version, pictureFile: version === null ? undefined : picture, lasting: lasting === true, chatStyle: (chatStyle === "chat" || chatStyle === "full" ? chatStyle : undefined) ?? said?.chatStyle ?? null,
       };
     }),
   );

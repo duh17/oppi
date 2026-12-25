@@ -1,0 +1,1 @@
+{ "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json", "name": "zz.row", "version": "0.0.1", "title": "Row", "description": "Another plugin that replaces the sidebar's row.", "icon": "list" }

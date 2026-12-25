@@ -30,6 +30,7 @@ describe("spawn with an agent's name", () => {
     const request = await r.first("pick-one");
     assert.deepEqual([request.model, request.thinking, request.tools.toSorted(), rolesIn(request)], ["apple", "high", ["bash", "codemode", "edit", "read"], ["ROLE-PICKER"]]);
     assert.ok(request.system.includes(folder));
+    assert.equal(given.name, "Picker: 1");
     assert.ok(given.tools.includes("pi__docs__tools"));
     // Whoever started it keeps its own role.
     assert.deepEqual(rolesIn(r.model.of("grower-begins").at(-1)!), ["ROLE-GROWER"]);
@@ -94,7 +95,7 @@ describe("the plugin off and on again", () => {
     await shows(false);
     assert.match(await refused({ agent: "Picker" }), /agent: unknown field/);
     assert.deepEqual(rolesIn(r.model.of("grower-begins").at(-1)!), ["ROLE-GROWER"]);
-    await r.run(grower, `return await tools.pi__subagents__tools__send({ to: "stays", message: "once more", wait: true })`);
+    await r.run(grower, `return await tools.pi__subagents__tools__send({ to: "Taster: stays", message: "once more", wait: true })`);
     const late = await eventually("its next request", () => r.model.of("taste-before").find(({ messages }) => messages.at(-1)!.includes("once more")));
     assert.deepEqual([late.model, late.tools.toSorted(), rolesIn(late)], ["clover", ["codemode", "read"], ["ROLE-TASTER"]]);
     await r.switched(true);

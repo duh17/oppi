@@ -31,6 +31,7 @@ export default defineFacet((host) => {
           if (world.listFails !== undefined) throw refused(world.listFails);
           return { agents: world.agents, problem: world.problem };
         },
+        working: async () => world.work,
         picture: async ({ agent }) => world.pictures[agent] ?? Promise.reject(refused("No such picture.")),
         start: async (asked, ctx) => {
           world.asked.push(asked);

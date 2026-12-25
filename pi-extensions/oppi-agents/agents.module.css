@@ -138,6 +138,66 @@
   block-size: 1lh;
 }
 
+/* In a row of Roam's sidebar, in the place of an icon. */
+.face {
+  inline-size: var(--semantic-dimension-size-icon);
+  block-size: var(--semantic-dimension-size-icon);
+  border-radius: var(--semantic-dimension-radius-small);
+  object-fit: cover;
+}
+
+/* A state: an icon and its word. */
+.state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-self: end;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  font: var(--semantic-typography-ui-secondary);
+  color: var(--semantic-color-text-secondary);
+}
+
+.state svg {
+  inline-size: var(--semantic-dimension-size-icon-small);
+  block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-medium);
+}
+
+.needsYou {
+  color: var(--semantic-color-text-warning);
+}
+
+.failed {
+  color: var(--semantic-color-text-negative);
+}
+
+.done {
+  color: var(--semantic-color-text-positive);
+}
+
+/* Below their agent's words, which begin after its picture. */
+.subagents {
+  margin: 0;
+  padding: 0 var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-small);
+  padding-inline-start: calc(2.5rem + var(--semantic-dimension-space-padding-small) + var(--semantic-dimension-space-gap-medium));
+  list-style: none;
+}
+
+.subagent {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-small);
+  padding-block: var(--semantic-dimension-space-gap-xx-small);
+  font: var(--semantic-typography-ui-secondary);
+}
+
 .picture {
   display: inline-flex;
   flex: none;
@@ -272,6 +332,11 @@
 
   .where {
     grid-column: 2;
+  }
+
+  .row > .state {
+    grid-column: 2;
+    justify-self: start;
   }
 
   .purpose {

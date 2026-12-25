@@ -25,7 +25,12 @@ const POINTS = [
   ["once it has its tools", "          await (await root.get(Role,", false],
   ["once it has its role", '        row = { ...row, state: task === ""', false],
   ["once its message is decided", '      if (row.state === "sending")\n', true],
-  ["once that is sent", '      await store.put({ ...row, state: "started", task: "" }, ctx);', true],
+  ["once that is sent", '      await store.started(row, ctx);', true],
+] as const;
+/** The same for its end being told, in `reports.ts`. */
+const END_POINTS = [
+  ["before its end is told", "        await control.send({ text, entry"],
+  ["once its end is told", "        await store.told({ session, outcome"],
 ] as const;
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "oppi-agents-crash-")));
 const data = join(dir, "pi");
@@ -93,10 +98,10 @@ async function signIn(printed: string) {
     say: (session: string, text: string) => root(async (ctx) => (await talk(session, "send")(ctx)).submit({ parts: [text], whenBusy: "followUp", requestId: `w${Math.random()}` }, ctx)),
     /** Puts another Agent to agent in `project`, which closes it to agents from elsewhere. */
     fence: (project: string) => place(project, (held, ctx) => held.makeThing({ kind: "pi.agent-to-agent.messages", name: "Agent to agent", input: { disabled: [] } }, ctx)),
-    /** The messages in a session that nobody but another agent sent. */
-    given: (session: string): Promise<string[]> => root(async (ctx) => {
+    /** The messages in a session that only another agent sent, or a plugin. */
+    given: (session: string, kind = "agent"): Promise<string[]> => root(async (ctx) => {
       const { items } = await (await talk(session, "read")(ctx)).entries({ limit: 100 }, ctx);
-      return (items as any[]).filter((entry) => entry.data?.author?.kind === "agent").map((entry) => JSON.stringify(entry.model));
+      return (items as any[]).filter((entry) => entry.data?.author?.kind === kind).map((entry) => JSON.stringify(entry.model));
     }),
     close: () => host.close(context),
   };
@@ -118,6 +123,12 @@ before(async () => {
     code = code.replace(line, () => `await haltAt(${JSON.stringify(point)});\n${line}`);
   }
   writeFileSync(join(plugin, "start.ts"), `import { haltAt } from "./halt.ts";\n${code}`);
+  let reports = readFileSync(join(plugin, "reports.ts"), "utf8");
+  for (const [point, line] of END_POINTS) {
+    assert.equal(reports.split(line).length, 2, `reports.ts has one line to halt at ${point}`);
+    reports = reports.replace(line, () => `await haltAt(${JSON.stringify(point)});\n${line}`);
+  }
+  writeFileSync(join(plugin, "reports.ts"), `import { haltAt } from "./halt.ts";\n${reports}`);
   writeFileSync(join(plugin, "halt.ts"), `import { readFileSync, writeFileSync } from "node:fs";
 export const haltAt = async (point: string) => {
   let asked = "";
@@ -163,7 +174,8 @@ describe("a crash in the middle of an agent's start", () => {
       await eventually("the halt", () => existsSync(`${halt}ed`));
       await kill();
       for (const file of [halt, `${halt}ed`]) rmSync(file);
-      assert.equal(model.of(task).filter(({ system }) => system.includes("ROLE-TASTER")).length, 0);
+      // Once it is decided its run may have begun.
+      if (!decided) assert.equal(model.of(task).filter(({ system }) => system.includes("ROLE-TASTER")).length, 0);
       await start();
       if (!decided) {
         await eventually("nothing left of it", async () => (await made()).length === 0);
@@ -226,5 +238,46 @@ describe("a crash in the middle of an agent's start", () => {
     await new Promise((resolve) => setTimeout(resolve, 5_000));
     assert.deepEqual(await there(), [session]);
     assert.equal((await page!.given(session)).length, 1);
+  });
+});
+
+describe("a crash around the end of a session that an agent started", () => {
+  let [foreman, orchard] = ["", ""];
+  before(async () => {
+    foreman = await page!.start("foreman", await page!.project("Shed"), "ends");
+    orchard = await page!.project("Meadow");
+    await page!.place(orchard, (place, ctx) => place.setRole({ party: { kind: "agent", session: foreman }, role: "editor" }, ctx));
+  });
+  const begin = (task: string) => page!.say(foreman, model.script(`return await tools.oppi__agents__agents__start(${JSON.stringify({ agent: "Taster", project: orchard, title: task, task, request: task })})`));
+  const told = async (task: string) => (await page!.given(foreman, "plugin")).filter((text) => text.includes(`“Taster: ${task}”`));
+  /** Told, and not again a while later. */
+  const once = async (task: string) => {
+    await eventually(`the end of ${task}`, async () => (await told(task)).length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const [first, ...others] = await told(task);
+    assert.deepEqual(others, []);
+    return first!;
+  };
+
+  for (const [index, [point]] of END_POINTS.entries())
+    it(`${point}: it is told once`, async () => {
+      const task = `end-${index}-`;
+      writeFileSync(halt, point);
+      await begin(task);
+      await eventually("the halt", () => existsSync(`${halt}ed`));
+      await kill();
+      for (const file of [halt, `${halt}ed`]) rmSync(file);
+      await start();
+      assert.match(await once(task), /is done\. Its last answer:.*Done\./);
+    });
+
+  it("while it works: its end is told once it has come", async () => {
+    const held = model.on("end-later-", { until: true, say: "Through a crash." });
+    await begin("end-later-");
+    await eventually("it works", () => model.of("end-later-").some(({ system }) => system.includes("ROLE-TASTER")));
+    await kill();
+    await start();
+    held.release();
+    assert.match(await once("end-later-"), /Through a crash\./);
   });
 });

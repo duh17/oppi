@@ -5,12 +5,15 @@ import { allow, type Caller, constant, type Ctx, defineFacet, deny, forbidden, t
 import { ServerRuntime, thingInterface, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { AgentsKind, Part } from "./contract.ts";
 import { Crew, type Mate } from "./crew.ts";
+import { serveFaces } from "./faces.server.ts";
 import type { Read, Saved as SavedAgent } from "./folder.ts";
 import { agentFor, listFor } from "./list.ts";
 import { refusal } from "./refusal.ts";
 import { Saved, serveSaved } from "./saved.ts";
+import { Leavings, serveReports } from "./reports.ts";
 import { serveStarter, Starter } from "./start.ts";
 import { serveStore, type StartRow, Store } from "./store.ts";
+import { workFor } from "./working.ts";
 
 /** Another at each start, so that nobody can try out what a revision is made of. */
 const SALT = randomUUID();
@@ -26,6 +29,8 @@ export default defineFacet((host, self) => {
   serveStore(host);
   serveSaved(host, self);
   serveStarter(host);
+  serveReports(host);
+  serveFaces(host);
 
   thingInterface(host, Part);
   thingServer(host, AgentsKind, {
@@ -36,6 +41,7 @@ export default defineFacet((host, self) => {
       const runtime = self.registry(ServerRuntime);
       const saved = self.registry(Saved);
       const starter = self.registry(Starter);
+      const store = self.get(Store, {});
       const read = async () => {
         if (saved.value === undefined) throw refusal(AWAY);
         return saved.value.read();
@@ -43,6 +49,11 @@ export default defineFacet((host, self) => {
       return {
         revision: () => self.derive([saved], ([now]) => createHash("sha256").update(`${SALT}${now?.last?.revision}`).digest("base64url")),
         list: async (_args, ctx) => listFor(runtime.value.host, await read(), personOf(caller, ctx), ctx as Ctx),
+        working: async (_args, ctx) => {
+          const by = personOf(caller, ctx) as Extract<PiRoamPrincipal, { kind: "person" }>;
+          const [starts, reports] = await Promise.all([store.all({}, ctx), store.reports({}, ctx)]);
+          return workFor(runtime.value.host, { starts, reports, saved: saved.value?.last ?? { agents: [] } }, by, ctx as Ctx);
+        },
         picture: async ({ agent }, ctx) => {
           const file = (await agentFor(runtime.value.host, await read(), agent, personOf(caller, ctx), ctx as Ctx))?.pictureFile;
           const picture = file === undefined ? undefined : await saved.value?.picture(file);
@@ -63,6 +74,7 @@ export default defineFacet((host, self) => {
   host.serve(Crew, ({ session }, principal, _admitted, self) => {
     const saved = self.registry(Saved);
     const starter = self.registry(Starter);
+    const leavings = self.registry(Leavings);
     const store = self.get(Store, {});
     const by = principal as Extract<PiRoamPrincipal, { kind: "worker" }>;
     /** The agent of that name, if this session may start it. One that it may not is refused as one that isn't there. */
@@ -86,6 +98,10 @@ export default defineFacet((host, self) => {
       subagent: async ({ agent, model, thinking }, ctx) => {
         const [found, starting] = await mate(agent, "subagent", ctx as Ctx);
         return starting.subagent(found, { model, thinking }, by, ctx as Ctx);
+      },
+      leaving: async (_args, ctx) => {
+        await leavings.value?.(session, ctx as Ctx);
+        return null;
       },
     };
   }, {

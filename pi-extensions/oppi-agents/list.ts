@@ -37,7 +37,7 @@ async function worksFor(host: Host, agents: readonly Saved[], by: PiRoamPrincipa
 }
 
 /** Those of `agents` that `by` may see: all for an Admin of Global, else those they may start somewhere now. */
-async function seenBy(host: Host, agents: readonly Saved[], by: PiRoamPrincipal, ctx: Ctx) {
+export async function seenBy(host: Host, agents: readonly Saved[], by: PiRoamPrincipal, ctx: Ctx) {
   const [admin, works] = await Promise.all([isAdmin(host, by, ctx), worksFor(host, agents, by, ctx)]);
   return { admin, works, seen: agents.filter(({ id }) => admin || works.get(id)!.projects.length > 0) };
 }
