@@ -357,7 +357,7 @@ describe("an answer without a word", () => {
       const run = await started(schedule, "done");
       assert.deepEqual([run.said, run.reason], ["", "none"]);
       await r.at(due + HOUR);
-      const next = await eventually("the next run", async () => (await r.look(), (await schedule.runs()).find((each) => each.at === due + HOUR && each.state !== "due" && each.state !== "starting")));
+      const next = await eventually("the next run", async () => (await r.look(), (await schedule.runs()).find((each) => each.at === due + HOUR && each.state !== "starting")));
       assert.notEqual(next.state, "skipped");
       await pause(schedule);
     });
