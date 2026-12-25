@@ -675,16 +675,6 @@
         }
       }
     },
-    "Asking First" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "先征求同意"
-          }
-        }
-      }
-    },
     "Assistant and user chat messages. Monospaced Messages sets them in your code font." : {
 
     },
@@ -1445,12 +1435,22 @@
     "Deselect these paths before saving, or restore them on the server." : {
 
     },
-    "Dictate straight to a server you choose: your own computer or a company’s service that speaks OpenAI’s transcription API. Set it up in App Settings > Voice & Dictation > Dictation Server. Oppi asks before the first recording goes there." : {
+    "More" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接用你选择的服务器听写：可以是你自己的电脑，也可以是某家公司的服务，只要支持 OpenAI 的转写 API。在 App Settings > Voice & Dictation > Dictation Server 中设置。首次把录音发送过去之前，Oppi 会征求你的同意。"
+            "value" : "更多"
+          }
+        }
+      }
+    },
+    "Dictate straight to your own server." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接用你自己的服务器听写。"
           }
         }
       }
@@ -1766,12 +1766,12 @@
         }
       }
     },
-    "GPX, KML, TCX and FIT files open as maps. A recorded activity also shows its distance, pace, climb and splits, with charts for heart rate, elevation and more where the file has them." : {
+    "GPX, KML, TCX and FIT files open as maps, with distance, pace and climb." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GPX、KML、TCX 和 FIT 文件会以地图打开。活动记录还会显示距离、配速、爬升和分段；如果文件中有心率、海拔等数据，也会显示相应图表。"
+            "value" : "GPX、KML、TCX 和 FIT 文件以地图打开，并显示距离、配速和爬升。"
           }
         }
       }
@@ -2373,12 +2373,12 @@
     "Only enabled servers load here. Web servers are called from your server, only to Allowed Hosts, and their sign-in stays there. Command servers run inside the VM, where the agent can read their settings; ones that use host secrets are blocked. A workspace Tools list hides MCP servers." : {
 
     },
-    "On an iPhone or iPad with LiDAR, tap + in a chat, then Scan Object. Oppi builds a 3D model on the device and attaches it to your message." : {
+    "Tap +, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在配备 LiDAR 的 iPhone 或 iPad 上，在聊天中点按 +，然后选择 Scan Object。Oppi 会在设备上生成 3D 模型，并附加到你的消息中。"
+            "value" : "点按 +，然后选择 Scan Object，即可发送 3D 模型。需要配备 LiDAR 的 iPhone 或 iPad。"
           }
         }
       }
@@ -2425,22 +2425,12 @@
     "Oppi downloads it from your servers again when needed." : {
 
     },
-    "Oppi now also asks before your server’s voice service first reads a message aloud. With oppi-server 0.61.0 or Pi Roam, it names the host an AI provider uses, asks again when that host changes, and asks when you switch a chat to a provider you have not allowed." : {
+    "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “%@”" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在服务器的语音服务首次朗读消息之前，Oppi 现在也会先询问。使用 oppi-server 0.61.0 或 Pi Roam 时，Oppi 还会说明 AI 提供商使用的主机，在主机变更后再次询问，并在你把聊天切换到尚未允许的提供商时询问。"
-          }
-        }
-      }
-    },
-    "Oppi now also shows your projects and chats from Pi Roam 1.10 or later. On your computer, write in a Pi Roam chat: “%@” When it shows a code for your phone, go to App Settings > Add Server here and tap Scan the Code from Pi Roam." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oppi 现在也能显示 Pi Roam（1.10 或更高版本）中的项目和聊天。在电脑上的 Pi Roam 聊天中输入：“%@”它显示手机配对码后，在本应用中前往 App Settings > 添加服务器，点按“扫描 Pi Roam 的配对码”。"
+            "value" : "Pi Roam 中的项目和聊天，现在也在 Oppi 中。在 Pi Roam 聊天中输入：“%@”"
           }
         }
       }
@@ -4118,16 +4108,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的新设备不显示代码。仅当它显示正在等待批准时才批准。"
-          }
-        }
-      }
-    },
-    "Your Own Dictation Server" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你自己的听写服务器"
           }
         }
       }

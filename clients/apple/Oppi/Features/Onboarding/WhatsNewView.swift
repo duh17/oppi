@@ -123,35 +123,28 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             icon: .piMark,
             iconColor: \.fg,
             title: String(localized: "Pi Roam"),
-            description: String(localized: "Oppi now also shows your projects and chats from Pi Roam 1.10 or later. On your computer, write in a Pi Roam chat: “\(OnboardingRoamCard.sentence)” When it shows a code for your phone, go to App Settings > Add Server here and tap Scan the Code from Pi Roam.")
-        ),
-        WhatsNewFeature(
-            id: "dictationServer",
-            icon: .icon(.role(.actionDictate)),
-            iconColor: \.purple,
-            title: String(localized: "Your Own Dictation Server"),
-            description: String(localized: "Dictate straight to a server you choose: your own computer or a company’s service that speaks OpenAI’s transcription API. Set it up in App Settings > Voice & Dictation > Dictation Server. Oppi asks before the first recording goes there.")
+            description: String(localized: "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “\(OnboardingRoamCard.sentence)”")
         ),
         WhatsNewFeature(
             id: "scanObject",
             icon: .icon(.symbol("cube.transparent")),
             iconColor: \.blue,
             title: String(localized: "Scan an Object"),
-            description: String(localized: "On an iPhone or iPad with LiDAR, tap + in a chat, then Scan Object. Oppi builds a 3D model on the device and attaches it to your message.")
+            description: String(localized: "Tap +, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR.")
         ),
         WhatsNewFeature(
             id: "activityMaps",
             icon: .icon(.symbol("map")),
             iconColor: \.cyan,
             title: String(localized: "Activity Files as Maps"),
-            description: String(localized: "GPX, KML, TCX and FIT files open as maps. A recorded activity also shows its distance, pace, climb and splits, with charts for heart rate, elevation and more where the file has them.")
+            description: String(localized: "GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.")
         ),
         WhatsNewFeature(
-            id: "askingFirst",
-            icon: .icon(.role(.actionAllow)),
-            iconColor: \.green,
-            title: String(localized: "Asking First"),
-            description: String(localized: "Oppi now also asks before your server’s voice service first reads a message aloud. With oppi-server 0.61.0 or Pi Roam, it names the host an AI provider uses, asks again when that host changes, and asks when you switch a chat to a provider you have not allowed.")
+            id: "more",
+            icon: .icon(.role(.actionMore)),
+            iconColor: \.comment,
+            title: String(localized: "More"),
+            description: String(localized: "Dictate straight to your own server.")
         ),
     ]
 

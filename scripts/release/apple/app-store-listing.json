@@ -50,19 +50,12 @@
   },
   "appStoreVersionLocalization": {
     "whatsNew": [
-      "Oppi now works with Pi Roam, a program that runs agents on your own computer.",
+      "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “Install the plugin npm:oppi-roam and set up Oppi on my phone.”",
       "",
-      "To start, write in a Pi Roam chat: “Install the plugin npm:oppi-roam and set up Oppi on my phone.” The agent sets it up and opens a card with a code to scan. Settings > Oppi in Pi Roam shows one too. If you already use Oppi, scan it under App Settings > Add Server.",
-      "",
-      "• Pi Roam: your projects, chats and files are on your iPhone and iPad, and so are the questions your agents ask. With the Schedules plugin, your schedules are too.",
-      "• Oppi server: if you run one, it goes on working and keeps its chats. Please update it to 0.61.0, which fixes security problems.",
-      "• Asking first: with an updated server, Oppi asks again when a model provider moves to another address. It also asks before a server's voice service first reads a message aloud.",
-      "• Files: when a save is refused, Oppi says so and keeps your text. You choose which version stays.",
-      "• Locks: archiving, deleting or stopping a locked chat asks for Face ID or your passcode first. A lock also covers the chats its agents started.",
-      "• Connection: a computer that can't be reached says Offline, and Oppi connects again by itself.",
-      "• Phone tools, off until you turn them on: an agent on an Oppi server can read your calendar or add an event once you allow it.",
-      "• Dictation: you can use a transcription server of your own choice. Oppi names it and asks before the first recording. A list of your own words helps it spell names.",
-      "• Web pages an agent made, 3D scenes included, open in a closed-off viewer. Such a page can load known code libraries; it reaches the rest of the internet only if you allow it."
+      "• Scan an object with LiDAR and send it as a 3D model.",
+      "• GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.",
+      "• More: dictate straight to your own server.",
+      "• If you run an Oppi server, please update it to 0.61.0: it fixes security problems."
     ],
     "keywords": "pi,coding,agent,terminal,developer,programming,code review,git,ssh,self-hosted,remote,llm,schedule",
     "promotionalText": "Your Pi Roam projects and chats, on your iPhone and iPad. Follow the work on your own computer, answer questions and start something new while you are away.",
