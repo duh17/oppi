@@ -35,6 +35,13 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
         }
     }
     private var leadingConstraint: NSLayoutConstraint?
+    /// Right under its card's head, whose own inset is room enough.
+    var followsHead = false {
+        didSet { topConstraint?.constant = followsHead ? 0 : Self.top }
+    }
+    private var topConstraint: NSLayoutConstraint?
+    /// Below the section's rounded corner, which clips a first heading's opening glyph.
+    private static let top: CGFloat = 12
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -46,9 +53,10 @@ final class PluginScreenMarkdownCell: UICollectionViewListCell, LiveDocumentHost
         contentView.addSubview(stack)
         let leading = stack.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor)
         leadingConstraint = leading
+        let top = stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.top)
+        topConstraint = top
         NSLayoutConstraint.activate([
-            // Below the section's rounded corner, which clips a first heading's opening glyph.
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            top,
             leading,
             stack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),

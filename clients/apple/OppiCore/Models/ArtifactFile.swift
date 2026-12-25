@@ -71,9 +71,11 @@ extension ArtifactFile {
         case .clip: "Clip"
         case .sound: "Sound"
         case .page: "Web page"
-        case .document, .table: "Document"
+        case .document: "Document"
+        case .table: "Table"
         case .diff: "Changes"
-        case .model, .file: nil
+        case .model: "3D model"
+        case .file: nil
         }
     }
 

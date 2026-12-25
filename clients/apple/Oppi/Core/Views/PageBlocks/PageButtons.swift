@@ -125,8 +125,8 @@ enum PageButtonStyle {
 }
 
 /// A card's or a page's buttons for one width: two short ones side by side, the main one last; any
-/// others under each other in their order, and always so at the accessibility text sizes. Each
-/// button's reason stands right under it.
+/// others under each other, the main one first and the rest in their order, and always so at the
+/// accessibility text sizes. Each button's reason stands right under it.
 final class PageButtonsView: UIStackView {
     /// The buttons, for a cell whose own element lies over its content.
     private(set) var controls: [UIButton] = []
@@ -136,6 +136,7 @@ final class PageButtonsView: UIStackView {
         style: SettingsStyle = .current
     ) {
         super.init(frame: .zero)
+        let buttons = buttons.filter { $0.meaning == .main } + buttons.filter { $0.meaning != .main }
         let made = buttons.map { PageButtonStyle.button($0, on: ground, style: style) }
         let beside = !buttons.contains { $0.reason != nil }
             && Self.standBeside(made.map(\.intrinsicContentSize.width), in: width, isLarge: isLarge)

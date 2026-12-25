@@ -521,6 +521,20 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         pageObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    /// Draws the title large over the list, or small in the bar. A large title shows nothing where the
+    /// system puts the bar on a vertical edge, so the title stays small there. `SystemVerticalBar` reads the
+    /// trait the chat's rail items use, and a trait change re-runs a page's `updateProperties()`, which calls this.
+    func showLargeTitle(_ wanted: Bool) {
+        let large = wanted && !SystemVerticalBar.traitIsActive(traitCollection)
+        // The bar's own flag, not the item's mode, is what makes a large title
+        // draw; it has to be set on the first pass too, where the mode already
+        // matches the one `init` set.
+        if large { navigationController?.navigationBar.prefersLargeTitles = true }
+        let mode: UINavigationItem.LargeTitleDisplayMode = large ? .always : .inline
+        guard navigationItem.largeTitleDisplayMode != mode else { return }
+        navigationItem.largeTitleDisplayMode = mode
+    }
+
     // MARK: - Page hooks
 
     /// The sections and rows the page shows now.

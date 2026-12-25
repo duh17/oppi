@@ -80,6 +80,7 @@ final class LiveStreamViewController: UIViewController {
         self.controls = controls
         super.init(nibName: nil, bundle: nil)
         title = player.name
+        navigationItem.largeTitleDisplayMode = .never
     }
 
     @available(*, unavailable)

@@ -40,6 +40,8 @@ struct AskOptionState {
     var style = AskAnswerStyle.pick
     var colors: ComposerThemeColors
     var access: MarkdownResourceAccess = .empty
+    /// What the answer is filled with; nil on a card, which shows through.
+    var surface: UIColor?
 }
 
 /// An option as a control: a tap chooses it, a tap on its file or on "View details" opens it large.
@@ -114,7 +116,7 @@ class AskOptionControl: UIControl {
 
     fileprivate func applyFill() {
         guard let state = shown else { return }
-        backgroundColor = AskStyle.answerFill(isPicked: state.isPicked, isHighlighted: isHighlighted, state.colors)
+        backgroundColor = AskStyle.answerFill(isPicked: state.isPicked, isHighlighted: isHighlighted, on: state.surface, state.colors)
     }
 
     fileprivate func applyAccessibility() {
@@ -482,6 +484,8 @@ final class AskOptionListView: UIView {
 
     var onTap: ((AskOption) -> Void)?
     var onOpen: ((AskOption) -> Void)?
+    /// Behind each answer where no card is; set before `apply`.
+    var surface: UIColor?
 
     private let density: AskOptionDensity
     private let stack = UIStackView()
@@ -555,7 +559,8 @@ final class AskOptionListView: UIView {
                 isMultiSelect: question.multiSelect,
                 style: content.style,
                 colors: content.colors,
-                access: content.access
+                access: content.access,
+                surface: surface
             )
             switch control {
             case let tile as AskOptionTileView: tile.apply(option: option, width: tileWidth, state: state)

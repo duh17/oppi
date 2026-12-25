@@ -143,6 +143,81 @@ struct PluginScreenCardsTests {
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(700)) { screen.acts.isEmpty })
     }
 
+    @Test("an answer Undo follows asks nothing first; one that leaves at once still asks")
+    func undoIsAskedNoQuestion() async throws {
+        let screen = try Screen(undoTime: .seconds(60))
+        defer { hideTestWindow(screen.window) }
+        let confirm = #""role":"destructive","confirm":{"title":"Really?","button":"Do it"}"#
+        try await screen.draw(try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"title":"Asks","sections":[
+          {"id":"held","card":true,"rows":[{"kind":"item","id":"a","title":"Sow?"},{"kind":"button","id":"decline","title":"Decline","action":"decline","undo":true,\#(confirm)}]},
+          {"id":"now","card":true,"rows":[{"kind":"item","id":"b","title":"Beds"},{"kind":"button","id":"clear","title":"Clear","action":"clear",\#(confirm)}]}]}
+        """#.utf8)))
+        try screen.tap("held", "decline")
+        #expect(await screen.shows { screen.button("held", "decline", ".undo") != nil })
+        #expect(screen.alert == nil)
+        try screen.tap("now", "clear")
+        #expect(await screen.shows { screen.alert?.title == "Really?" })
+        #expect(screen.acts.isEmpty && screen.button("now", "clear", ".undo") == nil)
+        screen.alert?.dismiss(animated: false)
+    }
+
+    /// An act with both `confirm` and `undo` never goes with neither a question nor an Undo to be seen.
+    @Test("a tile, which has no place for Undo, still asks; the same item as a row shows Undo", arguments: ["tiles", "rows"], ["menu", "actions"])
+    func aTileStillAsks(layout: String, from: String) async throws {
+        let screen = try Screen(undoTime: .seconds(60))
+        defer { hideTestWindow(screen.window) }
+        let layoutField = layout == "tiles" ? #""layout":"tiles","# : ""
+        try await screen.draw(try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"title":"Beds","sections":[{"id":"beds",\#(layoutField)"rows":[{"kind":"item","id":"north","title":"North",
+          "\#(from)":[{"id":"clear","title":"Clear","undo":true,"role":"destructive","confirm":{"title":"Really?","button":"Do it"}}]}]}]}
+        """#.utf8)))
+        let row = try #require(screen.page.content?.sections.first?.rows.first)
+        #expect((screen.page.tileDrawing(of: "north") != nil) == (layout == "tiles"))
+        let act = try #require(screen.page.itemAccessibilityActions(row, section: "beds").first { $0.name == "Clear" })
+        #expect(act.actionHandler?(act) == true)
+        if layout == "tiles" {
+            #expect(await screen.shows { screen.alert?.title == "Really?" })
+            #expect(screen.page.held.isEmpty && screen.acts.isEmpty)
+            screen.alert?.dismiss(animated: false)
+        } else {
+            #expect(await screen.shows { screen.button("beds", "north", ".undo") != nil })
+            #expect(screen.alert == nil)
+        }
+        guard from == "menu" else { return }
+        // The same by a long press.
+        screen.page.held = [:]
+        #expect(await screen.shows { screen.alert == nil })
+        let menu = try #require(screen.page.itemContextMenu(for: "north"))
+        let element = try #require(menu.children.compactMap { $0 as? UIAction }.first { $0.title == "Clear" })
+        element.performWithSender(nil, target: nil)
+        #expect(await screen.shows { layout == "tiles" ? screen.alert?.title == "Really?" : screen.button("beds", "north", ".undo") != nil })
+        #expect(screen.acts.isEmpty)
+        screen.alert?.dismiss(animated: false)
+    }
+
+    @Test("an answer of a floating button that stands in a card shows its Undo in the foot, one by a swipe in the card")
+    func aCardsFloatingButtonShowsUndo() async throws {
+        let screen = try Screen(undoTime: .seconds(60))
+        defer { hideTestWindow(screen.window) }
+        let decline = #""title":"Decline","undo":true,"role":"destructive","confirm":{"title":"Really?","button":"Do it"}"#
+        try await screen.draw(try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"title":"Asks","foot":["no"],"sections":[{"id":"ask","card":true,"rows":[
+          {"kind":"item","id":"head","title":"Sow?","actions":[{"id":"decline",\#(decline)}]},{"kind":"button","id":"no","action":"decline",\#(decline)}]}]}
+        """#.utf8)))
+        try screen.tap("ask", "no")
+        #expect(await screen.shows { screen.button("ask", "no", ".undo") != nil })
+        let (undo, foot) = (try #require(screen.button("ask", "no", ".undo")), try #require(screen.page.foot))
+        #expect(screen.alert == nil && undo.isDescendant(of: foot))
+        try screen.tap("ask", "no", ".undo")
+        #expect(await screen.shows { screen.button("ask", "no") != nil && screen.page.held.isEmpty })
+        let head = try #require(screen.page.content?.sections.first?.head)
+        let swipe = try #require(screen.page.itemAccessibilityActions(head, section: "ask").first { $0.name == "Decline" })
+        #expect(swipe.actionHandler?(swipe) == true)
+        #expect(await screen.shows { screen.button("ask", "head", ".undo") != nil })
+        #expect(screen.alert == nil && screen.acts.isEmpty)
+    }
+
     @Test("leaving the page sends what it holds, and its watch ends after that")
     func leavingSendsIt() async throws {
         let screen = try Screen(undoTime: .seconds(60))
@@ -433,6 +508,34 @@ struct PluginScreenCardsTests {
         #expect(headline?.numberOfLines == 0)
         let titles = screen.page.collectionView.visibleCells.flatMap { $0.descendants(of: UILabel.self) }.compactMap(\.text)
         #expect(!titles.contains("Schedules · Website"), "The card says it itself")
+    }
+
+    @Test("the main choice stands right in a pair and first in a stack, and each choice answers for itself", arguments: [true, false])
+    func theMainChoicesPlace(isSentFirst: Bool) async throws {
+        let screen = try Screen(undoTime: .milliseconds(20))
+        defer { hideTestWindow(screen.window) }
+        func card(_ id: String, _ main: String, _ other: String) -> String {
+            let button = { (row: String, title: String, more: String) in #"{"kind":"button","id":"\#(id).\#(row)","title":"\#(title)","action":"answer","undo":true\#(more)}"# }
+            let main = button("main", main, #","as":"main""#), other = button("other", other, "")
+            return #"{"id":"\#(id)","card":true,"rows":[{"kind":"item","id":"\#(id).head","title":"It failed"},\#((isSentFirst ? [main, other] : [other, main]).joined(separator: ","))]}"#
+        }
+        let long = "Run it again from the start with the same words"
+        let page = #"{"title":"Asks","sections":[\#(card("pair", "Run again", "Leave it")),\#(card("stack", long, "Leave it as it is"))]}"#
+        try await screen.draw(try JSONDecoder().decode(JSONValue.self, from: Data(page.utf8)))
+        func frame(_ section: String, _ row: String) throws -> CGRect {
+            let button = try #require(screen.button(section, "\(section).\(row)"))
+            return button.convert(button.bounds, to: screen.window)
+        }
+        let (run, leave) = (try frame("pair", "main"), try frame("pair", "other"))
+        #expect(run.midY == leave.midY && leave.maxX < run.minX, "\(leave) \(run)")
+        #expect(try frame("stack", "main").maxY < frame("stack", "other").minY)
+        // What stands right, and what stands first, is what its title says.
+        #expect(screen.button("pair", "pair.main")?.accessibilityLabel == "Run again" && screen.button("stack", "stack.main")?.accessibilityLabel == long)
+        for (section, row) in [("pair", "pair.main"), ("stack", "stack.other")] {
+            try screen.tap(section, row)
+            #expect(await screen.shows { screen.actedRows.last == row }, "\(screen.actedRows)")
+        }
+        #expect(screen.actedRows == ["pair.main", "stack.other"])
     }
 
     @Test("one main button a card: a second is a normal one, and so is a word this app does not know")

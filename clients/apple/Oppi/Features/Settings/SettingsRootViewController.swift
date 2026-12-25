@@ -58,7 +58,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         self.cohereModels = cohereModels
         self.isLocal = isLocal
         // App Settings is the root of its pages, so it keeps the large title
-        // the shell used to give it. `applyTitleDisplayMode` drops it where the
+        // the shell used to give it. `showLargeTitle` drops it where the
         // system puts the bar on a vertical edge.
         super.init(title: String(localized: "Settings"), listIdentifier: "settings.list", scope: .device, headers: true, largeTitle: true)
         traitOverrides.appRootEnvironment = root
@@ -73,7 +73,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         // Clear Local Cache on the Storage page writes nothing this screen
         // observes, so the cache size is measured again on the way back.
         refreshCacheSize()
-        applyTitleDisplayMode()
+        showLargeTitle(true)
         super.viewWillAppear(animated)
     }
 
@@ -87,22 +87,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         }
     }
 
-    /// A large title shows nothing where the system puts the bar on a vertical
-    /// edge, so the title stays inline there. `SystemVerticalBar` reads the trait
-    /// the chat's rail items use, and a trait change re-runs this pass.
-    private func applyTitleDisplayMode() {
-        let large = !SystemVerticalBar.traitIsActive(traitCollection)
-        // The bar's own flag, not the item's mode, is what makes a large title
-        // draw; it has to be set on the first pass too, where the mode already
-        // matches the one `init` set.
-        if large { navigationController?.navigationBar.prefersLargeTitles = true }
-        let mode: UINavigationItem.LargeTitleDisplayMode = large ? .always : .never
-        guard navigationItem.largeTitleDisplayMode != mode else { return }
-        navigationItem.largeTitleDisplayMode = mode
-    }
-
     override func updateProperties() {
-        applyTitleDisplayMode()
+        showLargeTitle(true)
         super.updateProperties()
     }
 

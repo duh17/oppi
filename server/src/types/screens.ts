@@ -291,7 +291,8 @@ export interface ScreenConfirm {
 /**
  * A button: an action of the plugin's, or a web page. `undo`: the app holds the tap for 5 seconds with
  * an Undo in its place, and sends it when they are over, the person leaves the page or the app goes
- * to the background; an app from before it sends at once. `symbol` stands before its title.
+ * to the background; an app from before it sends at once. It then asks no `confirm`, which an app from
+ * before `undo` still does. `symbol` stands before its title.
  */
 export interface ScreenButtonRow extends ScreenRowBase {
   kind: "button";

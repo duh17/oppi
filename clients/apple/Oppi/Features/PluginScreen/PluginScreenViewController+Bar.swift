@@ -1,7 +1,15 @@
 import UIKit
 
-// A plugin page's bar: Edit, its server's pill, its own buttons, its holder's … menu, and Close.
+// A plugin page's bar: its title's size, Edit, its server's pill, its own buttons, its holder's … menu, and Close.
 extension PluginScreenViewController {
+    /// A destination of its own that is a list has its title large over it. A page about one thing, a form, a
+    /// document and one with a switcher under the bar keep it small.
+    var hasLargeTitle: Bool {
+        guard showsHost, !switcherInBand, !SystemVerticalBar.traitIsActive(traitCollection) else { return false }
+        guard let content else { return true }
+        return content.foot == nil && content.submit == nil && !content.sections.contains(where: isDocument)
+    }
+
     /// Edit, or Done while editing; off while Done's order is on its way, and while a search
     /// shows only some of the items.
     func updatedEditItem() -> UIBarButtonItem {

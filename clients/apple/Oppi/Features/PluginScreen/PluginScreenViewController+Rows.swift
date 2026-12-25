@@ -76,7 +76,7 @@ extension PluginScreenViewController {
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addAction(UIAction { [weak self, weak button] _ in
             self?.ask(
-                action.confirm, destructive: action.role == "destructive", identifier: "\(id).action.confirm", anchor: button
+                action.question, destructive: action.role == "destructive", identifier: "\(id).action.confirm", anchor: button
             ) { self?.answer(action.id, title: action.title, undo: action.undo == true, row: row.id, section: section) }
         }, for: .primaryActionTriggered)
         return button
@@ -106,7 +106,7 @@ extension PluginScreenViewController {
         if let url = row.url { return openURL(url) }
         guard let action = row.action else { return }
         ask(
-            row.confirm, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
+            row.question, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
             anchor: indexPath(for: row.id).flatMap(collectionView.cellForItem(at:))
         ) { [weak self] in
             self?.answer(action, title: row.title ?? "", undo: row.undo == true, row: row.id, section: section)
@@ -192,7 +192,7 @@ extension PluginScreenViewController {
                 done(false)
                 guard let self else { return }
                 ask(
-                    action.confirm, destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
+                    question(before: action, on: item), destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
                     anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
                 ) { [weak self] in
                     self?.answer(action.id, title: action.title, undo: action.undo == true, row: row.id, section: section)
@@ -282,6 +282,7 @@ extension PluginScreenViewController {
                 sessionId: nil, workspaceRuntime: nil
             ).markdownResourceAccess(api: api, audioPlayer: connection?.audioPlayer)
         }
+        cell.followsHead = followsHead(row, in: section)
         cell.configure(
             row, identifier: identifier(row.id, in: section), access: access ?? .empty,
             themeID: ThemeRuntimeState.currentThemeID()
@@ -318,6 +319,13 @@ extension PluginScreenViewController {
         }
         guard let (row, section) = locate(id), let action = row.action else { return }
         act(action, row: id, section: section, values: [PluginScreenValue(field: id, value: value)])
+    }
+
+    /// What is asked before `action` runs on `row`: nothing where Undo follows in its place. A header's action
+    /// (no row), a tile and a session card have no such place.
+    func question(before action: PluginScreenRow.ItemAction, on row: String?) -> PluginScreenRow.Confirm? {
+        guard let row, tileDrawing(of: row) == nil else { return action.confirm }
+        return action.question
     }
 
     /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button

@@ -201,14 +201,14 @@ A section with `card: true` is one card about one thing. An `item` that comes fi
 | `artifacts` | item | Up to 6 files, `{ file, name, session?, size?, kind?, rev? }`. Pictures and clips show small, and a tap opens any file large. `file` is an absolute path on the server's computer, or with `session` a path in that chat's folder |
 | `as` | button, action | What the button means: `main` (one a card), `normal`, `quiet` or `careful`. The app picks the look. Give `careful` the `role: "destructive"` too |
 | `symbol` | button | A symbol before the title |
-| `undo` | button, action | The app holds the tap for 5 seconds with **Undo** in its place. It then sends it once, or as soon as the person leaves the page or the app. Without a connection it waits up to 10 minutes, then tells the person that it was not sent |
+| `undo` | button, action | The app holds the tap for 5 seconds with **Undo** in its place. It then sends it once, or as soon as the person leaves the page or the app. Without a connection it waits up to 10 minutes, then tells the person that it was not sent. It asks no `confirm` first, since Undo follows |
 | `open` | choice | Every option in sight, with its `why`, `recommended` and `file`. An option whose `value` is empty stands for none and is not shown |
 | `several` | open choice | Any number may be picked; `value` is the list of picked ones. Each option is a switch whose id is its `value`: a form sends `true` or `false` under it. Only an app that draws cards can show it or send such a form. An Oppi server does not tell a view which app is asking, so use a `toggle` for each option there |
 | `foot` | page | Up to 2 buttons, by row id, that float over the end of the page. A form's `submit` floats there too and counts as one |
 | `submit.requiresAny` | form | Row ids. Submit is off until one of them holds an answer: a field words, a toggle on, a choice a pick. An older app ignores it, so check the values in the action too |
 | `noteCount` | page | Makes the page's `note` the heading of its first card, with this number |
 
-Two short buttons stand side by side, long ones under each other. A `footnote` text right after a button is that button's reason. Put a button that gives consent after the whole text, never in `foot`. An app from before cards shows the same rows as a list and sends an `undo` button's tap at once.
+Two short buttons stand side by side, the main one on the right; long ones stand under each other, the main one first. A `footnote` text right after a button is that button's reason. Put a button that gives consent after the whole text, never in `foot`. An app from before cards shows the same rows as a list and sends an `undo` button's tap at once.
 
 ## Collections
 

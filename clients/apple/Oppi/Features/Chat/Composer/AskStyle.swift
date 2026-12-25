@@ -115,7 +115,7 @@ enum AskStyle {
     static func surface(_ colors: ComposerThemeColors) -> UIColor? {
         var white: CGFloat = 0
         colors.bg.getWhite(&white, alpha: nil)
-        return colors.bg.mixedWithWhite(white > 0.5 ? 0.65 : 0.11)
+        return colors.bg.mixed(with: .white, white > 0.5 ? 0.65 : 0.11)
     }
     static func hairline(_ colors: ComposerThemeColors) -> UIColor { colors.comment.withAlphaComponent(0.22) }
 
@@ -146,9 +146,10 @@ enum AskStyle {
         outline(layer, corner: corner, width: width, color: isPicked ? colors.blue : outlineColor(colors))
     }
 
-    static func answerFill(isPicked: Bool, isHighlighted: Bool, _ colors: ComposerThemeColors) -> UIColor {
-        if isHighlighted { return colors.comment.withAlphaComponent(0.14) }
-        return isPicked ? colors.blue.withAlphaComponent(0.08) : .clear
+    /// `surface`: the opaque fill an answer has where no card is behind it.
+    static func answerFill(isPicked: Bool, isHighlighted: Bool, on surface: UIColor? = nil, _ colors: ComposerThemeColors) -> UIColor {
+        let (tint, amount): (UIColor, CGFloat) = isHighlighted ? (colors.comment, 0.14) : (colors.blue, isPicked ? 0.08 : 0)
+        return surface?.mixed(with: tint, amount) ?? tint.withAlphaComponent(amount)
     }
 
     /// Around the field for own words on a page of its own.
@@ -256,10 +257,12 @@ enum AskStyle {
 }
 
 private extension UIColor {
-    func mixedWithWhite(_ amount: CGFloat) -> UIColor {
+    func mixed(with other: UIColor, _ amount: CGFloat) -> UIColor {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        func mixed(_ value: CGFloat) -> CGFloat { value + (1 - value) * amount }
-        return UIColor(red: mixed(red), green: mixed(green), blue: mixed(blue), alpha: alpha)
+        var toRed: CGFloat = 0, toGreen: CGFloat = 0, toBlue: CGFloat = 0
+        other.getRed(&toRed, green: &toGreen, blue: &toBlue, alpha: nil)
+        func mixed(_ value: CGFloat, _ other: CGFloat) -> CGFloat { value + (other - value) * amount }
+        return UIColor(red: mixed(red, toRed), green: mixed(green, toGreen), blue: mixed(blue, toBlue), alpha: alpha)
     }
 }

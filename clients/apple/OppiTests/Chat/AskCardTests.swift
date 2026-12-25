@@ -510,6 +510,44 @@ struct AskCardTests {
         #expect(AskOptionDetailViewController.markdown(of: option(.document)) == "[Open it](art/a b.mp4)")
     }
 
+    @Test("A table or a PDF seen large leaves the option its name and reason", arguments: ["beds.csv", "plan.pdf"])
+    func largeFileKeepsTheWords(name: String) async throws {
+        let isTable = name.hasSuffix("csv")
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400)).pdfData { context in
+            context.beginPage()
+            ("Beds" as NSString).draw(at: .zero)
+        }
+        let table = Data("Bed,Plants\nNorth,12\nEast,8\n".utf8)
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard request.url?.path == "/files/current" else { return nil }
+            return try mockBinaryResponse(contentType: isTable ? "text/csv" : "application/pdf", body: isTable ? table : pdf, for: request)
+        })
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(readyServerId: "sha256:large", apiClient: makeTestURLProtocolClient(host: "ask-large.test"))
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        window.traitOverrides.appRootEnvironment = root
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        let option = AskOption(value: "a", label: "Counted beds", recommended: true, file: Self.file(.document, name), why: "Every bed with its plants")
+        let detail = try #require(AskOptionDetailViewController.present(
+            option: option, question: AskQuestion(id: "q", question: "Which?", options: [option], multiSelect: false), colors: .placeholder,
+            resourceAccess: MarkdownResourceAccess(identity: .init(serverID: "sha256:large", workspaceID: "w", sessionID: "s")),
+            isSelected: { _ in false }, from: presenter, onChoose: { _ in }
+        ))
+        func all<T: UIView>(_ type: T.Type, in view: UIView) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) } }
+        #expect(await waitForMainActorCondition(timeout: .seconds(8)) {
+            window.layoutIfNeeded()
+            return isTable ? !all(DelimitedTableRenderView.self, in: detail.view).isEmpty : all(ReviewCommentPDFView.self, in: detail.view).first?.document != nil
+        }, "The file never showed")
+        detail.view.layoutIfNeeded()
+        for words in ["Counted beds", "Recommended \u{00B7} Every bed with its plants"] {
+            let label = try #require(all(UILabel.self, in: detail.view).first { ($0.text ?? $0.attributedText?.string) == words }, "no \(words)")
+            #expect(label.bounds.height >= label.font.lineHeight - 1, "\(words): \(label.bounds)")
+        }
+    }
+
     @Test("Words that grow after they were measured push the card, and are shown whole")
     func contextGrowsLater() async throws {
         let gate = AsyncGate()

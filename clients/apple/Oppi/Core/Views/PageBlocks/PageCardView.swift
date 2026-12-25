@@ -36,6 +36,8 @@ enum PageCardView {
     static let insets = NSDirectionalEdgeInsets(top: 14, leading: 0, bottom: 14, trailing: 0)
     /// Before the buttons, or what stands in their place.
     static let buttonGap: CGFloat = 14
+    /// Between the lines of its words.
+    static let lineGap: CGFloat = 6
     private static let signWidth: CGFloat = 26
 
     /// `state`'s symbol in its colour, for the headline's first line.
@@ -105,7 +107,7 @@ enum PageCardView {
         } ?? title
         var lines: [UIView] = source.map { [beside($0, time), led] } ?? [beside(led, time)]
         if let reason, !reason.isEmpty { lines.append(ControlRowViews.label(reason, style: .body, color: style.value)) }
-        return ControlRowViews.stack(lines, spacing: 6)
+        return ControlRowViews.stack(lines, spacing: lineGap)
     }
 
     /// A symbol sits on the headline's baseline; a mark that is drawn, not set, has none.

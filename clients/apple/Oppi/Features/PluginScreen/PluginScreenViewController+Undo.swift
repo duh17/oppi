@@ -30,9 +30,9 @@ extension PluginScreenViewController {
     /// The answer held for what `section` is about.
     func heldAnswer(in section: String) -> PluginScreenHeldAnswer? { held[answerScope(of: section)] }
 
-    /// The answer held for the whole page, which its foot shows when it was given there.
+    /// The answer given by a button of the foot, which shows it whatever its button's section settles.
     var heldInFoot: PluginScreenHeldAnswer? {
-        held[Self.pageScope].flatMap { footIds.contains($0.row) ? $0 : nil }
+        held.values.first { footIds.contains($0.row) }
     }
 
     /// Takes the person's answer: sends it now, or with `undo` holds it first.

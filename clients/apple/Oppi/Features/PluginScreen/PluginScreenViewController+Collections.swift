@@ -54,7 +54,7 @@ extension PluginScreenViewController {
                 ) { [weak self] _ in
                     guard let self else { return }
                     ask(
-                        action.confirm, destructive: destructive, identifier: "\(identifier).menu.\(action.id).confirm",
+                        question(before: action, on: row), destructive: destructive, identifier: "\(identifier).menu.\(action.id).confirm",
                         anchor: row.flatMap(indexPath(for:)).flatMap(collectionView.cellForItem(at:))
                     ) { [weak self] in
                         guard let row, action.undo == true else {
@@ -133,7 +133,7 @@ extension PluginScreenViewController {
                 let name = (path + [action.title]).joined(separator: ", ")
                 return [UIAccessibilityCustomAction(name: name) { [weak self] _ in
                     guard let self else { return false }
-                    ask(action.confirm, destructive: action.role == "destructive", identifier: "\(row).menu.\(action.id).confirm", anchor: nil) { [weak self] in
+                    ask(question(before: action, on: row), destructive: action.role == "destructive", identifier: "\(row).menu.\(action.id).confirm", anchor: nil) { [weak self] in
                         self?.answer(action.id, title: action.title, undo: action.undo == true, row: row, section: section, values: values)
                     }
                     return true

@@ -369,6 +369,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         var fullSwipe: Bool?
         /// The app holds it a few seconds, with Undo in its place.
         var undo: Bool?
+        /// What is asked before it runs: nothing where Undo follows.
+        var question: Confirm? { undo == true ? nil : confirm }
 
         private enum CodingKeys: String, CodingKey {
             case id, title, symbol, role, meaning = "as", confirm, disabled, fullSwipe, undo
@@ -437,6 +439,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var meaning: String?
     /// A button the app holds a few seconds, with Undo in its place.
     var undo: Bool?
+    /// What is asked before a button runs: nothing where Undo follows.
+    var question: Confirm? { undo == true ? nil : confirm }
     /// A choice whose options are all in sight.
     var open: Bool?
     /// An open choice of any number: each option is a switch of its own, by its `value`.

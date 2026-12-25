@@ -75,6 +75,7 @@ extension PluginScreenViewController {
             // A project's picture that arrived, and a connection its files are read over.
             AnyHashable(locate(item)?.row.from?.placeIcon.map { ServerPlaceRows.image($0, symbol: nil, assets: connection?.iconAssetCache).hash }),
             AnyHashable(connection?.apiClient != nil),
+            AnyHashable(section(of: item).flatMap { wordsFollowHead($0.section) }),
         ])
     }
 
@@ -83,7 +84,7 @@ extension PluginScreenViewController {
     private func showsHeldAnswer(_ held: PluginScreenHeldAnswer, item: String, in section: PluginScreenPage.Section) -> Bool {
         let inBlock = [item] + (blocks[item] ?? []).map(\.id)
         guard section.card == true, held.row == section.head?.id else { return inBlock.contains(held.row) }
-        let buttons = section.rows.last { isMeantButton($0, in: section) }?.id
+        let buttons = section.rows.last { isMeantButton($0, in: section) && !footIds.contains($0.id) }?.id
         return buttons.map(inBlock.contains) ?? (section.head?.id == item)
     }
 
@@ -166,7 +167,9 @@ extension PluginScreenViewController {
             cell.trailingControls = controls
             cell.accessibilityElements = [cell.element] + spoken + controls
         }
-        cell.contentConfiguration = ControlViewContent(insets: isHead || section.card == true ? PageCardView.insets : .init(top: 4, leading: 0, bottom: 4, trailing: 0)) {
+        var insets = isHead || section.card == true ? PageCardView.insets : .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+        if isHead, wordsFollowHead(section) != nil { insets.bottom = PageCardView.lineGap }
+        cell.contentConfiguration = ControlViewContent(insets: insets) {
             let stack = ControlRowViews.stack([], spacing: 0)
             if let words { stack.addArrangedSubview(words()) }
             for (view, gap) in parts {
@@ -207,6 +210,28 @@ extension PluginScreenViewController {
     }
 
     // MARK: - Heading
+
+    /// The formatted words right under a card's head, by id: they read as its next lines.
+    func wordsFollowHead(_ section: PluginScreenPage.Section) -> String? {
+        guard section.head != nil, let next = section.rows.dropFirst().first, drawnKind(next) == "markdown" else { return nil }
+        return next.id
+    }
+
+    func followsHead(_ row: PluginScreenRow, in section: String) -> Bool {
+        content?.sections.first { $0.id == section }.flatMap(wordsFollowHead) == row.id
+    }
+
+    /// On a page about one thing, what its headline opens (the chat that asks) as a button in the bar too.
+    func headlineButton() -> UIBarButtonItem? {
+        guard let content, content.foot != nil, content.state == nil, let head = content.sections.first?.head, head.link != nil, head.gone != true,
+              let from = head.from, let symbol = from.symbol else { return nil }
+        let button = barButtons["\u{1}headline"] ?? UIBarButtonItem()
+        barButtons["\u{1}headline"] = button
+        button.primaryAction = UIAction(title: from.title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.openItem(head) }
+        button.accessibilityLabel = String(localized: "Open \(from.title)")
+        button.accessibilityIdentifier = "screen.\(entry).\(page).headline"
+        return button
+    }
 
     /// On a page about one thing, a head alone that has no state is the page's headline, on the page itself.
     func isPageHeadline(_ section: PluginScreenPage.Section) -> Bool {
@@ -312,6 +337,9 @@ extension PluginScreenViewController {
         // A locked chat's pictures stay behind its lock here too.
         let locked = offered.values.first(where: isLocked)
         let files = locked == nil ? offered : [:]
+        // Off a card its answers are as wide as the cards around them, each a card of its own.
+        let isBare = content?.sections.first { $0.id == section }.map { !onCard(section, page: $0) } ?? false
+        list.surface = isBare ? SettingsStyle.current.card : nil
         list.apply(
             question: AskQuestion(
                 id: row.id, question: row.label ?? "",
@@ -330,9 +358,9 @@ extension PluginScreenViewController {
             pick(option.value, of: row)
         }
         list.onOpen = { [weak self] option in files[option.value].map { self?.open($0) } }
-        list.fit(width: blockWidth)
+        list.fit(width: blockWidth + (isBare ? 32 : 0))
         let unlock = locked.map { unlockButton(for: $0, identifier: "\(identifier(row.id, in: section)).unlock") }
-        cell.contentConfiguration = ControlViewContent(insets: PageCardView.insets) {
+        cell.contentConfiguration = ControlViewContent(insets: PageCardView.insets, followsLayoutMargins: !isBare) {
             // A host of its own, since the cell pins what it is given and the list view outlives it.
             list.removeFromSuperview()
             return ControlRowViews.stack([unlock, list].compactMap(\.self), spacing: 10)

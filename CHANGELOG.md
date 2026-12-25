@@ -82,6 +82,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Server:** When Git is unavailable in a sandbox workspace, the Git panel and `oppi worktree status` say why.
 - **Client:** A schedule's page leads with how its last run went, and Run Now and Edit stay in reach at the bottom.
 - **Client:** Calls made from a code mode script show what they do, how they stand and how long they took. A subagent that a script starts shows its work under the script's row.
+- **Client:** The title of a plugin's page that is a list, such as the Inbox, stands large over it and shrinks into the bar as you scroll.
 
 ### Fixed
 

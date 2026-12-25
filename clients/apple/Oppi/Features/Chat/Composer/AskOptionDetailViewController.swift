@@ -163,7 +163,11 @@ final class AskOptionDetailViewController: UIViewController, RouterModalContaine
             self.view.addSubview(view)
         }
         titleLabel.font = AskStyle.largeTitle
-        for label in [titleLabel, reasonLabel] { label.numberOfLines = 0 }
+        for label in [titleLabel, reasonLabel] {
+            label.numberOfLines = 0
+            // A page that ends at the keyboard (a PDF, a table) pulls at its own bottom edge, and so at this bar.
+            label.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
         positionLabel.font = AskStyle.largePosition
         for view in [positionLabel, chooseButton] {
             view.setContentCompressionResistancePriority(.required, for: .horizontal)

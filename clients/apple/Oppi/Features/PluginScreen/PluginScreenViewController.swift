@@ -225,6 +225,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private static let hostRow = "\u{1}host"
     private static let leadSection = "\u{1}lead"
     private static let leadItem = "\u{1}lead"
+    /// `hasLargeTitle` when the list was last laid out.
+    private var hadLargeTitle = false
     /// The page's `note`, its first row, above the host row and every section.
     static let noteSection = "\u{1}note"
     private static let noteRow = "\u{1}note"
@@ -678,6 +680,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         tileDrawings = [:]
         super.updateProperties()
+        if hasLargeTitle != hadLargeTitle {
+            hadLargeTitle = hasLargeTitle
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+        showLargeTitle(hasLargeTitle)
         updateSwitcher()
         moveGesture.isEnabled = editOrder != nil
         holdGesture.isEnabled = editOrder != nil
@@ -700,7 +707,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             ListScreen.setBarItems(trailing: [submitItem], leading: [cancel], on: pinnedRouteNavigationItem)
             return
         }
-        let items = chatLocked ? [] : (content?.bar ?? []).reversed().map(barButton)
+        let items = chatLocked ? [] : (content?.bar ?? []).reversed().map(barButton) + [headlineButton()].compactMap(\.self)
         let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
             ? [closeButton()] : []
         let more = pinMenu == nil ? [] : [moreButton()]
@@ -733,6 +740,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A form's rows keep their text: the page's sections come in place, never animated.
     override var animatesUpdates: Bool { false }
 
+    private var leadsWithNote: Bool { !isScopedChatLocked && content?.note?.isEmpty == false && !noteHeadsCards }
+
     override func sections() -> [ListSection<String, String>] {
         // A refused pairing has two actions, which a state row cannot carry: it
         // takes the whole page (`wholeScreenState`) instead of a loading row.
@@ -742,7 +751,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // The page's note leads it, above the host row and every section; it is absent from an
         // older server, and from a page that wrote none (and hidden on a locked chat).
         blocks = [:]
-        if !chatLocked, let note = content?.note, !note.isEmpty, !noteHeadsCards {
+        if leadsWithNote {
             sections.append(ListSection(Self.noteSection, items: [Self.noteRow]))
         }
         // The host row leads the page, or ends it under a switcher's band, which filters what follows.
@@ -817,9 +826,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return sections
     }
 
-    /// The host row sits under an empty header, as on the native catalogs.
+    /// The host row sits under an empty header, as on the native catalogs; right under a large title it has none.
     override func showsHeader(for section: String) -> Bool {
-        section == Self.hostSection || content?.sections.first { $0.id == section }.flatMap(header(of:)) != nil
+        section == Self.hostSection ? !hasLargeTitle : content?.sections.first { $0.id == section }.flatMap(header(of:)) != nil
     }
 
     /// The note over the cards ends with how many things it speaks of.
@@ -833,7 +842,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// A section that is one document (a `markdown` row) with no header: the page's own body,
     /// not a card.
-    private func isDocument(_ section: PluginScreenPage.Section) -> Bool {
+    func isDocument(_ section: PluginScreenPage.Section) -> Bool {
         section.rows.count == 1 && section.header == nil && section.rows.first.map(drawnKind) == "markdown"
     }
 
@@ -863,7 +872,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let page, isDocument(page) else {
             let layout = tableSection(section, page: page, environment: environment)
             // The page's note sits just under the bar, as a document does, not a card's gap below it.
-            if section == Self.noteSection { layout.contentInsets.top = 4 }
+            // So does the first card under a large title.
+            let first = leadsWithNote ? Self.noteSection : serverMenu == nil ? Self.hostSection : content?.sections.first?.id
+            if section == Self.noteSection || (hasLargeTitle && section == first && !showsHeader(for: section)) { layout.contentInsets.top = 4 }
             return layout
         }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
@@ -934,12 +945,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if item.hasPrefix(Self.dropSlot) { return AnyHashable(dropSlotIsTile(item)) }
         if let section = moreSection(item) { return AnyHashable(more(in: section)) }
         if let target = showAllTarget(for: item) { return AnyHashable(target) }
-        guard let (row, _) = locate(item) else { return AnyHashable(0) }
+        guard let (row, section) = locate(item) else { return AnyHashable(0) }
         if drawnKind(row) == "counts" { return countsInputs(for: row) }
         if row.kind == "session" { return sessionInputs(for: row) }
         if row.kind == "markdown" {
             // A document draws in the theme's own colours, and reads through the page's server.
-            return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId)])
+            return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId), AnyHashable(followsHead(row, in: section))])
         }
         if let drawing = tileDrawing(of: item) {
             // Read here, so a preview or a chat's state arriving redraws the tile.

@@ -125,7 +125,7 @@ export function askCards(ask: AskInput, head: (at: number, headline: string) => 
   const alone = questions.length === 1;
   const one = form ? undefined : tapOf(ask);
   // On the card itself: an answer the app holds then keeps Decline from going out beside it.
-  if (one) return { sections: [{ id: "q0", card: true, rows: [head(0, one.headline), ...(one.context?.trim() ? [textRow("q0context", one.context)] : []), ...buttons(one.options, id, page, true), decline] }] };
+  if (one) return { sections: [{ id: "q0", card: true, rows: [head(0, one.headline), ...(one.context?.trim() ? [textRow("q0context", one.context)] : []), ...buttons(one.options, id, page, true), decline] }], foot: [] };
   const session = (chat.session ? { session: chat.session } : {}) as { session?: string };
   const [request = ""] = id("").split(":");
   return {
