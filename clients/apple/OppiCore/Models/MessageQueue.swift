@@ -20,6 +20,7 @@ struct MessageQueueItem: Codable, Sendable, Equatable, Identifiable {
     var createdAt: Int
 
     var isCarriable: Bool { carried != false }
+    var things: [ThingCard] { (context ?? []).compactMap(\.thing) }
 
     enum CodingKeys: String, CodingKey {
         case id, message, attachments, context, carried, createdAt
@@ -50,6 +51,22 @@ struct MessageQueueState: Codable, Sendable, Equatable {
     var followUp: [MessageQueueItem]
 
     static let empty = Self(version: 0, steering: [], followUp: [])
+
+    /// A conversation's own queue says only the names of the things a message was sent with. What this device sent it
+    /// knows again, by the item or by the words the server made of it.
+    func knowingThings(of previous: MessageQueueState) -> MessageQueueState {
+        let known = (previous.steering + previous.followUp).filter { !$0.things.isEmpty }
+        guard !known.isEmpty else { return self }
+        func merge(_ item: MessageQueueItem) -> MessageQueueItem {
+            guard item.things.isEmpty, let sent = known.first(where: {
+                $0.id == item.id || ThingMentions.kept($0.message, with: $0.things) == item.message
+            }) else { return item }
+            var next = item
+            next.context = (item.context ?? []) + sent.things.map(PromptContextItem.init(thing:))
+            return next
+        }
+        return MessageQueueState(version: version, steering: steering.map(merge), followUp: followUp.map(merge))
+    }
 
     /// Server queue snapshots omit local-only optimistic thumbnails, and a
     /// `get_queue` refresh can also drop attachment refs. Keep both when the

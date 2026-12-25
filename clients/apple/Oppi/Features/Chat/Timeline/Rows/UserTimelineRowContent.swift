@@ -2,14 +2,14 @@ import UIKit
 
 /// Native UIKit user row — handles text, upload badges, repo-pointer badges, and image messages.
 struct UserTimelineRowConfiguration: UIContentConfiguration {
-    let text: String
+    var text: String
     let images: [ImageAttachment]
     var fetchWorkspaceFileData: ((_ path: String) async throws -> Data)? = nil
     /// Stored session attachment bytes, for a committed message's images. The second
     /// argument is the session the reference names, when it names one.
     var fetchSessionAttachment: ((_ attachmentId: String, _ sessionId: String?) async throws -> Data)? = nil
     var onOpenPathPill: ((UserMessagePathPill, UIView, PaneOpenPlacement) -> Void)? = nil
-    /// Places from panes the message carried, drawn in full as cards under the text.
+    /// Places from panes and things the message carried, drawn in full as cards under the text.
     var context: [PromptContextItem] = []
     /// Opens a card's place (`PromptContextItem.opensPlace`) in a pane.
     var onOpenContextItem: ((PromptContextItem, UIView) -> Void)? = nil
@@ -39,6 +39,14 @@ struct UserTimelineRowConfiguration: UIContentConfiguration {
 
     func updated(for state: any UIConfigurationState) -> Self {
         self
+    }
+
+    /// As it may be shown now: no thing behind its lock is named.
+    @MainActor
+    fileprivate func withLocks() -> Self {
+        var shown = self
+        shown.text = ThingMentions.shown(text, with: context)
+        return shown
     }
 }
 
@@ -253,22 +261,38 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         currentConfiguration.chromeStyle == .conversation && currentConfiguration.agentMessage == nil
     }
 
+    /// `currentConfiguration` is what it shows of this.
+    private var given: UserTimelineRowConfiguration
+
     init(configuration: UserTimelineRowConfiguration) {
-        self.currentConfiguration = configuration
+        given = configuration
+        currentConfiguration = configuration.withLocks()
         super.init(frame: .zero)
         setupViews()
-        apply(configuration: configuration)
+        apply(configuration: currentConfiguration)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
     var configuration: UIContentConfiguration {
-        get { currentConfiguration }
+        get { given }
         set {
             guard let config = newValue as? UserTimelineRowConfiguration else { return }
-            apply(configuration: config)
+            given = config
+            apply(configuration: config.withLocks())
+            setNeedsUpdateProperties()
         }
+    }
+
+    /// Follows the locks of the things the message names, as their cards do.
+    override func updateProperties() {
+        super.updateProperties()
+        guard given.context.contains(where: { $0.thing != nil }) else { return }
+        let next = given.withLocks()
+        guard next.text != currentConfiguration.text else { return }
+        apply(configuration: next)
+        ToolTimelineRowPresentationHelpers.invalidateEnclosingCollectionViewLayout(startingAt: self)
     }
 
     // MARK: - Setup
@@ -1184,6 +1208,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let itemID: String?
         let themeID: ThemeID
         let opens: Bool
+        /// A picture can be had: not before the chat has its server's client.
+        let fetches: Bool
         let typographyRevision: UInt64
     }
 
@@ -1195,6 +1221,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             itemID: currentConfiguration.itemID,
             themeID: ThemeRuntimeState.currentThemeID(),
             opens: currentConfiguration.onOpenContextItem != nil,
+            fetches: currentConfiguration.fetchSessionAttachment != nil,
             typographyRevision: AppFont.revision
         )
         contextCardStack.isHidden = items.isEmpty
@@ -1206,6 +1233,17 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             ? { [weak self] item, sourceView in self?.currentConfiguration.onOpenContextItem?(item, sourceView) }
             : nil
         for (index, item) in items.enumerated() {
+            if let thing = item.thing {
+                contextCardStack.addArrangedSubview(ThingCardView(
+                    card: thing,
+                    identifier: currentConfiguration.itemID.map { "chat.timeline.user.\($0).thing.\(index)" },
+                    textColor: palette.ui.userMessageText,
+                    palette: palette,
+                    sessionId: currentConfiguration.origin.sessionID,
+                    fetchStill: currentConfiguration.fetchSessionAttachment.map { fetch in { try await fetch($0, nil) } }
+                ))
+                continue
+            }
             contextCardStack.addArrangedSubview(PromptContextCardView(
                 item: item,
                 identifier: scope.map { "\($0).\(item.id ?? String(index))" },

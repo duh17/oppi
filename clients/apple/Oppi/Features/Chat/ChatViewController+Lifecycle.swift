@@ -349,6 +349,8 @@ extension ChatViewController {
         updateAttachedLeaf()
         openPendingPanel()
         openPendingEntry()
+        takeHandedThings()
+        loadOffersIfNeeded()
         followChatViews()
         updateModals()
         canvasAnchor.sessionId = sessionId

@@ -26,6 +26,8 @@ struct ComposerDraftRepoPointer: Codable, Equatable, Sendable {
         case workspaceFile
         case reviewFile
         case gitCommit
+        /// A thing of the server's, `path` being its link. Stored apart (`ComposerDraftPayload`).
+        case thing
     }
 
     let path: String
@@ -33,6 +35,13 @@ struct ComposerDraftRepoPointer: Codable, Equatable, Sendable {
     let kind: Kind
     let displayPrefix: String?
     let commitMessage: String?
+    /// Only of kind `thing`.
+    var thing: ThingCard?
+
+    init(thing: ThingCard) {
+        self.init(path: thing.link, isDirectory: false, kind: .thing, displayPrefix: thing.type)
+        self.thing = thing
+    }
 
     init(
         path: String,
@@ -156,13 +165,14 @@ struct ComposerDraftPayload: Codable, Equatable, Sendable {
 
 extension ComposerDraftPayload {
     private enum CodingKeys: String, CodingKey {
-        case text, repoPointers, attachments, returned
+        case text, repoPointers, things, attachments, returned
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         text = try container.decode(String.self, forKey: .text)
         repoPointers = try container.decode([ComposerDraftRepoPointer].self, forKey: .repoPointers)
+            + (container.decodeIfPresent([ThingCard].self, forKey: .things) ?? []).map(ComposerDraftRepoPointer.init(thing:))
         attachments = try container.decodeIfPresent([ComposerDraftAttachment].self, forKey: .attachments) ?? []
         returned = try container.decodeIfPresent(ReturnedMessageIDs.self, forKey: .returned)
     }
@@ -170,7 +180,10 @@ extension ComposerDraftPayload {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(text, forKey: .text)
-        try container.encode(repoPointers, forKey: .repoPointers)
+        // Apart from the files: an app from before things couldn't read their kind, and would lose every draft.
+        try container.encode(repoPointers.filter { $0.thing == nil }, forKey: .repoPointers)
+        let things = repoPointers.compactMap(\.thing)
+        if !things.isEmpty { try container.encode(things, forKey: .things) }
         try container.encode(attachments, forKey: .attachments)
         try container.encodeIfPresent(returned, forKey: .returned)
     }

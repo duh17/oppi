@@ -18,6 +18,14 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     /// The lock `hideNameWhenLocked` follows.
     private var followedLock: ScopedLockTarget?
 
+    /// Whether the server can send this thing to a chat, once it said so (`askWhetherItSends`).
+    var sends: (id: String, isIt: Bool?)?
+    var sending: Task<Void, Never>?
+    lazy var sendAction = makeSendAction()
+    /// On a phone, the chat the page was opened from, and whether its agent has worked since.
+    var chatLine: ThingChatLine?
+    var chatHasWorked = false
+
     init(itemId: String, title: String, in place: ServerPlaceNavTarget, root: AppRootEnvironment) {
         self.itemId = itemId
         listedIn = place
@@ -64,6 +72,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     /// The name goes with the page: behind a lock the bar and the pane's title would still say it.
     override func pageWent() {
         showPin(nil)
+        // Send to Chat of one that nothing here draws; what draws one takes its own along.
+        if content == nil, navigationItem.rightBarButtonItem != nil { navigationItem.rightBarButtonItem = nil }
         if hidesName, title != ServerPlaceWords.thing { title = ServerPlaceWords.thing }
     }
 
@@ -104,6 +114,12 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     override func updateProperties() {
         super.updateProperties()
         (content as? FileViewerViewController)?.bar.apply(to: navigationItem)
+        showChatLine()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layChatLine()
     }
 
     /// The viewer holds the next version back.
@@ -119,6 +135,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
 
     /// Hands the item to what already draws it, or puts what draws it now in its place.
     override func draw(_ page: PlaceItemPage, connection: ServerConnection) {
+        askWhetherItSends(connection)
+        defer { offerSending() }
         let web = (content as? WebPageViewController).flatMap { keeps($0, for: page.step) ? $0 : nil }
         title = web?.shownTitle ?? page.title
         web?.title = title
@@ -195,6 +213,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
         // Until its own page says otherwise.
         isPinnable = true
         showPin(web.connection)
+        askWhetherItSends(web.connection)
+        offerSending()
         reading.follow { [itemId] in Self.watch(itemId, on: $0) }
         (navigationController as? ShellNavigationController)?
             .follow(self, to: PaneStackEntry(serverId: place.serverId, route: .thing(itemId)))

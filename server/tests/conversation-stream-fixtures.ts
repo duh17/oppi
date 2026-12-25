@@ -1,10 +1,12 @@
 import { fileURLToPath } from "node:url";
 import type {
+  ClientMessage,
   ConversationEntryView,
   ConversationStreamAttach,
   ConversationStreamDetach,
   ConversationStreamOlder,
   ConversationStreamServerMessage,
+  ThingBlock,
 } from "../src/types.js";
 import { previewToolOutput } from "../src/shared/durable-conversation-view.js";
 import { serializeProtocolFixture } from "./protocol-fixtures.js";
@@ -404,6 +406,41 @@ const scriptResultEntry: ConversationEntryView = {
   },
 };
 
+/** Things in a chat (`capabilities.chatOffers`): one a message mentions, and one something was sent from. */
+const planCard = {
+  title: "Garden plan",
+  symbol: "rectangle.3.group",
+  type: "Board",
+  link: "oppi://thing/board-1?server=sha256:orchard",
+};
+const thingMessageEntry: ConversationEntryView = {
+  id: 30,
+  kind: "pi.user",
+  model: [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Does it get enough sun? @Garden plan" },
+        { type: "thing", thing: { ...planCard, still: "image-30-0-2" } } satisfies ThingBlock,
+      ],
+      timestamp: 1_791_650_014_000,
+    },
+  ],
+};
+const sentFromThingEntry: ConversationEntryView = {
+  id: 31,
+  kind: "acme.board.sent",
+  card: {
+    kind: "custom",
+    title: "Garden plan",
+    status: "Ann",
+    body: "Look at the left bed.",
+    thing: { ...planCard, still: "image-31-0-1" },
+    at: 1_791_650_015_000,
+  },
+  inputCard: true,
+};
+
 const compactionEntry: ConversationEntryView = {
   id: 20,
   kind: "pi.compaction",
@@ -711,6 +748,13 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     entries: [previewResultEntry],
     hasOlder: true,
   },
+  // Of a chat whose server has things, outside the sequence too.
+  older_things: {
+    type: "older",
+    conversationId: 3,
+    entries: [thingMessageEntry, sentFromThingEntry],
+    hasOlder: false,
+  },
   live_snapshot: {
     type: "snapshot",
     conversationId: 5,
@@ -765,6 +809,16 @@ const CONVERSATION_STREAM_OLDER_REQUESTS = {
   older: { type: "older", beforeEntryId: 11, limit: 100, requestId: "req-older-1" },
 } satisfies Record<string, ConversationStreamOlder>;
 
+const THING_PROMPTS = {
+  prompt_mentions: {
+    type: "prompt",
+    message: "Does it get enough sun?",
+    mentions: [planCard],
+    requestId: "req-prompt-1",
+    clientTurnId: "turn-1",
+  },
+} satisfies Record<string, Extract<ClientMessage, { type: "prompt" }>>;
+
 export function buildConversationStreamMessages(): Record<string, unknown> {
   return {
     ...Object.fromEntries(
@@ -778,6 +832,7 @@ export function buildConversationStreamMessages(): Record<string, unknown> {
         ...CONVERSATION_STREAM_CLIENT_MESSAGES,
         ...CONVERSATION_STREAM_DETACH_REQUESTS,
         ...CONVERSATION_STREAM_OLDER_REQUESTS,
+        ...THING_PROMPTS,
       }).map(([key, value]) => [`client.${key}`, value]),
     ),
   };

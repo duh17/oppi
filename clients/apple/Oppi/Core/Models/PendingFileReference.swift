@@ -229,8 +229,10 @@ enum PendingFileReferenceKind: String, Sendable, Equatable {
     case workspaceFile
     case reviewFile
     case gitCommit
+    case thing
 
-    var pathPillKind: UserMessagePathPill.Kind {
+    /// Nil for what a message shows as a card of its own.
+    var pathPillKind: UserMessagePathPill.Kind? {
         switch self {
         case .workspaceFile:
             return .repoFile
@@ -238,6 +240,8 @@ enum PendingFileReferenceKind: String, Sendable, Equatable {
             return .reviewFile
         case .gitCommit:
             return .gitCommit
+        case .thing:
+            return nil
         }
     }
 }
@@ -500,8 +504,8 @@ enum UserMessageAttachmentPresentation {
             let trimmed = file.path.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let key = "\(file.kind.rawValue):\(trimmed)"
-            guard seen.insert(key).inserted else { return nil }
-            return UserMessagePathPill(kind: file.kind.pathPillKind, path: trimmed)
+            guard let kind = file.kind.pathPillKind, seen.insert(key).inserted else { return nil }
+            return UserMessagePathPill(kind: kind, path: trimmed)
         }
     }
 
@@ -620,7 +624,7 @@ enum UserMessageAttachmentPresentation {
     }
 }
 
-/// A repo file pointer queued for sending alongside a message.
+/// A repo file pointer, or a thing of the server's, queued for sending alongside a message.
 ///
 /// Created when the user selects a workspace file from `@` autocomplete or
 /// launches a review/code flow. These are not uploads and not attachments.
@@ -632,6 +636,14 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
     let kind: PendingFileReferenceKind
     let displayPrefix: String?
     let commitMessage: String?
+    /// Only of kind `thing`: sent with the message as a mention, never written into its text.
+    var thing: ThingCard?
+
+    /// A thing of the server's, sent to this chat.
+    init(thing: ThingCard) {
+        self.init(path: thing.link, isDirectory: false, kind: .thing, displayPrefix: thing.type)
+        self.thing = thing
+    }
 
     init(
         path: String,
@@ -655,6 +667,8 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
         switch kind {
         case .gitCommit:
             return path
+        case .thing:
+            return thing?.title ?? ""
         case .workspaceFile, .reviewFile:
             let normalized = isDirectory && path.hasSuffix("/") ? String(path.dropLast()) : path
             return normalized.split(separator: "/").last.map(String.init) ?? normalized
@@ -662,6 +676,7 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
     }
 
     var composerDraftPointer: ComposerDraftRepoPointer {
+        if let thing { return ComposerDraftRepoPointer(thing: thing) }
         let draftKind: ComposerDraftRepoPointer.Kind
         switch kind {
         case .workspaceFile:
@@ -670,6 +685,8 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
             draftKind = .reviewFile
         case .gitCommit:
             draftKind = .gitCommit
+        case .thing:
+            draftKind = .thing
         }
 
         return ComposerDraftRepoPointer(
@@ -682,6 +699,10 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
     }
 
     init(composerDraftPointer: ComposerDraftRepoPointer) {
+        if let thing = composerDraftPointer.thing {
+            self.init(thing: thing)
+            return
+        }
         let referenceKind: PendingFileReferenceKind
         switch composerDraftPointer.kind {
         case .workspaceFile:
@@ -690,6 +711,8 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
             referenceKind = .reviewFile
         case .gitCommit:
             referenceKind = .gitCommit
+        case .thing:
+            referenceKind = .thing
         }
 
         self.init(
@@ -717,6 +740,8 @@ struct PendingFileReference: Identifiable, Sendable, Equatable {
             case .workspaceFile, .reviewFile:
                 guard seenFiles.insert(trimmed).inserted else { continue }
                 filePaths.append(trimmed)
+            case .thing:
+                continue
             }
         }
 

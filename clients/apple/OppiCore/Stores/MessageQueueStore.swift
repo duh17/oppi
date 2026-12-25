@@ -68,6 +68,7 @@ final class MessageQueueStore {
     func applyConversationQueue(_ server: MessageQueueState, for sessionId: String) {
         var replica = conversationQueues[sessionId] ?? ConversationQueue()
         let current = queuesBySessionId[sessionId] ?? .empty
+        let server = server.knowingThings(of: current)
         let optimistic = optimisticIDs[sessionId] ?? []
         func pending(_ items: [MessageQueueItem]) -> [MessageQueueItem] {
             items.filter { optimistic.contains($0.id) && !replica.delivered.contains($0.id) }
@@ -95,7 +96,8 @@ final class MessageQueueStore {
     func optimisticItemDelivered(_ id: String, kind: MessageQueueKind, message: String, for sessionId: String) {
         guard var replica = conversationQueues[sessionId] else { return }
         let shown = kind == .steer ? replica.server.steering : replica.server.followUp
-        if shown.contains(where: { $0.message == message }) {
+        let sent = queue(for: sessionId), things = (sent.steering + sent.followUp).first { $0.id == id }?.things ?? []
+        if shown.contains(where: { $0.message == message || (!things.isEmpty && $0.message == ThingMentions.kept(message, with: things)) }) {
             removeQueuedItem(for: sessionId, kind: kind, id: id, messageFallback: message)
         } else {
             replica.delivered.insert(id)

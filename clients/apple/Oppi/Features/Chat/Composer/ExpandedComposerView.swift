@@ -52,6 +52,9 @@ struct ExpandedComposerConfiguration {
     var onClose: (() -> Void)?
     var composerDraftStore: ComposerDraftStore?
     var mediaImportGate: ComposerMediaImportGate?
+    /// What the chat's server offers behind "+" beside the app's own.
+    var offers: [ChatOffer] = []
+    var onOffer: (ChatOffer) -> Void = { _ in }
     var titleOverride: String?
     var headerMessage: String?
     var cancelTitle = "Done"
@@ -872,16 +875,19 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     private func attachmentMenu() -> UIMenu {
         ComposerAttachmentPickers.menu(
             identifierPrefix: "expanded.attach",
-            offersObjectScan: ObjectScan.isSupported
-        ) { [weak self] item in
-            switch item {
-            case .photoLibrary: self?.presentPhotoLibrary()
-            case .camera: self?.presentCamera()
-            case .scanObject: self?.presentObjectScan()
-            case .chooseFile: self?.presentFileImporter()
-            case .canvas: self?.presentCanvas()
+            offersObjectScan: ObjectScan.isSupported,
+            offers: configuration.offers,
+            onOffer: configuration.onOffer,
+            onSelect: { [weak self] item in
+                switch item {
+                case .photoLibrary: self?.presentPhotoLibrary()
+                case .camera: self?.presentCamera()
+                case .scanObject: self?.presentObjectScan()
+                case .chooseFile: self?.presentFileImporter()
+                case .canvas: self?.presentCanvas()
+                }
             }
-        }
+        )
     }
 
     private func presentPhotoLibrary() {

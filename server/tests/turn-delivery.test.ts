@@ -130,6 +130,28 @@ describe("turn delivery idempotency", () => {
     expect(duplicateAck?.duplicate).toBe(true);
   });
 
+  it("acknowledges a repeated prompt while its own run is under way, and refuses it with another behavior", async () => {
+    const { manager, events, prompt, session } = makeManagerHarness("ready");
+    await manager.sendPrompt("s1", "hello", { clientTurnId: "turn-1", requestId: "req-1" });
+    session.status = "busy";
+
+    // How the app sends a turn again that nobody confirmed: as it was, also to a busy session.
+    await manager.sendPrompt("s1", "hello", { clientTurnId: "turn-1", requestId: "req-2" });
+    expect(asTurnAcks(events).find((ack) => ack.requestId === "req-2")?.duplicate).toBe(true);
+    await expect(
+      manager.sendPrompt("s1", "hello", {
+        clientTurnId: "turn-1",
+        requestId: "req-3",
+        streamingBehavior: "steer",
+      }),
+    ).rejects.toThrow("clientTurnId conflict");
+    // One that never arrived is refused, and the app then steers.
+    await expect(
+      manager.sendPrompt("s1", "hello", { clientTurnId: "turn-2", requestId: "req-4" }),
+    ).rejects.toThrow();
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects conflicting payload reuse for the same clientTurnId", async () => {
     const { manager, events, prompt } = makeManagerHarness("ready");
 
@@ -423,9 +445,9 @@ describe("turn delivery idempotency", () => {
     await expect(
       manager.runCommand("s1", { type: "navigate_tree", targetId: "   " }),
     ).rejects.toThrow("Invalid payload: expected targetId");
-    await expect(
-      manager.runCommand("s1", { type: "set_session_name", name: " " }),
-    ).rejects.toThrow("Invalid payload: expected name");
+    await expect(manager.runCommand("s1", { type: "set_session_name", name: " " })).rejects.toThrow(
+      "Invalid payload: expected name",
+    );
     expect(setSessionName).not.toHaveBeenCalled();
 
     await manager.runCommand("s1", { type: "set_session_name", name: "  Renamed  " });

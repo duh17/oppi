@@ -56,9 +56,15 @@ extension ServerConnection {
     /// Why staged comments cannot go with the next message, or nil when they can: this server
     /// takes none, or they break a limit. The send stops and the comments stay staged.
     func promptContextSendRefusal(_ items: [PromptContextItem]) -> String? {
-        guard !items.isEmpty else { return nil }
+        // A server that takes no things would drop them and still acknowledge the message.
+        if items.contains(where: { $0.thing != nil }), !takesThingsInChats {
+            return String(localized: "Your computer can\u{2019}t take what this message carries now. Remove it, or update Oppi there.")
+        }
+        guard items.contains(where: { $0.thing == nil }) else { return nil }
         return promptContextRefusal ?? PromptContextItem.sendLimitRefusal(items)
     }
+    /// Chats here offer things of their own behind "+", and messages carry things (`capabilities.chatOffers`).
+    var takesThingsInChats: Bool { serverCapabilities?.chatOffers?.version ?? 0 >= 1 }
     /// The server keeps pins as pane routes (`capabilities.pins` v3); without it no Pin item or
     /// Pinned screen shows. An older server's pins have another shape, which this app does not read.
     /// A server that pins only some kinds names them (`targets`), below v3: an app that

@@ -182,3 +182,20 @@ export interface ReadOnlyAgentsCapability {
 export interface RequestApprovalsCapability {
   version: 1;
 }
+
+/**
+ * A chat may offer things of its own behind the app's "+", and a message may carry things (`capabilities.chatOffers`).
+ * - `GET /sessions/{id}/offers` answers `{ offers: [{ id, title, symbol }] }`: what the "+" shows in that chat beside the
+ *   app's own, by its title and SF Symbol. The app knows none of them.
+ * - `POST /sessions/{id}/offers/{offer}` finds or makes the thing and answers `{ link }`, an `oppi://thing/…` link the app
+ *   opens. It may take 15 seconds; a 400 has words for the person. The same tap twice gives one thing.
+ * - `GET /things/{id}/mention` answers `{ chip }` (`ThingChip`) for a message to `?session=`, else to the chat the thing
+ *   lives in; a 400 has words when that chat's agents can't read it.
+ * - `mentions` of a `prompt`, `steer` or `follow_up` are such chips. A message comes back with a `ThingBlock` for each
+ *   thing it mentions, and a card for something sent from a thing's page has its `thing`.
+ * Oppi servers have none.
+ * @public
+ */
+export interface ChatOffersCapability {
+  version: 1;
+}

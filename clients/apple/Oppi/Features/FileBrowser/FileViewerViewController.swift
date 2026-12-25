@@ -900,9 +900,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     private var documentMenu: [UIMenuElement] {
         let pane: [UIMenuElement] = paneFile != nil && !paneMenuElements().isEmpty ? [paneMenu] : []
         let pin: [UIMenuElement] = pinMenuElements().isEmpty ? [] : [pinMenu]
-        return editOwner.menuActions + pane + pin
+        return editOwner.menuActions + pane + pin + hostMenu
     }
 
+    var hostMenu: [UIMenuElement] = [] { didSet { setNeedsUpdateProperties() } } // Added by the screen around it.
     /// Read when the menu opens: Pin or Unpin for the file shown then.
     private lazy var pinMenu = makePinMenu()
 

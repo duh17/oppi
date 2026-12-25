@@ -51,6 +51,8 @@ struct ConversationEntryCard: Codable, Equatable, Sendable {
     var actions: [TraceEventPresentation.Action]?
     /// What was answered: the card is an answered question.
     var answers: [TraceEventPresentation.Answer]?
+    /// The thing it was sent from.
+    var thing: ThingCard?
     /// Epoch milliseconds.
     var at: Double
 }

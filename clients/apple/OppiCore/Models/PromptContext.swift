@@ -22,9 +22,17 @@ struct PromptContextItem: Codable, Equatable, Sendable {
     /// Markdown lines that locate the selection further (a rendered element, a diagram object).
     var anchor: String?
     var note: String?
+    /// The item is a thing of the server's, and nothing else. Never in the wire's `context`: a message sends
+    /// it in `mentions` (`ClientMessage.prompt`), and a chat's entry has it as a block of its own.
+    var thing: ThingCard?
 }
 
 extension PromptContextItem {
+    init(thing: ThingCard) {
+        self.init(source: .unknown)
+        self.thing = thing
+    }
+
     /// The server's limit for a quote, an anchor, or a note (`PROMPT_CONTEXT_MAX_TEXT` in
     /// `server/src/shared/prompt-context.ts`), in UTF-16 units as JavaScript counts them.
     static let maxTextLength = 4000
@@ -45,6 +53,7 @@ extension PromptContextItem {
 
     /// Why `items` cannot go with one message, naming how many to remove; nil when they fit.
     static func sendLimitRefusal(_ items: [PromptContextItem]) -> String? {
+        let items = items.filter { $0.thing == nil }
         if let long = items.firstIndex(where: { ($0.note?.utf16.count ?? 0) > maxTextLength }) {
             return String(localized: "Comment \(long + 1) is longer than \(maxTextLength.formatted()) characters. Shorten it to send; your comments stay staged.")
         }

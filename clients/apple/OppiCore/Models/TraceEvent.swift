@@ -90,7 +90,7 @@ struct TraceEvent: Codable, Identifiable, Equatable, Sendable {
 
     /// User events only: another agent session sent this input.
     var origin: MessageOrigin? = nil
-    /// User events only: places from panes the message carried; `text` is the typed text.
+    /// User events only: the places from panes and the things the message carried; `text` is the typed text.
     var context: [PromptContextItem]? = nil
     ///
     /// User events only: images the server stores in the session attachment store. Their bytes
@@ -337,6 +337,8 @@ struct TraceEventPresentation: Codable, Equatable, Sendable {
     /// What was answered, one for each question. Such a card is drawn as an answered question,
     /// without `body`, which says the same.
     var answers: [Answer]? = nil
+    /// The thing the card was sent from, drawn as a card of its own in it.
+    var thing: ThingCard? = nil
 
     var terminalOutput: Output? { output?.kind == "terminal" ? output : nil }
 

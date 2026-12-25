@@ -183,8 +183,30 @@ final class SessionOutlineViewController: UIViewController, UICollectionViewDele
         search.hostDidAppear(self)
     }
 
+    /// The things the items name that were behind their locks when the entries were made.
+    private var hiddenThings: Set<ThingCard> = []
+    private lazy var things = Set(items.flatMap { item -> [ThingCard] in
+        switch item {
+        case .userMessage(_, _, _, _, let context): context.compactMap(\.thing)
+        case .customEvent(_, _, let presentation): presentation.thing.map { [$0] } ?? []
+        default: []
+        }
+    })
+
+    /// Follows those locks: a name goes from the list and from its search at once.
+    private func followThings() {
+        let hidden = things.filter { $0.isBehindLock() }
+        guard hidden != hiddenThings else { return }
+        hiddenThings = hidden
+        guard outlineSnapshot == nil else { return }
+        allEntries = SessionOutlineIndex.entries(items: items, toolArgsStore: toolArgsStore, toolDetails: toolDetails)
+        applyFilter()
+        reconfigureAllRows()
+    }
+
     override func updateProperties() {
         super.updateProperties()
+        followThings()
         // Observation tracking re-runs this when the theme store changes.
         let current = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         guard current != themeID else { return }

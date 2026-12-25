@@ -15,6 +15,9 @@ struct CustomTimelineRowConfiguration: UIContentConfiguration {
     /// so the card is always open: its whole (bounded) body wraps, a collapse chevron
     /// shows, and its tap closes it, whether or not its body expands.
     var foldsToLine = false
+    /// The picture of the thing the card was sent from, an attachment of the chat.
+    var fetchStill: ThingCardView.FetchStill?
+    var sessionId: String?
 
     /// Whether a tap on the card opens or closes it.
     var canToggle: Bool { canExpand || foldsToLine }
@@ -55,6 +58,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
     private let bashBodyView = BashToolRowView()
     private let terminalHitControl = UIButton(type: .custom)
     private let fieldsLabel = UILabel()
+    private var thingCard: (view: ThingCardView, theme: ThemeID)?
     private let actionsView = TimelineCardActionsView()
 
     private var currentConfiguration: CustomTimelineRowConfiguration
@@ -218,7 +222,9 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         iconImageView.tintColor = accent
 
         titleLabel.textColor = palette.ui.fg
-        titleLabel.text = configuration.presentation.title
+        // What it was sent from has the name on its own card below: here it is who sent it.
+        let thing = configuration.presentation.thing
+        titleLabel.text = thing == nil ? configuration.presentation.title : configuration.presentation.status
 
         let subtitle = configuration.presentation.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         subtitleLabel.isHidden = subtitle?.isEmpty ?? true
@@ -226,7 +232,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         subtitleLabel.text = subtitle
 
         let status = configuration.presentation.status?.trimmingCharacters(in: .whitespacesAndNewlines)
-        statusLabel.isHidden = status?.isEmpty ?? true
+        statusLabel.isHidden = status?.isEmpty ?? true || thing != nil
         statusLabel.text = status?.lowercased()
         statusLabel.textColor = accent
         statusLabel.backgroundColor = accent.withAlphaComponent(0.16)
@@ -289,6 +295,8 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         fieldsLabel.textColor = palette.ui.fgDim
         fieldsLabel.attributedText = fields
 
+        showThing(thing, configuration: configuration, palette: palette)
+
         actionsView.apply(
             actions: configuration.presentation.runnableActions,
             itemID: configuration.itemID,
@@ -297,6 +305,20 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
             onAction: configuration.onAction
         )
         actionsView.superview?.isHidden = actionsView.isHidden
+    }
+
+    private func showThing(_ thing: ThingCard?, configuration: CustomTimelineRowConfiguration, palette: ThemePalette) {
+        let theme = ThemeRuntimeState.currentThemeID()
+        guard thingCard?.view.card != thing || thingCard?.theme != theme else { return }
+        thingCard?.view.removeFromSuperview()
+        thingCard = thing.map { thing in
+            (ThingCardView(
+                card: thing, identifier: "chat.timeline.card.\(configuration.itemID).thing", textColor: palette.ui.fg, palette: palette,
+                sessionId: configuration.sessionId, fetchStill: configuration.fetchStill
+            ), theme)
+        }
+        guard let view = thingCard?.view, let index = stackView.arrangedSubviews.firstIndex(of: fieldsLabel) else { return }
+        stackView.insertArrangedSubview(view, at: index)
     }
 
     @objc private func toggleExpand() {
@@ -309,7 +331,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         guard currentConfiguration.canToggle else { return false }
         var current = touch.view
         while let candidate = current {
-            if candidate is UIButton
+            if candidate is UIButton || candidate is ThingCardView
                 || candidate === bashBodyView
                 || candidate === terminalHitControl
                 || candidate === bashBodyView.outputContainer {

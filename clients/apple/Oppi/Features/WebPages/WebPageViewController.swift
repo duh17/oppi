@@ -42,6 +42,15 @@ final class WebPageViewController: UIViewController {
     /// The page's own word for it, once it said one.
     private(set) var shownTitle: String?
 
+    /// Sends the thing to a chat, in the app's menu; nil where the server can't.
+    var sendToChat: UIAction? {
+        didSet {
+            guard sendToChat !== oldValue, isViewLoaded else { return }
+            menuDrawn = nil
+            applyMenu()
+        }
+    }
+
     static let reopenInterval: Duration = .seconds(60)
 
     private var state = State.closed { didSet { applyState() } }
@@ -67,6 +76,7 @@ final class WebPageViewController: UIViewController {
     private var lastReopen: ContinuousClock.Instant?
     private let linkConfirm = WebLinkConfirm()
     private var contentPop = ContentPopHold()
+    private(set) var pencil: WebPagePencil?
     private let stateView = UIContentUnavailableView(loadState: .loading(nil))
 
     init(title: String, address: ServerPageAddress, connection: ServerConnection, root: AppRootEnvironment, coverLimit: Duration = .seconds(15),
@@ -97,6 +107,7 @@ final class WebPageViewController: UIViewController {
         view.addSubview(stateView)
         applyState()
         pinnedRouteNavigationItem.rightBarButtonItem = menuItem
+        pencil = WebPagePencil(on: self, isShowing: { [weak self] in self?.state == .showing }, send: { [weak self] in self?.send($0) })
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardCame), name: UIResponder.keyboardDidShowNotification, object: nil)
     }
 
@@ -153,6 +164,8 @@ final class WebPageViewController: UIViewController {
         super.updateProperties()
         // Observation tracking re-runs this when the theme changes.
         view.backgroundColor = root.themeStore.backgroundColor
+        // Whether only the pen draws may have changed in Settings meanwhile.
+        _ = AppScenePhase.shared.isActive
         applyState()
         dress()
     }
@@ -201,7 +214,7 @@ final class WebPageViewController: UIViewController {
         backSwipe.watch(webView, in: viewIfLoaded?.window == nil ? nil : navigationController)
     }
 
-    /// The page's commands, then Reload. Made anew only when they change: an open menu would close.
+    /// Send to Chat, first for a page may have many, the page's commands, then Reload. Made anew only when they change: an open menu would close.
     private func applyMenu() {
         let commands = state == .showing ? said?.menu ?? [] : []
         guard commands != menuDrawn else { return }
@@ -216,7 +229,8 @@ final class WebPageViewController: UIViewController {
             action.accessibilityIdentifier = "webPage.command"
             return action
         }
-        menuItem.menu = UIMenu(children: actions.isEmpty ? [reload] : [UIMenu(options: .displayInline, children: actions), reload])
+        let own = sendToChat.map { [$0] } ?? []
+        menuItem.menu = UIMenu(children: actions.isEmpty ? own + [reload] : own + [UIMenu(options: .displayInline, children: actions), reload])
     }
 
     /// The page's main button, floating over its end. A press names the thing it was meant for.
@@ -242,7 +256,10 @@ final class WebPageViewController: UIViewController {
 
     /// Hands the page the app's look, once it listens and whenever a value is another one.
     private func dress() {
-        let look = WebPageDress(theme: root.themeStore.activeThemeID, traits: traitCollection)
+        let look = WebPageDress(
+            theme: root.themeStore.activeThemeID, traits: traitCollection,
+            pencilOnly: WebPagePencil.isPencilOnly(on: traitCollection)
+        )
         guard said != nil, look != dressed else { return }
         dressed = look
         send(look.message)

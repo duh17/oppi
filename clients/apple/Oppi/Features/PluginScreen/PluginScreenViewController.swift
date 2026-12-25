@@ -77,7 +77,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let showsClose: Bool
     /// What the holder adds to the page's … menu, read as it opens: a chat view's Pin or Unpin.
     /// The page shows no … without it.
-    let pinMenu: (() -> [UIMenuElement])?
+    var pinMenu: (() -> [UIMenuElement])? { didSet { setNeedsUpdateProperties() } }
     /// The holder's own row above the server's sections; nil for none.
     let leadRow: PluginScreenLeadRow?
     /// The holder watches and hands over the page (`show(_:)`), as an item's screen does; the page is

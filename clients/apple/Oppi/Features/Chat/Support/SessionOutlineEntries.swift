@@ -224,11 +224,11 @@ enum SessionOutlineIndex {
 
     private static func outlineSummary(for item: ChatItem, inspection: ToolInspection?) -> String {
         switch item {
-        case .userMessage(_, let text, _, _, _):
+        case .userMessage(_, let text, _, _, let context):
             // The row's text without the composer's attachment marker and
             // file blocks, as the timeline shows it; attachment-only turns
             // keep a plain label instead of raw markup.
-            let visible = UserMessageAttachmentPresentation.parse(rawText: text).visibleText
+            let visible = UserMessageAttachmentPresentation.parse(rawText: ThingMentions.shown(text, with: context)).visibleText
             return visible.isEmpty ? String(localized: "Attachment") : String(visible.prefix(120))
 
         case .agentMessage(_, let text, let origin, _):
@@ -254,7 +254,8 @@ enum SessionOutlineIndex {
             return msg
 
         case .customEvent(_, let msg, let presentation):
-            return msg.isEmpty ? presentation.title : msg
+            guard msg.isEmpty else { return msg }
+            return presentation.thing?.isBehindLock() == true ? ServerPlaceWords.thing : presentation.title
 
         case .error(_, let msg):
             return msg

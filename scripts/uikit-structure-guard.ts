@@ -342,6 +342,10 @@ const adaptiveWidthExceptions: { file: string; reason: string }[] = [
     reason: "Keybindings: hands the idiom to the adapter.",
   },
   {
+    file: "clients/apple/Oppi/Features/WebPages/WebPagePencil.swift",
+    reason: "Apple Pencil: only an iPad has its setting, however wide the window is.",
+  },
+  {
     file: "clients/apple/Oppi/Core/Services/RenderPreviewController.swift",
     reason: "Report: names the device that drew a render preview (iPhone or iPad); the width comes from the request.",
   },

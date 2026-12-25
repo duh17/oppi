@@ -386,7 +386,8 @@ extension ChatViewController: ChatComposerSource {
             pendingReviewCommentCount: reviewing ? 0 : reviewComments.stagedCount,
             placeholderOverride: reviewing ? "Comment…" : greetingComposerPlaceholder,
             allowsEmptySubmit: false,
-            sendProgressText: uploads?.statusLine ?? actionHandler.sendProgressText,
+            sendProgressText: uploads?.statusLine ?? actionHandler.sendProgressText
+                ?? model.openingOffer.map { String(localized: "Opening \($0.title)\u{2026}") },
             isStopping: isStopping,
             // `ChatComposerOwner` drops the mic while a call holds it (`ComposerShared.dictation`).
             voiceInputManager: voiceInputManager,
@@ -431,7 +432,10 @@ extension ChatViewController: ChatComposerSource {
                     onCancel: { [weak self] in self?.cancelAttachmentUploads() },
                     onRetry: { [weak self] in self?.retryAttachmentUploads() }
                 )
-            }
+            },
+            offers: model.offers,
+            onOffer: { [weak self] in self?.open($0) },
+            isOpeningOffer: model.openingOffer != nil
         )
     }
 
@@ -551,6 +555,8 @@ extension ChatViewController: ChatComposerSource {
             onRepoPointersChange: { [weak self] in self?.composerDraftController.repoPointers = $0 },
             composerDraftStore: root?.composerDraftStore,
             mediaImportGate: composerDraftController.mediaImportGate,
+            offers: model.offers,
+            onOffer: { [weak self] in self?.open($0) },
             offersAttach: connection.uploadsAvailable,
             preservesVoiceInputOnDismiss: true
         )

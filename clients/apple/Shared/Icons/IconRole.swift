@@ -63,6 +63,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case statusBlockedOnApproval = "status.blockedOnApproval"
     case statusBlockedOnQuestion = "status.blockedOnQuestion"
     case statusBlockedOnSignIn = "status.blockedOnSignIn"
+    /// Something a lock holds, shown without its name.
+    case statusLocked = "status.locked"
     case statusConnected = "status.connected"
     case statusConnecting = "status.connecting"
     case statusRecovering = "status.recovering"
@@ -105,6 +107,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionPicked = "action.picked"
     /// Shows a picture or file large.
     case actionViewLarge = "action.viewLarge"
+    /// Puts something into a chat's message field.
+    case actionSendToChat = "action.sendToChat"
     /// Takes back what was done: an answer that has not left yet, an edit, an archive.
     case actionUndo = "action.undo"
     /// Plays a clip, on its still picture.

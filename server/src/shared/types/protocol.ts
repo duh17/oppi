@@ -159,6 +159,37 @@ export interface PromptContextItem {
   note?: string;
 }
 
+/**
+ * A thing of the host's as a message carries it, answered by `GET /things/{id}/mention` (`ChatOffersCapability`) and sent
+ * back as it came, 20 at most.
+ */
+export interface ThingChip {
+  title: string;
+  /** An SF Symbol's name. */
+  symbol: string;
+  /** The word a person reads for its kind. */
+  type: string;
+  /** `oppi://thing/{id}?server={fingerprint}`. */
+  link: string;
+}
+
+/** A thing in a chat: one a message mentions, or one something was sent from. */
+export interface ThingCard extends ThingChip {
+  /** Its picture as it was then, an attachment of this chat. */
+  still?: string;
+}
+
+/**
+ * A content block of a person's message for each thing it mentions. The text keeps `@{title}`; the app may leave that out
+ * at the message's end.
+ *
+ * @public
+ */
+export interface ThingBlock {
+  type: "thing";
+  thing: ThingCard;
+}
+
 export type MessageQueueKind = "steer" | "follow_up";
 
 export interface MessageQueuePayload {
@@ -304,6 +335,8 @@ export type ClientMessage =
         attachments?: ChatAttachmentRef[];
         /** Places from panes, rendered before `message` for the model only. */
         context?: PromptContextItem[];
+        /** Things of the host's the message is about; only with `capabilities.chatOffers`. */
+        mentions?: ThingChip[];
         streamingBehavior?: "steer" | "followUp";
         requestId?: string;
         clientTurnId?: string;
@@ -313,6 +346,7 @@ export type ClientMessage =
         message: string;
         attachments?: ChatAttachmentRef[];
         context?: PromptContextItem[];
+        mentions?: ThingChip[];
         requestId?: string;
         clientTurnId?: string;
       }
@@ -321,6 +355,7 @@ export type ClientMessage =
         message: string;
         attachments?: ChatAttachmentRef[];
         context?: PromptContextItem[];
+        mentions?: ThingChip[];
         requestId?: string;
         clientTurnId?: string;
       }
@@ -1096,6 +1131,8 @@ export interface ConversationEntryCard {
    * draws these leaves out `body`, which says the same.
    */
   answers?: ConversationCardAnswer[];
+  /** The thing it was sent from. Older apps ignore it. */
+  thing?: ThingCard;
   /** Epoch milliseconds. */
   at: number;
 }

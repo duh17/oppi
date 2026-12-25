@@ -35,7 +35,8 @@ extension ComposerBarController {
         let activeUploads = content.attachmentUploads.flatMap { $0.batch.isActive ? $0.batch : nil }
         sendProgressView.apply(
             text: content.sendProgressText,
-            isSending: content.isSending,
+            // What is offered behind "+" opens: work under way too.
+            isSending: content.isSending || content.isOpeningOffer,
             colors: colors,
             isUploading: activeUploads != nil,
             isPaused: activeUploads?.isPaused == true
@@ -90,6 +91,11 @@ extension ComposerBarController {
         let trailingAttach = content.allowsAttachments && content.attachmentButtonPlacement == .trailing
         attachButton.setHiddenIfChanged(!leadingAttach || !showActionRow)
         trailingAttachButton.setHiddenIfChanged(!trailingAttach || !showActionRow)
+        if content.offers != shownOffers {
+            shownOffers = content.offers
+            attachButton.menu = attachmentMenu()
+            trailingAttachButton.menu = attachmentMenu()
+        }
         attachButton.isEnabled = !content.isSending
         trailingAttachButton.isEnabled = !content.isSending
         for button in [attachButton, trailingAttachButton] {

@@ -71,7 +71,8 @@ enum ConversationTraceProjector {
                 // A committed user message names its stored images in `media`; its text has a
                 // data URI only for an image the server could not store.
                 let projected = userTextAndMedia(message["content"])
-                if !projected.text.isEmpty || !projected.media.isEmpty {
+                let things = mentionedThings(message["content"])
+                if !projected.text.isEmpty || !projected.media.isEmpty || !things.isEmpty {
                     let text: String = if entry.origin != nil {
                         agentMessageText(projected.text, offset: entry.textOffset)
                     } else if entry.context != nil {
@@ -79,9 +80,11 @@ enum ConversationTraceProjector {
                     } else {
                         projected.text
                     }
-                    var event = TraceEvent(id: String(entry.id), type: .user, timestamp: timestamp, text: text)
+                    var event = TraceEvent(
+                        id: String(entry.id), type: .user, timestamp: timestamp, text: ThingMentions.withoutNamesAfter(text, of: things)
+                    )
                     event.origin = entry.origin
-                    event.context = entry.context
+                    event.context = things.isEmpty ? entry.context : (entry.context ?? []) + things.map(PromptContextItem.init(thing:))
                     event.media = projected.media.isEmpty ? nil : projected.media
                     events.append(event)
                 }
@@ -127,6 +130,17 @@ enum ConversationTraceProjector {
         return String(tail.drop { $0.isWhitespace })
     }
 
+    /// The things a message mentions, each a block of its own (`ThingBlock` in `protocol.ts`).
+    static func mentionedThings(_ content: JSONValue?) -> [ThingCard] {
+        guard case .array(let blocks)? = content else { return [] }
+        return blocks.compactMap { block in
+            guard let block = block.objectValue, block["type"]?.stringValue == "thing", let thing = block["thing"]?.objectValue,
+                  let title = thing["title"]?.stringValue, let symbol = thing["symbol"]?.stringValue,
+                  let type = thing["type"]?.stringValue, let link = thing["link"]?.stringValue else { return nil }
+            return ThingCard(title: title, symbol: symbol, type: type, link: link, still: thing["still"]?.stringValue)
+        }
+    }
+
     private static func cardEvent(_ entry: ConversationEntryView, card: ConversationEntryCard) -> TraceEvent {
         let inputCard = entry.inputCard == true
         let output = inputCard ? card.output.map {
@@ -147,9 +161,11 @@ enum ConversationTraceProjector {
             accent: card.accent,
             output: output,
             actions: card.actions,
-            answers: card.answers
+            answers: card.answers,
+            thing: card.thing
         )
-        var lines = [card.title]
+        // One sent from a thing has its name for a title, which only the thing's own card may say (`ThingCard.isBehindLock`).
+        var lines = [card.thing == nil ? card.title : card.status].compactMap(\.self)
         if let subtitle = card.subtitle, !subtitle.isEmpty { lines.append(subtitle) }
         if let body = card.body, !body.isEmpty { lines.append(contentsOf: ["", body]) }
         for field in card.fields ?? [] { lines.append("\(field.label): \(field.value)") }

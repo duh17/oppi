@@ -7,7 +7,8 @@ import Foundation
 /// returns `command_result` with the same `requestId` for forwarded commands.
 enum ClientMessage: Sendable {
     // ── Prompting ──
-    /// `context`: places from panes the server renders before `message` for the model only.
+    /// `context`: places from panes the server renders before `message` for the model only, and things of the
+    /// server's, which go as `mentions`.
     case prompt(message: String, attachments: [ChatAttachmentRef]? = nil, context: [PromptContextItem]? = nil, streamingBehavior: StreamingBehavior? = nil, requestId: String? = nil, clientTurnId: String? = nil)
     case stop(requestId: String? = nil)       // Abort current turn only
     case stopSession(requestId: String? = nil) // Kill session process entirely
@@ -216,7 +217,9 @@ extension ClientMessage: Encodable {
             try c.encode("prompt", forKey: .type)
             try c.encode(message, forKey: .message)
             try c.encodeIfPresent(attachments, forKey: .attachments)
-            try c.encodeIfPresent(context, forKey: .context)
+            let places = (context ?? []).filter { $0.thing == nil }, things = (context ?? []).compactMap(\.thing)
+            if !places.isEmpty { try c.encode(places, forKey: .context) }
+            if !things.isEmpty { try c.encode(things, forKey: .mentions) }
             try c.encodeIfPresent(behavior, forKey: .streamingBehavior)
             try c.encodeIfPresent(reqId, forKey: .requestId)
             try c.encodeIfPresent(turnId, forKey: .clientTurnId)
@@ -393,7 +396,7 @@ extension ClientMessage: Encodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case type, message, attachments, context, streamingBehavior, requestId, clientTurnId
+        case type, message, attachments, context, mentions, streamingBehavior, requestId, clientTurnId
         case id, action, redactionPolicy, value, confirmed, cancelled
         case contextualStrings
         case provider, modelId, persist, level, name

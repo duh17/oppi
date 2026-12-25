@@ -95,7 +95,7 @@
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/AssistantMarkdownContentView.swift": 3,
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/CopiedOverlay.swift": 1,
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeAudioTrackCardView.swift": 4,
-    "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeCodeBlockView.swift": 4,
+    "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeCodeBlockView.swift": 3,
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeDataTableBlockView.swift": 1,
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeMarkdownImageView.swift": 1,
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/NativeMarkdownLiveStreamView.swift": 4,

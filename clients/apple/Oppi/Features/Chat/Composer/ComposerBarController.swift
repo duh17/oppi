@@ -80,6 +80,11 @@ struct ComposerBarContent {
     /// The send's uploads on its attachments; nil when no send uploaded (Quick
     /// Session and the other composers send without it).
     var attachmentUploads: ComposerAttachmentUploads? = nil
+    /// What the chat's server offers behind "+" beside the app's own, and what a tap on one does.
+    var offers: [ChatOffer] = []
+    var onOffer: ((ChatOffer) -> Void)? = nil
+    /// `sendProgressText` says that one opens.
+    var isOpeningOffer = false
 }
 
 /// What the attachment strip and the batch line show of a send's uploads, and the
@@ -718,6 +723,8 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let attachmentStripWrapper = UIView()
     let filePillStrip = ComposerFilePillStripView()
     let filePillStripWrapper = UIView()
+    /// The offers in the "+" menu as it was built last.
+    var shownOffers: [ChatOffer] = []
     let textRow = UIStackView()
     let micButton = MicButtonChromeView()
     let placeholderLabel = UILabel()

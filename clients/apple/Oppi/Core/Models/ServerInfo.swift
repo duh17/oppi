@@ -261,6 +261,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// host's own addresses appear under (`POST /links/resolve`). Missing: the host has no thing links.
         var things: ThingsCapability? = nil
         var offersThings: Bool { things?.version ?? 0 >= 1 }
+        /// What "+" offers in a chat beside the app's own, and things sent with a message (`ChatOffersCapability`).
+        var chatOffers: CapabilityVersion? = nil
 
         /// Git by the folder each session works in: a chat names itself in every Git request it makes
         /// (`ServerConnection.gitSession`). Such a host pushes no `git_status`.

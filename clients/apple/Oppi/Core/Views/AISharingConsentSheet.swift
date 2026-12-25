@@ -221,7 +221,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                     name
                 }
                 return opening + String(localized: """
-                Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+                Your server sends what you give this session to \(localTarget) to get the model's replies. That includes your prompts, the conversation so far, files and photos you attach, things you send to a chat (such as a board with its picture), and tool results.
 
                 \(name) runs on the same computer as your server, not at a third party.
                 """) + "\n\n" + settings
@@ -232,7 +232,7 @@ final class AISharingConsentSheetViewController: UIViewController, UIAdaptivePre
                 ? String(localized: "Your server uses its own \(name) account, and \(target.name) handles this content under its terms and privacy policy.")
                 : String(localized: "Your server uses its own \(name) account.")
             return opening + String(localized: """
-            Your server sends what you give this session to \(targetAndHost), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, and tool results.
+            Your server sends what you give this session to \(targetAndHost), a third-party AI model provider, to get the model's replies.\(forwardSentence) That includes your prompts, the conversation so far, files and photos you attach, things you send to a chat (such as a board with its picture), and tool results.
             """) + "\n\n" + account + "\n\n" + settings
         }
 

@@ -24,9 +24,9 @@ struct ThingLinkTests {
 
         var scope: ScopedLockScope {
             switch self {
-            case .chat: .session(serverId: Rig.orchard, sessionId: "s-1")
-            case .project: .workspace(serverId: Rig.orchard, workspaceId: "p-1")
-            case .neither: .server(serverId: Rig.orchard)
+            case .chat: .session(serverId: ThingRig.orchard, sessionId: "s-1")
+            case .project: .workspace(serverId: ThingRig.orchard, workspaceId: "p-1")
+            case .neither: .server(serverId: ThingRig.orchard)
             }
         }
     }
@@ -34,14 +34,14 @@ struct ThingLinkTests {
     /// The entry is what a relaunch restores: all this run knows of the thing is its id.
     @Test(arguments: Home.allCases)
     func aThingShowsNoNameBeforeTheLockOfItsHomeAllows(home: Home) async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
         let id = "lock-\(home)"
-        rig.answers["orchard GET /things/\(id)"] = Rig.thing(id, type: "Board", home: home.json)
+        rig.answers["orchard GET /things/\(id)"] = ThingRig.thing(id, type: "Board", home: home.json)
         try rig.places.set(ServerPlaces.itemEntry, id, #"{"title":"Harvest plan","show":"elsewhere"}"#)
         let locks = ScopedLockService.shared
         locks.lock(home.scope)
-        let entry = PaneStackEntry(serverId: Rig.orchard, route: .thing(id))
+        let entry = PaneStackEntry(serverId: ThingRig.orchard, route: .thing(id))
         #expect(locks.isLocked(PaneEntries.lockTarget(entry)), "a thing whose home is unknown counts as locked")
 
         let screen = try #require(rig.restored(entry) as? ServerItemViewController)
@@ -57,18 +57,18 @@ struct ThingLinkTests {
         locks.noteCreated(PaneEntries.lockTarget(entry))
         #expect(await eventually { screen.navigationItem.title == "Harvest plan" })
 
-        locks.forgetServer(Rig.orchard)
+        locks.forgetServer(ThingRig.orchard)
         locks.lock(home.scope)
         #expect(await eventually { screen.content is ScopedLockCoverViewController && screen.navigationItem.title == "Item" })
     }
 
     /// Its title is what the Back menu of the screen above says.
     @Test func aThingBehindAnotherScreenLosesItsNameAsItsLockCloses() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/covered"] = Rig.thing("covered", home: Home.project.json)
+        rig.answers["orchard GET /things/covered"] = ThingRig.thing("covered", home: Home.project.json)
         try rig.places.set(ServerPlaces.itemEntry, "covered", #"{"title":"Harvest plan","show":"elsewhere"}"#)
-        let screen = try #require(rig.restored(PaneStackEntry(serverId: Rig.orchard, route: .thing("covered"))) as? ServerItemViewController)
+        let screen = try #require(rig.restored(PaneStackEntry(serverId: ThingRig.orchard, route: .thing("covered"))) as? ServerItemViewController)
         let window = rig.show(screen)
         defer { hideTestWindow(window) }
         #expect(await eventually { screen.navigationItem.title == "Harvest plan" })
@@ -80,7 +80,7 @@ struct ThingLinkTests {
     }
 
     @Test func aThingComesBackAfterARelaunchAndOneOfAServerNoLongerPairedSaysSo() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
         let id = try #require(PaneID("leaf-1"))
         func archived(_ entry: PaneStackEntry) throws -> PaneStackEntry? {
@@ -88,7 +88,7 @@ struct ThingLinkTests {
             let saved = try #require(PaneLayoutArchive(restorable: PaneLayout(single: leaf)))
             return PaneLayoutArchive.decode(try saved.encoded())?.layout.leaf(id)?.stack.last
         }
-        let entry = PaneStackEntry(serverId: Rig.orchard, route: .thing("board"))
+        let entry = PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board"))
         #expect(try archived(entry) == entry)
         let gone = PaneStackEntry(serverId: "sha256:unpaired", route: .thing("board"))
         let state = try #require(rig.restored(gone) as? PaneLeafStateViewController)
@@ -97,9 +97,9 @@ struct ThingLinkTests {
 
     /// A pin, a relaunch and the pane's menu go by the route: it names the thing the page shows now.
     @Test func aScreenWhosePageMovedToAnotherThingKeepsItsPlaceUnderTheNewRoute() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        let (board, deep) = (PaneStackEntry(serverId: Rig.orchard, route: .thing("board")), PaneStackEntry(serverId: Rig.orchard, route: .thing("deep")))
+        let (board, deep) = (PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board")), PaneStackEntry(serverId: ThingRig.orchard, route: .thing("deep")))
         let stack = ShellNavigationController(root: rig.root)
         var moves: [PaneStackEntry] = []
         stack.onEntryMoved = { old, now, _ in moves += [old, now] }
@@ -114,10 +114,10 @@ struct ThingLinkTests {
 
     /// The board, a chat, and the board again: the one on top moved.
     @Test func theSameThingTwiceInAStackMovesOnlyWhereItMoved() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        let (board, deep) = (PaneStackEntry(serverId: Rig.orchard, route: .thing("board")), PaneStackEntry(serverId: Rig.orchard, route: .thing("deep")))
-        let chat = WorkspaceStackRouteElement.entry(PaneStackEntry(serverId: Rig.orchard, route: .session("s-1")))
+        let (board, deep) = (PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board")), PaneStackEntry(serverId: ThingRig.orchard, route: .thing("deep")))
+        let chat = WorkspaceStackRouteElement.entry(PaneStackEntry(serverId: ThingRig.orchard, route: .session("s-1")))
         let navigation = rig.root.navigation
         let stack = ShellNavigationController(root: rig.root)
         stack.onEntryMoved = { navigation.moveEntry($0, to: $1, under: $2) }
@@ -137,44 +137,44 @@ struct ThingLinkTests {
     // MARK: - Which server
 
     @Test func theNamedServerThenTheLinksOwnIsAskedAndNoOther() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/board"] = Rig.thing("board")
-        rig.answers["greenhouse GET /things/board"] = Rig.thing("board")
+        rig.answers["orchard GET /things/board"] = ThingRig.thing("board")
+        rig.answers["greenhouse GET /things/board"] = ThingRig.thing("board")
 
-        try rig.follow("oppi://thing/board?server=\(Rig.greenhouse)", source: Rig.orchard)
+        try rig.follow("oppi://thing/board?server=\(ThingRig.greenhouse)", source: ThingRig.orchard)
         await rig.settle()
         #expect(rig.asked == ["greenhouse GET /things/board"])
-        #expect(rig.opened == PaneStackEntry(serverId: Rig.greenhouse, route: .thing("board")))
+        #expect(rig.opened == PaneStackEntry(serverId: ThingRig.greenhouse, route: .thing("board")))
 
         // Its own server does not have it: no other is guessed.
         rig.reset()
         rig.answers["orchard GET /things/board"] = nil
-        try rig.follow("oppi://thing/board", source: Rig.orchard)
+        try rig.follow("oppi://thing/board", source: ThingRig.orchard)
         await rig.settle()
         #expect(rig.asked == ["orchard GET /things/board"])
         #expect(rig.opened == nil)
         #expect(rig.toast == ServerPlaceWords.thingNotThere)
 
         rig.reset()
-        try rig.follow("oppi://thing/board?server=sha256:unpaired", source: Rig.orchard)
+        try rig.follow("oppi://thing/board?server=sha256:unpaired", source: ThingRig.orchard)
         await rig.settle()
         #expect(rig.asked.isEmpty && rig.opened == nil)
         #expect(rig.toast?.contains("isn\u{2019}t paired") == true)
     }
 
     @Test func aLinkWithoutAServerOpensWhereExactlyOneKnowsIt() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["greenhouse GET /things/board"] = Rig.thing("board")
+        rig.answers["greenhouse GET /things/board"] = ThingRig.thing("board")
         try rig.follow("oppi://thing/board", source: nil)
         await rig.settle()
-        #expect(rig.opened == PaneStackEntry(serverId: Rig.greenhouse, route: .thing("board")))
+        #expect(rig.opened == PaneStackEntry(serverId: ThingRig.greenhouse, route: .thing("board")))
 
         // Only one that has places can be too old for a link to a thing in them.
-        for id in [Rig.orchard, Rig.greenhouse] { rig.root.coordinator.connection(for: id)?.serverCapabilities?.things = nil }
-        #expect(await rig.root.coordinator.lookupThing("board", on: Rig.orchard) == .older)
-        #expect(await rig.root.coordinator.lookupThing("board", on: Rig.greenhouse) == .notFound)
+        for id in [ThingRig.orchard, ThingRig.greenhouse] { rig.root.coordinator.connection(for: id)?.serverCapabilities?.things = nil }
+        #expect(await rig.root.coordinator.lookupThing("board", on: ThingRig.orchard) == .older)
+        #expect(await rig.root.coordinator.lookupThing("board", on: ThingRig.greenhouse) == .notFound)
 
         let thing = ServerThing(id: "board", type: "Board", home: .init(session: nil, workspace: nil))
         func reason(_ answers: [String: ThingLookup]) -> AppOpener.ThingNotFound? {
@@ -190,12 +190,12 @@ struct ThingLinkTests {
     // MARK: - From outside
 
     @Test func theSameLinkTwentyTimesFromOutsideMakesOneQuestionAndOnlyItsAnswerOpens() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/board"] = Rig.thing("board", type: "Board")
-        rig.answers["orchard GET /things/note"] = Rig.thing("note", type: "Document")
+        rig.answers["orchard GET /things/board"] = ThingRig.thing("board", type: "Board")
+        rig.answers["orchard GET /things/note"] = ThingRig.thing("note", type: "Document")
         let question = rig.opener.outsideQuestion
-        let board = "oppi://thing/board?server=\(Rig.orchard)"
+        let board = "oppi://thing/board?server=\(ThingRig.orchard)"
 
         for _ in 0..<20 { try rig.followFromOutside(board) }
         #expect(await eventually { question.asked?.title == "Open Board on Orchard (orchard.test)?" })
@@ -206,7 +206,7 @@ struct ThingLinkTests {
         #expect(rig.opened == nil)
 
         // Another link takes its place, and a late answer to the first opens nothing.
-        try rig.followFromOutside("oppi://thing/note?server=\(Rig.orchard)")
+        try rig.followFromOutside("oppi://thing/note?server=\(ThingRig.orchard)")
         #expect(await eventually { question.asked?.title == "Open Document on Orchard (orchard.test)?" })
         question.answer(first, opens: true)
         question.answer(try #require(question.asked?.id), opens: false)
@@ -218,22 +218,22 @@ struct ThingLinkTests {
         #expect(await eventually { question.asked != nil })
         question.answer(try #require(question.asked?.id), opens: true)
         await rig.settle()
-        #expect(rig.opened == PaneStackEntry(serverId: Rig.orchard, route: .thing("board")))
+        #expect(rig.opened == PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board")))
     }
 
     @Test func theQuestionNamesNoKindBehindALockAndOnlyALinkFromOutsideAsks() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/board"] = Rig.thing("board", home: Home.project.json)
+        rig.answers["orchard GET /things/board"] = ThingRig.thing("board", home: Home.project.json)
         ScopedLockService.shared.lock(Home.project.scope)
         let question = rig.opener.outsideQuestion
-        try rig.followFromOutside("oppi://thing/board?server=\(Rig.orchard)")
+        try rig.followFromOutside("oppi://thing/board?server=\(ThingRig.orchard)")
         #expect(await eventually { question.asked?.title == "Open Item on Orchard (orchard.test)?" })
         question.answer(try #require(question.asked?.id), opens: false)
         await rig.settle()
 
         // A page in the app's browser is outside too.
-        let page = try AppOpenRequest(url: #require(URL(string: "oppi://thing/board?server=\(Rig.orchard)")), origin: .link).fromOutside()
+        let page = try AppOpenRequest(url: #require(URL(string: "oppi://thing/board?server=\(ThingRig.orchard)")), origin: .link).fromOutside()
         rig.opener.follow(page)
         #expect(await eventually { question.asked != nil })
         question.answer(try #require(question.asked?.id), opens: false)
@@ -241,17 +241,17 @@ struct ThingLinkTests {
         #expect(rig.opened == nil)
 
         // A notification of the app's own.
-        rig.opener.follow(.thing(ThingOpen(serverId: Rig.orchard, thingId: "board")), from: .external)
+        rig.opener.follow(.thing(ThingOpen(serverId: ThingRig.orchard, thingId: "board")), from: .external)
         await rig.settle()
         #expect(question.asked == nil)
-        #expect(rig.opened == PaneStackEntry(serverId: Rig.orchard, route: .thing("board")))
+        #expect(rig.opened == PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board")))
     }
 
     /// Two servers may have one name, so the question also says where the server is.
     @Test func theQuestionNamesTheHostOfAServerWithAChosenName() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/board"] = Rig.thing("board")
+        rig.answers["orchard GET /things/board"] = ThingRig.thing("board")
         let store = rig.root.coordinator.serverStore
         store.replaceServersForPreview(store.servers.map {
             var server = $0
@@ -259,7 +259,7 @@ struct ThingLinkTests {
             return server
         })
         let question = rig.opener.outsideQuestion
-        try rig.followFromOutside("oppi://thing/board?server=\(Rig.orchard)")
+        try rig.followFromOutside("oppi://thing/board?server=\(ThingRig.orchard)")
         #expect(await eventually { question.asked?.title == "Open Board on Greenhouse (orchard.test)?" })
         question.answer(try #require(question.asked?.id), opens: false)
         await rig.settle()
@@ -332,9 +332,9 @@ struct ThingLinkTests {
     }
 
     @Test func aServersOwnAddressOpensWhatItsServerSaysAndARefusedOneTheWebPage() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        rig.answers["orchard GET /things/board"] = Rig.thing("board")
+        rig.answers["orchard GET /things/board"] = ThingRig.thing("board")
         let address = try #require(URL(string: "https://orchard.test:7749/at/w/p-1/t/board"))
         func follow(answer: String?) async {
             rig.reset()
@@ -342,15 +342,15 @@ struct ThingLinkTests {
             rig.opener.follow(.webLink(address))
             await rig.settle()
         }
-        await follow(answer: "oppi://thing/board?server=\(Rig.orchard)")
-        #expect(rig.opened == PaneStackEntry(serverId: Rig.orchard, route: .thing("board")))
+        await follow(answer: "oppi://thing/board?server=\(ThingRig.orchard)")
+        #expect(rig.opened == PaneStackEntry(serverId: ThingRig.orchard, route: .thing("board")))
         #expect(rig.pages.isEmpty)
         #expect(rig.opener.outsideQuestion.asked == nil)
 
         // Refused, another server's, no server, or more than a thing, a chat or a project.
         for answer in [
-            nil, "oppi://thing/board?server=\(Rig.greenhouse)", "oppi://thing/board", "oppi://file?host=1&path=/etc/hosts&server=\(Rig.orchard)",
-            "oppi://sessions?server=\(Rig.orchard)", "https://orchard.test:7749/settings",
+            nil, "oppi://thing/board?server=\(ThingRig.greenhouse)", "oppi://thing/board", "oppi://file?host=1&path=/etc/hosts&server=\(ThingRig.orchard)",
+            "oppi://sessions?server=\(ThingRig.orchard)", "https://orchard.test:7749/settings",
         ] {
             await follow(answer: answer)
             #expect(rig.pages == [address] && rig.opened == nil, "\(answer ?? "404")")
@@ -358,7 +358,7 @@ struct ThingLinkTests {
 
         rig.reset()
         let other = try #require(URL(string: "https://example.com/at/w/p-1/t/board"))
-        rig.opener.follow(.webLink(other, sourceServerID: Rig.orchard))
+        rig.opener.follow(.webLink(other, sourceServerID: ThingRig.orchard))
         await rig.settle()
         #expect(rig.asked.isEmpty && rig.pages == [other])
     }
@@ -366,14 +366,14 @@ struct ThingLinkTests {
     /// A paired server may be hostile, and what it answers a resolve with is not the only harm: the whole
     /// address goes to it.
     @Test func aServerIsBelievedNoOriginButTheOneItWasPairedAt() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        let own = try #require(rig.root.coordinator.connection(for: Rig.greenhouse))
+        let own = try #require(rig.root.coordinator.connection(for: ThingRig.greenhouse))
         own.serverCapabilities?.things = .init(version: 1, origins: ["https://github.com", "http://greenhouse.test:7749", "https://greenhouse.test"])
-        rig.answers["greenhouse POST /links/resolve"] = #"{"link":"oppi://thing/board?server=\#(Rig.greenhouse)"}"#
-        rig.answers["greenhouse GET /things/board"] = Rig.thing("board")
+        rig.answers["greenhouse POST /links/resolve"] = #"{"link":"oppi://thing/board?server=\#(ThingRig.greenhouse)"}"#
+        rig.answers["greenhouse GET /things/board"] = ThingRig.thing("board")
         for foreign in ["https://github.com/orchard/plan?token=secret", "http://greenhouse.test:7749/w", "https://greenhouse.test/w"] {
-            for source in [nil, Rig.greenhouse] {
+            for source in [nil, ThingRig.greenhouse] {
                 rig.reset()
                 let url = try #require(URL(string: foreign))
                 rig.opener.follow(.webLink(url, sourceServerID: source))
@@ -391,33 +391,33 @@ struct ThingLinkTests {
     // MARK: - Projects and chats
 
     @Test func aProjectsLinkOpensThePlacesOwnPageAndAnOppiServersItsList() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        let other = try #require(rig.root.coordinator.connection(for: Rig.greenhouse))
+        let other = try #require(rig.root.coordinator.connection(for: ThingRig.greenhouse))
         let workspace = makeTestWorkspace(id: "w-1", name: "Beds")
-        other.workspaceStore.upsert(workspace, serverId: Rig.greenhouse)
+        other.workspaceStore.upsert(workspace, serverId: ThingRig.greenhouse)
 
-        try rig.follow("oppi://sessions?workspace=p-1&server=\(Rig.orchard)", source: nil)
+        try rig.follow("oppi://sessions?workspace=p-1&server=\(ThingRig.orchard)", source: nil)
         await rig.settle()
-        let place = ServerPlaceNavTarget(serverId: Rig.orchard, placeId: "p-1")
+        let place = ServerPlaceNavTarget(serverId: ThingRig.orchard, placeId: "p-1")
         #expect(rig.root.navigation.currentPlace == .utility(.serverPlace(place)))
         #expect(PaneEntries.entry(for: .utility(.serverPlace(place)))
-            == PaneStackEntry(serverId: Rig.orchard, route: .sessions(workspace: "p-1")))
+            == PaneStackEntry(serverId: ThingRig.orchard, route: .sessions(workspace: "p-1")))
 
-        try rig.follow("oppi://sessions?workspace=w-1&server=\(Rig.greenhouse)", source: nil)
+        try rig.follow("oppi://sessions?workspace=w-1&server=\(ThingRig.greenhouse)", source: nil)
         await rig.settle()
-        #expect(rig.root.navigation.currentPlace == .sessions(WorkspaceNavTarget(serverId: Rig.greenhouse, workspace: workspace)))
+        #expect(rig.root.navigation.currentPlace == .sessions(WorkspaceNavTarget(serverId: ThingRig.greenhouse, workspace: workspace)))
     }
 
     @Test func aChatsLinkHandsItsEntryToTheChatAndALinkWithoutOneTakesItBack() async throws {
-        let rig = try await Rig()
+        let rig = try await ThingRig()
         defer { rig.end() }
-        let connection = try #require(rig.root.coordinator.connection(for: Rig.orchard))
+        let connection = try #require(rig.root.coordinator.connection(for: ThingRig.orchard))
         connection.sessionStore.upsert(makeTestSession(id: "s-1", workspaceId: "p-1", status: .ready))
         let panes = rig.root.navigation.panes
-        try rig.followFromOutside("oppi://session/s-1?at=12&server=\(Rig.orchard)")
+        try rig.followFromOutside("oppi://session/s-1?at=12&server=\(ThingRig.orchard)")
         #expect(await eventually { panes.pendingEntry(for: "s-1") == 12 })
-        try rig.followFromOutside("oppi://session/s-1?server=\(Rig.orchard)")
+        try rig.followFromOutside("oppi://session/s-1?server=\(ThingRig.orchard)")
         #expect(await eventually { panes.pendingEntry(for: "s-1") == nil })
     }
 
@@ -431,7 +431,7 @@ struct ThingLinkTests {
 /// Two paired servers, Orchard (one with places) and Greenhouse, answering from `answers`; everything
 /// else they are asked is a 404.
 @MainActor
-private final class Rig {
+final class ThingRig {
     nonisolated static let orchard = "sha256:orchard"
     nonisolated static let greenhouse = "sha256:greenhouse"
 
@@ -440,12 +440,22 @@ private final class Rig {
     let places: ScriptedPlaces
     private(set) var pages: [URL] = []
     private let scope: TestURLProtocol.RouteScope
-    private let state = OSAllocatedUnfairLock(initialState: (answers: [String: String](), asked: [String]()))
+    private let state = OSAllocatedUnfairLock(initialState: (answers: [String: String](), asked: [String](), refusals: [String: String](), statuses: [String: Int]()))
 
     /// JSON by "<host> <method> <path>".
     var answers: [String: String] {
         get { state.withLock { $0.answers } }
         set { state.withLock { $0.answers = newValue } }
+    }
+    /// The words a request is refused with, by "<host> <method> <path>?<query>".
+    var refusals: [String: String] {
+        get { state.withLock { $0.refusals } }
+        set { state.withLock { $0.refusals = newValue } }
+    }
+    /// The status a request is answered with in place of its answer, by "<host> <method> <path>".
+    var statuses: [String: Int] {
+        get { state.withLock { $0.statuses } }
+        set { state.withLock { $0.statuses = newValue } }
     }
     /// What was asked about things and links.
     var asked: [String] { state.withLock { $0.asked } }
@@ -460,10 +470,13 @@ private final class Rig {
             let host = request.url?.host()?.split(separator: ".").first.map(String.init) ?? ""
             let path = request.url?.path ?? ""
             let key = "\(host) \(request.httpMethod ?? "GET") \(path)"
-            let answer = state.withLock { state -> String? in
-                if path.hasPrefix("/things/") || path.hasPrefix("/links/") { state.asked.append(key) }
-                return state.answers[key]
+            let whole = [key, request.url?.query()].compactMap(\.self).joined(separator: "?")
+            let (answer, refusal, status) = state.withLock { state in
+                if path.hasPrefix("/things/") || path.hasPrefix("/links/") { state.asked.append(whole) }
+                return (state.answers[key], state.refusals[whole], state.statuses[key])
             }
+            if let status { return try mockJSONResponse(status: status, json: "{}", for: request) }
+            if let refusal { return try mockJSONResponse(status: 400, json: #"{"error":"\#(refusal)"}"#, for: request) }
             let missing = #"{"error":"This isn't there, or you can't see it."}"#
             return try mockJSONResponse(status: answer == nil ? 404 : 200, json: answer ?? missing, for: request)
         }

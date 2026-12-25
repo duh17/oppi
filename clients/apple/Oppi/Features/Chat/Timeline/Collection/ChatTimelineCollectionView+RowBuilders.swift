@@ -432,8 +432,12 @@ extension ChatTimelineController {
                     )
                 }
             )
-            // An open card in the chat style closes back to its line.
-            card.foldsToLine = chromeStyle == .conversation
+            // An open card in the chat style closes back to its line; one with a thing in it has none.
+            card.foldsToLine = chromeStyle == .conversation && presentation.thing == nil
+            card.fetchStill = sessionContent.map { content in
+                { [sessionId] in try await content.fetchSessionAttachment(sessionId: sessionId, attachmentId: $0) }
+            }
+            card.sessionId = sessionId
             card.itemID = itemID
             card.onAction = cardActionHandler(itemID: itemID)
             return card
@@ -663,7 +667,7 @@ extension ChatTimelineController {
         itemID: String,
         presentation: TraceEventPresentation
     ) -> QuietCardTimelineRowConfiguration? {
-        guard chromeStyle == .conversation,
+        guard chromeStyle == .conversation, presentation.thing == nil,
               reducer?.expandedItemIDs.contains(itemID) != true else { return nil }
         let open: () -> Void = { [weak self] in
             guard let self, let collectionView = self.collectionView else { return }

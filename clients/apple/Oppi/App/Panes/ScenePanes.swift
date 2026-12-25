@@ -114,6 +114,8 @@ final class ScenePanes {
         var panel: (sessionId: String, route: PaneRoute)?
         /// The entry a link opens the session's chat at.
         var entry: (sessionId: String, id: Int)?
+        /// Things sent to the session's chat, for its message field.
+        var things: (sessionId: String, cards: [ThingCard])?
         var scroll: PaneChatScroll?
         var panelFocused = false
         var panelZoomed = false
@@ -341,6 +343,15 @@ final class ScenePanes {
                 return chat.serverId == serverId && chat.sessionId != sessionId
             } ?? false
         }?.id
+    }
+
+    /// The chat of `serverId` on screen in one of the panes: there is one for each server at most.
+    func chat(ofServer serverId: String) -> WorkspaceSessionNavTarget? {
+        tree.leaves.lazy.compactMap { leaf in
+            self.stacks[leaf.id]?.elements.lazy.compactMap { element -> WorkspaceSessionNavTarget? in
+                if case .session(let chat) = element, chat.serverId == serverId { chat } else { nil }
+            }.last
+        }.first
     }
 
     /// The leaf's route with the pages above the chat of `sessionId` on
@@ -769,6 +780,24 @@ final class ScenePanes {
         guard let entry = pendingEntry(for: sessionId) else { return nil }
         handoff.entry = nil
         return entry
+    }
+
+    /// Send to Chat: the session's chat puts the thing into its message field once it shows, or now when it does.
+    func hand(_ thing: ThingCard, to sessionId: String) {
+        handoff.things = (sessionId, handedThings(for: sessionId).filter { $0.link != thing.link } + [thing])
+    }
+
+    /// The things waiting for this session's chat; reading them observes them.
+    func handedThings(for sessionId: String) -> [ThingCard] {
+        guard let things = handoff.things, things.sessionId == sessionId else { return [] }
+        return things.cards
+    }
+
+    /// The things waiting for this session's chat, once.
+    func takeHandedThings(for sessionId: String) -> [ThingCard] {
+        let things = handedThings(for: sessionId)
+        if !things.isEmpty { handoff.things = nil }
+        return things
     }
 
     /// The reading position a restored chat starts at, once.

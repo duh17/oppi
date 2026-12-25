@@ -7,16 +7,19 @@ extension ComposerBarController {
     func attachmentMenu() -> UIMenu {
         ComposerAttachmentPickers.menu(
             identifierPrefix: "chat.attach",
-            offersObjectScan: ObjectScan.isSupported
-        ) { [weak self] item in
-            switch item {
-            case .photoLibrary: self?.presentPhotoLibrary()
-            case .camera: self?.presentCamera()
-            case .scanObject: self?.presentObjectScan()
-            case .chooseFile: self?.presentFileImporter()
-            case .canvas: self?.presentCanvas()
+            offersObjectScan: ObjectScan.isSupported,
+            offers: host?.content.offers ?? [],
+            onOffer: { [weak self] in self?.host?.content.onOffer?($0) },
+            onSelect: { [weak self] item in
+                switch item {
+                case .photoLibrary: self?.presentPhotoLibrary()
+                case .camera: self?.presentCamera()
+                case .scanObject: self?.presentObjectScan()
+                case .chooseFile: self?.presentFileImporter()
+                case .canvas: self?.presentCanvas()
+                }
             }
-        }
+        )
     }
 
     private func presentPhotoLibrary() {

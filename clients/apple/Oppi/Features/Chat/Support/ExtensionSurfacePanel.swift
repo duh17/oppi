@@ -926,7 +926,7 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
 
     private func openQueuedMessage(_ item: MessageQueueItem) {
         actions.openReader(.document(content: .markdown(
-            content: item.message,
+            content: item.shownMessage,
             filePath: nil,
             resourceAccess: actions.linkContext.markdownResourceAccess
         )))

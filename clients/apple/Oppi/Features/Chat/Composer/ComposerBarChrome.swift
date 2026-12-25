@@ -32,10 +32,12 @@ enum ComposerAttachmentButtonPlacement {
 enum ComposerAttachmentPickers {
     /// Photo Library, Camera, Scan Object (when `offersObjectScan`), Choose
     /// File, Canvas, in the app's menu order. Item identifiers are
-    /// `<identifierPrefix>.<item>`.
+    /// `<identifierPrefix>.<item>`. After them what the chat's server offers, by its own title and symbol.
     static func menu(
         identifierPrefix: String,
         offersObjectScan: Bool,
+        offers: [ChatOffer] = [],
+        onOffer: @escaping (ChatOffer) -> Void = { _ in },
         onSelect: @escaping (PaperMarkupCanvasSession.AttachmentMenuItem) -> Void
     ) -> UIMenu {
         let items = PaperMarkupCanvasSession.attachmentMenuItems(offersObjectScan: offersObjectScan)
@@ -45,6 +47,12 @@ enum ComposerAttachmentPickers {
                 image: UIImage(systemName: item.systemImage),
                 identifier: UIAction.Identifier("\(identifierPrefix).\(String(describing: item))")
             ) { _ in onSelect(item) }
+        } + offers.map { offer in
+            UIAction(
+                title: offer.title,
+                image: UIImage(systemName: offer.symbol),
+                identifier: UIAction.Identifier("\(identifierPrefix).offer.\(offer.id)")
+            ) { _ in onOffer(offer) }
         })
     }
 
@@ -688,6 +696,8 @@ final class ComposerFilePillStripView: UIView {
 }
 
 final class ComposerRepoFilePillView: UIView {
+    private var thing: ThingCard?
+    private lazy var iconSide = [iconView.widthAnchor.constraint(equalToConstant: 12), iconView.heightAnchor.constraint(equalToConstant: 12)]
     private let prefixLabel = UILabel()
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
@@ -718,11 +728,9 @@ final class ComposerRepoFilePillView: UIView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            iconView.widthAnchor.constraint(equalToConstant: 12),
-            iconView.heightAnchor.constraint(equalToConstant: 12),
             removeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 22),
             removeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
-        ])
+        ] + iconSide)
         layer.cornerRadius = 11
         layer.cornerCurve = .continuous
         layer.borderWidth = 1
@@ -737,12 +745,14 @@ final class ComposerRepoFilePillView: UIView {
         case .reviewFile: accent = colors.cyan
         case .workspaceFile: accent = colors.purple
         case .gitCommit: accent = colors.orange
+        case .thing: accent = colors.blue
         }
         prefixLabel.text = file.displayPrefix ?? {
             switch file.kind {
             case .reviewFile: return "Review"
             case .workspaceFile: return "Repo"
             case .gitCommit: return "Commit"
+            case .thing: return ServerPlaceWords.thing
             }
         }()
         prefixLabel.textColor = accent
@@ -752,6 +762,8 @@ final class ComposerRepoFilePillView: UIView {
         switch file.kind {
         case .gitCommit:
             icon = FileIcon(symbolName: "arrow.triangle.branch", tint: .orange)
+        case .thing:
+            icon = FileIcon.forPath("")
         case .workspaceFile, .reviewFile:
             icon = file.isDirectory
                 ? FileIcon(symbolName: "folder.fill", tint: .yellow)
@@ -763,6 +775,30 @@ final class ComposerRepoFilePillView: UIView {
         removeButton.addAction(UIAction { _ in onRemove() }, for: .touchUpInside)
         backgroundColor = accent.withAlphaComponent(0.10)
         layer.borderColor = accent.withAlphaComponent(0.18).cgColor
+        if let thing = file.thing { show(thing, accent: accent) }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { thing?.askHome(from: self) }
+    }
+
+    /// A thing is its symbol and its name, which isn't a path; behind the lock where it lives, neither.
+    private func show(_ thing: ThingCard, accent: UIColor) {
+        self.thing = thing
+        let isHidden = thing.isBehindLock()
+        prefixLabel.isHidden = true
+        nameLabel.font = UIFont.preferredFont(forTextStyle: .caption1)
+        nameLabel.text = isHidden ? ServerPlaceWords.thing : thing.title
+        nameLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+        iconView.image = thing.image(isBehindLock: isHidden)
+        // A name's symbol, not a file's small icon.
+        iconSide.forEach { $0.constant = 16 }
+        iconView.tintColor = accent
+        accessibilityIdentifier = "chat.thing.chip"
+        nameLabel.accessibilityIdentifier = "chat.thing.chip.name"
+        removeButton.accessibilityLabel = String(localized: "Remove \(nameLabel.text ?? "")")
+        removeButton.accessibilityIdentifier = "chat.thing.chip.remove"
     }
 }
 

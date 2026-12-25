@@ -39,6 +39,7 @@ extension IconRole {
         case .statusBlockedOnApproval: "hand.raised.circle.fill"
         case .statusBlockedOnQuestion: "questionmark.circle.fill"
         case .statusBlockedOnSignIn: "lock.circle.fill"
+        case .statusLocked: "lock.fill"
         case .statusConnected: "checkmark.circle.fill"
         case .statusConnecting: "ellipsis.circle.fill"
         case .statusRecovering: "arrow.triangle.2.circlepath.circle.fill"
@@ -67,6 +68,7 @@ extension IconRole {
         case .actionMore: "ellipsis"
         case .actionPicked: "checkmark"
         case .actionViewLarge: "arrow.up.left.and.arrow.down.right"
+        case .actionSendToChat: "arrow.up.message"
         case .actionUndo: "arrow.uturn.backward"
         case .actionPlay: "play.circle.fill"
 

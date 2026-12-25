@@ -77,13 +77,16 @@ struct WebPageDress: Equatable {
     let corner: Double
     /// The size of body text now, in points.
     let textSize: Double
+    /// Whether only the pen draws; nil leaves it out.
+    let pencilOnly: Bool?
 
-    init(theme: ThemeID, traits: UITraitCollection) {
+    init(theme: ThemeID, traits: UITraitCollection, pencilOnly: Bool? = nil) {
         let palette = theme.palette
         let isDark = theme.preferredColorScheme != .light
         let style = SettingsStyle(palette: palette, isDark: isDark)
         let resolving = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
         self.isDark = isDark
+        self.pencilOnly = pencilOnly
         let ink = ComposerThemeColors(palette: palette)
         colors = [
             "background": style.page, "surface": style.card, "text": style.title, "secondaryText": style.value,
@@ -98,6 +101,7 @@ struct WebPageDress: Equatable {
         values["scheme"] = isDark ? "dark" : "light"
         values["corner"] = corner
         values["textSize"] = textSize
+        values["pencilOnly"] = pencilOnly
         return ["kind": "oppi.dress", "version": 1, "values": values]
     }
 

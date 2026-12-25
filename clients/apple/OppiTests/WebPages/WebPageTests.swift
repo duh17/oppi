@@ -530,6 +530,113 @@ struct WebPageScreenTests {
         #expect(await eventually { fixture.page?.foot?.isHidden == true && fixture.route.navigationItem.rightBarButtonItem?.menu?.children.count == 1 })
     }
 
+    @Test func thePagesPenIsToldToItOnlyWhileItIsInFront() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        let page = try #require(fixture.page), pencil = try #require(page.pencil)
+        #expect(page.view.interactions.contains { ($0 as? UIPencilInteraction)?.delegate === pencil })
+        func heard() async throws -> String {
+            try await fixture.run("heard.filter(({ kind }) => kind === 'oppi.pencil').map(({ gesture }) => gesture).join()") as? String ?? ""
+        }
+        func tell(_ gestures: WebPagePencil.Gesture...) async throws {
+            gestures.forEach(pencil.tell)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        try await tell(.doubleTap, .squeeze, .twoFingerTap)
+        #expect(try await heard() == "doubleTap,squeeze,twoFingerTap")
+
+        // The app's own canvas over it has the pen, then another screen, then a pane in front.
+        let route = fixture.route, stack = try #require(route.navigationController)
+        stack.present(UIViewController(), animated: false)
+        try await tell(.doubleTap)
+        stack.dismiss(animated: false)
+        #expect(await eventually { stack.presentedViewController == nil })
+        stack.pushViewController(UIViewController(), animated: false)
+        #expect(await eventually { page.view.window == nil })
+        try await tell(.squeeze)
+        stack.popViewController(animated: false)
+        #expect(await eventually { page.view.window != nil })
+        stack.view.isHidden = true
+        try await tell(.twoFingerTap)
+        stack.view.isHidden = false
+        #expect(try await heard() == "doubleTap,squeeze,twoFingerTap")
+        try await tell(.squeeze)
+        #expect(try await heard() == "doubleTap,squeeze,twoFingerTap,squeeze")
+    }
+
+    /// iOS says on an iPad whether only the pen draws; an iPhone has no such thing, and the page is told none.
+    @Test func whetherOnlyThePenDrawsIsSaidOnAniPadAlone() {
+        func values(_ idiom: UIUserInterfaceIdiom, asSet: Bool) -> [String: Any]? {
+            let only = WebPagePencil.isPencilOnly(on: UITraitCollection(userInterfaceIdiom: idiom), asSet: asSet)
+            return WebPageDress(theme: .light, traits: .current, pencilOnly: only).message["values"] as? [String: Any]
+        }
+        #expect(values(.pad, asSet: true)?["pencilOnly"] as? Bool == true)
+        #expect(values(.pad, asSet: false)?["pencilOnly"] as? Bool == false)
+        #expect(values(.phone, asSet: true)?.keys.contains("pencilOnly") == false)
+    }
+
+    @Test func theLineOfAChatSaysOnlyWhatIsNewsThere() {
+        func says(_ status: SessionStatusKind, works: Bool = false, hasWorked: Bool = false, isListed: Bool = false) -> ThingChatLine.Says? {
+            .init(status, works: works, hasWorked: hasWorked, isListed: isListed)
+        }
+        // A row from before: unread, though he was just there; and the agent works, though the row doesn't know it yet.
+        #expect(says(.done) == nil && says(.error) == nil && says(.idle) == nil)
+        #expect(says(.done, works: true, hasWorked: true) == .working && says(.idle, works: true, hasWorked: true) == .working)
+        #expect(says(.idle, hasWorked: true) == .answered && says(.done, hasWorked: true) == .answered)
+        #expect(says(.error, hasWorked: true) == .failed)
+        #expect(says(.question, works: true, hasWorked: true) == .needsYou)
+        // After a relaunch the row is all there is.
+        #expect(says(.done, isListed: true) == .answered && says(.error, isListed: true) == .failed && says(.idle, isListed: true) == nil)
+        #expect(says(.stopped, hasWorked: true) == nil)
+    }
+
+    @Test func aPageOverItsChatSaysHowTheChatIsAndATapGoesBackToIt() async throws {
+        let server = try PageServer(pages: ["/open": Self.bridged])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        let connection = try #require(fixture.root.windowConnection), stack = try #require(fixture.route.navigationController)
+        func session(_ status: SessionStatus, name: String = "Garden") {
+            var session = makeTestSession(id: "s-1", workspaceId: "p-1", name: name, status: status)
+            session.standing = .init(mark: nil)
+            connection.sessionStore.upsert(session)
+        }
+        session(.ready)
+        var says: [String?] { [fixture.route.chatLine?.accessibilityLabel, fixture.route.chatLine?.accessibilityValue] }
+        #expect(await eventually { fixture.state == "page" })
+        #expect(fixture.route.chatLine == nil, "it was opened from no chat")
+
+        let chat = ChatRouteViewController(target: .init(serverId: Self.serverId, sessionId: "s-1", workspaceId: "p-1"), root: fixture.root)
+        stack.setViewControllers([chat, fixture.route], animated: false)
+        fixture.route.setNeedsUpdateProperties()
+        #expect(await eventually { says == ["Garden", nil] })
+        let page = try #require(fixture.page)
+        #expect(await eventually { page.webView?.frame.minY == fixture.route.chatLine?.frame.maxY }, "the page starts under the line")
+        #expect(fixture.route.chatLine?.frame.height == 44)
+        session(.busy)
+        #expect(await eventually { says == ["Garden", "Working"] })
+        // As high as its text, and the name keeps its room beside the state.
+        session(.busy, name: "Garden beds")
+        fixture.route.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        #expect(await eventually { fixture.route.chatLine?.frame.height ?? 0 > 60 })
+        #expect(await eventually { page.webView?.frame.minY == fixture.route.chatLine?.frame.maxY })
+        let line = try #require(fixture.route.chatLine), words = line.subviews.flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? UILabel }
+        #expect(words.map(\.text) == ["Garden beds", "Working"])
+        #expect(words.allSatisfy { $0.bounds.width >= $0.intrinsicContentSize.width - 1 && $0.bounds.height >= $0.intrinsicContentSize.height - 1 })
+        fixture.route.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        #expect(await eventually { fixture.route.chatLine?.frame.height == 44 })
+        session(.ready)
+        #expect(await eventually { says == ["Garden", "Answered"] })
+
+        ScopedLockService.shared.lock(.session(serverId: Self.serverId, sessionId: "s-1"))
+        #expect(await eventually { fixture.route.chatLine == nil })
+        ScopedLockService.shared.forgetServer(Self.serverId)
+        #expect(await eventually { fixture.route.chatLine != nil })
+        fixture.route.chatLine?.sendActions(for: .touchUpInside)
+        #expect(await eventually { stack.topViewController === chat })
+    }
+
     /// Also before the server has said anything of what the page went to.
     @Test func pinIsForWhatThePageShowsNow() async throws {
         let server = try PageServer(pages: ["/open": Self.bridged])

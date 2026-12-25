@@ -26,8 +26,8 @@
       "reason": "Client entry points: one row of owning files per area, and the direction line (~441 words)."
     },
     "dev/architecture-client/media-files.md": {
-      "words": 1010,
-      "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, workspace file editing, and launch intake, and the direction line (~1006 words)."
+      "words": 1050,
+      "reason": "Content access, FileVersion caching, current-file routes, hosted HTML / oppi-cdn cache owners and covert-channel risk, a server's things and pages, workspace file editing, and launch intake, and the direction line (~1043 words)."
     },
     "dev/architecture-server.md": {
       "words": 1980,

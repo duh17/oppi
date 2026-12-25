@@ -59,6 +59,11 @@ final class ChatScreenModel {
         showModelPicker = true
     }
     var showComposer = false
+    /// What the chat's server offers behind "+" beside the app's own (`loadOffersIfNeeded`), and the one being opened.
+    var offers: [ChatOffer] = []
+    var openingOffer: ChatOffer?
+    @ObservationIgnored var offersAsked = false
+    @ObservationIgnored var offersTask: Task<Void, Never>?
 
     var visibleAudioStripItemIDs: Set<String> = []
     var nowPlayingDrawerExpanded = false

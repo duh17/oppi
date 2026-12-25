@@ -324,6 +324,16 @@ final class ChatComposerDraftController {
         replaceMessage(text: nextText, repoPointers: nextRepoPointers)
     }
 
+    /// Puts things beside the message's words, each once: one that is there already takes its newer name.
+    func add(_ things: [ThingCard]) {
+        guard !things.isEmpty else { return }
+        mutateMessage { _, pointers in
+            for pointer in things.map(PendingFileReference.init(thing:)) {
+                if let index = pointers.firstIndex(where: { $0.id == pointer.id }) { pointers[index] = pointer } else { pointers.append(pointer) }
+            }
+        }
+    }
+
     func clearMessage() {
         messagePayload = .empty
         pendingAttachments = []

@@ -18,11 +18,13 @@ struct ConversationStreamTests {
     private static let liveSequence = ["live_snapshot", "live_update"]
     /// Frames of a socket that attached with `previewBytes`, outside both sequences.
     private static let previewFrames = ["older_preview"]
+    /// Of a chat whose server has things, outside them too.
+    private static let thingFrames = ["older_things"]
 
     @Test func everyFixtureMessageDecodes() throws {
         let messages = try fixtureMessages()
         let serverKeys = messages.keys.filter { $0.hasPrefix("server.") }.map { String($0.dropFirst(7)) }
-        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence + Self.previewFrames))
+        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence + Self.previewFrames + Self.thingFrames))
         for key in serverKeys {
             _ = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.\(key)"))
         }
@@ -42,6 +44,9 @@ struct ConversationStreamTests {
             ("client.attach_live", ClientMessage.conversationAttach(live)),
             ("client.detach", .conversationDetach(detach)),
             ("client.attach_preview", .conversationAttach(preview)),
+            ("client.prompt_mentions", .prompt(
+                message: "Does it get enough sun?", context: [PromptContextItem(thing: Self.plan)], requestId: "req-prompt-1", clientTurnId: "turn-1"
+            )),
         ] {
             let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? NSDictionary
             #expect(wire == (messages[key] as? NSDictionary), "\(key)")
@@ -539,6 +544,22 @@ struct ConversationStreamTests {
         #expect(event.output == "line 1\nline 2\nli")
         #expect(event.outputTruncated == true && event.outputTotalBytes == 27)
         #expect(event.resultSegments == [StyledSegment(text: "4 lines", style: .muted)])
+    }
+
+    private static let plan = ThingCard(
+        title: "Garden plan", symbol: "rectangle.3.group", type: "Board", link: "oppi://thing/board-1?server=sha256:orchard"
+    )
+
+    /// A thing a message mentions, and the one something was sent from.
+    @Test func thingsInAChatProjectToTheirCards() throws {
+        let frame = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(try fixtureMessages(), "server.older_things"))
+        guard case .older(let page) = frame else { Issue.record("not an older page"); return }
+        let events = ConversationTraceProjector.traceEvents(from: page.entries)
+        #expect(events.map(\.text) == ["Does it get enough sun?", "Ann\n\nLook at the left bed."])
+        var (mentioned, sentFrom) = (Self.plan, Self.plan)
+        (mentioned.still, sentFrom.still) = ("image-30-0-2", "image-31-0-1")
+        #expect(events.first?.context?.compactMap(\.thing) == [mentioned])
+        #expect(events.last?.presentation?.thing == sentFrom)
     }
 
     /// `protocol/conversation-stream-golden.json`: every frame one client received for a real

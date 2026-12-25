@@ -531,8 +531,10 @@ extension ChatViewController {
             model.composerTextBeforeRecording = front + before
         }
         composerDraftController.replaceMessage(text: plan.text, pendingAttachments: plan.pendingAttachments)
-        if !plan.context.isEmpty,
-           let error = reviewComments.restage(plan.context, localScopeId: reviewCommentLocalScopeId, sessionId: sessionId) {
+        composerDraftController.add(plan.context.compactMap(\.thing))
+        let places = plan.context.filter { $0.thing == nil }
+        if !places.isEmpty,
+           let error = reviewComments.restage(places, localScopeId: reviewCommentLocalScopeId, sessionId: sessionId) {
             connection.extensionToast = error
         }
         if !model.showComposer { composer.requestFocus() }
@@ -578,6 +580,20 @@ extension ChatViewController {
             }
         }
         revealComposer()
+    }
+
+    /// Puts the things handed to this chat (`ScenePanes.hand`) into its message field, once its draft is there and
+    /// nothing is on its way. On a phone, where he came back for it, the field takes the cursor.
+    func takeHandedThings() {
+        guard !appNavigation.panes.handedThings(for: sessionId).isEmpty, observed.draftKey?.key != nil, session != nil,
+              !composerDraftController.isSubmissionInFlight else { return }
+        Task { @MainActor [weak self] in
+            guard let self, viewIfLoaded?.window != nil, !composerDraftController.isSubmissionInFlight else { return }
+            let things = appNavigation.panes.takeHandedThings(for: sessionId)
+            guard !things.isEmpty else { return }
+            composerDraftController.add(things)
+            if isStopped || !AdaptiveWidth.windowIsWide(view) { revealComposer() }
+        }
     }
 
     func applyExtensionEditorText(_ text: String) {
@@ -1287,7 +1303,8 @@ extension ChatViewController {
 
         let originalInputText = composerDraftController.text
         let originalPendingRepoPointers = composerDraftController.repoPointers
-        let context = stagedReviewCommentContext()
+        let things = originalPendingRepoPointers.compactMap(\.thing).map(PromptContextItem.init(thing:))
+        let context = stagedReviewCommentContext() + things
         // A server that takes no context items, or comments past its limits, stops the send
         // here: nothing is sent, and the draft and comments stay as they are.
         if let refusal = connection.promptContextSendRefusal(context) {
@@ -1330,9 +1347,12 @@ extension ChatViewController {
             case .uploaded(let submission, let attachments, let sourceAttachments):
                 // Sent: the next message starts with no upload state.
                 self.model.attachmentUploads = nil
-                self.model.uploadedAttachmentRefs = [:]
+                // Its words as the server gives them back, so that its entry takes the row's place.
+                let cards = things.compactMap(\.thing)
+                let words = cards.isEmpty ? originalInputText
+                    : ThingMentions.withoutNamesAfter(ThingMentions.kept(rawTrimmedInput, with: cards), of: cards)
                 let optimisticDisplayText = UserMessageAttachmentPresentation.makeDisplayText(
-                    text: originalInputText,
+                    text: words,
                     pendingAttachments: sourceAttachments,
                     pendingRepoPointers: originalPendingRepoPointers,
                     uploadedAttachments: attachments
@@ -1375,11 +1395,15 @@ extension ChatViewController {
                     onSendSucceeded: { [weak self] in
                         // The ack can land after this chat is gone (left mid-send).
                         ChatComposerDraftController.completeSubmission(submission, on: self?.composerDraftController)
+                        self?.model.uploadedAttachmentRefs = [:]
                         sentReviewComments.clearSent(ids: stagedReviewCommentIds)
                         self?.dismissKeyboardAfterSuccessfulComposerSubmissionIfIdle()
                     },
-                    onAsyncFailure: { [weak self] _, _, _ in
+                    onAsyncFailure: { [weak self] _, _, error in
                         self?.composerDraftController.failSubmission(submission)
+                        // One nobody confirmed goes again with the same files, or its server takes it for another. After a
+                        // refusal the server may have used them up.
+                        if case SendAckError.rejected = error { self?.model.uploadedAttachmentRefs = [:] }
                     },
                     onNeedsReconnect: {
                         sessionManagerRef.reconnect()

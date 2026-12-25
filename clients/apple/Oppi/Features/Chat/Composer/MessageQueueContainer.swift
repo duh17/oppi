@@ -194,9 +194,24 @@ final class MessageQueueView: UIView {
     }
 
     private var shown: Shown?
+    /// The things its messages name that were behind their locks when it was drawn.
+    private var hiddenThings: Set<ThingCard> = []
+
+    /// Follows those locks, as the things' cards do.
+    override func updateProperties() {
+        super.updateProperties()
+        if hiddenNow() != hiddenThings { render() }
+    }
+
+    private func hiddenNow() -> Set<ThingCard> {
+        guard let queue = configuration?.queue else { return [] }
+        return Set((queue.steering + queue.followUp).flatMap(\.things).filter { $0.isBehindLock() })
+    }
 
     private func render() {
         guard let configuration else { return }
+        hiddenThings = hiddenNow()
+        setNeedsUpdateProperties()
         if presentation == .standalone {
             let count = MessageQueueAttachmentPresentation.countSubtitle(
                 steeringCount: configuration.queue.steering.count,
@@ -257,10 +272,10 @@ final class MessageQueueView: UIView {
 
     private func row(_ item: MessageQueueItem) -> UIView {
         let message = ExtensionChromeFont.label(.caption1, lines: 0)
-        message.text = item.message
+        message.text = item.shownMessage
         message.textColor = palette.ui.fg
         // Comments sent alone have no text: their cards are the message.
-        message.isHidden = item.message.isEmpty
+        message.isHidden = item.shownMessage.isEmpty
         let body = UIStackView(arrangedSubviews: [message])
         body.axis = .vertical
         body.spacing = 6
@@ -270,6 +285,13 @@ final class MessageQueueView: UIView {
         }
         // The same cards the sent message shows.
         for (index, place) in (item.context ?? []).enumerated() {
+            if let thing = place.thing {
+                body.addArrangedSubview(ThingCardView(
+                    card: thing, identifier: "chat.messageQueue.thing.\(item.id).\(index)", textColor: palette.ui.fg, palette: palette,
+                    fetchStill: nil
+                ))
+                continue
+            }
             body.addArrangedSubview(PromptContextCardView(
                 item: place,
                 identifier: "chat.messageQueue.context.\(item.id).\(place.id ?? String(index))",
@@ -452,5 +474,12 @@ final class MessageQueueView: UIView {
             self?.isUpdating = false
             self?.render()
         }
+    }
+}
+
+extension MessageQueueItem {
+    /// Its words as the sent message shows them, where the app knows the things they name.
+    @MainActor var shownMessage: String {
+        ThingMentions.shown(ThingMentions.withoutNamesAfter(message, of: things), with: context ?? [])
     }
 }
