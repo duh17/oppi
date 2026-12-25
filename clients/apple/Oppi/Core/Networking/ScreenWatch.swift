@@ -32,6 +32,8 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     @ObservationIgnored private let scope: String
     @ObservationIgnored private let page: String
     @ObservationIgnored private let drawsNow: (ServerConnection) -> [String]?
+    /// Hears each value before a screen does.
+    @ObservationIgnored private let onValue: (Value) -> Void
     /// What the watch said it draws.
     @ObservationIgnored private(set) var draws: [String]?
     @ObservationIgnored private var stream: PluginScreenStream?
@@ -46,12 +48,14 @@ final class ScreenWatch<Value: Decodable & Equatable> {
     /// `draws`: what this app draws of the page on that server; once it changes the page is watched anew.
     init(
         entry: String, scope: String = "server", page: String,
-        draws: @escaping (ServerConnection) -> [String]? = { _ in nil }, connection: ServerConnection
+        draws: @escaping (ServerConnection) -> [String]? = { _ in nil }, connection: ServerConnection,
+        onValue: @escaping (Value) -> Void = { _ in }
     ) {
         self.entry = entry
         self.scope = scope
         self.page = page
         drawsNow = draws
+        self.onValue = onValue
         self.connection = connection
         foreground = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
@@ -137,7 +141,10 @@ final class ScreenWatch<Value: Decodable & Equatable> {
         case .value, .ops:
             do {
                 let next = try replica.apply(message, as: Value.self)
-                if next != value { value = next }
+                if next != value {
+                    next.map(onValue)
+                    value = next
+                }
                 end = nil
             } catch {
                 // An unfaithful copy: start over with a fresh value.
@@ -162,9 +169,26 @@ extension ServerConnection {
     var placeTree: ScreenWatch<PlaceTree> {
         if let heldPlaceTree { return heldPlaceTree }
         let tree = ScreenWatch<PlaceTree>(
-            entry: ServerPlaces.treeEntry, page: ServerPlaces.treePage, draws: { $0.placeDraws }, connection: self
+            entry: ServerPlaces.treeEntry, page: ServerPlaces.treePage, draws: { $0.placeDraws }, connection: self,
+            onValue: { [weak self] tree in
+                guard let self, let serverId = currentServerId else { return }
+                scopedLocks.rememberProjects(
+                    serverId: serverId, parents: Dictionary(uniqueKeysWithValues: tree.places.map { ($0.id, $0.parent ?? "") })
+                )
+            }
         )
         heldPlaceTree = tree
         return tree
+    }
+
+    /// Follows the tree for the locks while one of its projects is locked, whatever shows: a project moved
+    /// into a locked one is locked at once.
+    func followLockedProjects() {
+        guard let currentServerId, offersPlaces, scopedLocks.hasWorkspaceLock(on: currentServerId) else {
+            lockedPlaceTree = nil
+            return
+        }
+        lockedPlaceTree = placeTree
+        lockedPlaceTree?.resume()
     }
 }

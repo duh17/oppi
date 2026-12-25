@@ -240,7 +240,8 @@ When App Lock is on, or a scoped lock (server, workspace, or session) covers the
 session or one of its `parentSessionIds`, or the push names no `workspaceId` and a workspace of
 its server is locked, the extension shows a redacted alert built only from `event` and `kind`: the
 event title and the fixed event body below, no subtitle, and nothing else from the
-plaintext.
+plaintext. The lock of a project covers the projects inside it. While one is locked, a session
+in a project whose place the app has not learned counts as covered too.
 
 | Event | Title | Body |
 | --- | --- | --- |

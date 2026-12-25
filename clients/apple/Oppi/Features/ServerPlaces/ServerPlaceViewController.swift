@@ -154,7 +154,8 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
             name: name, worktreeName: above.map(\.title).joined(separator: " › "), lockSymbol: lock.symbolName,
             showsChevron: true, palette: root.themeStore.activeThemeID.palette
         )
-        let lockItems = ProjectLock.items(place).map(\.element)
+        let tree = PaneEntries.connection(place.serverId, root.coordinator)?.heldPlaceTree?.value
+        let lockItems = ProjectLock.items(place, tree: tree).map(\.element)
         titleButton.menu = UIMenu(children: [
             UIMenu(options: .displayInline, children: menu), UIMenu(options: .displayInline, children: lockItems),
         ])

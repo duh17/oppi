@@ -109,6 +109,8 @@ final class ServerConnection {
     var serverCapabilities: ServerInfo.Capabilities?
     /// The server's tree of places while a screen holds it (`placeTree`).
     @ObservationIgnored weak var heldPlaceTree: ScreenWatch<PlaceTree>?
+    /// The same tree, held for the locks while one of its projects is locked (`followLockedProjects`).
+    @ObservationIgnored var lockedPlaceTree: ScreenWatch<PlaceTree>?
     /// Each voice feature's backend from the same snapshot; the AI sharing consent names
     /// where dictation and Live Voice audio goes from it.
     var voiceBackends: [ServerInfo.VoiceBackend]?

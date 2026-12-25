@@ -577,6 +577,7 @@ extension ServerConnection {
             .missingRequiredSplitStreamCapabilities(in: capabilities)
         streamCapabilitiesRefreshFailed = false
         streamCapabilitiesLoaded = true
+        followLockedProjects()
     }
 
     /// Close this server's live sockets before iOS suspends the app. Foreground recovery

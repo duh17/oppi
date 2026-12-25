@@ -276,6 +276,46 @@ struct PluginScreenLocksTests {
         #expect(!fixture.words.contains("Paint the shed?") && fixture.words.contains("Water it?"))
     }
 
+    @Test("the lock of a project above holds a question however it names its place, on the page and in an alert")
+    func aLockAboveTheProject() async throws {
+        let fixture = try await Fixture([.cancelled, .success])
+        let screen = fixture.screen
+        defer { hideTestWindow(screen.window) }
+        let locks = fixture.locks
+        locks.rememberProjects(serverId: fixture.serverId, parents: ["farm": "", "w1": "farm", "w2": ""])
+        let farm = ScopedLockScope.workspace(serverId: fixture.serverId, workspaceId: "farm")
+        locks.lock(farm)
+        try await screen.draw(Self.rows([
+            Self.item("live", "Paint the shed?", ["link": Self.link("s1"), "home": Self.home(nil, "w2")]),
+            Self.item("session", "Paint the shed?", ["link": Self.link("s2"), "home": Self.home("s1", nil)]),
+            Self.item("workspace", "Paint the shed?", ["link": Self.link("s2"), "home": Self.home("s2", "w1")]),
+            Self.item("project", "Paint the shed?", ["home": Self.home(nil, "w1")]),
+            // The phone has not heard yet where this project is.
+            Self.item("new", "Paint the shed?", ["home": Self.home(nil, "w9")]),
+            Self.item("open", "Water it?", ["link": Self.link("s2"), "home": Self.home("s2", "w2")]),
+        ]))
+        let all: Set = ["live", "session", "workspace", "project", "new"]
+        #expect(await screen.shows { Set(screen.page.locks.covers.keys) == all }, "\(screen.page.locks.covers.keys)")
+        #expect(!fixture.words.contains("Paint the shed?") && fixture.words.contains("Water it?"))
+
+        let alerts = PushRedactionSnapshot(
+            appLockEnabled: false, lockedScopes: [.init(serverId: fixture.serverId, workspaceId: "farm", sessionId: nil)],
+            openProjects: locks.openProjects
+        )
+        for (project, hides) in [("w1", true), ("w9", true), ("w2", false)] {
+            #expect(alerts.redacts(serverId: fixture.serverId, workspaceId: project, sessionId: "s", parentSessionIds: []) == hides, "\(project)")
+        }
+
+        let target = try #require(screen.page.locks.covers["session"]?.target)
+        #expect(await !locks.authorize(target))
+        #expect(Set(screen.page.locks.covers.keys) == all)
+        #expect(await locks.authorize(target))
+        #expect(await screen.shows { screen.page.locks.covers.isEmpty && fixture.words.contains("Paint the shed?") })
+        #expect(fixture.prompts == 2 && locks.flags == [farm])
+        fixture.appLock.appDidEnterBackground()
+        #expect(await screen.shows { Set(screen.page.locks.covers.keys) == all })
+    }
+
     @Test("a row that links a locked chat's or project's file, Git, panel or list is its name", arguments: [
         "file?session=s1&path=a.md", "file?workspace=w1&path=a.md", "files?workspace=w1", "git?workspace=w1", "git/commit/abc123?workspace=w1",
         "panel?session=s1&id=jobs", "sessions?workspace=w1", "thread/s1",

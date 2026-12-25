@@ -483,6 +483,7 @@ final class OppiApp {
         let connectionTo: @MainActor (String) -> ServerConnection? = { [coordinator] in coordinator.connection(for: $0) }
         ScopedLockService.shared.sessionLookup = { connectionTo($0)?.sessionStore.session(id: $1) }
         ScopedLockService.shared.serverHasPlaces = { connectionTo($0)?.hasPlaces == true }
+        ScopedLockService.shared.followLockedProjects = { connectionTo($0)?.followLockedProjects() }
         await setupNotifications()
         AppIconBadgeService.shared.start(coordinator: coordinator)
 #if DEBUG
@@ -987,9 +988,7 @@ final class OppiApp {
                     serverId: server.id
                 ) {
                     usedCachedSessions = true
-                    launchConnection.sessionStore.applyServerSnapshot(cachedSessions)
-                    launchConnection.syncAllWorkspaceSummariesFromLocalState()
-                    launchConnection.syncLiveActivityState()
+                    launchConnection.applyCachedSessions(cachedSessions, serverId: server.id)
                 }
                 await launchConnection.workspaceStore.loadCachedCatalog(serverId: server.id)
             },

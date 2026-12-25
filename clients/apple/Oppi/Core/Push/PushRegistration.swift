@@ -536,7 +536,8 @@ final class PushRegistration {
     /// passcode: the extension errs toward hiding.
     static func publishRedactionSnapshot(
         appLockEnabled: Bool = AppLockSettings.timeout().isEnabled,
-        flags: Set<ScopedLockScope> = ScopedLockService.shared.flags
+        flags: Set<ScopedLockScope> = ScopedLockService.shared.flags,
+        openProjects: [String: Set<String>] = ScopedLockService.shared.openProjects
     ) {
         let scopes = Set(flags.map { scope -> PushRedactionSnapshot.Scope in
             switch scope {
@@ -550,7 +551,7 @@ final class PushRegistration {
         })
         do {
             try PushSharedStore.saveRedactionSnapshot(
-                PushRedactionSnapshot(appLockEnabled: appLockEnabled, lockedScopes: scopes)
+                PushRedactionSnapshot(appLockEnabled: appLockEnabled, lockedScopes: scopes, openProjects: openProjects)
             )
         } catch {
             // The extension then redacts everything.

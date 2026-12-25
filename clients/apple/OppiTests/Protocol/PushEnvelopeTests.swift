@@ -643,7 +643,8 @@ struct PushEnvelopeTests {
             lockedScopes: [
                 .init(serverId: "sha256:other", workspaceId: nil, sessionId: nil),
                 .init(serverId: Self.serverId, workspaceId: "w_other", sessionId: nil),
-            ]
+            ],
+            openProjects: [:]
         ))
         #expect(alert.subtitle.hasPrefix("名"))
     }

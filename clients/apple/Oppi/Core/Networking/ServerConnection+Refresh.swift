@@ -205,9 +205,7 @@ extension ServerConnection {
                let serverId = self.currentServerId,
                let cached = await cache.loadSessionList(serverId: serverId) {
                 guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
-                self.sessionStore.applyServerSnapshot(cached)
-                self.syncAllWorkspaceSummariesFromLocalState()
-                self.syncLiveActivityState()
+                self.applyCachedSessions(cached, serverId: serverId)
             }
 
             guard !Task.isCancelled, self.ownsListRefresh(ownership) else { return }
@@ -289,6 +287,18 @@ extension ServerConnection {
 
         sessionListRefreshTask = task
         await task.value
+    }
+
+    /// Shows the stored session list until the server answers.
+    func applyCachedSessions(_ cached: [Session], serverId: String) {
+        sessionStore.applyServerSnapshot(cached)
+        syncAllWorkspaceSummariesFromLocalState()
+        syncLiveActivityState()
+        // Their marks are the first word that this server has projects (`hasPlaces`). Alerts written before it
+        // took one inside a locked project for open.
+        if cached.contains(where: { $0.standing != nil }), scopedLocks.hasWorkspaceLock(on: serverId) {
+            scopedLocks.publishRedaction()
+        }
     }
 
     func rememberSessionParent(_ session: Session) {

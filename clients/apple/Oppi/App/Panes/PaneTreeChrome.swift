@@ -10,6 +10,7 @@ import UIKit
 /// accessibility actions, so the two never differ.
 struct PaneMenuItem {
     var title: String
+    var subtitle: String?
     var symbol: String
     /// The item's name as an accessibility action ("Move Left" for Move ▸ Left).
     var actionName: String
@@ -34,6 +35,7 @@ struct PaneMenuItem {
         let run = run
         let action = UIAction(title: title, image: UIImage(systemName: symbol)) { _ in run() }
         action.accessibilityIdentifier = identifier
+        action.subtitle = subtitle
         if !isEnabled { action.attributes.insert(.disabled) }
         if isDestructive { action.attributes.insert(.destructive) }
         if isChecked { action.state = .on }

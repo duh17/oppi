@@ -21,17 +21,20 @@ final class ThingHomes {
         if homes[key] != thing.home { homes[key] = thing.home }
     }
 
-    /// The lock that holds the thing: its chat's, else its project's, else the server's.
+    /// The lock that holds the thing: its chat's, else its project's. One in a project the server does not list
+    /// may be inside any locked one.
     func lockTarget(_ thingId: String, on serverId: String, locks: ScopedLockService = .shared) -> ScopedLockTarget {
         guard let home = homes[Key(serverId: serverId, thingId: thingId)] else { return .unknownHome(serverId: serverId) }
         return Self.lockTarget(home, on: serverId, locks: locks)
     }
 
     static func lockTarget(_ home: ServerThing.Home, on serverId: String, locks: ScopedLockService = .shared) -> ScopedLockTarget {
-        if let session = home.session {
+        let target: ScopedLockTarget = if let session = home.session {
             // A chat may have moved since, and takes its things along.
-            return locks.current(locks.sessionTarget(serverId: serverId, sessionId: session, workspaceId: home.workspace))
+            locks.current(locks.sessionTarget(serverId: serverId, sessionId: session, workspaceId: home.workspace))
+        } else {
+            home.workspace.map { .workspace(serverId: serverId, workspaceId: $0) } ?? .server(serverId)
         }
-        return home.workspace.map { .workspace(serverId: serverId, workspaceId: $0) } ?? .server(serverId)
+        return target.workspaceId == nil ? target.inUnlistedProject : target
     }
 }

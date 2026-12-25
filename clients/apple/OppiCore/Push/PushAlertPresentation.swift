@@ -13,6 +13,10 @@ struct PushRedactionSnapshot: Codable, Equatable, Sendable {
     var appLockEnabled: Bool
     /// Every scoped-lock flag: a server, a workspace, or a session.
     var lockedScopes: Set<Scope>
+    /// By server, for one that keeps projects in projects and has one locked: the projects no lock holds. A
+    /// session of any other may be inside the locked one. Nil in a snapshot of an older app: then no project
+    /// of a server with a locked one is known to be open.
+    var openProjects: [String: Set<String>]? = nil
 
     /// When the snapshot cannot be read, everything is redacted.
     static let unknown = Self(appLockEnabled: true, lockedScopes: [])
@@ -34,12 +38,18 @@ struct PushRedactionSnapshot: Codable, Equatable, Sendable {
     func redacts(serverId: String, workspaceId: String?, sessionId: String?, parentSessionIds: [String]) -> Bool {
         if appLockEnabled { return true }
         let sessions = Set(parentSessionIds + [sessionId].compactMap(\.self))
-        return lockedScopes.contains { scope in
+        let isLocked = lockedScopes.contains { scope in
             guard scope.serverId == serverId else { return false }
             if let locked = scope.sessionId { return sessions.contains(locked) }
             guard let locked = scope.workspaceId else { return true }
             return workspaceId == nil || workspaceId == locked
         }
+        if isLocked { return true }
+        guard let openProjects else {
+            return lockedScopes.contains { $0.serverId == serverId && $0.workspaceId != nil }
+        }
+        guard let open = openProjects[serverId] else { return false }
+        return workspaceId.map(open.contains) != true
     }
 }
 
