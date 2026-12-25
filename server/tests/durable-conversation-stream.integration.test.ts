@@ -391,6 +391,8 @@ describe("durable conversation stream over the focused session socket", { timeou
 
     await prompt(attached, "stream please");
     await settle(attached);
+    // Another socket's frames arrive in their own time.
+    await plain.next((frame) => frame.type === "agent_end");
 
     // No socket of a durable session gets an event the stream's entries and documents restate,
     // attached or not; both still get the run boundaries. One that never attaches gets no
@@ -399,7 +401,6 @@ describe("durable conversation stream over the focused session socket", { timeou
       expect(
         client.frames.filter((frame) => RESTATED_EVENTS.has(frame.type)).map((frame) => frame.type),
       ).toEqual([]);
-      expect(client.frames.some((frame) => frame.type === "agent_end")).toBe(true);
     }
     expect(plain.conversationFrames()).toEqual([]);
 
@@ -471,6 +472,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     );
     expect(attached.docs["pi.inbox"]).toEqual({ steering: [], followUp: [] });
     // The queue went out only as documents, to the socket that never attached as well.
+    await plain.next((frame) => frame.type === "agent_end");
     for (const client of [attached, plain])
       expect(
         client.frames.filter((frame) => RESTATED_EVENTS.has(frame.type)).map((frame) => frame.type),
@@ -855,6 +857,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     // The child's report starts a parent turn; the parent's replica follows only its own frames.
     await parent.next((frame) => frame.type === "agent_end", afterDetach);
     await settle(parent);
+    await reconnected.next((frame) => frame.type === "agent_end");
     const childFrames = parent
       .conversationFrames()
       .filter((frame) => frame.conversationId === childConversation);
@@ -867,7 +870,6 @@ describe("durable conversation stream over the focused session socket", { timeou
     // tail still gets the parent's run boundaries.
     for (const client of [parent, reconnected])
       expect(client.frames.filter((frame) => RESTATED_EVENTS.has(frame.type))).toEqual([]);
-    expect(reconnected.frames.some((frame) => frame.type === "agent_end")).toBe(true);
     await expectConverged(parent);
   });
 

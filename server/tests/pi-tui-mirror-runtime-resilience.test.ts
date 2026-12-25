@@ -1,10 +1,10 @@
 import { MobileRendererRegistry } from "../src/shared/mobile-renderer.js";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, type FSWatcher, mkdirSync, watch, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -31,21 +31,6 @@ class FakeBridgeWebSocket extends EventEmitter {
     for (const resolve of waiters) resolve();
   }
 
-  waitForSend(timeoutMs = 1_000): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const resolveAndCleanup = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        const index = this.sendWaiters.indexOf(resolveAndCleanup);
-        if (index >= 0) this.sendWaiters.splice(index, 1);
-        reject(new Error("Timed out waiting for bridge WebSocket send"));
-      }, timeoutMs);
-      this.sendWaiters.push(resolveAndCleanup);
-    });
-  }
-
   close(code?: number, reason?: string): void {
     this.readyState = WebSocket.CLOSED;
     this.closeCode = code;
@@ -59,11 +44,13 @@ class FakeBridgeWebSocket extends EventEmitter {
     return new Promise((resolve) => this.closeWaiters.push(resolve));
   }
 
-  /** Resolves once the server sends a matching message; the test's own timeout bounds the wait. */
-  async sentMessage(type: string): Promise<void> {
-    while (!this.sent.some((message) => message.type === type)) {
+  /** Resolves once the server sends a message of one of `types`; the test's own timeout bounds the wait. */
+  async sentMessage(...types: string[]): Promise<void> {
+    while (!this.sent.some((message) => types.includes(String(message.type)))) {
       await new Promise<void>((resolve) => this.sendWaiters.push(resolve));
     }
+    // A real peer reads it in a later turn of the event loop, after the code that sent it.
+    await new Promise((resolve) => setImmediate(resolve));
   }
 
   receive(message: Record<string, unknown>): void {
@@ -71,20 +58,13 @@ class FakeBridgeWebSocket extends EventEmitter {
   }
 }
 
-/** Resolves once `path` exists: a watch on its folder, not a deadline a slow subprocess can miss. */
-async function fileAppears(path: string): Promise<void> {
-  // The watch starts before the first look, so a file made in between still wakes it.
-  let watcher: FSWatcher | undefined;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      watcher = watch(dirname(path), () => {
-        if (existsSync(path)) resolve();
-      }).on("error", reject);
-      if (existsSync(path)) resolve();
-    });
-  } finally {
-    watcher?.close();
-  }
+/**
+ * Resolves once lookup `generation` runs: its git stub writes to a FIFO, which this read waits for.
+ * A folder watch is no signal here: macOS starts it later than `watch()` returns, and drops a file
+ * made in between.
+ */
+async function lookupStarted(stateDir: string, generation: number): Promise<void> {
+  await readFile(join(stateDir, `started-${generation}`));
 }
 
 class FakeSessionWebSocket extends EventEmitter {
@@ -269,15 +249,7 @@ async function connectBridge(
     },
   });
 
-  await vi.waitFor(
-    () => {
-      expect(
-        ws.sent.some((message) => message.type === "hello_ack" || message.type === "error"),
-      ).toBe(true);
-    },
-    { timeout: 2_000 },
-  );
-
+  await ws.sentMessage("hello_ack", "error");
   const ack = ws.sent.find((message) => message.type === "hello_ack");
   expect(ack).toBeTruthy();
   return { ws, sessionId: String(ack?.sessionId) };
@@ -290,11 +262,7 @@ function latestCommand(ws: FakeBridgeWebSocket): Record<string, unknown> {
 }
 
 async function waitForLatestCommand(ws: FakeBridgeWebSocket): Promise<Record<string, unknown>> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const command = ws.sent.findLast((message) => message.type === "command");
-    if (command) return command;
-    await ws.waitForSend();
-  }
+  await ws.sentMessage("command");
   return latestCommand(ws);
 }
 
@@ -313,6 +281,8 @@ async function drain(): Promise<void> {
 function installDelayedWorktreeLookup(bin: string, cwd: string, stateDir: string): void {
   const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const state = JSON.stringify(stateDir);
+  for (const generation of [1, 2])
+    execFileSync("mkfifo", [join(stateDir, `started-${generation}`)]);
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
@@ -324,7 +294,7 @@ if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ] && [ "$pwd_p" = "$expe
   n=$(cat "$nfile" 2>/dev/null || echo 0)
   n=$((n + 1))
   printf '%s\n' "$n" > "$nfile"
-  touch ${state}/started-$n
+  echo > ${state}/started-$n
   while [ ! -f ${state}/release-$n ]; do
     sleep 0.02
   done
@@ -770,9 +740,9 @@ describe("PiTuiMirrorRuntime resilience", () => {
       process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
       const { mirror, runtimes } = makeHarness(root);
       const older = sendOverlappingHello(mirror, "bridge-older", root);
-      await fileAppears(join(stateDir, "started-1"));
+      await lookupStarted(stateDir, 1);
       const newer = sendOverlappingHello(mirror, "bridge-newer", root);
-      await fileAppears(join(stateDir, "started-2"));
+      await lookupStarted(stateDir, 2);
 
       await releaseLookup(stateDir, 2);
       await newer.sentMessage("hello_ack");
@@ -823,9 +793,9 @@ describe("PiTuiMirrorRuntime resilience", () => {
       process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
       const { mirror, runtimes } = makeHarness(root);
       const older = sendOverlappingHello(mirror, "bridge-older-empty", root);
-      await fileAppears(join(stateDir, "started-1"));
+      await lookupStarted(stateDir, 1);
       const newer = sendOverlappingHello(mirror, "bridge-newer-empty", root);
-      await fileAppears(join(stateDir, "started-2"));
+      await lookupStarted(stateDir, 2);
 
       await releaseLookup(stateDir, 1);
       await older.closed();
