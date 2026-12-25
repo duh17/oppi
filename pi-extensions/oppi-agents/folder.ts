@@ -209,7 +209,7 @@ async function readAll(folder: string): Promise<Omit<Read, "revision">> {
 const revisionOf = (read: Omit<Read, "revision">): Read => ({ ...read, revision: createHash("sha256").update(JSON.stringify(read)).digest("base64url") });
 /** `folder` undefined: none is set. */
 export async function readFolder(folder: string | undefined): Promise<Read> {
-  if (folder === undefined) return revisionOf({ agents: [], problem: "No folder of agents is set: give its full path as “folder” in oppi.agents.json, in Pi Roam's data folder." });
+  if (folder === undefined) return revisionOf({ agents: [], problem: "No folder of agents is set: give its full path as “folder” in oppi.agents.json, in Pi Roam's config folder." });
   return revisionOf(await readAll(folder));
 }
 /** A full path, `~/` for the home folder; undefined: it is none. */

@@ -6,7 +6,7 @@ In development: the desktop works, with starts by name, reports of results and w
 
 ## Your folder
 
-The plugin reads one folder and never writes in it. Name it in `oppi.agents.json`, in Pi Roam's data folder (`pi-roam paths` says where that is):
+The plugin reads one folder and never writes in it. Name it in `oppi.agents.json`, in Pi Roam's config folder (`config` in what `pi-roam paths` says; `~/.config/pi/server/default` on a Mac). `pi-roam config check` says whether it was read:
 
 ```json
 { "folder": "/Users/ann/orchard" }
