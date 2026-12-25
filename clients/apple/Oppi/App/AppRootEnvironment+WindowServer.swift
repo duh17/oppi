@@ -11,6 +11,11 @@ extension AppRootEnvironment {
         navigation.activeServerId(in: coordinator)
     }
 
+    /// A Quick Session started from this window's own screens stays on the server they show.
+    var windowQuickSessionContext: QuickSessionLaunchContext? {
+        windowServerId.map { QuickSessionLaunchContext(serverId: $0) }
+    }
+
     /// The window server's connection; nil before one is paired or staged.
     var windowConnection: ServerConnection? {
         windowServerId.flatMap(coordinator.connection(for:))

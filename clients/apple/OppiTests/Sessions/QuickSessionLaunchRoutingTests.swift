@@ -377,6 +377,18 @@ struct QuickSessionLaunchSelectionTests {
         #expect(pick?.source == "last_used")
     }
 
+    /// A start that names a server never lands on another one: not on the last-used workspace
+    /// there, nor on the named one's namesake.
+    @Test(arguments: [nil, "ws-1"] as [String?])
+    func aServerWithoutLoadedWorkspacesChoosesNone(workspaceId: String?) {
+        let pick = QuickSessionLaunchSelection.initialWorkspace(
+            launchContext: QuickSessionLaunchContext(serverId: "s2", workspaceId: workspaceId),
+            workspaces: [.init(serverId: "s1", workspaceId: "ws-1", name: "One")],
+            preferred: .init(id: "ws-1", source: "last_used")
+        )
+        #expect(pick == nil)
+    }
+
     @Test func allSessionsWithoutContextUsesPreferred() {
         let pick = QuickSessionLaunchSelection.initialWorkspace(
             launchContext: nil,

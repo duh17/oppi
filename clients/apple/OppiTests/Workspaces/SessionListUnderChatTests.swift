@@ -81,6 +81,70 @@ struct SessionListUnderChatTests {
         root.navigation.showQuickSession = false
     }
 
+    enum Start: CaseIterable { case message, microphone, keyboardOnList, keyboardOnChat }
+
+    /// Two servers are paired and the last session was on the other one: the person's words still
+    /// go to the server the window shows, or nowhere while its workspaces are not there.
+    @Test("a start from a window stays on the server it shows", arguments: Start.allCases, [true, false])
+    func startsOnTheServerShown(_ start: Start, isLoaded: Bool) async throws {
+        let shown = "sha256:shown-\(UUID().uuidString)"
+        let other = "sha256:other-\(UUID().uuidString)"
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            if ["/workspaces", "/skills", "/sessions/recent"].contains(request.url?.path ?? "") {
+                throw URLError(.cannotConnectToHost)
+            }
+            return nil
+        })
+        let root = try await makeTestTwoServerRoot(firstId: shown, otherId: other)
+        let last = AppPreferences.QuickSession.lastWorkspaceId
+        defer {
+            UserDefaults.standard.set(last, forKey: "\(AppIdentifiers.subsystem).quickSession.lastWorkspaceId")
+        }
+        AppPreferences.QuickSession.saveWorkspaceId("w-other")
+        try #require(root.coordinator.connection(for: other)).workspaceStore
+            .upsert(makeTestWorkspace(id: "w-other", name: "Orchard"), serverId: other)
+        if isLoaded {
+            try #require(root.coordinator.connection(for: shown)).workspaceStore
+                .upsert(makeTestWorkspace(id: "w-shown", name: "Greenhouse"), serverId: shown)
+        }
+        root.navigation.app.revealPairedServerShell()
+        let fixture = try await makeFixture(root: root)
+        let capsule = try #require(fixture.list.bottomBar.messageCapsule)
+
+        switch start {
+        case .message:
+            capsule.sendActions(for: .touchUpInside)
+        case .microphone:
+            try dictateButton(in: capsule).sendActions(for: .touchUpInside)
+        case .keyboardOnList, .keyboardOnChat:
+            if start == .keyboardOnChat {
+                fixture.navigation.setViewControllers([ChatStandIn()], animated: false)
+                fixture.window.layoutIfNeeded()
+            }
+            try #require(LiveKeyboardCommandSurface(root: root, window: fixture.window).resolve(.newSession)).run()
+        }
+
+        #expect(root.navigation.pendingQuickSessionStart?.mode == (start == .microphone ? .dictation : .message))
+        let model = QuickSessionModel(root: root)
+        await model.setUp(requestDictation: {}, focusComposer: {})
+        #expect(model.selectedServerId == shown)
+        #expect(model.selectedWorkspace?.id == (isLoaded ? "w-shown" : nil))
+        #expect(model.shouldRememberAgentSelection, "an Agent picked here is remembered as before")
+        if !isLoaded {
+            model.text = "Water the beans"
+            // Whatever Agent another test left remembered.
+            model.agentResolution = .resolved
+            model.handleSend()
+            #expect(model.error == "Choose a workspace first.")
+            #expect(!model.isCreating)
+        }
+        model.tearDown()
+        root.navigation.showQuickSession = false
+        hideTestWindow(fixture.window)
+        _ = await routes.settle(quiet: .milliseconds(100))
+        routes.end()
+    }
+
     @Test("a covered workspace list starts no Quick Session")
     func coveredWorkspaceListDoesNothing() async throws {
         let root = makeTestAppRoot()

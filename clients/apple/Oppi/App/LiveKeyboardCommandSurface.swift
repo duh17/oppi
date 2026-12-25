@@ -204,15 +204,15 @@ final class LiveKeyboardCommandSurface {
 
     /// A session list in front starts it from its bar, with its own context
     /// and guard; with a chat or another screen in front the window presents it
-    /// as an App Intent does.
+    /// on its own server.
     private func newSession() -> (@MainActor () -> Void)? {
         guard isInteractive, topPresented == nil else { return nil }
         if let starter = FrontScreens.screens(in: window).lazy.compactMap({ $0 as? any QuickSessionStarting }).first {
             guard starter.isFrontOfNavigationStack else { return nil }
             return { starter.startQuickSession(dictate: false) }
         }
-        return { [navigation] in
-            navigation.presentQuickSession(QuickSessionStart(), from: .keyboard)
+        return { [root] in
+            root.navigation.presentQuickSession(QuickSessionStart(context: root.windowQuickSessionContext), from: .keyboard)
         }
     }
 

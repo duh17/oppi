@@ -1070,7 +1070,7 @@ final class SessionInboxViewController: UIViewController {
     func startQuickSession(dictate: Bool) {
         guard isFrontOfNavigationStack else { return }
         navigation.presentQuickSession(
-            QuickSessionStart(mode: dictate ? .dictation : .message),
+            QuickSessionStart(context: root.windowQuickSessionContext, mode: dictate ? .dictation : .message),
             from: .sessionListBar
         )
     }

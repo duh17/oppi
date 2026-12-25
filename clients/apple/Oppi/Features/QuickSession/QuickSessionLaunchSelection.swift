@@ -17,6 +17,8 @@ enum QuickSessionLaunchSelection {
         var worktreeId: String?
     }
 
+    /// Where Quick Session starts. A start that names a server stays on it: nil while that server
+    /// has no loaded workspace, so nothing is chosen rather than another server's.
     static func initialWorkspace(
         launchContext: QuickSessionLaunchContext?,
         workspaces: [Candidate],
@@ -27,7 +29,6 @@ enum QuickSessionLaunchSelection {
             if let workspaceId = launchContext.workspaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
                !workspaceId.isEmpty {
                 let match = onServer.first(where: { $0.workspaceId == workspaceId })
-                    ?? workspaces.first(where: { $0.workspaceId == workspaceId })
                 if let match {
                     return WorkspacePick(
                         serverId: match.serverId,
@@ -38,8 +39,7 @@ enum QuickSessionLaunchSelection {
                 }
             }
 
-            let pool = onServer.isEmpty ? workspaces : onServer
-            return pickPreferred(in: pool, preferred: preferred)
+            return pickPreferred(in: onServer, preferred: preferred)
         }
 
         return pickPreferred(in: workspaces, preferred: preferred)
