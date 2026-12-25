@@ -421,7 +421,7 @@ it("leads to Roam's own page of a setting where those may show", async () => {
   const phone = await pi.phone(ann, web);
   const own: Page = await phone.watch("oppi.place.page", rules.push!).until(isRead);
   assert.deepEqual([rowsIn(own, "text")[0]?.placeItem, rowsIn(own, "roam")[0]?.placeItem], [`text.${greenhouse}.${ids["House rules"]}`, ids["House rules"]]);
-  await phone.watch("oppi.item", ids["House rules"]!).until(({ show }) => show === "web");
+  await phone.watch("oppi.item", ids["House rules"]!).until(({ show }) => show === "dressed");
   assert.deepEqual(linesIn(page, "rest"), ["5 more from above"]);
 });
 

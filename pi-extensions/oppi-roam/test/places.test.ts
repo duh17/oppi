@@ -361,11 +361,11 @@ it("moves an open item when web pages are turned off or on", async () => {
   const pages = changing(true);
   const cress = await thing("acme.plants.house-plant", "Cress", await place("Sill"));
   const item = (await pi.phone(ann, { webPages: pages })).watch("oppi.item", cress);
-  await item.until(({ show }) => show === "web");
+  await item.until(({ show }) => show === "dressed");
   pages.set(false);
   await item.until(({ show }) => show === "elsewhere");
   pages.set(true);
-  await item.until(({ show }) => show === "web");
+  await item.until(({ show }) => show === "dressed");
 });
 
 it("counts what waits on a person at its own place", async () => {
@@ -390,16 +390,15 @@ it("shows an item at the highest step its kind and the app have", async () => {
   const plant = await thing("acme.plants.house-plant", "Fern", lab);
   const file = await phone.watch("oppi.item", recipe).until(({ show }) => show === "file");
   assert.deepEqual([file.title, file.name, file.bytes], ["Bread / rye", "Bread - rye.md", 8]);
-  const web = await phone.watch("oppi.item", plant).until(({ show }) => show === "web");
-  assert.equal(web.path, `/at/w/${lab}/t/${plant}?view=acme.plants.house-plant`);
-  await phone.watch("oppi.item", recipe, ["web"]).until(({ show }) => show === "web");
-  // An app that draws the page in its own look gets that one, and still the file before it.
-  const dressed = await phone.watch("oppi.item", plant, ["file", "page", "web", "dressed"]).until(({ show }) => show === "dressed");
+  const dressed = await phone.watch("oppi.item", plant).until(({ show }) => show === "dressed");
   assert.deepEqual(dressed, { title: "Fern", show: "dressed", path: `/at/w/${lab}/t/${plant}?app=oppi.mobile.thing` });
-  await phone.watch("oppi.item", recipe, ["file", "dressed"]).until(({ show }) => show === "file");
+  await phone.watch("oppi.item", recipe, ["dressed"]).until(({ show }) => show === "dressed");
+  const elsewhere = async (from: typeof phone, draws: string[]) => (await from.watch("oppi.item", plant, draws).until(({ show }) => show === "elsewhere")).message;
+  // An app from before the page in its own look can't sign for one.
+  assert.equal(await elsewhere(phone, ["file", "page", "web"]), "Update Oppi to open it here.");
+  assert.equal(await elsewhere(phone, ["file"]), "Open it in Pi Roam on your computer.");
   const plain = await pi.phone(ann);
-  await plain.watch("oppi.item", plant, ["dressed"]).until(({ show }) => show === "elsewhere");
-  await plain.watch("oppi.item", plant).until(({ show, message }) => show === "elsewhere" && message);
+  for (const draws of [["dressed"], ["file", "page", "web"]]) assert.equal(await elsewhere(plain, draws), "Open it in Pi Roam on your computer.");
 });
 
 it("shows an item as native rows, or a step down when one of them isn't there", async () => {

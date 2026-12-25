@@ -2,7 +2,7 @@
 // Registries, so a part neither holds the phone part nor stops it.
 
 import type { Context, NativeWatchable, PiRoamPrincipal, RegistryTable, RequestId } from "@earendil-works/pi-roam/v1";
-import type { WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
+import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import type { JsonRecord, PairingApproval } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import type { Address, PairedDevice, Phone } from "./devices.ts";
@@ -50,6 +50,8 @@ export type PhoneSide = {
   everPaired(): boolean;
   /** The fingerprint the app knows this Pi by; undefined while it can't be read. */
   server(): string | undefined;
+  /** Whether `request` carries a paired phone's access: a route of the phone's own asks this, for its principal alone may be a browser. */
+  asks(request: HttpRequest): boolean;
   /** `Devices.invite`; throws in words while the devices can't be read. */
   invite(at: Address): { readonly url: string; readonly expiresAt: number; open(): boolean };
   /** Tells `listener` what open apps hear of devices, at once, until the answered function is called. */

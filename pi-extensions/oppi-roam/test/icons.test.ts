@@ -290,7 +290,7 @@ it("is turned off by its own file, and keeps what was chosen", async () => {
 });
 
 /** What an app that draws project icons says it draws. */
-const DRAWS = ["file", "page", "web", "icon"];
+const DRAWS = ["file", "page", "dressed", "icon"];
 
 it("changes nothing for an app that doesn't say it draws them", async () => {
   const fen = await place("Fen");

@@ -242,7 +242,7 @@ describe("a yes is refused", () => {
     assert.equal((await phone.yes(request, print, phone.own)).status, 401);
   });
   it("when it was signed for anything else", async () => {
-    const swaps: [string, number, unknown][] = [["a no", 1, "no"], ["another request", 2, "r"], ["another version", 3, 2], ["another print", 4, "p"], ["another person", 5, eve.person], ["another phone", 6, "dev_other"], ["another Pi", 7, "sha256:other"], ["another challenge", 8, "n"], ["an enrolment", 0, "oppi-approval-key-v1"]];
+    const swaps: [string, number, unknown][] = [["a no", 1, "no"], ["another request", 2, "r"], ["another version", 3, 2], ["another print", 4, "p"], ["another person", 5, eve.person], ["another phone", 6, "dev_other"], ["another Pi", 7, "sha256:other"], ["another challenge", 8, "n"], ["an enrolment", 0, "oppi-approval-key-v1"], ["a page", 0, "oppi-web-page-v1"]];
     for (const [what, at, value] of swaps) assert.equal((await phone.yes(request, print, face, { lines: (lines) => lines.with(at, value) })).status, 401, what);
   });
   it("when its challenge was used, is too old, or was another request's or phone's", async () => {

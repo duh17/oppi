@@ -28,11 +28,11 @@ export const until = async <T>(what: string, is: () => T | Promise<T>): Promise<
   }
 };
 
-/** A Pi Roam with this plugin, a made-up Tailscale, and its owner's browser. */
-export async function pi(files: { mobile?: object; alerts?: object } = {}) {
+/** A Pi Roam with this plugin, a made-up Tailscale, and its owner's browser. `plugins`: made-up ones by name. */
+export async function pi(files: { mobile?: object; alerts?: object } = {}, ...plugins: string[]) {
   const tailscale = madeUpTailscale();
   tailscale.there(false);
-  const roam = await prepared((folder) => tailscale.use(folder), TEST_MODEL_PROVIDER);
+  const roam = await prepared((folder) => tailscale.use(folder), TEST_MODEL_PROVIDER, ...plugins);
   const ann = await owner(roam.server, context);
   /** A sign-in of `who`'s, as `provider` gives it. */
   const signedIn = async (who: PagePerson, provider = "owner"): Promise<PiRoamPrincipal> => {

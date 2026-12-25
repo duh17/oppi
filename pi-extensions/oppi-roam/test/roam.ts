@@ -207,7 +207,7 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
     frames,
     raw,
     say,
-    watch: (entry: string, page: string, draws: string[] = ["file", "page", "web"], scope = "server") => {
+    watch: (entry: string, page: string, draws: string[] = ["file", "page", "dressed"], scope = "server") => {
       const watch = `w${(count += 1)}`;
       say({ type: "watch", watch, entry, scope, page, v: 1, draws });
       const newest = () => frames.findLast((frame) => frame.watch === watch);

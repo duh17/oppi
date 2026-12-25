@@ -41,7 +41,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type Entry, type JsonRecord, oppiVersion, type PairingApproval, readAiSharing, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
+import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, readAiSharing, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
 import { askedAbout, holdFirst } from "./consent.ts";
 import { defaultsRoutes } from "./defaults.ts";
 import { Devices, type Phone } from "./devices.ts";
@@ -53,6 +53,7 @@ import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { agentPicture, type Agents, agentsChanged, composeAgents, PhoneAgents, sentRows } from "./agents.ts";
 import { approvalRoutes } from "./approvals.ts";
+import { Challenges, signed } from "./challenges.ts";
 import { type Computers, currentFile, currentFileMediaInfo, currentFileSidecars, FileReadLimiter, listContents } from "./browse.ts";
 import { filePaths, messageParts } from "./composer.ts";
 import { attachmentContent, consumeUploads, createUpload, mentionsOf, receiveUpload } from "./files.ts";
@@ -60,14 +61,14 @@ import { isGone, refused } from "./follow.ts";
 import { gitFor } from "./git.ts";
 import { Folders } from "./folders.ts";
 import { chooseIcon, pictureOf } from "./icons.ts";
-import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
+import { FROM, type Gate, isItemAddress, isPagePath, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
 import { namedPath, readNamed } from "./named.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
-import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
+import { CHALLENGE_MS, cookieOf, GRACE_MS, linkPage, pageLines, Pages } from "./pages.ts";
 import { PairDevice, sayYesOnly } from "./pair-request.ts";
 import { servePinStore } from "./pin-store.ts";
 import { PinPlace, pinRoutes, PINS } from "./pins.ts";
@@ -296,6 +297,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const startedAt = Date.now();
     const sockets = new Map<SignInId, Set<WebSocketHandle>>();
     const pages = new Pages();
+    /** The pages phones asked to open, each by the nonce to sign for it. */
+    const pageChallenges = new Challenges<string>(CHALLENGE_MS);
     let pagesOrigin: string | undefined;
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
@@ -423,11 +426,11 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       const store = loadDevices();
       if (store === undefined) return undefined;
       const access = request.path.startsWith(`${BASE}/`) ? store.access(tokenOf(request)) : undefined;
-      // A page's token counts only by the gate, which asks for its cookie too and closes what it opened: Roam may answer
-      // at other addresses.
+      // A page's token counts only for what Roam's page asks for, never on a path of ours, and only by the gate, which asks
+      // for its cookie too and closes what it opened: Roam may answer at other addresses.
       const { provenance } = request;
       const gated = provenance.kind === "relayed" && provenance.relay === GATE_RELAY;
-      const page = gated ? pages.byToken(pageTokenOf(request) ?? "") : undefined;
+      const page = gated && isPagePath(request.path, BASE) ? pages.byToken(pageTokenOf(request) ?? "") : undefined;
       const device = access?.device ?? page?.device;
       const phone = device === undefined ? undefined : store.phone(device);
       if (device === undefined || phone === undefined || !(await alive(device, ctx))) return undefined;
@@ -466,6 +469,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       asked: (approval) => asked.get(approval),
       everPaired: () => devicesNow().everPaired,
       server: () => loadDevices()?.identity.fingerprint,
+      asks: (request) => loadDevices()?.access(tokenOf(request)) !== undefined,
       invite: (at) => devicesNow().invite(at, "Pi Roam"),
       hear: (listener) => {
         listeners.add(listener);
@@ -564,7 +568,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         if (now === undefined) return;
         saved = now.address !== undefined;
         const origin = pagesOf(now);
-        if (origin !== pagesOrigin) pages.end();
+        if (origin !== pagesOrigin) {
+          pages.end();
+          pageChallenges.clear();
+        }
         pagesOrigin = origin;
         const wanted = saved || checking.value ? now.port : undefined;
         if (open !== undefined && open.port === wanted) return;
@@ -810,14 +817,27 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           return { ok: true };
         }),
 
-        // An item's own page in Roam: a one-use link for the app's web view, and the page it leads to (`linkPage`).
-        [at("POST", "/web-pages/open")]: route(async (request) => {
-          const device = devices!.access(tokenOf(request))?.device ?? "";
-          const signIn = devices!.phone(device)?.signIn;
-          if (pagesOrigin === undefined || signIn === undefined) return undefined;
+        // An item's own page in Roam: what the phone signs for it, a one-use link for the app's web view, and the page that
+        // leads to (`linkPage`).
+        [at("POST", "/web-pages/challenge")]: route(async (request) => {
           const { path } = await bodyOf(request);
+          const device = devices!.access(tokenOf(request))?.device ?? "";
+          const phone = devices!.phone(device);
+          if (pagesOrigin === undefined || phone === undefined) return undefined;
           if (typeof path !== "string" || !isItemAddress(path)) return failed(400, "path must be an item's page");
-          return { url: `/web-pages/sign-in#${pages.link(device, signIn, path)}` };
+          return { ...pageChallenges.give(device, path), person: phone.person };
+        }),
+        [at("POST", "/web-pages/open")]: route(async (request) => {
+          const { path, nonce, signature } = await bodyOf(request);
+          // From here to the link nothing waits: it is made while the phone is paired and pages are on.
+          const device = devices!.access(tokenOf(request))?.device ?? "";
+          const phone = devices!.paired().find((each) => each.device === device);
+          if (pagesOrigin === undefined || phone === undefined) return undefined;
+          const asked = pageChallenges.redeem(device, nonce);
+          const right = asked !== undefined && asked === path && signed(phone.key as DevicePublicKey, pageLines(phone.person, device, devices!.identity.fingerprint, asked, nonce), signature);
+          // The same words whatever was wrong.
+          if (!right) return failed(401, "The signature isn't right.");
+          return { url: `/web-pages/sign-in#${pages.link(device, phone.signIn, asked)}` };
         }),
         [at("GET", "/web-pages/sign-in")]: open(async (request) =>
           pagesOrigin === undefined ? { kind: "error", status: 401 } : { kind: "html", body: linkPage(request.nonce) },

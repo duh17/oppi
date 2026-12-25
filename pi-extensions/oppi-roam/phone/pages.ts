@@ -1,14 +1,21 @@
-// Roam's own pages on a paired phone (`"pages": true` in `oppi.mobile.json`). The app asks for a one-use link; the
-// link's page trades the code for two secrets: a cookie, which opens the gate (`gate.ts`) and nothing in Roam, and a
-// token, which signs the page in to Roam as the phone and opens nothing at the gate. All of it is in memory only.
+// Roam's own pages on a paired phone (`"pages": true` in `oppi.mobile.json`). The app signs a challenge for one page with
+// the key the phone is paired by, which an access token can't stand for, and gets a one-use link. The link's page trades
+// the code for two secrets: a cookie, which opens the gate (`gate.ts`) and nothing in Roam, and a token, which signs the
+// page in to Roam as the phone and opens nothing at the gate. All of it is in memory only.
 
 import { randomBytes } from "node:crypto";
 import { SIGN_IN_STORAGE, type SignInId } from "@earendil-works/pi-roam/v1";
 
+/** How long a challenge waits for its signature: nobody is asked in between. */
+export const CHALLENGE_MS = 60_000;
+/** What a phone signs to open the page at `path`, line by line: this, or it opens nothing. */
+export const pageLines = (person: string, device: string, server: string, path: string, nonce: unknown) => ["oppi-web-page-v1", person, device, server, path, nonce];
 /** How long a link can be used. */
 export const CODE_MS = 60_000;
 /** How long what a phone has open outlives its access token, as Oppi's server lets it. */
 export const GRACE_MS = 30_000;
+/** How often a phone's time is looked at: a timer stands still while the computer sleeps, and what is open must not outlive it. */
+const LOOK_MS = 1000;
 /** `__Host-`: browsers take it only as `Secure`, for the whole of this very host. */
 const COOKIE = "__Host-oppi-page";
 const LINKS_MAX = 500;
@@ -36,9 +43,17 @@ export class Pages {
   seen(device: string, expiresAt: number): void {
     const until = expiresAt + GRACE_MS;
     const clock = this.#clocks.get(device);
+    // Its time ran out before the timer looked: new access is for new pages.
+    if (clock !== undefined && clock.until <= Date.now()) this.end(device);
     if (clock !== undefined && clock.until >= until) return;
     clearTimeout(clock?.timer);
-    this.#clocks.set(device, { until, timer: setTimeout(() => this.end(device), until - Date.now()) });
+    this.#run(device, until);
+  }
+
+  #run(device: string, until: number): void {
+    const left = until - Date.now();
+    if (left <= 0) return this.end(device);
+    this.#clocks.set(device, { until, timer: setTimeout(() => this.#run(device, until), Math.min(left, LOOK_MS)) });
   }
 
   /** A one-use code by which phone `device` opens `path`, signed in to Roam as `signIn`. */
@@ -92,7 +107,7 @@ export class Pages {
     return this.#lasting(this.#byToken.get(token));
   }
 
-  /** `session` while its phone's clock runs: a timer alone runs late on a computer that slept. */
+  /** `session` while its phone's clock runs: just after the computer slept, the timer hasn't looked yet. */
   #lasting(session: PageSession | undefined): PageSession | undefined {
     return session && Date.now() < (this.#clocks.get(session.device)?.until ?? 0) ? session : undefined;
   }

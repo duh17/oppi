@@ -128,9 +128,33 @@ The plugin speaks Oppi's own client protocol under `/x/oppi.mobile`, so the app 
 
 A phone pairs with a one-use invite that lasts 10 minutes, and [a yes](#pairing-another-device) once another is paired. It proves itself with a key it never sends; its access tokens last 10 minutes. Behind it stands a Pi Roam sign-in named "Oppi · <device>". End that sign-in under **Your settings → Sign-ins and security** and the phone is unpaired and disconnected at once. A phone unused for 30 days must pair again, and so must every phone 400 days after pairing, when Pi Roam ends its sign-in. Only a paired phone gets in this way: a browser's Pi Roam sign-in is refused.
 
-With `"pages": true`, the app opens the Pi Roam page of a thing it can't show itself, by a link that works once, within a minute. That signs one web view in as the phone: a cookie opens the gate to Pi Roam's page, and a separate token signs the page in to Pi Roam. Neither works without the other, neither is saved on this computer, and both end when the app stops renewing its access (within about 10 minutes) or at once when the phone's sign-in ends. Pi Roam's sign-in, invite and sign-out pages stay closed. A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
+### Pi Roam's own pages in the app
 
-Such a page can do what you can do in Pi Roam on this computer: use terminals, install plugins, invite people, say yes to another device. What it made outlives the phone, so after losing a phone also check your other sign-ins and invites.
+Off until you write `"pages": true` in `oppi.mobile.json`. A thing the app has no view of its own for then opens there as its Pi Roam page.
+
+**What such a page can do:** all that you can do in Pi Roam on this computer. It shows one thing, but it is Pi Roam's page, signed in as you: it can use terminals, install plugins, invite people, say yes to another device. What was made with it outlives the phone, so after losing a phone also check your other sign-ins and invites.
+
+**How it opens:** at once, when you tap. Each time the phone signs for that one page with the key it was paired with, which never leaves it. This Pi takes the signature once, within a minute.
+
+**What that keeps out:**
+
+- Somebody who got hold of the phone's access, the pass for about ten minutes by which the app asks for your chats and files. It opens no page.
+- Another phone, a paired one too, and somebody who recorded how a page was opened before.
+- Somebody who got hold of only what the page itself knows of its sign-in. It works in that page alone.
+- An HTML widget in the page. It sees neither the page around it nor your sign-in. As on the computer, it can contact any website and, in a chat, write to the agent.
+
+Pi Roam's sign-in, invite and sign-out pages stay closed to a page.
+
+**What it doesn't keep out:**
+
+- Whoever holds your unlocked phone with Oppi open. A page asks for nothing first, no more than a chat does.
+- What the phone's access does without a page, for whoever got hold of it, while it lasts: read your chats and files, write to your agents, take away its alerts, keep pages from opening, and unpair the phone, as removing this Pi in the app does. Then you have to pair it again.
+- A program that runs as your user on this computer, such as an agent that can run shell commands. It needs no phone for any of this.
+- A plugin in this Pi: what it draws is part of Pi Roam's page.
+
+**When it ends:** at once, with all it has open, when you unpair the phone, end its sign-in or switch pages off. Else about ten minutes after the app was last in use; a computer that slept meanwhile adds nothing to that. The page's sign-in is never saved on this computer.
+
+A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
 
 ### Archived chats
 
@@ -169,7 +193,7 @@ An agent can ask you to make a thing for it, or to make it Admin of a place. The
 
 The yes is signed by a key the app makes for this alone, so that iOS asks for Face ID or your passcode at each use. It counts once, for the request as it was shown: when that has changed, you see the new one. A page names such a request by `approval` on a text row; everything the app shows and signs comes from `/requests/<id>/approval`. The app makes the key the first time you approve on a device, and enrols it once, with your face or passcode; from then on only a yes by the old key changes it, or unpairing the phone and pairing it again. With a push relay all your phones hear of a new one. If a phone says it has another key than you gave it, unpair it.
 
-This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, a phone's access also opens Pi Roam's own page, where requests need no such key.
+This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, whoever holds the unlocked phone can also open [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where requests need no such key.
 
 ## Changing files
 
@@ -328,7 +352,7 @@ It signs in by the owner's link and out again, also when it fails or is ended wi
 
 1. **A file** in the app's reader, when a display names its content. The stream carries its name, size and `rev` (a hash); the content, at most 20 MB, comes from `GET /items/<id>/content`.
 2. **A native page** of labelled values, when a display lists them.
-3. **Its own Pi Roam page**, with `"pages": true`: alone and [in the app's look](#a-page-in-the-apps-look) in an app that draws it so, else as a browser shows it.
+3. **Its own Pi Roam page**, with `"pages": true`: alone and [in the app's look](#a-page-in-the-apps-look), in an app that draws it, on iOS 26.2 or newer. An older app says "Update Oppi to open it here."
 4. **A line** that says to open it on the computer.
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
@@ -514,7 +538,7 @@ By hand, instead of the page, write `oppi.mobile.json` in the Pi's config folder
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's own Pi Roam page inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate.
+`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's [own Pi Roam page](#pi-roams-own-pages-in-the-app) inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate.
 
 ### Without a browser
 

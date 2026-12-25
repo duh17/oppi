@@ -3,22 +3,20 @@
 // the app makes so that iOS asks for a face or the passcode at each use. This server can't see that it is such a key; it
 // knows only that the phone enrolled it, and lets nobody change it who can't sign with the one before.
 
-import { randomBytes } from "node:crypto";
 import type { Ctx } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
-import { type DevicePublicKey, deviceKeyThumbprint, type JsonRecord, parseDevicePublicKey, verifyDeviceSignature } from "../core/oppi.js";
+import { type DevicePublicKey, deviceKeyThumbprint, type JsonRecord, parseDevicePublicKey } from "../core/oppi.js";
 import { type Grant, grantOf } from "../inbox/grants.ts";
 import { openRequest } from "../inbox/requests.ts";
+import { Challenges, signed } from "./challenges.ts";
 import type { Devices } from "./devices.ts";
 import type { Kinds } from "./items.ts";
 
 /** How long a challenge waits for its signature: iOS asks for the face in between. */
 const CHALLENGE_MS = 2 * 60_000;
-const CHALLENGES_A_DEVICE = 4;
 
 /** What a challenge was given for. */
 type Purpose = { readonly request: string; readonly version: number; readonly print: string } | "key";
-type Challenge = { readonly device: string; readonly purpose: Purpose; readonly expiresAt: number };
 
 type Needs = {
   readonly devices: () => Devices;
@@ -38,28 +36,8 @@ const NO_KEY = () => refuse(403, "This phone has no key for approvals.");
 
 /** The routes, by method and path. Each is asked only with a paired phone's access, as its person. */
 export function approvalRoutes({ devices, device, kinds, enrolled }: Needs): Readonly<Record<string, Answer>> {
-  const challenges = new Map<string, Challenge>();
-  const challenge = (of: string, purpose: Purpose) => {
-    const now = Date.now();
-    for (const [nonce, { expiresAt }] of challenges) if (expiresAt <= now) challenges.delete(nonce);
-    const own = [...challenges].filter(([, each]) => each.device === of);
-    for (const [nonce] of own.slice(0, Math.max(0, own.length - CHALLENGES_A_DEVICE + 1))) challenges.delete(nonce);
-    const nonce = randomBytes(32).toString("base64url");
-    const expiresAt = now + CHALLENGE_MS;
-    challenges.set(nonce, { device: of, purpose, expiresAt });
-    return { nonce, person: devices().phone(of)?.person, expiresAt };
-  };
-  /** What phone `of` got `nonce` for, once. */
-  const redeem = (of: string, nonce: unknown): Purpose | undefined => {
-    const found = challenges.get(String(nonce));
-    if (found?.device !== of) return undefined;
-    challenges.delete(String(nonce));
-    return found.expiresAt > Date.now() ? found.purpose : undefined;
-  };
-  const signed = (key: DevicePublicKey | undefined, lines: readonly unknown[], signature: unknown) => {
-    const bytes = Buffer.from(typeof signature === "string" ? signature : "", "base64url");
-    return key !== undefined && bytes.length === 64 && verifyDeviceSignature(key, Buffer.from(lines.join("\n")), bytes);
-  };
+  const challenges = new Challenges<Purpose>(CHALLENGE_MS);
+  const challenge = (of: string, purpose: Purpose) => ({ ...challenges.give(of, purpose), person: devices().phone(of)?.person });
   const thumbprint = (key: DevicePublicKey | undefined) => (key ? deviceKeyThumbprint(key) : undefined);
   const bodyOf = async (request: HttpRequest) => ((await request.json()) ?? {}) as JsonRecord;
   /** Request `id` as it is now, still open and the person's to answer, with Roam's own way to answer it. */
@@ -91,7 +69,7 @@ export function approvalRoutes({ devices, device, kinds, enrolled }: Needs): Rea
       const phone = devices().phone(of);
       const key = phone?.approval?.key;
       if (phone === undefined || key === undefined) return NO_KEY();
-      const purpose = redeem(of, nonce);
+      const purpose = challenges.redeem(of, nonce);
       if (purpose === undefined || purpose === "key" || purpose.request !== idOf(request)) return LATE();
       const { version, print } = purpose;
       const lines = ["oppi-request-approval-v1", "yes", purpose.request, version, print, phone.person, of, devices().identity.fingerprint, nonce];
@@ -113,7 +91,7 @@ export function approvalRoutes({ devices, device, kinds, enrolled }: Needs): Rea
       // From here to the key's keeping nothing waits, so no two enrol at once.
       const { key: paired } = devices().paired().find((each) => each.device === of) ?? {};
       const phone = devices().phone(of);
-      if (phone === undefined || redeem(of, nonce) !== "key") return LATE();
+      if (phone === undefined || challenges.redeem(of, nonce) !== "key") return LATE();
       const key = parseDevicePublicKey(publicKey);
       if (key === null) return refuse(400, "publicKey must be a P-256 key.");
       const print = deviceKeyThumbprint(key);

@@ -3,13 +3,13 @@
 
 import { join } from "node:path";
 import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal, type SignInId } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { Http, type HttpRequest, type HttpRoute, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
 import { Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { serverOf } from "../phone/defaults.ts";
 import { Fingerprint } from "../phone/links.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
-import { PairedPhones, PairingNews, PhoneCapabilities } from "../phone/phones.ts";
+import { PairedPhones, PairingNews, PhoneCapabilities, PhoneSide } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { Chosen } from "../icons/chosen.ts";
 import { Alerts, PACE } from "./alerts.ts";
@@ -158,10 +158,16 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
     });
     const body = async (request: HttpRequest) => ((await request.json()) ?? {}) as JsonRecord;
     const unavailable = () => ({ kind: "json" as const, status: 503, value: { error: locked ?? "Alerts are starting." } });
+    const side = own.registry(PhoneSide);
+    /** A route for a paired phone's own access alone, as all the app asks for. */
+    const route =
+      (answer: HttpRoute): HttpRoute =>
+      async (request, ctx) =>
+        side.value?.asks(request) ? answer(request, ctx) : { kind: "json", status: 401, value: { error: "Unauthorized" } };
     own.contribute(Http, {
       routes: {
-        [`PUT ${BASE}/me/push-registration`]: async (request, ctx) => openAlerts()?.register(signInOf(ctx), await body(request)) ?? unavailable(),
-        [`DELETE ${BASE}/me/push-registration`]: async (_request, ctx) => openAlerts()?.unregister(signInOf(ctx)) ?? unavailable(),
+        [`PUT ${BASE}/me/push-registration`]: route(async (request, ctx) => openAlerts()?.register(signInOf(ctx), await body(request)) ?? unavailable()),
+        [`DELETE ${BASE}/me/push-registration`]: route(async (_request, ctx) => openAlerts()?.unregister(signInOf(ctx)) ?? unavailable()),
       },
     });
   });

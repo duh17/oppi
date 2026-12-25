@@ -26,8 +26,8 @@ it("lets a page session reach what Roam's page asks for, and nothing else of Roa
 });
 
 it("opens links only to an item's own page", () => {
-  for (const path of ["/at/w/a-1/t/b-2?view=pi.canvas.board", "/at/w/a-1/t/b-2?app=oppi.mobile.thing"]) assert.equal(isItemAddress(path), true);
-  for (const path of ["", "/", "/w/a/t/b", "/at/w/a", "/at/w/a/t/b", "/at/w/a/t/b/settings", "/at/w/a/t/b?app=x", "/at/w/a/t/b?app=oppi.mobile.setup", "/at/w/a/t/b?app=oppi.mobile.thing&modal=y", "/at/w/a/t/b?app=oppi.mobile.thing&view=x", "/at/w/a?app=oppi.mobile.thing", "/at/w/a/t/b?view=x&modal=y", "/at/w/../t/b?view=x", "//other.example", "https://other.example/", "/w/../x", "/chord", "/x/pi.files/a", "/_pi-roam/sign-out", "/me"]) assert.equal(isItemAddress(path), false, path);
+  assert.equal(isItemAddress("/at/w/a-1/t/b-2?app=oppi.mobile.thing"), true);
+  for (const path of ["", "/", "/at/w/a/t/b?view=pi.canvas.board", "/w/a/t/b?app=oppi.mobile.thing", "/at/w/a/t/b?app=oppi.mobile.thing\n", "/w/a/t/b", "/at/w/a", "/at/w/a/t/b", "/at/w/a/t/b/settings", "/at/w/a/t/b?app=x", "/at/w/a/t/b?app=oppi.mobile.setup", "/at/w/a/t/b?app=oppi.mobile.thing&modal=y", "/at/w/a/t/b?app=oppi.mobile.thing&view=x", "/at/w/a?app=oppi.mobile.thing", "/at/w/a/t/b?view=x&modal=y", "/at/w/../t/b?view=x", "//other.example", "https://other.example/", "/w/../x", "/chord", "/x/pi.files/a", "/_pi-roam/sign-out", "/me"]) assert.equal(isItemAddress(path), false, path);
 });
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }));
@@ -66,6 +66,23 @@ it("a page lasts while its phone shows valid access tokens, then closes what it 
   assert.deepEqual([...counts(pages, session), socket.destroy.mock.callCount()], [true, true, 0]);
   mock.timers.tick(1);
   assert.deepEqual([...counts(pages, session), socket.destroy.mock.callCount()], [false, false, 1]);
+});
+
+it("a page whose time ran out stays ended when the phone's new access is seen before its time was looked at", () => {
+  const pages = new Pages();
+  pages.seen("phone", Date.now() + 10 * MINUTES);
+  const session = opened(pages);
+  const socket = { destroy: mock.fn() };
+  session.open.add(socket);
+  const unused = pages.link("phone", signIn, "/");
+  // The computer slept: the clock went on, no timer ran.
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["Date"], now: 1_000_000 + 10 * MINUTES + GRACE_MS });
+  pages.seen("phone", Date.now() + 10 * MINUTES);
+  assert.deepEqual([...counts(pages, session), socket.destroy.mock.callCount(), pages.redeem(unused)], [false, false, 1, undefined]);
+  // What the phone opens from now on lasts as ever.
+  assert.deepEqual(counts(pages, opened(pages)), [true, true]);
+  pages.end();
 });
 
 it("a phone's end ends its pages and unused links at once, and no other phone's", () => {

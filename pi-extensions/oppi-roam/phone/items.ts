@@ -264,10 +264,9 @@ export const itemPage =
       const page = await step("page", rowsOf);
       if (page) return { title, show: "page", page };
       if (draws.includes("dressed") && roam.webPages()) return { title, show: "dressed", path: `/at/w/${row.workspace}/t/${row.thing}?app=${ThingPage}` };
-      // A kind's main view goes by the kind's name. Asked for, it shows without Roam's app around it; else Roam picks.
-      if (draws.includes("web") && roam.webPages())
-        return { title, show: "web", path: `/at/w/${row.workspace}/t/${row.thing}?view=${row.kind}` };
-      return { title, show: "elsewhere", message: "Open it in Pi Roam on your computer." };
+      // An app from before that page draws "web" and can't sign for a page.
+      const message = draws.includes("web") && roam.webPages() ? "Update Oppi to open it here." : "Open it in Pi Roam on your computer.";
+      return { title, show: "elsewhere", message };
     };
     const follows = [display?.file?.follow, display?.file?.from, ...(display?.rows ?? []).map(({ from }) => from)];
     const sources = follows.flatMap((from) => held.state(from) ?? []);

@@ -58,20 +58,22 @@ function plainPath(url: string | undefined): string | undefined {
   return path;
 }
 
-/** Whether `url` is the address of an item's own page (`itemPage`), all the app may ask to open. */
+/** Whether `url` is the address of an item's own page (`itemPage`), all the app may ask to open: this one form, letter for letter. */
 export function isItemAddress(url: string): boolean {
-  return /^\/at\/w\/[\w-]+\/t\/[\w-]+\?(view=[\w.-]+|app=oppi\.mobile\.thing)$/.test(url);
+  return /^\/at\/w\/[\w-]+\/t\/[\w-]+\?app=oppi\.mobile\.thing$/.test(url);
 }
 
 /** The one path that is open while the owner's page tries an address nobody saved yet (`pairing/reach.ts`). */
 export const REACH_PATH = /^\/reach\/[\w-]{43}$/;
 
+/** Whether Roam's page asks for `path` (as it is written, without a query): the only paths its token counts on, and none of ours. */
+export const isPagePath = (path: string, base: string): boolean => !path.startsWith(`${base}/`) && [PAGE_ADDRESS, ...PAGE_PATHS].some((rule) => rule.test(path));
+
 /** Where phone path `url` leads: below `base`, or with a page session (`paged`) to what Roam's page asks for. */
 export function gatePath(url: string | undefined, base: string, paged = false): string | undefined {
   const path = plainPath(url);
   if (path === undefined) return undefined;
-  const page = paged && !path.startsWith(`${base}/`) && [PAGE_ADDRESS, ...PAGE_PATHS].some((rule) => rule.test(path));
-  return page ? url : base + url;
+  return paged && isPagePath(path, base) ? url : base + url;
 }
 
 /** Roam's own pages, while the gate passes them (`pages.ts`). */
@@ -82,12 +84,12 @@ export type GatePages = {
   readonly mark: readonly [string, string];
 };
 
-/** `request`'s headers for Roam at `host`, as name and value pairs in their order. The page's cookie is the gate's alone. */
+/** `request`'s headers for Roam at `host`, as name and value pairs in their order. A cookie is the gate's alone. */
 function passed(request: IncomingMessage, host: string, pages: GatePages | undefined): [string, string][] {
   const headers: [string, string][] = [["Host", host]];
   for (let at = 0; at < request.rawHeaders.length; at += 2) {
     const name = request.rawHeaders[at] ?? "";
-    if (/^host$/i.test(name) || FRONT_HEADER.test(name) || (pages && /^cookie$/i.test(name))) continue;
+    if (/^host$/i.test(name) || FRONT_HEADER.test(name) || /^cookie$/i.test(name)) continue;
     headers.push([name, request.rawHeaders[at + 1] ?? ""]);
   }
   const from = fromOf(request);

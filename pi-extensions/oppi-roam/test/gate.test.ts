@@ -24,7 +24,7 @@ it("shows Roam a loopback request, without what the front added", async () => {
   await new Promise((resolve) => gate.server.once("listening", resolve));
   const ask = (path: string) =>
     new Promise<number | undefined>((resolve, reject) => {
-      const headers = { host: "mac.example.ts.net:8443", "x-forwarded-for": "10.9.9.9, 100.1.1.1", "x-oppi-from": "10.8.8.8", "tailscale-user-login": "a@b", authorization: "Bearer at_1" };
+      const headers = { host: "mac.example.ts.net:8443", "x-forwarded-for": "10.9.9.9, 100.1.1.1", "x-oppi-from": "10.8.8.8", "tailscale-user-login": "a@b", authorization: "Bearer at_1", cookie: "a=1" };
       request({ host: "127.0.0.1", port: (gate.server.address() as AddressInfo).port, path, headers }, (answer) => {
         answer.resume();
         resolve(answer.statusCode);
@@ -35,6 +35,8 @@ it("shows Roam a loopback request, without what the front added", async () => {
     assert.equal(seen?.url, "/x/oppi.mobile/me");
     assert.deepEqual([seen?.headers.host, seen?.headers["x-forwarded-for"], seen?.headers["tailscale-user-login"]], [`127.0.0.1:${port}`, undefined, undefined]);
     assert.equal(seen?.headers.authorization, "Bearer at_1");
+    // No cookie goes on, with pages off either.
+    assert.equal(seen?.headers.cookie, undefined);
     // The address the front saw, not one the caller wrote.
     assert.equal(seen?.headers["x-oppi-from"], "100.1.1.1");
     seen = undefined;

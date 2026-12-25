@@ -95,6 +95,15 @@ const until = async (what: () => unknown) => {
   return what();
 };
 
+/** Opens a thing's own page as the app does: a challenge, and the device key's signature over what it stands for. */
+const openPage = async (path: unknown) => {
+  const asked = await call("POST", "/web-pages/challenge", { path });
+  if (asked.status !== 200) return asked;
+  const { person, nonce } = asked.json;
+  const words = ["oppi-web-page-v1", person, deviceId, info.json.identity.fingerprint, path, nonce].join("\n");
+  return call("POST", "/web-pages/open", { path, nonce, signature: sign("sha256", Buffer.from(words), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url") });
+};
+
 // Places and items, while the owner's desktop changes them. Titles of this run's own, so it can run again.
 const browser = await signIn();
 const desk = await desktop(browser);
@@ -103,7 +112,7 @@ const named = (title: string) => `${title} ${run}`;
 const screens = await open("/screens/stream");
 let watches = 0;
 /** Watches a page; `until` answers its newest value once `is` holds for it. */
-const follow = (entry: string, id: string, draws = ["file", "page", "web"]) => {
+const follow = (entry: string, id: string, draws = ["file", "page", "dressed"]) => {
   const watch = `w${(watches += 1)}`;
   const send = (type: string) => screens.send({ type, watch, entry, scope: "server", page: id, v: 1, draws });
   const frames = () => screens.frames.filter((frame) => frame.watch === watch);
@@ -197,9 +206,10 @@ const loaf = await recipe.until(({ show }) => show === "file");
 check("3. one with a display opens as a file", loaf?.name === `${named("Bread")}.md` && (await text(bread)) === "# Bread\n", recipe.frames().at(-1));
 const fernPage = follow("oppi.item", fern);
 const plant = await fernPage.until(({ show }) => show);
-check("3. one without, as its web page", plant?.show === "web", plant);
-check("which opens", (await call("POST", "/web-pages/open", { path: plant?.path })).status === 200);
-check("or on the computer, for an app that draws no web page", (await follow("oppi.item", fern, ["file"]).until(({ show }) => show))?.show === "elsewhere");
+check("3. one without, as its own page", plant?.show === "dressed", plant);
+check("which opens", (await openPage(plant?.path)).status === 200);
+check("but not by the token alone", (await call("POST", "/web-pages/open", { path: plant?.path })).status === 401);
+check("or on the computer, for an app that draws no such page", (await follow("oppi.item", fern, ["file"]).until(({ show }) => show))?.show === "elsewhere");
 
 const chatBefore = chat.frames.length;
 await plugin("recipes-v2");
@@ -310,7 +320,7 @@ const itsPage = plant?.path;
 const setPages = async (pages: boolean) => {
   const file = join(dir, "pi", "oppi.mobile.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), pages }));
-  return until(async () => ((await call("POST", "/web-pages/open", { path: itsPage })).status === 200) === pages);
+  return until(async () => ((await openPage(itsPage)).status === 200) === pages);
 };
 const own = ["/", "/w/any", "/_chord/web/base", "/_pi-roam/signed-in", "/tokens.css", "/sw.js", "/icons/favicon.svg", "/x/pi.files/download/a/b/c"];
 const closed = ["/_pi-roam/sign-in/owner/", "/_pi-roam/sign-in/link/", "/_pi-roam/invite/", "/_pi-roam/sign-out", "/_p4/signed-in", "/x/oppi.mobile/me", "/_chord/tui/x"];
@@ -319,11 +329,11 @@ check("pages off", await setPages(false));
 check("pages off: an open item moves to the computer", await fernPage.until(({ show }) => show === "elsewhere"), fernPage.frames().at(-1));
 await every("pages off: every page path is refused", [...own, ...closed, signInPage], [401]);
 check("pages on", await setPages(true));
-check("and it comes back", await fernPage.until(({ show }) => show === "web"), fernPage.frames().at(-1));
+check("and it comes back", await fernPage.until(({ show }) => show === "dressed"), fernPage.frames().at(-1));
 await every("an unpaired caller is refused as before", [...own, ...closed], [401]);
 for (const path of ["/", "/-/settings", "//other.example/", "https://other.example/", "/w/../x", "/_pi-roam/sign-in/owner/", "/x/pi.files/download/a", 7])
-  check(`no link to ${path}`, (await call("POST", "/web-pages/open", { path })).status === 400);
-const opened = await call("POST", "/web-pages/open", { path: itsPage });
+  check(`no link to ${path}`, (await openPage(path)).status === 400);
+const opened = await openPage(itsPage);
 const [page = "", code] = String(opened.json?.url).split("#");
 check("a link", page === signInPage && code, opened.json);
 const redeem = (sent = code, origin = base) =>
