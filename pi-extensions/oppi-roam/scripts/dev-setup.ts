@@ -6,8 +6,10 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import tls from "node:tls";
 import { syncBuiltinESMExports } from "node:module";
-import { Person, withTicks } from "@earendil-works/pi-roam/v1";
+import { Person, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import type { Browser, Viewport } from "@earendil-works/pi-roam/v1/testing";
+import { ProjectIcons } from "../icons/contract.ts";
+import { GLOBAL } from "../test/roam.ts";
 import { certificate, httpsFront, serving } from "../test/front.ts";
 import { freePort, openPage, oppiPair, type Pi, pi, scripted, state, wait } from "../test/setup.ts";
 
@@ -69,6 +71,23 @@ const waits = (name: string, more?: object) => async (look: Omit<Look, "page">) 
   await withPhones(look);
   await scripted(look.pi, name, more).pair((await oppiPair(look.pi)).url);
 };
+const extra = ({ pi }: Omit<Look, "page">, name: string, on: boolean) => pi.page(({ extras, ctx }) => extras.choose({ name, on }, ctx));
+/** Three projects with icons, which are on or not. */
+const gardens = (on: boolean) => async (look: Omit<Look, "page">) => {
+  const { roam, ann } = look.pi;
+  await extra(look, "icons", true);
+  for (const [name, icon] of [["Orchard", { kind: "emoji", value: "🍎" }], ["Greenhouse", { kind: "emoji", value: "🌱" }], ["Reviews", { kind: "symbol", name: "checkmark.seal" }]] as const) {
+    const { workspace } = await roam.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: "pi.coding.project", name, input: { folder: roam.server.home } }, ctx));
+    await roam.as(ann, async (ctx) => (await ctx.get(ProjectIcons, {})).choose({ project: workspace as WorkspaceId, icon }, ctx));
+  }
+  await extra(look, "icons", on);
+};
+/** Opens it where the page is narrow and keeps it away. */
+const sidebar = async ({ page }: Look) => {
+  await page.wait(has("What do you want to do?"));
+  await page.evaluate("void (innerWidth < 700 && document.elementFromPoint(28, 26).closest('button, a').click())");
+  await page.wait("document.querySelectorAll('[data-coding-row]').length > 2");
+};
 
 const STATES: Record<string, State> = {
   "01-no-tailscale": { shows: "Tailscale isn't on this computer." },
@@ -108,6 +127,11 @@ const STATES: Record<string, State> = {
   "41-chosen-over-files": { files: { mobile: { url: "https://pi.example.com" }, alerts: { relay: RELAY } }, before: async (look) => { await reached(look); await look.pi.page(({ address, ctx }) => address.save({ url: `https://${NAME}:8443` }, ctx)); await look.pi.page(({ alerts, ctx }) => alerts.choose({ relay: null }, ctx)); }, shows: "Turned off here" },
   "42-alerts-on": { before: async (look) => { await withPhones(look); await look.pi.page(({ alerts, ctx }) => alerts.choose({ relay: "https://push.oppi.chaosdonkey.dev" }, ctx)); }, shows: "One thing is left" },
   "43-own-relay": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-own-relay]"), shows: "you built and signed yourself" },
+  "44-extras-off": { before: withPhones, shows: "They replace the folder" },
+  "45-extras-on": { before: async (look) => { await withPhones(look); for (const name of ["questions", "icons"]) await extra(look, name, true); }, shows: "nothing is lost" },
+  "46-extras-by-files": { files: { mobile: { questions: false } }, before: async (look) => { await look.pi.write("oppi.mobile.icons.json", { off: true }); await extra(look, "questions", true); }, shows: "What is chosen here counts until that changes in the file" },
+  "47-sidebar-icons-off": { before: gardens(false), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },
+  "48-sidebar-icons-on": { before: gardens(true), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },
   "50-settings-row": { before: withPhones, path: "/-/~settings?app=pi.coding.app", see: async ({ page }) => { await page.wait("document.querySelector('[data-oppi-row]') !== null"); await page.evaluate("document.querySelector('[data-oppi-row]').scrollIntoView({ block: 'center' })"); }, shows: "2 devices" },
   "51-inbox-notice": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", shows: "Not you? Unpair it." },
   "52-inbox-notice-open": { before: async (look) => { await reached(look); await scripted(look.pi, "Ann's iPhone").pair((await oppiPair(look.pi)).url); await wait(1500); }, path: "/-/~inbox?app=pi.coding.app", see: async ({ page }) => { await page.wait(has("Not you? Unpair it.")); await page.evaluate("document.querySelector('[data-coding-inbox-row]').click()"); }, shows: "It's mine" },

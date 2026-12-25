@@ -21,6 +21,7 @@ let pi: Roam;
 let ann: PagePerson;
 before(async () => {
   pi = await roam();
+  await pi.ranBefore();
   ann = await owner(pi.server, context);
 });
 after(async () => {

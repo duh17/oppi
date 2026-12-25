@@ -166,7 +166,7 @@ const projectsNow = ({ as, signal }: Job): Promise<{ readonly projects: Readonly
       if (isChordError(error, "unavailable")) stop("This Pi has no project icons: the Oppi plugin isn't there, is older, or hasn't started.");
       throw error;
     });
-    if (!held.on.value) stop("Icons are turned off on this Pi, in oppi.mobile.icons.json.");
+    if (!held.on.value) stop("Icons are turned off on this Pi. Turn on Project icons first: in Pi Roam, Settings, Oppi.");
     const { list } = await ctx.get(RolePlaces, { under: PI_WORKSPACE, kind: Project.name, containers: false, makes: "", activity: false });
     const places = (await until(list, () => true, ctx)).rows;
     const titles = new Map(places.map(({ workspace, path }) => [workspace, path.slice(1).map(({ name }) => name).join(" / ")]));

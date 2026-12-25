@@ -215,6 +215,15 @@ export const messages = oppiMobile.messages({
     alertsOwnText: "Only for an Oppi you built and signed yourself. The app from the App Store or TestFlight needs Oppi's own relay.",
     alertsOwnLabel: "Relay",
     alertsPlace: "https://push.example.com",
+    /** Extras. */
+    extrasTitle: "Extras",
+    extrasQuestions: "Agents' questions",
+    extrasQuestionsWhat: "Agents can ask with pictures, files and a reason for each answer, here and in the app. It adds two more tools and a line to every agent's prompt. A chat follows a change from its next turn.",
+    extrasIcons: "Project icons",
+    extrasIconsWhat: "Icons of your choice for your projects. They replace the folder in Pi Roam's sidebar, for everybody who uses this Pi, and show in the app from its next connection.",
+    extrasFromFile: (file: string, on: boolean) => `${on ? "On" : "Off"} by your file ${file}, until you choose here.`,
+    extrasOverFile: (file: string, on: boolean) => `Chosen here. Your file ${file} says ${on ? "on" : "off"}. What is chosen here counts until that changes in the file.`,
+    extrasKept: "Turned off, nothing is lost: chosen icons come back with the switch, and questions already asked can still be answered.",
     save: "Save",
     cancel: "Cancel",
     /** The same for an agent that helps. */

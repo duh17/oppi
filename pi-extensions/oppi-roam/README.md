@@ -26,13 +26,13 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 ## Settings
 
-The phone's address and alerts are set on the page [Oppi](#set-it-up), without a file. The rest, and those two if you prefer, are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+The phone's address, alerts, agents' questions and project icons are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer, are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
 
 | File | What it sets |
 | --- | --- |
 | `oppi.mobile.json` | The phone's address, and what the app and agents may do: [Reach it from a phone](#reach-it-from-a-phone) |
 | `oppi.mobile.alerts.json` | The relay for [alerts](#alerts). Without it none are sent |
-| `oppi.mobile.icons.json` | Turns [project icons](#project-icons) off |
+| `oppi.mobile.icons.json` | Turns [project icons](#project-icons) on or off |
 
 ## Remove
 
@@ -55,7 +55,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - A chat's Outline: all it shows, in one list to search, and a tap that leads to any of it, to the first message too.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. An answer to an agent goes only to a model provider, and a host, that you allowed on that phone: else it isn't kept, and the app asks and then sends it. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
-- [Questions with more to them](#questions-from-agents): formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
+- [Questions with more to them](#questions-from-agents), off until you tick them: formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
 - Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
 - Why a session failed, by the first line of its error, wherever it is listed.
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
@@ -74,8 +74,8 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
-- An icon for each project, on Pi Roam's own page and for the app: see [Project icons](#project-icons).
-- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts.
+- An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
+- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
 
 Not yet: pins, a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
@@ -87,6 +87,9 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 2. **Pair a phone** shows a code. Install [Oppi](https://apps.apple.com/app/id6759307154), open it and scan the code. It is for one device and ten minutes, and whoever scans it can use this Pi as you. It goes from the page when it is used or runs out, and when you leave the page. A restart of Pi Roam or an update of this plugin ends an unused code, also one from `oppi-pair`: make a new one.
 3. **Phones and iPads** lists your devices: rename one here, or unpair it. A device that waits for a yes shows here too.
 4. **Alerts** are off until you turn them on.
+5. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
+
+**If you had this plugin before it had these ticks,** both stay on: where a device was ever paired, an icon was chosen or an agent asked such a question, the plugin finds that out once, at its first start, and remembers it. While it can't read the list of your devices, both stay on too, and no new device can be paired. What your files say of the two comes first.
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
 
@@ -153,7 +156,9 @@ Links, files outside the project's folder and files on a computer that is switch
 
 ## Questions from agents
 
-Pi Roam's agents can ask you a plain question. With this plugin they can also ask one with formatted text, answers that each say why, one they recommend, and files to choose from, up to four questions at a time. You always may write your own answer, or a remark on the one you picked; skip a question; or decline all. The agent then reads exactly what you picked and wrote. Nothing happens by itself after an answer: it is only words for the agent, and stands in the conversation for everyone who can read that.
+Off until you turn on **Agents' questions** on the page [Oppi](#set-it-up), under Extras.
+
+Pi Roam's agents can ask you a plain question. With this they can also ask one with formatted text, answers that each say why, one they recommend, and files to choose from, up to four questions at a time. You always may write your own answer, or a remark on the one you picked; skip a question; or decline all. The agent then reads exactly what you picked and wrote. Nothing happens by itself after an answer: it is only words for the agent, and stands in the conversation for everyone who can read that.
 
 | Where | What you see |
 | --- | --- |
@@ -166,7 +171,9 @@ Pi Roam's agents can ask you a plain question. With this plugin they can also as
 - A session can have five such questions open. Each ends after 7 days.
 - **Plugin off or removed while one is open:** the agent isn't held up, as it never waits. Nobody can answer or decline the question then, and it isn't in your Inbox. Turn the plugin on again and you can. If you don't, it ends after its 7 days, and Pi Roam tells the agent so.
 
-To keep agents to Pi Roam's own questions, write `"questions": false` in `oppi.mobile.json`. Questions already asked can still be answered.
+Every agent in every session gets two more tools for it, and a line in its prompt. A session follows a change of the switch from its next turn. Turned off, agents keep Pi Roam's own questions, and those already asked can still be answered: a session that asked one keeps the tool that reads the answer.
+
+Instead of the switch you can write `"questions": true` or `false` in `oppi.mobile.json`.
 
 ## Alerts
 
@@ -211,7 +218,9 @@ On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server'
 
 ## Project icons
 
-A project can have an icon in place of the folder in Pi Roam's sidebar: an emoji, a drawing or a picture. Choose it with **Icon…** in the menu of the project's row; **None** brings the folder back. This works without a paired phone.
+Off until you turn on **Project icons** on the page [Oppi](#set-it-up), under Extras. That is for everybody who uses this Pi.
+
+A project can then have an icon in place of the folder in Pi Roam's sidebar: an emoji, a drawing or a picture. Choose it with **Icon…** in the menu of the project's row; **None** brings the folder back. This works without a paired phone.
 
 - **Who:** whoever may rename the project in Pi Roam. Everybody who is let in to the project sees its icon, nobody else. Agents can't change it.
 - **It goes with the project:** through a rename, a move, an archive and a restore. It goes when the project is deleted. It is kept in Pi Roam's database under the project's id, so a backup has it too.
@@ -221,9 +230,9 @@ A project can have an icon in place of the folder in Pi Roam's sidebar: an emoji
 - **On a touch screen** Pi Roam's sidebar shows a chevron where a project's icon would be, so there you see it only at the head of the row's menu.
 - **Another plugin** that draws the rows of projects keeps them, also one that is installed while the page is open: then neither the icons nor **Icon…** show in the sidebar. While the icons aren't known yet, or are off, the rows are Pi Roam's own.
 
-`{ "off": true }` in `oppi.mobile.icons.json`, beside `oppi.mobile.json`, turns it off and keeps what was chosen.
+Turned off, Pi Roam and the app show folders again. What was chosen is kept and comes back with the switch. The app follows from its next connection. Instead of the switch you can write `{ "off": false }` or `{ "off": true }` in `oppi.mobile.icons.json`, beside `oppi.mobile.json`.
 
-For the app, `capabilities.placeIcons` (`{ "version": 1 }`) says that this Pi has them. An app that draws them says so with the word `icon`: among the `draws` of its watch of `oppi.places` and `oppi.place.page`, and as `GET /workspaces?draws=icon`. A place then carries its icon as `icon`, in the shape of Oppi's `IconChoice`, and draws it instead of its `symbol`; without one there is no `icon`. Any other app never gets an `icon`: it would draw one in a page's row as an agent's. It gets the name of an SF Symbol as the place's `symbol`, and for an emoji or a picture what it got before there were icons. Its pages draw nothing for a name its iOS doesn't know, so there it gets only the symbols of its own picker and those with a drawing of ours (`icons/symbols.ts`), and the folder for others; `oppi.places` has every name, for its side menu falls back to the folder by itself. An open app hears `features_changed` when icons are switched on or off.
+For the app, `capabilities.placeIcons` (`{ "version": 1 }`) says that this Pi has them and that they are on. An app that draws them says so with the word `icon`: among the `draws` of its watch of `oppi.places` and `oppi.place.page`, and as `GET /workspaces?draws=icon`. A place then carries its icon as `icon`, in the shape of Oppi's `IconChoice`, and draws it instead of its `symbol`; without one there is no `icon`. Any other app never gets an `icon`: it would draw one in a page's row as an agent's. It gets the name of an SF Symbol as the place's `symbol`, and for an emoji or a picture what it got before there were icons. Its pages draw nothing for a name its iOS doesn't know, so there it gets only the symbols of its own picker and those with a drawing of ours (`icons/symbols.ts`), and the folder for others; `oppi.places` has every name, for its side menu falls back to the folder by itself. An open app hears `features_changed` when icons are switched on or off.
 
 | Request | Does |
 | --- | --- |
@@ -236,7 +245,7 @@ The first three answer `{ "icon": … }`, a picture as `{ "kind": "image", "asse
 
 ### Icons from an Oppi server
 
-Whoever moved from an Oppi server to Pi Roam can give the projects the icons their workspaces have there, with a script from [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam):
+Whoever moved from an Oppi server to Pi Roam can give the projects the icons their workspaces have there. Turn on [project icons](#project-icons) first. It is a script from [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam):
 
 ```sh
 bun scripts/take-over-icons.ts --pi default --map map.jsonl          # what it would set; changes nothing
@@ -261,9 +270,13 @@ Things are held by their kind's name, never by an imported contract, so a plugin
 
 Of its settings, a place's page shows only Session defaults. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
 
+### What you can rely on
+
+The registries `displays`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
+
 ### Show your plugin's things natively
 
-Contribute to the registry `oppi.mobile.displays`. Your plugin needs neither Oppi's code nor Oppi installed: without it, Pi Roam ignores the entry.
+Contribute to the registry `oppi.mobile.displays`. Your plugin needs neither Oppi's code nor Oppi installed: without it, Pi Roam notes in its log that nobody declares the registry, and everything else works.
 
 ```ts
 const OppiDisplays = plugin("oppi.mobile").registry<readonly object[], unknown>("displays", { version: 1 });
@@ -307,6 +320,8 @@ self.contribute(PhoneSenders, {
 You are asked once for all of your plugin's messages when somebody opens a chat, and again for those that come later: `messages` has each one's `id` and its `text` as you sent it, never another plugin's. Pi Roam keeps no request id with a message, so tell yours apart by the session and the text. `ctx` acts as the person who reads, so answer only what they may see. The answer has a `name` by a message's `id`, and a `symbol`, the name of an SF Symbol, if you like. Leave a message out, and it keeps the name it was sent under.
 
 Nothing else is taken from the answer, and a name is cut to one line of at most 80 characters. The plugin's title stands below it, as Pi Roam knows it, so no name passes for a person's. A name with characters nobody would see isn't taken. The chat never waits: it opens with the stored names and corrects them when you answer, within 5 seconds; the outline waits 0.3. Names aren't kept: a chat asks again each time it is opened.
+
+A small plugin to copy that does both, a thing shown natively and a message with a name: [example-recipes](https://github.com/duh17/oppi/tree/main/pi-extensions/example-recipes).
 
 ### Say who asks
 

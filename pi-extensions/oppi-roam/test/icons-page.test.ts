@@ -19,6 +19,7 @@ describe("a project's row", { skip: BROWSER_SKIP }, () => {
   const pages: Browser[] = [];
   before(async () => {
     pi = await roam();
+    await pi.ranBefore();
     ann = await owner(pi.server, context);
     for (const [name, inside, icon] of [
       ["Orchard", GLOBAL, { kind: "emoji", value: "🍎" }],

@@ -4,11 +4,13 @@ import { EventEmitter } from "node:events";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, type NativeWatchable, PI_WORKSPACE, type PiRoamPrincipal, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, type NativeWatchable, PI_WORKSPACE, type PiRoamPrincipal, until, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { Chosen } from "../icons/chosen.ts";
+import { Extras } from "../pairing/extras.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
@@ -40,6 +42,14 @@ export function changing<T>(value: T) {
 }
 type Switch = ReturnType<typeof changing<boolean>>;
 
+/** Makes a stopped Pi's data that of a version from before the ticks for agents' questions and project icons. */
+export function beforeTicks(dataDir: string): void {
+  const store = new DatabaseSync(join(dataDir, "server/store.sqlite"));
+  const { name } = store.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE '%oppi.mobile.extras-chosen'").get() as { name: string };
+  store.exec(`DELETE FROM "${name}"`);
+  store.close();
+}
+
 /** `plugins`: the made-up ones by name, others by their path. */
 export const roam = (...plugins: string[]) => start(plugins, false);
 /** The same, once `prepare` changed the copy of this plugin, given its folder. */
@@ -63,11 +73,20 @@ async function start(plugins: readonly string[], shared: boolean, prepare: (fold
     kinds,
     dir,
     as,
-    /** The same Pi in a new process, as far as it can tell. Its phones are gone. */
-    restart: async () => {
+    /** The same Pi in a new process, as far as it can tell. Its phones are gone. `between`: while it is stopped, given its data folder. */
+    restart: async (between: (dataDir: string) => void = () => {}) => {
       await Promise.all(phones.splice(0).map((each) => each.close()));
+      await server.stop(context);
+      between(server.dataDir);
       server = await server.restart(context);
     },
+    /** Agents' questions and project icons as where this plugin ran before it had ticks for them: on. */
+    ranBefore: () =>
+      server.host.root(async (ctx) => {
+        const extras = await ctx.get(Extras, {});
+        await until(extras.decided, (known) => known, ctx);
+        await extras.decide({ before: true }, ctx);
+      }, context),
     /** `displays` stand in for what plugins contribute. */
     phone: async (principal: PiRoamPrincipal, { displays = [], ...options }: { webPages?: Switch; displays?: Display[] } = {}) => {
       const stand = {

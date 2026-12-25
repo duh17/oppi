@@ -9,6 +9,7 @@ import { SessionFailed } from "./inbox/failed-request.ts";
 import { inbox } from "./inbox/server.ts";
 import { FileReadLimiter } from "./phone/browse.ts";
 import { DevicePaired } from "./pairing/paired-request.ts";
+import { extras } from "./pairing/extras.ts";
 import { pairing } from "./pairing/server.ts";
 import { settings } from "./pairing/settings.ts";
 import { PairDevice } from "./phone/pair-request.ts";
@@ -18,6 +19,7 @@ import { phoneTool } from "./phone/tool-server.ts";
 export default defineFacet((host, self) => {
   serveRequestTypes(self, [PairDevice, DevicePaired, Ask, SessionFailed]);
   settings(host);
+  extras(host);
   const fileReads = new FileReadLimiter();
   phone(host, self, fileReads);
   inbox(host);

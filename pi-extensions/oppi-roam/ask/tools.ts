@@ -74,6 +74,7 @@ async function checkOpen(session: SessionId, ctx: Ctx): Promise<void> {
     throw invalid("args", `${OPEN_MAX} questions of this session still wait for an answer, which is the most. Wait for one, put several into one call, or take one back with \`${agentTool(Workspace.name, "withdraw")}\`.`);
 }
 
+/** `ask`: both tools. `read`: for a session that asked before questions were turned off. */
 export function questionTools(session: SessionId) {
   // One after another: each counts the ones before it.
   let line: Promise<unknown> = Promise.resolve();
@@ -82,7 +83,16 @@ export function questionTools(session: SessionId) {
     line = mine.catch(() => {});
     return mine;
   };
-  return defineExtension({
+  const readTool = defineTool({
+    name: "oppi__question__read",
+    description:
+      "Reads what came of a question you asked. `answers` has one entry per question, in order: `picked` the exact labels, `remark` their words (a wish on the pick, or with nothing picked the answer itself); neither means they skipped it.",
+    parameters: obj({ request: described(str<RequestId>(), "The id from `ask`'s receipt or the notice.") }),
+    structuredOutputSchema: AskReading,
+    replay: "safe",
+    execute: async ({ request }, _api, context) => answered(await chord(async (ctx) => (await ctx.get(SessionQuestions, { session })).read({ request }, ctx), context)),
+  });
+  const ask = defineExtension({
     name: oppiMobile.id("question"),
     namespace: {
       name: "oppi__question",
@@ -116,15 +126,13 @@ export function questionTools(session: SessionId) {
           return answered({ ...receipt, next: NEXT });
         },
       }),
-      defineTool({
-        name: "oppi__question__read",
-        description:
-          "Reads what came of a question you asked. `answers` has one entry per question, in order: `picked` the exact labels, `remark` their words (a wish on the pick, or with nothing picked the answer itself); neither means they skipped it.",
-        parameters: obj({ request: described(str<RequestId>(), "The id from `ask`'s receipt or the notice.") }),
-        structuredOutputSchema: AskReading,
-        replay: "safe",
-        execute: async ({ request }, _api, context) => answered(await chord(async (ctx) => (await ctx.get(SessionQuestions, { session })).read({ request }, ctx), context)),
-      }),
+      readTool,
     ],
   });
+  const read = defineExtension({
+    name: oppiMobile.id("question"),
+    namespace: { name: "oppi__question", description: "Read what the person answered to a question you asked here." },
+    tools: [readTool],
+  });
+  return { ask, read };
 }

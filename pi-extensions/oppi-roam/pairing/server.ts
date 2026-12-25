@@ -11,6 +11,7 @@ import { PairedPhones } from "../phone/phones.ts";
 import { oppiMobile } from "../plugin.ts";
 import { PhoneAddress, PhoneAlerts, PhonePairing } from "./contract.ts";
 import { addressFrom, type Core, originOf, PairingCore, pairingCore, refusal } from "./core.ts";
+import { phoneExtras } from "./extras.ts";
 import { watchNotices } from "./notices.ts";
 import { admitMachineOwner, MachineOwner, serveMachineOwner } from "./owner.ts";
 import { type Field, filesOf, type PhoneSettings, Settings, SettingsStore } from "./settings.ts";
@@ -183,6 +184,8 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
       },
     };
   }, { admit: admitMachineOwner });
+
+  phoneExtras(host, ownBrowser);
 
   host.serve(PhoneAlerts, (_params, _principal, _admitted, self) => {
     const mine = ownBrowser(self);

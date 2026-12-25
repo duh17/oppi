@@ -1,16 +1,17 @@
 // The icons part on Roam's server: what each project's icon is, for the page and the phone, and who may change it. It
-// works without a paired phone, and `oppi.mobile.icons.json` turns it off without touching the phone part.
+// works without a paired phone, and is off until the owner ticks it (`pairing/extras.ts`), without touching the phone part.
 //
 // An icon is kept in the plugin's own table under the project's id, so a rename, a move, an archive and a restore leave it
 // alone. Roam has no place for it on the project itself: a workspace kind's facts are its own plugin's to set, and a thing
 // in the project would come down to everything inside it and stand in every list of things there.
 
-import { allow, bool, constant, contribute, type Ctx, deny, type FacetHost, forbidden, obj, opt, type PersonId, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, until, untilAborted, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { allow, constant, contribute, type Ctx, deny, type FacetHost, forbidden, type PersonId, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, until, untilAborted, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ConfigFiles, configFile, defineConfigFile, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { isOneEmoji, type JsonRecord } from "../core/oppi.js";
 import { lasting } from "../inbox/lasting.ts";
 import { messages } from "../phone/messages.ts";
+import { Extras } from "../pairing/extras.ts";
 import { refused } from "../phone/follow.ts";
 import { PhoneCapabilities } from "../phone/phones.ts";
 import { oppiMobile } from "../plugin.ts";
@@ -18,16 +19,6 @@ import { Chosen, type ChosenIcons, composeChosen, NO_ICONS } from "./chosen.ts";
 import { type Icon, type IconRow, type PlainIcon, ProjectIcons } from "./contract.ts";
 import { redrawn, refusal } from "./pictures.ts";
 import { IconStore, serveIconStore } from "./store.ts";
-
-const REPORTER = oppiMobile.id("icons");
-/** `oppi.mobile.icons.json`: `{ "off": true }` shows Roam's folders again, and keeps what was chosen. */
-const IconsFile = defineConfigFile({
-  name: "oppi.mobile.icons.json",
-  format: "jsonc",
-  schema: obj({ off: opt(bool()) }),
-  display: { "/off": "value" },
-  reporters: [REPORTER],
-});
 
 /**
  * Never made: Roam tells the plugins of a removed workspace only through a kind's hooks. It has an interface, though an
@@ -54,10 +45,8 @@ export function icons(host: FacetHost<PiRoamPrincipal>): void {
     },
   });
 
-  contribute(host, oppiMobile.id("icons-file"), (own) => own.contribute(ConfigFiles, [IconsFile]));
-  contribute(host, REPORTER, (own) => {
-    const file = configFile(own, IconsFile);
-    const settings = own.follow(file.attach);
+  contribute(host, oppiMobile.id("icons"), (own) => {
+    const { icons } = own.get(Extras, {});
     const store = own.get(IconStore, {});
     const things = own.get(Things, {});
     const chosen = own.writable<ChosenIcons>(NO_ICONS);
@@ -65,15 +54,11 @@ export function icons(host: FacetHost<PiRoamPrincipal>): void {
     own.contribute(Chosen, chosen);
     own.contribute(PhoneCapabilities, capabilities);
     const tell = () => {
-      const layer = settings.value.layers.pi;
-      const off = (layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined)?.off === true;
-      chosen.set(off ? NO_ICONS : { on: true, of: new Map(store.chosen.value.map(({ project, icon }) => [project, icon])) });
-      capabilities.set(off ? NONE : OFFERED);
+      const { on } = icons.value;
+      chosen.set(on ? { on, of: new Map(store.chosen.value.map(({ project, icon }) => [project, icon])) } : NO_ICONS);
+      capabilities.set(on ? OFFERED : NONE);
     };
-    own.on(settings, ({ value }) => {
-      file.report({ generation: value.generation, reporter: REPORTER, entries: [] });
-      tell();
-    });
+    own.on(icons, tell);
     own.on(store.chosen, tell);
     // Projects removed while the plugin was off: nobody told it.
     own.onLive(async (ctx) => {

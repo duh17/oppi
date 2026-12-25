@@ -1,1 +1,1 @@
-- **Client:** On a Pi Roam that keeps project icons, the side menu, project pages, All Sessions, the project picker, and Schedules show each project's icon. Choose one with **Icon…** in a project's title menu or by holding its row in the side menu.
+- **Client:** On a Pi Roam with **Project icons** on (**Settings → Oppi**, off at first), the side menu, project pages, All Sessions, the project picker, and Schedules show each project's icon. Choose one with **Icon…** in a project's title menu or by holding its row in the side menu.

@@ -139,13 +139,14 @@ export const AskReading = obj({
 });
 export type AskReading = Static<typeof AskReading>;
 
-/** For a session's own worker: whether its agents may ask so, and what came of a question it asked. */
+/** For a session's own worker: which of the two tools its agents have, and what came of a question it asked. */
 export const SessionQuestions = oppiMobile.remote("session-questions", {
   version: 1,
   params: { session: SessionId },
   hostAddress: () => Server(),
   admission: obj({}),
-  state: { on: bool() },
+  /** `read`: questions are turned off, but this session asked one before, whose answer its agents may still read. */
+  state: { tools: oneOf("both", "read", "none") },
   methods: {
     read: method(obj({ request: str<RequestId>() }), AskReading),
     /** Why a question can't be asked so: words of it that nobody would see. */

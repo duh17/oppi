@@ -13,6 +13,7 @@ import { codeIn } from "../phone/pair-request.ts";
 import { PairedPhones, PhoneSide } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import type { Checked, CodeNow, Tailscale, Waiting } from "./contract.ts";
+import { Extras } from "./extras.ts";
 import { Checking, composeChecking, Questions, reach } from "./reach.ts";
 import { filesOf, isAddress, Settings, SettingsStore } from "./settings.ts";
 import { tailscaleNow } from "./tailscale.ts";
@@ -21,6 +22,8 @@ import { tailscaleNow } from "./tailscale.ts";
 const FOUND_MS = 5 * 60_000;
 /** How long the gate may take to open. */
 const GATE_MS = 3_000;
+/** How long a code waits for the decision whether Oppi was used here before, once the devices can be read. */
+const DECIDED_MS = 5_000;
 
 type Key = Extract<Parameters<(typeof messages)["message"]>[0], string>;
 /** A refusal in the reader's words. */
@@ -44,7 +47,7 @@ export type Core = {
   /** Another program has our port, as far as was seen. */
   readonly portTaken: boolean;
   /** A new invite for one phone; the one before stops working. The only way there is one, for the page and `oppi-pair`. */
-  newInvite(): { readonly code: string; readonly link: string; readonly until: number };
+  newInvite(): Promise<{ readonly code: string; readonly link: string; readonly until: number }>;
   look(): Promise<Tailscale>;
   /** `visitor`: the page that asks. Without a saved address the gate is open during the try, and closes at once when it leaves. */
   check(visitor: object, url: string | undefined, ctx: Context): Promise<Checked>;
@@ -70,6 +73,7 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
     const phones = own.registry(PairedPhones);
     const side = own.registry(PhoneSide);
     const store = own.get(SettingsStore, {});
+    const extras = own.get(Extras, {});
     const checking = own.writable(0);
     own.contribute(Checking, checking);
     const questions = new Questions();
@@ -141,9 +145,14 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
       code: null,
       waiting: [],
       portTaken: false,
-      newInvite: () => {
+      newInvite: async () => {
         const { address } = settingsNow();
         if (address === undefined) throw refusal("addressFirst");
+        // A phone let in before that would pass for one from before the ticks of `extras.ts`.
+        for (const end = Date.now() + DECIDED_MS; !extras.decided.value; await new Promise((resolve) => setTimeout(resolve, 20))) {
+          sideNow().everPaired();
+          if (Date.now() > end) throw refusal("notReady");
+        }
         const made = sideNow().invite(address);
         const known = new Set([...(phones.value ?? []).map(({ device }) => device), ...core.value.waiting.map(({ approval }) => approval)]);
         invite = { code: uuidv7(), until: made.expiresAt, open: made.open, known };
@@ -244,7 +253,7 @@ export function pairingCore(host: FacetHost<PiRoamPrincipal>): void {
       name: "oppi-pair",
       run: async () => {
         if (settings.value?.address === undefined) throw new Error('Say where a phone reaches this Pi first: in Pi Roam, Settings, Oppi, or as "url" (https) in oppi.mobile.json.');
-        const { link, until } = core.value.newInvite();
+        const { link, until } = await core.value.newInvite();
         return { url: link, expiresAt: until };
       },
     });

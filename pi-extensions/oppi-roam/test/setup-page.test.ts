@@ -101,6 +101,23 @@ describe("the page Oppi", { skip: BROWSER_SKIP }, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it("turns an extra on in every open page at once, and says when a file decides", async () => {
+    const [page, other] = [await open(), await open()];
+    const on = (name: string) => `document.querySelector('[data-oppi-extra=${name}][aria-checked=true]') !== null`;
+    for (const each of [page, other]) await each.wait(`document.querySelector('[data-oppi-extra=icons]') !== null`);
+    assert.deepEqual([await page.evaluate(on("questions")), await page.evaluate(on("icons"))], [false, false]);
+    await page.click("[data-oppi-extra=icons]");
+    for (const each of [page, other]) await each.wait(on("icons"));
+    assert.equal(await other.evaluate(on("questions")), false);
+    await its.write("oppi.mobile.icons.json", { off: true });
+    for (const each of [page, other]) await each.wait(`!(${on("icons")})`);
+    await page.wait(has("Off by your file oppi.mobile.icons.json, until you choose here."));
+    await page.click("[data-oppi-extra=icons]");
+    await other.wait(has("Chosen here. Your file oppi.mobile.icons.json says off."));
+    await other.wait(on("icons"));
+    assert.deepEqual([page.errors, other.errors], [[], []]);
+  });
+
   it("loses a code on the screen when Pi Roam starts anew, and says so", async () => {
     const page = await open();
     await page.wait(`document.querySelector('[data-oppi-new-code]')?.disabled === false`);

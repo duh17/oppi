@@ -111,6 +111,22 @@ export const PhoneAlerts = oppiMobile.remote("phone-alerts", {
   },
 });
 
+/** Whether an extra is on, what says so, and what its file says of it. */
+export const Extra = obj({ on: bool(), from: From, file: union([bool(), nul()]) });
+export type Extra = Static<typeof Extra>;
+/** Agents' questions (`ask/`), and project icons (`icons/`). */
+export const ExtraName = oneOf("questions", "icons");
+export type ExtraName = Static<typeof ExtraName>;
+
+export const PhoneExtras = oppiMobile.remote("phone-extras", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: { questions: Extra, icons: Extra },
+  methods: { choose: method(obj({ name: ExtraName, on: bool() })) },
+});
+
 /** Oppi's own relay, which App Store and TestFlight builds need. */
 export const OPPI_RELAY = "https://push.oppi.chaosdonkey.dev";
 /** Where the app is. */

@@ -10,7 +10,7 @@ import { AllPeople, BACKGROUND_CONTEXT as context, type Ctx, type PiRoamPrincipa
 import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { Browser, DESKTOP, owner, type PagePerson, person, type Viewport } from "@earendil-works/pi-roam/v1/testing";
-import { PhoneAddress, PhoneAlerts, PhonePairing } from "../pairing/contract.ts";
+import { PhoneAddress, PhoneAlerts, PhoneExtras, PhonePairing } from "../pairing/contract.ts";
 import { Settings } from "../pairing/settings.ts";
 import { BASE } from "../plugin.ts";
 import { madeUpTailscale } from "./front.ts";
@@ -52,9 +52,9 @@ export async function pi(files: { mobile?: object; alerts?: object } = {}) {
   if (files.mobile) await write("oppi.mobile.json", files.mobile);
   if (files.alerts) await write("oppi.mobile.alerts.json", files.alerts);
   const settings = async () => (await roam.server.host.registry(Settings, context)).value;
-  /** Runs `work` with the page's three objects, as `who`. */
-  const page = <T = any>(work: (held: { address: any; pairing: any; alerts: any; ctx: Ctx }) => Promise<T>, who: PiRoamPrincipal = browser): Promise<T> =>
-    roam.as(who, async (ctx) => work({ address: await ctx.get(PhoneAddress, {}), pairing: await ctx.get(PhonePairing, {}), alerts: await ctx.get(PhoneAlerts, {}), ctx: ctx as Ctx }));
+  /** Runs `work` with the page's four objects, as `who`. */
+  const page = <T = any>(work: (held: { address: any; pairing: any; alerts: any; extras: any; ctx: Ctx }) => Promise<T>, who: PiRoamPrincipal = browser): Promise<T> =>
+    roam.as(who, async (ctx) => work({ address: await ctx.get(PhoneAddress, {}), pairing: await ctx.get(PhonePairing, {}), alerts: await ctx.get(PhoneAlerts, {}), extras: await ctx.get(PhoneExtras, {}), ctx: ctx as Ctx }));
   return { roam, tailscale, ann, browser, signedIn, write, data, settings, page };
 }
 export type Pi = Awaited<ReturnType<typeof pi>>;
@@ -83,7 +83,7 @@ export const inbox = (pi: Pi, type: string): Promise<readonly RequestView[]> =>
   pi.roam.as(pi.ann, async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 100 }, ctx)).rows.filter((row) => row.type === type));
 export const oppiPair = async (pi: Pi) => (await pi.roam.server.host.registry(ServerCommands, context)).value.get("oppi-pair")!.run(context) as Promise<{ url: string; expiresAt: number }>;
 /** Reads a state member until `is` holds for it. */
-export const state = <T = any>(pi: Pi, object: "address" | "pairing" | "alerts", member: string, is: (value: any) => T) => until(`${object}.${member}`, () => pi.page(async (held) => is(held[object][member].value)));
+export const state = <T = any>(pi: Pi, object: "address" | "pairing" | "alerts" | "extras", member: string, is: (value: any) => T) => until(`${object}.${member}`, () => pi.page(async (held) => is(held[object][member].value)));
 
 /** Another person, Admin of all of the Pi, but not its owner. */
 export async function otherAdmin(pi: Pi): Promise<PagePerson> {

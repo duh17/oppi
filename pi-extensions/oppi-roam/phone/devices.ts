@@ -154,6 +154,11 @@ export class Devices {
     return this.#stored.auth.authDevices ?? [];
   }
 
+  /** Whether a device was ever paired, one that ended too. */
+  get everPaired(): boolean {
+    return this.#devices.length > 0;
+  }
+
   /**
    * Whose yes lets another device in: every paired one, and the desktop. Nobody while none is paired and none waits: the
    * first needs none. One that waits goes on waiting for the desktop when the last phone, a lost one, is unpaired.

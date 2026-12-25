@@ -407,7 +407,7 @@ describe("a Pi set up by files", () => {
     assert.deepEqual(its.roam.errors(), []);
   });
   const files = () => [readFileSync(join(its.data(), "oppi.mobile.json"), "utf8"), readFileSync(join(its.data(), "oppi.mobile.alerts.json"), "utf8")];
-  const byFiles = () => ({ address: { url: "https://pi.example:9443/", tlsCertFingerprint: "sha256:abc" }, relay, port, pages: true, questions: false, chosen: [], file: { address: { url: "https://pi.example:9443/", tlsCertFingerprint: "sha256:abc" }, relay, port } });
+  const byFiles = () => ({ address: { url: "https://pi.example:9443/", tlsCertFingerprint: "sha256:abc" }, relay, port, pages: true, chosen: [], file: { address: { url: "https://pi.example:9443/", tlsCertFingerprint: "sha256:abc" }, relay, port } });
 
   it("is as it was, and is shown as it is, for as long as nothing is chosen on the page", async () => {
     await until("the files", async () => (await its.settings())?.relay);

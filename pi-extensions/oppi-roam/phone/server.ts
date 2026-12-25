@@ -424,14 +424,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       };
 
     const gateNow = own.writable<GateNow | undefined>(undefined);
+    const devicesNow = () => {
+      const store = loadDevices();
+      if (store === undefined) throw new Error(locked ?? "Can't read paired devices right now.");
+      return store;
+    };
     own.contribute(PhoneSide, {
       gate: gateNow,
       waiting: () => (devices?.pairing.list() ?? []).map(withShows),
-      invite: (at) => {
-        const store = loadDevices();
-        if (store === undefined) throw new Error(locked ?? "Can't read paired devices right now.");
-        return store.invite(at, "Pi Roam");
-      },
+      everPaired: () => devicesNow().everPaired,
+      invite: (at) => devicesNow().invite(at, "Pi Roam"),
       hear: (listener) => {
         listeners.add(listener);
         return () => void listeners.delete(listener);

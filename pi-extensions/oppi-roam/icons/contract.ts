@@ -33,7 +33,7 @@ export const ProjectIcons = oppiMobile.remote("project-icons", {
   hostAddress: () => Server(),
   admission: obj({}),
   state: {
-    /** False while `oppi.mobile.icons.json` turns icons off. */
+    /** False while icons are turned off (`pairing/extras.ts`). */
     on: bool(),
     /** Null until they are known, and while icons are turned off: Roam draws its own rows then. */
     projects: union([arr(IconRow), nul()]),

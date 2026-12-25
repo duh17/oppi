@@ -20,9 +20,9 @@ const ALERTS = oppiMobile.id("alerts");
 
 /**
  * `oppi.mobile.json`: where phones reach this plugin, the loopback port that address leads to, Roam's own pages, and
- * whether agents have the tools of `ask/`.
+ * whether agents have the tools of `ask/` (`extras.ts` reads that).
  */
-const AddressFile = defineConfigFile({
+export const AddressFile = defineConfigFile({
   name: "oppi.mobile.json",
   format: "jsonc",
   schema: obj({
@@ -57,7 +57,6 @@ export type PhoneSettings = {
   readonly lastRelay?: string;
   readonly port: number;
   readonly pages: boolean;
-  readonly questions: boolean;
   /** What the files say, whether it is in force or not. */
   readonly file: { readonly address?: Address; readonly relay?: string; readonly port?: number };
   /** The settings a choice on the page stands for. */
@@ -94,16 +93,16 @@ export const SettingsStore = oppiMobile.local("settings-store", {
 
 type Files = { readonly address: string; readonly relay: string; readonly port: string };
 /** Whether a choice made while the file said `then` still stands now that it says `now`. */
-const stands = (then: string, now: string) => now === "" || now === then;
+export const stands = (then: string, now: string) => now === "" || now === then;
 
-const valueOf = <T>(state: ConfigState<T, T>): T | undefined => {
+export const valueOf = <T>(state: ConfigState<T, T>): T | undefined => {
   const layer = state.layers.pi;
   return layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined;
 };
 /** `url` when it is an https address. */
 export const isAddress = (url: string | undefined): url is string => url !== undefined && URL.canParse(url) && new URL(url).protocol === "https:";
 
-type AddressValue = { url?: string | undefined; tlsCertFingerprint?: string | undefined; port?: number | undefined; pages?: boolean | undefined; questions?: boolean | undefined };
+type AddressValue = { url?: string | undefined; tlsCertFingerprint?: string | undefined; port?: number | undefined; pages?: boolean | undefined };
 type AlertsValue = { relay?: string | undefined };
 
 /** What the files say. */
@@ -173,7 +172,7 @@ export function settings(host: FacetHost<PiRoamPrincipal>): void {
     const tell = () => {
       const file = says();
       const value = valueOf(address.value);
-      now.set({ ...inForce(file, store.rows.value as never), pages: value?.pages === true, questions: value?.questions !== false, file });
+      now.set({ ...inForce(file, store.rows.value as never), pages: value?.pages === true, file });
     };
     const report = () => {
       const entries = (part: Trouble["part"]) => {

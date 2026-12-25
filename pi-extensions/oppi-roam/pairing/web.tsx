@@ -11,6 +11,7 @@ import { AddressPart } from "./address.tsx";
 import { AlertsPart } from "./alerts.tsx";
 import { PhoneAddress, PhonePairing } from "./contract.ts";
 import { DevicesPart } from "./devices.tsx";
+import { ExtrasPart } from "./extras.tsx";
 import { PairPart } from "./pair.tsx";
 import styles from "./pairing.module.css";
 import { PhoneIcon } from "./phone-icon.tsx";
@@ -76,6 +77,7 @@ function OppiView({ focus }: AppProps) {
             <DevicesPart />
             <PairPart />
             <AlertsPart />
+            <ExtrasPart />
           </>
         ) : (
           <ErrorLine text={refused} />

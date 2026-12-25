@@ -1,10 +1,12 @@
 // Agents' questions on Roam's server: the setting that lets them ask, what came of a question for the session that asked
 // it, and its files for the people who read it.
 
-import { allow, constant, type Ctx, deny, type FacetHost, invalid, type PiRoamPrincipal, SessionRequests, until } from "@earendil-works/pi-roam/v1";
+import { allow, constant, type Context, type Ctx, deny, type FacetHost, invalid, type PiRoamPrincipal, type SessionId, SessionRequests, until, untilAborted } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { FileReadLimiter } from "../phone/browse.ts";
-import { Settings } from "../pairing/settings.ts";
+import { lasting } from "../inbox/lasting.ts";
+import { Extras } from "../pairing/extras.ts";
+import { askedOurs } from "./asked.ts";
 import { Ask, type AskAnswer, AskedFiles, type AskReading, SessionQuestions } from "./contract.ts";
 import { addressOf, askedAt, filesTrouble, type Here } from "./files.ts";
 import { wordsTrouble } from "./phone.ts";
@@ -26,19 +28,35 @@ function reading({ kind, result, why }: Outcome): AskReading {
   }
 }
 
+const heldBy = (session: SessionId, ctx: Ctx) => ctx.get(SessionRequests, { session });
+
 /** `fileReads`: how many files one phone may read at a time, whatever for. */
 export function questions(host: FacetHost<PiRoamPrincipal>, fileReads: FileReadLimiter): void {
   host.serve(
     SessionQuestions,
     ({ session }, principal, _admitted, self) => {
       const runtime = self.registry(ServerRuntime);
-      const settings = self.registry(Settings);
+      const { questions } = self.get(Extras, {});
+      // Roam says whose request it is: it names one to the session that raised it, and to no other.
+      const requests = <T>(work: (held: Awaited<ReturnType<typeof heldBy>>, own: Ctx) => Promise<T>, ctx: Context) => runtime.value.host.root(async (own) => work(await heldBy(session, own as Ctx), own as Ctx), ctx, { principal });
+      /** Whether this session asked a question of ours, as far as is known. Looked up only while questions are off: on, nothing waits for it. */
+      const asked = self.writable(false);
+      self.onLive((ctx) =>
+        lasting("a session's earlier questions", ctx as Ctx, async () => {
+          await until(questions, ({ on }) => !on, ctx);
+          if (await requests((held, own) => askedOurs((args) => held.page(args, own)), ctx)) asked.set(true);
+          await untilAborted(ctx);
+        }),
+      );
       return {
-        on: self.derive([settings], ([now]) => now?.questions === true),
-        trouble: async (input) => wordsTrouble(input) ?? null,
+        tools: self.derive([questions, asked], ([{ on }, before]) => (on ? ("both" as const) : before ? ("read" as const) : ("none" as const))),
+        trouble: async (input) => {
+          const trouble = wordsTrouble(input) ?? null;
+          if (trouble === null) asked.set(true);
+          return trouble;
+        },
         read: async ({ request }, ctx) => {
-          // Roam says whose request it is: it names one to the session that raised it, and to no other.
-          const { type } = await runtime.value.host.root(async (own) => (await (own as Ctx).get(SessionRequests, { session })).read({ request }, own), ctx, { principal });
+          const { type } = await requests((held, own) => held.read({ request }, own), ctx);
           if (type !== Ask.name) throw invalid("args", "This request is no question of `oppi__question__ask`.");
           return runtime.value.host.root(async (root) => {
             const { outcome } = await root.get(RequestOutcomeOf, { request });

@@ -23,6 +23,7 @@ let ann: PagePerson;
 let oppi = "";
 before(async () => {
   pi = await roam();
+  await pi.ranBefore();
   ann = await owner(pi.server, context);
 });
 beforeEach(() => {

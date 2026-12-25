@@ -179,6 +179,7 @@ before(async () => {
   await new Promise((resolve) => provider.once("listening", resolve));
   ({ port } = provider.address() as AddressInfo);
   pi = await roam(TEST_MODEL_PROVIDER, "hives", "plants");
+  await pi.ranBefore();
   ann = await owner(pi.server, context);
   [global = ""] = (await pi.as(ann, placesNow)).keys();
   farm = await project("Farm");

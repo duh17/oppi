@@ -25,8 +25,9 @@ import { cardOf } from "../phone/cards.ts";
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
+import { Extras } from "../pairing/extras.ts";
 import { BASE } from "../plugin.ts";
-import { LOCAL, GLOBAL, type Roam, roam, switchable } from "./roam.ts";
+import { beforeTicks, LOCAL, GLOBAL, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -34,6 +35,7 @@ let shop: string;
 let folder: string;
 async function setUp(made: Roam) {
   pi = made;
+  await pi.ranBefore();
   const { person: self, ...signedOut } = await owner(pi.server, context);
   // Files are read by a sign-in, as a phone's or a page's.
   const { signIn } = await pi.server.host.root(async (ctx) => (await ctx.get(SignIns, {})).issue({ person: self as never, name: "Ann", provider: "test", subject: "ann", label: "Test", kind: "device" } as never, ctx), context);
@@ -770,6 +772,37 @@ it("takes the tools away by the setting, and gives them back", async () => {
   await wait("the tools", async () => (await has()) || undefined);
 });
 
+it("gives a running chat's agent the tools by the tick, from its next turn, and the answer to a question still open without them", async () => {
+  const extras = (name: "choose" | "decide", args: object) => pi.server.host.root(async (ctx) => ((await ctx.get(Extras, {})) as any)[name](args, ctx), context);
+  const looks = callAnswer("codemode", { code: 'try { return await api("oppi__question") } catch (error) { return error.message }' });
+  const note = join(folder, "request.txt");
+  const reading = callAnswer("codemode", { code: `return await tools.oppi__question__read({ request: (await tools.bash({ command: "cat '${note}'" })).output.trim() })` });
+  const lookups = async (session: string) => (await heard(session)).filter((text) => /oppi__question/.test(text) && !/"next"/.test(text));
+  // A new install.
+  await extras("decide", { before: false });
+  const session = await working(looks, "Looked.", looks, "Looked.", asks(water), "Asked.", looks, "Looked.", reading, "Noted.");
+  const has = async (count: number) => {
+    const text = await wait(`lookup ${count}`, async () => (await lookups(session))[count - 1]);
+    return [/oppi__question__ask/.test(text), /oppi__question__read/.test(text)];
+  };
+  assert.deepEqual(await has(1), [false, false]);
+  await extras("choose", { name: "questions", on: true });
+  await say(session, "Now?");
+  assert.deepEqual(await has(2), [true, true]);
+  await say(session, "Ask me.");
+  const { id } = await card(session);
+  await extras("choose", { name: "questions", on: false });
+  await say(session, "And now?");
+  assert.deepEqual(await has(3), [false, true]);
+  // The same after a restart, and another chat has none.
+  await pi.restart();
+  assert.match(await hears(await working(looks, "Looked."), /oppi__question/), /no namespace or tool/);
+  writeFileSync(note, String(id));
+  await cardAnswer(session, id, { q0: "Yes, 10 minutes" });
+  await hears(session, /"picked":\["Yes, 10 minutes"\]/);
+  await extras("choose", { name: "questions", on: true });
+});
+
 it("leaves Roam's own question as it is, led by its first line", async () => {
   const rest = "It has **3 rows**:\n  a_b_c\nSee [notes](http://nas.local/table), ![a](shot.png), [[notes/table.md]] or oppi://settings";
   const why = "It is *empty*.";
@@ -865,4 +898,14 @@ it("tells the agent that its question ended also with the plugin off, and lets i
   await switched(true);
   writeFileSync(contract, words);
   assert.deepEqual(await readAs(session, String(id)), { status: "expired" });
+});
+
+it("counts as used before where nothing but such a question ever was", async () => {
+  // This Pi never had a phone or an icon.
+  await pi.restart(beforeTicks);
+  const now = await wait("the decision", () => pi.server.host.root(async (ctx) => {
+    const { decided, questions, icons } = await ctx.get(Extras, {});
+    return decided.value ? [questions.value.on, icons.value.on] : undefined;
+  }, context));
+  assert.deepEqual(now, [true, true]);
 });

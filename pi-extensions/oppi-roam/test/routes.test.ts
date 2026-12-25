@@ -60,6 +60,7 @@ const reports = () =>
 
 before(async () => {
   pi = await roam("wall");
+  await pi.ranBefore();
   // Installed as a person does it: one that a test server starts with has no switch.
   cpSync(join(import.meta.dirname, "plugins/shelf"), join(pi.server.userRoot, "shelf"), { recursive: true });
   await pi.server.apply(context);
@@ -334,8 +335,20 @@ it("tells an open app when icons are switched off and on, once each", async () =
     return changes;
   };
   try {
+    const { workspace } = await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: "pi.coding.project", name: "Pond", input: { folder: pi.server.home } }, ctx));
+    const at = `/workspaces/${workspace}/icon`;
+    const drawn = async () => (await get("/workspaces?draws=icon")).json.workspaces.find(({ id }: { id: string }) => id === workspace).icon;
+    const frog = { kind: "emoji", value: "🐸" };
+    await ask("PUT", at, { body: JSON.stringify(frog) });
     assert.equal(await turn(false), 1);
+    // A phone that hasn't heard of it yet is told why, and nothing changes.
+    for (const refused of [await ask("PUT", at, { body: '{"kind":"emoji","value":"🍎"}' }), await ask("DELETE", at)]) {
+      assert.equal(refused.status, 400);
+      assert.match(refused.json.error, /Project icons are turned off on this Pi/);
+    }
+    assert.equal(await drawn(), undefined);
     assert.equal(await turn(true), 1);
+    assert.deepEqual(await drawn(), frog);
   } finally {
     app.close();
   }
