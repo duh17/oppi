@@ -113,6 +113,7 @@ function pinTargetText(route: PinRoute): string {
       return `${route.workspace}${route.worktree ? `@${route.worktree}` : ""}:${route.path}`;
     case "session":
     case "thread":
+    case "thing":
       return `${route.kind}:${route.id}`;
     case "sessions":
       return `sessions:${route.workspace ?? "all"}`;

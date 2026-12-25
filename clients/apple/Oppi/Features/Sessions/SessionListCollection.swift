@@ -197,6 +197,8 @@ final class SessionListCollection<
             case stoppedFold(SessionThreadStoppedFold, depth: Int)
             /// Pinned's fold row of the pins past its first few.
             case pinnedFold(count: Int, isOpen: Bool)
+            /// A pinned thing's row (`PinsSection.configureThing`).
+            case pinnedThing(PinsSection.Row)
             case row(Row)
 
             /// The cell of a list entry: its fold row, or the session row `content` makes.
@@ -215,6 +217,7 @@ final class SessionListCollection<
         fileprivate var items = NSDiffableDataSourceSnapshot<Section, Item>()
         fileprivate var sessions: [Item: SessionListRowContent] = [:]
         fileprivate var folds: [Item: Fold] = [:]
+        fileprivate var things: [Item: PinsSection.Row] = [:]
         fileprivate var rows: [Item: Row] = [:]
         fileprivate var headers: [Section: Header] = [:]
         /// Pinned's section, and the pin each of its pinned rows is: Edit mode
@@ -248,11 +251,12 @@ final class SessionListCollection<
             ids.reserveCapacity(elements.count)
             for element in elements {
                 let id = item(element)
-                guard sessions[id] == nil, folds[id] == nil, rows[id] == nil else { continue }
+                guard sessions[id] == nil, folds[id] == nil, things[id] == nil, rows[id] == nil else { continue }
                 switch cell(element) {
                 case .session(let content): sessions[id] = content
                 case .stoppedFold(let fold, let depth): folds[id] = .stoppedMembers(fold, depth: depth)
                 case .pinnedFold(let count, let isOpen): folds[id] = .pinned(count: count, isOpen: isOpen)
+                case .pinnedThing(let row): things[id] = row
                 case .row(let row): rows[id] = row
                 case nil: continue
                 }
@@ -274,13 +278,15 @@ final class SessionListCollection<
         /// Pinned (`SessionListPinned`): its header with Edit, each listed pin's
         /// one-line row with its thread under it (`expand` opens the threads the
         /// list holds open), and the fold row of the pins past the first few.
-        /// `item` names a row by its entry id; `foldItem` is the fold row.
+        /// `item` names a row by its entry's or its thing's id; `foldItem` is the fold row; `thing` draws a
+        /// pinned thing's row, by its pin.
         mutating func appendPinned(
             _ plan: SessionListPinned.Plan,
             isEditing: Bool,
             to section: Section,
             item: (String) -> Item,
             foldItem: Item,
+            thing: (String) -> PinsSection.Row? = { _ in nil },
             expand: ([SessionListEntry]) -> [SessionListEntry],
             content: (SessionListEntry) -> SessionListRowContent?
         ) {
@@ -291,12 +297,18 @@ final class SessionListCollection<
             let ownRows = plan.ownRowSessionIds
             func appendRows(_ rows: [SessionListPinned.Row]) {
                 for row in rows {
-                    pinIds[item(row.entry.id)] = row.pinId
-                    let entries = SessionListPinned.threadRows(
-                        expand([row.entry]), rootID: row.entry.id, listed: ownRows
-                    )
+                    let root: SessionListEntry
+                    switch row.content {
+                    case .session(let entry): root = entry
+                    case .thing(let id):
+                        pinIds[item(id)] = row.pinId
+                        append([row.pinId], to: section, item: { _ in item(id) }, cell: { thing($0).map(Cell.pinnedThing) })
+                        continue
+                    }
+                    pinIds[item(root.id)] = row.pinId
+                    let entries = SessionListPinned.threadRows(expand([root]), rootID: root.id, listed: ownRows)
                     append(entries, to: section, item: { item($0.id) }, cell: { entry in
-                        guard entry.id == row.entry.id else { return Cell.entry(entry, content: content) }
+                        guard entry.id == root.id else { return Cell.entry(entry, content: content) }
                         return content(entry).map { pinned in
                             var pinned = pinned
                             pinned.layout = .pinned
@@ -437,6 +449,7 @@ final class SessionListCollection<
             if reconfigureAll || current.pinIds[item] != next.pinIds[item] { return true }
             if let session = next.sessions[item] { return current.sessions[item] != session }
             if let fold = next.folds[item] { return current.folds[item] != fold }
+            if let thing = next.things[item] { return current.things[item] != thing }
             return current.rows[item] != next.rows[item]
         }
         let headersChanged = reconfigureAll || current.headers != next.headers
@@ -542,6 +555,12 @@ final class SessionListCollection<
                 ]
             } ?? []
         }
+        let thingCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            guard let self, let row = current.things[item] else { return }
+            cell.backgroundConfiguration = rowBackground()
+            cell.automaticallyUpdatesBackgroundConfiguration = false
+            pins?.configureThing(cell, row: row, palette: root.themeStore.activeThemeID.palette)
+        }
         let rowCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
             guard let self, let row = current.rows[item] else { return }
             cell.accessibilityIdentifier = nil
@@ -579,6 +598,8 @@ final class SessionListCollection<
                 )
             } else if self?.current.folds[item] != nil {
                 collectionView.dequeueConfiguredReusableCell(using: foldCell, for: indexPath, item: item)
+            } else if self?.current.things[item] != nil {
+                collectionView.dequeueConfiguredReusableCell(using: thingCell, for: indexPath, item: item)
             } else {
                 collectionView.dequeueConfiguredReusableCell(using: rowCell, for: indexPath, item: item)
             }
@@ -650,8 +671,14 @@ final class SessionListCollection<
         return current.sessions[item]?.entry.session ?? current.rows[item].flatMap(sessionOfRow)
     }
 
+    /// The pin whose thing the row at `indexPath` is.
+    private func thingPin(at indexPath: IndexPath) -> String? {
+        dataSource?.itemIdentifier(for: indexPath).flatMap { current.things[$0]?.id }
+    }
+
     /// A row in Pinned's Edit mode has none: Edit removes and moves pins.
     private func trailingSwipe(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        if let pin = thingPin(at: indexPath) { return pins?.trailingSwipe(pinId: pin) }
         guard pins?.isEditing != true, let session = session(at: indexPath) else { return nil }
         return SessionListRowMenus.trailingSwipe(
             for: session,
@@ -688,7 +715,7 @@ final class SessionListCollection<
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
         guard let item = dataSource?.itemIdentifier(for: indexPath) else { return false }
-        if current.sessions[item] != nil { return true }
+        if current.sessions[item] != nil || current.things[item] != nil { return true }
         // The fold row is a button of its own; the list never selects it.
         if current.folds[item] != nil { return false }
         return current.rows[item].map(isRowSelectable) ?? false
@@ -699,6 +726,8 @@ final class SessionListCollection<
         guard let item = dataSource?.itemIdentifier(for: indexPath) else { return }
         if let session = current.sessions[item]?.entry.session {
             actions.open(session)
+        } else if let pin = current.things[item]?.id {
+            pins?.select(pin)
         } else if let row = current.rows[item], isRowSelectable(row) {
             didSelectRow(row)
         }
@@ -711,6 +740,7 @@ final class SessionListCollection<
         itemsForBeginning session: UIDragSession,
         at indexPath: IndexPath
     ) -> [UIDragItem] {
+        if let pin = thingPin(at: indexPath) { return pins?.dragItems(pinId: pin) ?? [] }
         guard let row = self.session(at: indexPath), let item = actions.dragItem(row) else { return [] }
         return [item]
     }
@@ -720,6 +750,7 @@ final class SessionListCollection<
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
+        if indexPaths.count == 1, let pin = thingPin(at: indexPaths[0]) { return pins?.contextMenu(pinId: pin) }
         guard pins?.isEditing != true, indexPaths.count == 1, let indexPath = indexPaths.first,
               let session = session(at: indexPath) else {
             return nil

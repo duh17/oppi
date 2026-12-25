@@ -14,7 +14,7 @@ import { placesNow } from "./places.ts";
 /** This Pi's fingerprint, which the links this plugin writes name; undefined while its identity can't be read. */
 export const Fingerprint = oppiMobile.registry<string | undefined, string | undefined>("fingerprint", { version: 1 });
 
-const NOT_THERE = "This isn't there, or you can't see it.";
+export const NOT_THERE = "This isn't there, or you can't see it.";
 const ADDRESS_MAX = 4096;
 
 /**

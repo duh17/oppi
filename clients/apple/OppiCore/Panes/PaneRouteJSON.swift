@@ -4,10 +4,9 @@ import Foundation
 /// `oppi://` links to and a pin stores (`protocol/pins-http.json`):
 /// `{ "kind": "git", "workspace": "ws-1", "worktree": null }`. Every field
 /// of a kind is written, `null` where the link leaves it out. A `.local` or
-/// `.unsupported` route has no link and does not encode, nor does a `.thing`,
-/// which no pin names yet.
+/// `.unsupported` route has no link and does not encode.
 extension PaneRoute: Codable {
-    /// The route's `kind` in that shape; nil for one with no link, or that no pin names.
+    /// The route's `kind` in that shape; nil for one with no link.
     var kind: String? {
         switch self {
         case .sessions: "sessions"
@@ -21,7 +20,8 @@ extension PaneRoute: Codable {
         case .read: "read"
         case .browser: "browser"
         case .stream: "stream"
-        case .thing, .local, .unsupported: nil
+        case .thing: "thing"
+        case .local, .unsupported: nil
         }
     }
 
@@ -62,6 +62,7 @@ extension PaneRoute: Codable {
             }
             self = .browser(url)
         case "stream": self = .stream(try string(.name))
+        case "thing": self = .thing(try string(.id))
         case let kind:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown route kind \(kind)")
         }
@@ -79,7 +80,7 @@ extension PaneRoute: Codable {
         switch self {
         case .sessions(let workspace):
             try nullable(workspace, .workspace)
-        case .session(let id), .thread(let id):
+        case .session(let id), .thread(let id), .thing(let id):
             try c.encode(id, forKey: .id)
         case .file(let origin, let path, let line):
             switch origin {
@@ -119,7 +120,7 @@ extension PaneRoute: Codable {
             try c.encode(url.absoluteString, forKey: .url)
         case .stream(let name):
             try c.encode(name, forKey: .name)
-        case .thing, .local, .unsupported:
+        case .local, .unsupported:
             break
         }
     }

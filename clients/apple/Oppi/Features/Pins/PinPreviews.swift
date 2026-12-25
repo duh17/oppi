@@ -106,6 +106,7 @@ final class PinPreviewStore {
 
     /// Reads every preview again the next time it is asked for.
     func refresh() {
+        ThingNames.shared.refresh()
         started.removeAll()
     }
 
@@ -177,6 +178,14 @@ final class PinPreviewStore {
             return try await page(url, key: key)
         case .session(let id), .thread(let id), .panel(let id?, _, _, _):
             return checksPresence ? await session(id, api: api) : nil
+        case .thing(let id):
+            guard checksPresence else { return nil }
+            do {
+                _ = try await api.thing(id)
+                return nil
+            } catch where isNotFound(error) {
+                return .missing
+            }
         default:
             return nil
         }

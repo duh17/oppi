@@ -345,7 +345,7 @@ it("gives a route to the plugin whose part of the app it is in, whichever comes 
 
 it("serves pins to a phone alone, with the answers the app knows", async () => {
   // Below 3, by which an app that doesn't know `targets` would offer Pin on what is refused here.
-  assert.deepEqual((await get("/server/info")).json.capabilities.pins, { version: 0, targets: ["session"] });
+  assert.deepEqual((await get("/server/info")).json.capabilities.pins, { version: 0, targets: ["session", "thing"] });
   const { json } = await ask("POST", "/workspaces/global/sessions", { body: '{"name":"Roses"}' });
   const { id } = json.session;
   const pin = (target: object, bearer?: string) => ask("POST", "/pins", { body: JSON.stringify({ target }), ...(bearer === undefined ? {} : { bearer }) });

@@ -13,10 +13,9 @@ import type { PinRoute } from "./types.js";
  * case-insensitive. Pairing (`connect`), `workspace`, and `terminal` links are not pane links.
  */
 
-/** A route as a link decodes to it: a pin's route, a workspace's Git, a commit, or a thing. */
+/** A route as a link decodes to it: a pin's route, a workspace's Git, or a commit. */
 export type PaneRoute =
   | PinRoute
-  | { kind: "thing"; id: string }
   | { kind: "git"; workspace: string; worktree: string | null }
   | { kind: "commit"; workspace: string; sha: string };
 

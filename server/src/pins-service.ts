@@ -372,6 +372,9 @@ export class PinsService {
       case "stream":
         // Defined is enough: whether it is live is the app's to read (`GET /media/v1/streams`).
         return this.options.liveStreams?.has(route.name) ? "ok" : "missing";
+      case "thing":
+        // Only a host with places has any (`validatePinRoute` refuses it here).
+        return "missing";
     }
   }
 

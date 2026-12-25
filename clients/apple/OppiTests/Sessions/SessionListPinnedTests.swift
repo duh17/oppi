@@ -46,7 +46,7 @@ struct SessionListPinnedTests {
     ) -> SessionListPinned.Plan {
         let byId = Dictionary((loaded + known).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = pins.compactMap { pin in
-            SessionListPinned.session(for: pin, scope: scope, lookup: { byId[$0] }).map { (pinId: pin.id, session: $0) }
+            SessionListPinned.target(of: pin, scope: scope, lookup: { byId[$0] }).map { (pinId: pin.id, target: $0) }
         }
         return SessionListPinned.plan(pinned: pinned, loaded: loaded, isFoldOpen: isFoldOpen, isEditing: isEditing)
     }
@@ -75,7 +75,7 @@ struct SessionListPinnedTests {
             loaded: sessions
         )
 
-        #expect(result.listed.map(\.entry.session.id) == ["old-fix", "nanny", "review", "lead"])
+        #expect(result.listed.map(\.entry?.session.id) == ["old-fix", "nanny", "review", "lead"])
         #expect(result.listed.map(\.pinId) == ["pin-old-fix", "pin-nanny", "pin-review", "pin-lead"])
     }
 
@@ -92,9 +92,9 @@ struct SessionListPinnedTests {
         ]
         let result = plan([pin("pin-lead", .session("lead"))], loaded: sessions)
 
-        let lead = try #require(result.listed.first)
+        let lead = try #require(result.listed.first?.entry)
         #expect(result.listed.count == 1)
-        #expect(lead.entry.thread?.members.map(\.id) == ["lead", "worker", "reviewer", "fixer"], "The lead's row carries its thread")
+        #expect(lead.thread?.members.map(\.id) == ["lead", "worker", "reviewer", "fixer"], "The lead's row carries its thread")
         #expect(result.claimed == ["lead", "worker", "reviewer", "fixer"])
 
         let usual = usualSections(sessions, leaving: result.claimed)
@@ -114,8 +114,8 @@ struct SessionListPinnedTests {
         ]
         let result = plan([pin("pin-worker", .session("worker"))], loaded: sessions)
 
-        #expect(result.listed.map(\.entry.session.id) == ["worker"])
-        #expect(result.listed.first?.entry.thread == nil, "A worker roots no thread")
+        #expect(result.listed.map(\.entry?.session.id) == ["worker"])
+        #expect(result.listed.first?.entry?.thread == nil, "A worker roots no thread")
         #expect(result.claimed == ["worker"])
         let usual = usualSections(sessions, leaving: result.claimed)
         #expect(usual.working.map(\.session.id) == ["lead"])
@@ -149,11 +149,25 @@ struct SessionListPinnedTests {
             pin("pin-oppi", .sessions(workspace: "oppi")),
         ]
 
-        #expect(plan(pins, loaded: loaded, scope: .workspace("oppi")).listed.map(\.entry.session.id) == ["build", "feature"],
+        #expect(plan(pins, loaded: loaded, scope: .workspace("oppi")).listed.map(\.entry?.session.id) == ["build", "feature"],
                 "A workspace's own sessions, in any worktree")
-        #expect(plan(pins, loaded: loaded, scope: .workspace("kypu")).listed.map(\.entry.session.id) == ["coach"])
-        #expect(plan(pins, loaded: loaded).listed.map(\.entry.session.id) == ["build", "coach", "feature"],
+        #expect(plan(pins, loaded: loaded, scope: .workspace("kypu")).listed.map(\.entry?.session.id) == ["coach"])
+        #expect(plan(pins, loaded: loaded).listed.map(\.entry?.session.id) == ["build", "coach", "feature"],
                 "All Sessions lists every session pin, and no other kind")
+    }
+
+    /// A thing lists in its pin's place in All Sessions, also one that is gone, folds with the rest and takes no
+    /// session out of the list.
+    @Test func aPinnedThingListsAmongTheSessionsOfAllSessionsOnly() {
+        let sessions = (1...5).map { session("s\($0)", created: TimeInterval($0)) }
+        let pins = [pin("pin-plan", .thing("plan"))] + (1...5).map { pin("pin-\($0)", .session("s\($0)")) }
+            + [pin("pin-old", .thing("old"), status: .missing)]
+        let closed = plan(pins, loaded: sessions)
+        #expect(closed.leading.map(\.pinId) == ["pin-plan", "pin-1", "pin-2", "pin-3", "pin-4"])
+        #expect(closed.leading.first?.content == .thing("plan"))
+        #expect(closed.folded.map(\.pinId) == ["pin-5", "pin-old"])
+        #expect(closed.claimed == ["s1", "s2", "s3", "s4"])
+        #expect(plan(pins, loaded: sessions, scope: .workspace("oppi")).leading.map(\.pinId) == (1...5).map { "pin-\($0)" })
     }
 
     /// A session stopped before the list's recent days is not loaded; once its record is read,
@@ -171,7 +185,7 @@ struct SessionListPinnedTests {
 
         let result = plan(pins, loaded: loaded, known: [archived])
         #expect(result.listed.map(\.pinId) == ["pin-retro", "pin-nanny"])
-        let retro = try #require(result.listed.first?.entry.session)
+        let retro = try #require(result.listed.first?.entry?.session)
         #expect(SessionStatusKind.resolve(session: retro, seenAt: nil) == .stopped)
         #expect(plan(pins, loaded: loaded, known: [archived], scope: .workspace("oppi")).listed.map(\.pinId)
             == ["pin-retro", "pin-nanny"], "Its record names its workspace")
@@ -201,7 +215,7 @@ struct SessionListPinnedTests {
 
         let editing = plan(pins, loaded: sessions, isEditing: true)
         #expect(editing.leading.count == 7 && editing.folded.isEmpty, "Edit lists every pin to move")
-        #expect(editing.listed.allSatisfy { $0.entry.thread == nil }, "Edit moves one row per pin")
+        #expect(editing.listed.allSatisfy { $0.entry?.thread == nil }, "Edit moves one row per pin")
         #expect(editing.claimed.contains("child"), "The lead's thread stays out of the usual sections while editing")
     }
 
@@ -225,17 +239,17 @@ struct SessionListPinnedTests {
             tail,
         ]
         let result = plan([pin("pin-orch", .session("orch"))], loaded: sessions)
-        let pinned = try #require(result.listed.first)
+        let pinned = try #require(result.listed.first?.entry)
         let ownRows = result.ownRowSessionIds
         func expand(_ roots: Set<String>, folds: [String: Bool]) -> (rows: [SessionListEntry], folds: [String: Bool]) {
             SessionListEntries.expanded(
-                [pinned.entry], expandedRoots: roots, stoppedFolds: folds, attention: { _ in .none }
+                [pinned], expandedRoots: roots, stoppedFolds: folds, attention: { _ in .none }
             )
         }
         // `appendPinned` expands the pin's thread and drops members that have pinned rows of their own.
         func rows(_ roots: Set<String>, folds: [String: Bool]) -> [SessionListEntry] {
             SessionListPinned.threadRows(
-                expand(roots, folds: folds).rows, rootID: pinned.entry.session.id, listed: ownRows
+                expand(roots, folds: folds).rows, rootID: pinned.session.id, listed: ownRows
             )
         }
         let closed = expand(["orch", "lead"], folds: [:])

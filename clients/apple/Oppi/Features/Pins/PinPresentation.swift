@@ -7,7 +7,7 @@ import UIKit
 
 /// What kind of place a pin opens: the Pinned screen's groups, in order.
 enum PinKind: Int, Hashable, Sendable, CaseIterable {
-    case sessions, web, streams, panels, folders, files
+    case sessions, web, streams, panels, things, folders, files
 
     /// Nil for a route a pin never names (`PaneRoute.isPinnable`).
     init?(_ route: PaneRoute) {
@@ -18,7 +18,8 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         case .panel, .read: self = .panels
         case .files, .hostFiles: self = .folders
         case .file: self = .files
-        case .git, .commit, .thing, .local, .unsupported: return nil
+        case .thing: self = .things
+        case .git, .commit, .local, .unsupported: return nil
         }
     }
 
@@ -28,6 +29,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         case .web: String(localized: "Web Pages")
         case .streams: String(localized: "Live Streams")
         case .panels: String(localized: "Panels")
+        case .things: String(localized: "Things")
         case .folders: String(localized: "Folders")
         case .files: String(localized: "Files")
         }
@@ -40,6 +42,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         case .web: "globe"
         case .streams: "dot.radiowaves.left.and.right"
         case .panels: "rectangle.righthalf.inset.filled"
+        case .things: "cube"
         case .folders: "folder.fill"
         case .files: "doc"
         }
@@ -48,8 +51,8 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
 
 extension PaneRoute {
     /// Whether a pin may name this route: it has a link (a web page only
-    /// under the link rules) and is not a workspace's Git, a commit or a
-    /// thing, which open from links only.
+    /// under the link rules) and is not a workspace's Git or a commit,
+    /// which open from links only.
     var isPinnable: Bool {
         PinKind(self) != nil && PaneLinkCodec.encode(PaneLink(server: nil, route: self)) != nil
     }
@@ -184,6 +187,8 @@ struct PinNames {
     var streamState: String?
     /// A view's title as its server lists it (`/server/info` `chat`, `sidebar`, `serverMenu`).
     var view: String?
+    /// A thing's name and kind while its lock allows them (`ThingNames`).
+    var thing = ThingNames.Shown()
 
     static let none = Self()
 }
@@ -245,7 +250,7 @@ extension PaneRoute {
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
         case .stream(let name): return name
-        case .thing: return ServerPlaceWords.thing
+        case .thing: return names.thing.name ?? ServerPlaceWords.thing
         case .git, .commit, .local, .unsupported: return ""
         }
     }
@@ -277,6 +282,8 @@ extension PaneRoute {
         case .stream:
             // A stream lives on its server; what its row says is its state.
             return names.streamState
+        case .thing:
+            return names.thing.kind
         default:
             return nil
         }

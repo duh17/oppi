@@ -29,7 +29,8 @@ final class ThingHomes {
 
     static func lockTarget(_ home: ServerThing.Home, on serverId: String, locks: ScopedLockService = .shared) -> ScopedLockTarget {
         if let session = home.session {
-            return locks.sessionTarget(serverId: serverId, sessionId: session, workspaceId: home.workspace)
+            // A chat may have moved since, and takes its things along.
+            return locks.current(locks.sessionTarget(serverId: serverId, sessionId: session, workspaceId: home.workspace))
         }
         return home.workspace.map { .workspace(serverId: serverId, workspaceId: $0) } ?? .server(serverId)
     }

@@ -68,10 +68,14 @@ extension ServerConnection {
         return pins.version >= 3 || pins.targets?.isEmpty == false
     }
     /// Whether this server can pin `route`: every place offers Pin and Unpin by this. Where it
-    /// names its `targets`, a `session` is one of its own, not a subagent's.
+    /// names its `targets`, a `session` is one of its own, not a subagent's. Only one that names
+    /// things has any.
     func takesPin(_ route: PaneRoute) -> Bool {
         guard pinsAvailable else { return false }
-        guard let targets = serverCapabilities?.pins?.targets else { return true }
+        guard let targets = serverCapabilities?.pins?.targets else {
+            if case .thing = route { return false }
+            return true
+        }
         guard let kind = route.kind, targets.contains(kind) else { return false }
         if case .session(let id) = route { return sessionStore.session(id: id)?.parentSessionId == nil }
         return true

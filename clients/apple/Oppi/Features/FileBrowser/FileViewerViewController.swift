@@ -917,7 +917,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
 
     /// The file as a pin names it: a main-checkout workspace file, or a home
-    /// file written `~/…`. Nil for anything a pin cannot name.
+    /// file written `~/…`; the thing a server's item is. Nil for anything a pin cannot name.
     private var pinTarget: PaneRoute? {
         guard configuration.revision == nil else { return nil }
         let path = currentFilePath
@@ -926,6 +926,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             return .file(.workspace(id: configuration.workspaceId, worktree: nil), path: path, line: nil)
         case .hostFile where path.hasPrefix("~/"):
             return .file(.host, path: path, line: nil)
+        case .item(let id, _):
+            return .thing(id)
         default:
             return nil
         }

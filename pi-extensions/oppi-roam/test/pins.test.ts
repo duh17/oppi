@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, PI_WORKSPACE, SelectionList, until as untilWatch } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, PI_WORKSPACE, SelectionList, until as untilWatch, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
@@ -38,8 +38,9 @@ const chat = async (name: string, inside = shop) => {
   return workspace;
 };
 type Pins = { revision: number; pins: { id: string; target: object; status: string }[]; pinId?: string };
-const ask = (who: PagePerson, method: string, body?: object): Promise<any> =>
-  pi.as(who, (ctx) => pinRoutes[`${method} /pins`]!({ json: async () => body } as never, ctx as Ctx));
+/** `draws`: as an app that knows pins of things. */
+const ask = (who: PagePerson, method: string, body?: object, draws = false): Promise<any> =>
+  pi.as(who, (ctx) => pinRoutes[`${method} /pins`]!({ query: new URLSearchParams(draws ? "draws=thing" : ""), json: async () => body } as never, ctx as Ctx));
 const pins = (who = ann): Promise<Pins> => ask(who, "GET");
 const ids = async (who = ann) => (await pins(who)).pins.map(({ id }) => id);
 const pin = (id: string, who = ann): Promise<Pins> => ask(who, "POST", { target: { kind: "session", id } });
@@ -125,6 +126,12 @@ it("changes nothing for a phone that saw an older list, and answers the newer", 
   const { status, value } = await put(old, []);
   assert.deepEqual([status, value.code, value.current], [409, "revision_conflict", await pins()]);
   assert.equal((await ids()).length, 2);
+  // Two phones at once, by the same list: one of them is told.
+  const same = await pins();
+  const [north, south] = same.pins.map(({ id }) => id) as [string, string];
+  const both = await Promise.all([put(same, [north]), put(same, [south])]);
+  assert.deepEqual([both[0].pins?.map(({ id }: { id: string }) => id), both[1].status], [[north], 409]);
+  assert.deepEqual(await ids(), [north]);
   await unpinAll();
 });
 
@@ -140,7 +147,79 @@ it("leaves an archived chat out, and has it back once it is restored", async () 
   await unpinAll();
 });
 
-it("pins only chats", async () => {
+const paper = async (name: string, inside = shop) =>
+  (await pi.at(ann, inside, (held, ctx) => held.makeThing({ kind: "pi.markdown-documents.document", name, input: { markdown: "" } }, ctx))).thing;
+const pinThing = (id: string, who = ann) => ask(who, "POST", { target: { kind: "thing", id } }, true);
+const all = async (who = ann): Promise<Pins> => ask(who, "GET", undefined, true);
+const allIds = async (who = ann) => (await all(who)).pins.map(({ id }) => id);
+const putAll = async (order: string[]) => ask(ann, "PUT", { baseRevision: (await all()).revision, pins: order.map((id) => ({ id })) }, true);
+
+it("pins a thing in one order with the chats, and an app from before neither sees nor moves nor removes it", async () => {
+  const [ash, birch] = [await chat("Ash"), await chat("Birch")];
+  const plan = await paper("Plan");
+  for (const id of [ash, birch]) await pin(id);
+  const added = await pinThing(plan);
+  assert.equal(added.pinId, plan);
+  const { createdAt, rev, ...last } = added.pins.at(-1);
+  assert.match(rev, /^[\w-]{12}$/);
+  assert.deepEqual(last, { id: plan, target: { kind: "thing", id: plan }, status: "ok" });
+  assert.ok(Date.now() - createdAt < 60_000);
+  assert.deepEqual(await pinThing(plan), added);
+  assert.deepEqual((await putAll([ash, plan, birch])).pins.map(({ id }: { id: string }) => id), [ash, plan, birch]);
+
+  const older = await pins();
+  assert.deepEqual([older.pins.map(({ id }) => id), older.revision], [[ash, birch], (await all()).revision]);
+  assert.deepEqual((await put(older, [birch, ash])).pins.map(({ id }: { id: string }) => id), [birch, ash]);
+  assert.deepEqual(await allIds(), [birch, plan, ash]);
+  await assert.rejects(ask(ann, "POST", { target: { kind: "thing", id: plan } }), /Only chats/);
+  await unpinAll();
+  assert.deepEqual(await allIds(), [plan]);
+
+  assert.deepEqual((await putAll([])).pins, []);
+  // Pinned again, it has no place left from before.
+  await pin(ash);
+  await pinThing(plan);
+  assert.deepEqual(await allIds(), [ash, plan]);
+  await putAll([]);
+});
+
+it("says no name of a pinned thing, and that it is missing once it is gone or out of reach", async () => {
+  const vault = (await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Vault", input: { folder: pi.server.home } }, ctx))).workspace;
+  const [room, talk] = [await chat("Cellar"), await chat("Porch", vault)];
+  const [wine, note] = [await paper("Wine list", room), await paper("Secret note", talk)];
+  const bob = await person(pi.server, { name: "Bob", in: [global as never], role: "viewer" }, context);
+  await pinThing(note, bob);
+  assert.deepEqual([await allIds(bob), await allIds()], [[note], []]);
+  assert.equal((await pinThing(shop)).status, 404);
+  await pi.as(ann, async (ctx) => void (await withTicks(await ctx.get(Workspace, { workspace: vault as never }), "share")!.setPrivate({ private: true }, ctx)));
+  assert.equal((await all(bob)).pins[0]?.status, "missing");
+  assert.equal((await pinThing(note, bob)).status, 404);
+  await pinThing(wine);
+  await pinThing(note);
+  // Each thing's own mark changes with its name alone, not with the order or another's.
+  const revs = async () => Object.fromEntries((await all()).pins.map((pin) => [pin.id, (pin as { rev?: string }).rev]));
+  const first = await revs();
+  await pi.at(ann, room, (held, ctx) => held.renameThing({ thing: wine, name: "Port list" }, ctx));
+  const renamed = await revs();
+  assert.deepEqual([renamed[wine] === first[wine], renamed[note]], [false, first[note]]);
+  await putAll([note, wine]);
+  assert.deepEqual(await revs(), renamed);
+  await putAll([wine, note]);
+  const statuses = async () => (await all()).pins.map(({ status }) => status);
+  assert.doesNotMatch(JSON.stringify(await all()), /list|note/);
+  const before = (await all()).revision;
+  await pi.at(ann, shop, (held, ctx) => held.archiveWorkspace({ workspace: room, archived: true }, ctx));
+  assert.deepEqual(await statuses(), ["missing", "ok"]);
+  assert.ok((await all()).revision > before);
+  await pi.at(ann, shop, (held, ctx) => held.archiveWorkspace({ workspace: room, archived: false }, ctx));
+  assert.deepEqual(await statuses(), ["ok", "ok"]);
+  await pi.at(ann, talk, (held, ctx) => held.removeThing({ thing: note }, ctx));
+  assert.deepEqual(await statuses(), ["ok", "missing"]);
+  assert.deepEqual((await putAll([wine])).pins.map(({ id }: { id: string }) => id), [wine]);
+  await putAll([]);
+});
+
+it("pins only chats, and things for an app that knows them", async () => {
   for (const target of [{ kind: "files", origin: "host", path: "~/notes" }, { kind: "session", id: `${shop}.2` }, { kind: "session" }, undefined])
     await assert.rejects(ask(ann, "POST", { target }), /Only chats/);
   await assert.rejects(pin(shop), /no session/);
@@ -187,6 +266,18 @@ it("tells an open app of a change from the computer, and another person's nothin
         await pinAtDesktop(day, value);
         for (const end = Date.now() + 10_000; changes(events).length === before; await new Promise((resolve) => setTimeout(resolve, 20)))
           if (Date.now() > end) throw new Error("The app never heard of it");
+        assert.equal(changes(events).at(-1)?.revision, (await pins()).revision);
+      }
+      // A thing pinned, renamed, moved, and gone.
+      const list = await paper("List");
+      const rename = () => pi.at(ann, shop, (held, own) => held.renameThing({ thing: list, name: "Long list" }, own));
+      const move = async () => withTicks(await ctx.get(Workspace, { workspace: day as never }), "move")!.moveThing({ thing: list as never, from: shop as never }, ctx);
+      const back = async () => withTicks(await ctx.get(Workspace, { workspace: shop as never }), "move")!.moveThing({ thing: list as never, from: day as never }, ctx);
+      for (const change of [() => pinThing(list), rename, move, back, () => pi.at(ann, shop, (held, own) => held.removeThing({ thing: list }, own))]) {
+        const before = changes(events).length;
+        await change();
+        for (const end = Date.now() + 10_000; changes(events).length === before; await new Promise((resolve) => setTimeout(resolve, 20)))
+          if (Date.now() > end) throw new Error("The app never heard of the thing");
         assert.equal(changes(events).at(-1)?.revision, (await pins()).revision);
       }
     });

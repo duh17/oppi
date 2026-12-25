@@ -23,6 +23,8 @@ struct Pin: Hashable, Sendable, Decodable, Identifiable {
     let label: String?
     let createdAt: Int64
     let status: PinStatus
+    /// A thing's: another once it is renamed or moved (`ThingNames`).
+    var rev: String?
 }
 
 /// `GET /pins` and `PUT /pins`; also the current list a 409 carries.

@@ -62,6 +62,8 @@ export function ownName(route: Route, names: OppiListedPin["names"]): string {
       }
     case "stream":
       return route.name;
+    case "thing":
+      return "Item";
   }
 }
 
@@ -180,6 +182,8 @@ function symbolOf(route: Route): string {
       return "folder";
     case "file":
       return "doc.text";
+    case "thing":
+      return "cube";
   }
 }
 
@@ -193,6 +197,7 @@ export function pinLink(route: Route): string {
   switch (route.kind) {
     case "session":
     case "thread":
+    case "thing":
       return `oppi://${route.kind}/${encodeURIComponent(route.id)}`;
     case "sessions":
       return route.workspace === null

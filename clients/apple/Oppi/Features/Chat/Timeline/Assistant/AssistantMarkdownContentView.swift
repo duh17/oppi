@@ -724,7 +724,7 @@ enum MarkdownLinkInteractionSupport {
             }
         }
         if LinkPinMenu.offers(request) {
-            items.append(LinkPinMenu.element(for: request, in: textView))
+            items.append(LinkPinMenu.element(for: sourced(request, by: textView), in: textView))
         }
         return items
     }

@@ -27,7 +27,7 @@ struct PinsContractTests {
         let pins = fixture.list.pins
         #expect(pins.map(\.status) == [
             .ok, .ok, .missing, .unreadable, .workspaceMissing, .unknown, .ok, .missing,
-            .ok, .ok, .ok, .ok, .ok, .ok, .missing,
+            .ok, .ok, .ok, .ok, .ok, .ok, .missing, .ok, .missing,
         ])
         #expect(pins.map(\.target) == [
             .hostFiles(path: "~/notebook"),
@@ -45,8 +45,11 @@ struct PinsContractTests {
             .file(.workspace(id: "ws-1", worktree: "wt-feature"), path: "src/app.ts", line: 12),
             .stream("sim"),
             .stream("old-desk"),
+            .thing("01a2b3c4-plan"),
+            .thing("01a2b3c4-gone"),
         ])
         #expect(pins[1].label == "Reports")
+        #expect(pins.compactMap(\.rev) == ["k3Vd9sQ1xB7e"])
         #expect(fixture.add.pinId == "pin_Reports00002")
         #expect(fixture.conflict.code == "revision_conflict")
         #expect(fixture.conflict.current == fixture.list)
@@ -72,9 +75,10 @@ struct PinsContractTests {
     /// What the connected server pins, by the shape of its `capabilities.pins`.
     @Test(arguments: [
         // An Oppi server: every pinnable kind, a subagent's session too.
-        (pins: #"{"version":3}"#, taken: ["session", "child", "files", "browser", "stream"]),
-        // Pi Roam: chats of their own alone.
+        (pins: #"{"version":3}"#, taken: ["session", "child", "files", "browser", "stream", "workspace"]),
+        // Pi Roam: chats of their own, and things, from a version that takes them. No project.
         (pins: #"{"version":0,"targets":["session"]}"#, taken: ["session"]),
+        (pins: #"{"version":0,"targets":["session","thing"]}"#, taken: ["session", "thing"]),
         (pins: #"{"version":3,"targets":["session","files"]}"#, taken: ["session", "files"]),
         // A kind from a newer server, and pins of a shape this app doesn't read.
         (pins: #"{"version":0,"targets":["hologram"]}"#, taken: []),
@@ -98,6 +102,8 @@ struct PinsContractTests {
             ("files", .hostFiles(path: "~/notebook")),
             ("browser", .browser(try #require(URL(string: "https://oppi.example.invalid/")))),
             ("stream", .stream("sim")),
+            ("thing", .thing("plan")),
+            ("workspace", .sessions(workspace: "p-1")),
         ]
         #expect(routes.filter { connection.takesPin($0.1) }.map(\.0) == server.taken)
     }

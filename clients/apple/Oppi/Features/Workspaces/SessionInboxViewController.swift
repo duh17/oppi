@@ -384,9 +384,9 @@ final class SessionInboxViewController: UIViewController {
         // sessions first (`SessionListPinned`), and the usual sections leave them out.
         let sessions = items.map(\.session)
         let pinned = pinnedSection(serverId: state.activeServerId)?.plan(loaded: sessions, isFoldOpen: showsAllPins)
-        for row in pinned?.listed ?? [] where itemsById[row.entry.session.id] == nil {
+        for session in pinned?.listed.compactMap(\.entry?.session) ?? [] where itemsById[session.id] == nil {
             // A pinned session older than the list's recent days, read on its own.
-            itemsById[row.entry.session.id] = inboxItem(for: row.entry.session, state: state)
+            itemsById[session.id] = inboxItem(for: session, state: state)
         }
         let claimed = pinned?.claimed ?? []
         let entries = SessionListEntries.threads(listed: sessions.filter { !claimed.contains($0.id) }, loaded: sessions)
@@ -434,7 +434,8 @@ final class SessionInboxViewController: UIViewController {
             connection: { [weak self] in self?.root.windowConnection },
             open: { [weak self] session in self?.rowActions.open(session) },
             setEditing: { [weak self] editing in self?.list.setEditing(editing) },
-            changed: { [weak self] in self?.setNeedsUpdateProperties() }
+            changed: { [weak self] in self?.setNeedsUpdateProperties() },
+            openThing: { [weak self] in self?.root.opener.follow(.thing(ThingOpen(serverId: serverId, thingId: $0))) }
         ))
         pinsSection = section
         list.pins = section
@@ -723,7 +724,7 @@ final class SessionInboxViewController: UIViewController {
     private func applySnapshot(_ state: InboxState) {
         let data = viewData(state)
         itemsById = data.itemsById
-        let pinnedEntries = data.pinned?.listed.map(\.entry) ?? []
+        let pinnedEntries = data.pinned?.listed.compactMap(\.entry) ?? []
         liveSessionIds = (state.hasSearchQuery ? data.searchMatches : pinnedEntries + data.yourTurn + data.working)
             .map(\.session.id)
         // A thread link's root that sits in a collapsed stopped day would stay out of sight.
@@ -789,7 +790,7 @@ final class SessionInboxViewController: UIViewController {
             if let pinned = data.pinned {
                 next.appendPinned(
                     pinned, isEditing: pinsSection?.isEditing == true, to: .pinned,
-                    item: Item.pinnedSession, foldItem: .pinnedFold, expand: expand,
+                    item: Item.pinnedSession, foldItem: .pinnedFold, thing: { pinsSection?.row(pinId: $0) }, expand: expand,
                     content: { rowContent(for: $0, data: data) }
                 )
             }

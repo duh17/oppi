@@ -8,6 +8,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     private let itemId: String
     /// Where the item lives, for one opened by its id alone: asked before anything of the item is.
     private let home: ThingHomeReading?
+    private lazy var pinItem = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in self?.pin?.run() })
+    private var pin: PinMenu.Toggle?
     /// The lock `hideNameWhenLocked` follows.
     private var followedLock: ScopedLockTarget?
 
@@ -48,6 +50,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
 
     /// The name goes with the page: behind a lock the bar and the pane's title would still say it.
     override func pageWent() {
+        showPin(nil)
         if home != nil, title != ServerPlaceWords.thing { title = ServerPlaceWords.thing }
     }
 
@@ -99,6 +102,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     /// Hands the item to what already draws it, or puts what draws it now in its place.
     override func draw(_ page: PlaceItemPage, connection: ServerConnection) {
         title = page.title
+        defer { showPin(connection) }
         if followedLock != place.lockTarget { hideNameWhenLocked() }
         switch (page.step, content) {
         case let (.file(name, rev, bytes), viewer as FileViewerViewController)
@@ -136,6 +140,27 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
                 message: message ?? String(localized: "Open it on your computer, or update Oppi.")
             ))
         }
+    }
+
+    /// Pin or Unpin in the bar, where the server pins things. A text's reader, whose own bar stands in for
+    /// this one, has it in its … menu.
+    private func showPin(_ connection: ServerConnection?) {
+        pin = connection.flatMap { connection in
+            let route = PaneRoute.thing(itemId)
+            guard connection.takesPin(route), let api = connection.apiClient else { return nil }
+            return PinMenu.toggle(
+                route: route, identifiers: ("serverItem.pin", "serverItem.unpin"), pins: connection.pins, api: api, view: view
+            )
+        }
+        guard let pin else {
+            if navigationItem.pinnedTrailingGroup != nil { navigationItem.pinnedTrailingGroup = nil }
+            return
+        }
+        pinItem.title = pin.title
+        pinItem.image = UIImage(systemName: pin.symbol)
+        pinItem.accessibilityIdentifier = pin.identifier
+        guard navigationItem.pinnedTrailingGroup == nil else { return }
+        navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [pinItem], representativeItem: nil)
     }
 
     override func willRemove(_ content: UIViewController) {

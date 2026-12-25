@@ -43,7 +43,13 @@ export type PinRoute =
   | { kind: "read"; session: string; url: string }
   | { kind: "browser"; url: string }
   /** A live stream's viewer (`oppi://stream/<name>`). */
-  | { kind: "stream"; name: string };
+  | { kind: "stream"; name: string }
+  /**
+   * One thing of a host with places (`oppi://thing/<id>`); an Oppi server has none and refuses it.
+   * Such a host names it in `capabilities.pins.targets`, sends it only to an app that asks for
+   * `/pins` with `draws=thing`, and never says its name: a `PUT` of any other app leaves it.
+   */
+  | { kind: "thing"; id: string };
 
 export interface Pin {
   /** `pin_` and 12 base64url characters. */
@@ -56,7 +62,8 @@ export interface Pin {
 
 /**
  * What a list read found at the target, checked once per read where the server can tell:
- * `missing` when a session, file, folder, or live stream is gone (or a file became a folder);
+ * `missing` when a session, file, folder, live stream, or thing is gone (or a file became a folder,
+ * or this person may not see the thing);
  * `unreadable` when the server may not read it; `workspaceMissing` when its workspace is gone;
  * `unknown` when the check took too long (a sleeping disk). A target the server does not check
  * (a web page, a worktree's file) reads `ok`.
@@ -65,6 +72,11 @@ export type PinStatus = "ok" | "missing" | "unreadable" | "workspaceMissing" | "
 
 export interface PinWithStatus extends Pin {
   status: PinStatus;
+  /**
+   * A thing's, where it is there: opaque, another once it is renamed or moved. What an app knows of
+   * its name and its lock holds while this is the same.
+   */
+  rev?: string;
 }
 
 /** `GET /pins` and `PUT /pins`; also the `current` of a 409 `revision_conflict`. */

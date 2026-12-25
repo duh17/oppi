@@ -25,6 +25,12 @@ struct PlaceTile: Equatable {
     @MainActor
     func place(route: PaneRoute, preview: PinPreview?, serverID: String?, connection: ServerConnection?) -> PinTilePlace {
         let names = connection.map { PinsSection.names(for: route, connection: $0) } ?? .none
+        let isLocked = serverID.map {
+            ScopedLockService.shared.isLocked(PaneEntries.lockTarget(PaneStackEntry(serverId: $0, route: route)))
+        } ?? false
+        // The lock hides what a thing is, also in its sender's words.
+        let isHidden = if isLocked, case .thing = route { true } else { false }
+        let (title, subtitle) = isHidden ? (nil, nil) : (title, subtitle)
         let isGone = isGone || preview?.isMissing == true
         let detail: String? = if self.isGone {
             subtitle ?? PaneRoute.notFound
@@ -33,9 +39,6 @@ struct PlaceTile: Equatable {
         } else {
             subtitle ?? route.placeLocation(names)
         }
-        let isLocked = serverID.map {
-            ScopedLockService.shared.isLocked(PaneEntries.lockTarget(PaneStackEntry(serverId: $0, route: route)))
-        } ?? false
         return PinTilePlace(
             route: route,
             title: title ?? route.placeName(names),

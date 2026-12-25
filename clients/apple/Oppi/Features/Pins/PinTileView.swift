@@ -83,7 +83,7 @@ struct PinArtwork: Equatable {
             return glyph(UIImage(systemName: kind.symbol), ui.purple)
         case .streams:
             return glyph(UIImage(systemName: kind.symbol), ui.red)
-        case .sessions:
+        case .sessions, .things:
             return glyph(UIImage(systemName: kind.symbol), ui.blue)
         }
     }

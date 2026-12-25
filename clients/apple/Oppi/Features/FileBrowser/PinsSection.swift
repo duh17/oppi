@@ -140,9 +140,16 @@ class PinsSection {
         return !shown.isEmpty || isEditing ? shown : nil
     }
 
+    /// The row of one pin, for a list that draws it among rows of its own.
+    func row(pinId: String) -> Row? {
+        guard let connection = hooks.connection() else { return nil }
+        return pin(pinId).map { row(for: $0, connection: connection) }
+    }
+
     private func row(for pin: Pin, connection: ServerConnection) -> Row {
         let names = Self.names(for: pin, connection: connection)
-        let locked = ScopedLockService.shared.isLocked(
+        // A thing that is gone has no home any more, so no lock.
+        let locked = !(pin.kind == .things && pin.isGone) && ScopedLockService.shared.isLocked(
             PaneEntries.lockTarget(PaneStackEntry(serverId: serverId, route: pin.target))
         )
         let filePath: String? = if case .file(_, let path, _) = pin.target { path } else { nil }
@@ -161,13 +168,13 @@ class PinsSection {
     }
 
     /// A row's own accessories, ahead of the list's: Edit mode's delete and
-    /// reorder controls, and the lock.
-    func accessories(for row: Row, palette: ThemePalette) -> [UICellAccessory] {
+    /// reorder controls, and the lock, unless the row shows it itself.
+    func accessories(for row: Row, palette: ThemePalette, showsLock: Bool = true) -> [UICellAccessory] {
         var accessories: [UICellAccessory] = [
             .delete(displayed: .whenEditing) { [weak self] in self?.removeWhileEditing(row.id) },
-            .reorder(displayed: .whenEditing),
+            .reorder(displayed: .whenEditing, options: .init(showsVerticalSeparator: false)),
         ]
-        if row.isLocked {
+        if row.isLocked, showsLock {
             let lock = UIImageView(image: UIImage(systemName: "lock.fill"))
             lock.tintColor = palette.ui.comment
             lock.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
@@ -187,7 +194,9 @@ class PinsSection {
 
     /// The workspace's and session's names a pin's row shows.
     static func names(for pin: Pin, connection: ServerConnection) -> PinNames {
-        names(for: pin.target, connection: connection)
+        // A thing that is gone may be one this person no longer sees: its old name isn't said.
+        if case .thing = pin.target, pin.isGone { return .none }
+        return names(for: pin.target, connection: connection)
     }
 
     /// The workspace's and session's names a place shows, and a live stream's state.
@@ -203,8 +212,14 @@ class PinsSection {
         let session = route.sessionId.flatMap { connection.sessionStore.session(id: $0)?.displayTitle }
         return PinNames(
             workspace: workspace, session: session, streamState: streamState(route, connection: connection),
-            view: viewTitle(route, connection: connection)
+            view: viewTitle(route, connection: connection),
+            thing: thing(route, connection: connection)
         )
+    }
+
+    private static func thing(_ route: PaneRoute, connection: ServerConnection) -> ThingNames.Shown {
+        guard case .thing(let id) = route else { return .init() }
+        return ThingNames.shared.shown(id, on: connection)
     }
 
     /// A view's title as its server lists it: a chat's view in `chat`, a server's or a
@@ -259,8 +274,8 @@ class PinsSection {
 
     /// Adds a pin row's own parts to a list cell that is its own
     /// accessibility element: the accessories, and its accessibility.
-    func decorate(_ cell: UICollectionViewListCell, row: Row, palette: ThemePalette) {
-        cell.accessories = accessories(for: row, palette: palette) + cell.accessories
+    func decorate(_ cell: UICollectionViewListCell, row: Row, palette: ThemePalette, showsLock: Bool = true) {
+        cell.accessories = accessories(for: row, palette: palette, showsLock: showsLock) + cell.accessories
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = accessibilityLabel(row)
         cell.accessibilityTraits = .button
@@ -329,6 +344,7 @@ class PinsSection {
         let message = switch (pin.target.sessionId, pin.status) {
         case (_, .workspaceMissing): String(localized: "Its workspace was removed.")
         case (_?, _): String(localized: "The session was deleted.")
+        case _ where pin.kind == .things: ServerPlaceWords.thingNotThere
         default: String(localized: "It may have been moved, renamed, or deleted.")
         }
         Confirmation(
@@ -419,10 +435,10 @@ class PinsSection {
         }
     }
 
-    /// A session or thread keeps its own name: it renames in its chat, not here.
+    /// A session or thread keeps its own name: it renames in its chat, not here. So does a thing, on its server.
     private static func keepsOwnName(_ pin: Pin) -> Bool {
         switch pin.target {
-        case .session, .thread: true
+        case .session, .thread, .thing: true
         default: false
         }
     }

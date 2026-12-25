@@ -21,6 +21,7 @@ extension ServerConnection {
             // workspace deleted) and a stream's viewer count change with no event. Session rows,
             // panes, and the chat menu say Pin or Unpin, so the list is read now.
             if pinsAvailable, let apiClient {
+                ThingNames.shared.refresh()
                 Task { await pins.refresh(api: apiClient) }
             }
             liveStreams.noteChanged(api: apiClient)

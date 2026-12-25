@@ -15,13 +15,14 @@ import UIKit
 enum LinkPinMenu {
     /// Whether `request`'s menu offers a Pin at all: every place the pane
     /// items open, a page an `oppi://browser` link names (which no pane item
-    /// opens), and a session's own link. The read that fills the item in can
+    /// opens), and a session's or a thing's own link. The read that fills the item in can
     /// still answer with nothing, so this only spares the other kinds a menu
     /// they would never fill.
     static func offers(_ request: AppOpenRequest) -> Bool {
         switch request {
         case .session(let open): return PaneRoute.session(open.sessionId).isPinnable
         case .thread(let open): return PaneRoute.thread(open.sessionId).isPinnable
+        case .thing(let open): return PaneRoute.thing(open.thingId).isPinnable
         case .pane(let link, _): return link.route.isPinnable
         case .resourceReference(let reference):
             // A host path written `/…` names no place a pin saves.
@@ -79,12 +80,21 @@ enum LinkPinMenu {
         opener: AppOpener
     ) async -> (route: PaneRoute, serverId: String)? {
         switch request {
-        case .webLink(let url, _):
+        case .webLink(let url, let sourceServerID):
+            // A server's own address is what that server says it is, as a tap opens it.
+            if let owner = opener.serverOwning(url, source: sourceServerID),
+               let link = await opener.resolvedLink(of: url, on: owner) {
+                return (link.route, owner)
+            }
             return opener.windowServerId.map { (.browser(url), $0) }
         case .session(let open):
             return (open.serverId ?? opener.windowServerId).map { (.session(open.sessionId), $0) }
         case .thread(let open):
             return (open.serverId ?? opener.windowServerId).map { (.thread(open.sessionId), $0) }
+        case .thing(let open):
+            // The server the tap would open it on.
+            guard case .success(let found) = await opener.findThing(open) else { return nil }
+            return (.thing(open.thingId), found.serverId)
         case .pane(let link, let sourceServerID):
             return (link.server ?? sourceServerID ?? opener.windowServerId).map { (link.route, $0) }
         case .resourceReference(let reference):

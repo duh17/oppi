@@ -68,6 +68,7 @@ import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { cookieOf, GRACE_MS, linkPage, Pages } from "./pages.ts";
 import { PairDevice, sayYesOnly } from "./pair-request.ts";
+import { servePinStore } from "./pin-store.ts";
 import { PinPlace, pinRoutes, PINS } from "./pins.ts";
 import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { Checking } from "../pairing/reach.ts";
@@ -179,6 +180,7 @@ export function closeSocket(
 export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileReads: FileReadLimiter): void {
   serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
   serveMarks(host, [PinPlace]);
+  servePinStore(host);
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
   host.serve(PhoneEntries, { compose: composeEntries });

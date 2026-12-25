@@ -147,7 +147,7 @@ extension AppOpener {
 
     /// The server the link names, else the one it was found on, and only that one; else the one paired
     /// server that knows the thing.
-    private func findThing(_ open: ThingOpen) async -> Result<(serverId: String, thing: ServerThing), ThingNotFound> {
+    func findThing(_ open: ThingOpen) async -> Result<(serverId: String, thing: ServerThing), ThingNotFound> {
         guard let serverId = open.serverId ?? open.sourceServerID else {
             guard !serverStore.servers.isEmpty else { return .failure(.notPaired) }
             return Self.theOne(of: await coordinator.lookupThing(open.thingId), first: windowServerId)

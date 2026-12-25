@@ -94,6 +94,10 @@ final class ScreenWatch<Value: Decodable & Equatable> {
         }
     }
 
+    /// Whether the last `resume()` asked the server: it doesn't without credentials or once the pairing was
+    /// refused, and then no value and no end comes.
+    var isWatching: Bool { watchId != nil }
+
     /// Ends the watch until `resume()`, which asks a server that refused it once more.
     func pause() {
         stall?.cancel()
