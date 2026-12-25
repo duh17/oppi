@@ -47,10 +47,11 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     /// The next snapshot animates: the user toggled the disclosure.
     private var animatesNextSnapshot = false
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var iconLoadObserver: NSObjectProtocol?
     /// The window's server's tree, watched while the sidebar shows it.
     private var placeTree: ScreenWatch<PlaceTree>?
     private let folds = PluginScreenDeviceMemory()
+    /// By server.
+    private var projectFolds: [String: ProjectFolds] = [:]
 
     private enum Section: Hashable { case main }
 
@@ -108,17 +109,15 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
 
     private struct ProjectRow: Equatable {
         let row: PlaceTree.Row
+        /// The project it is in, where the row names it (`ProjectLevel`).
+        let parent: String?
         let isSelected: Bool
+        /// The open project is folded away inside.
+        let holdsSelection: Bool
         let isArchived: Bool
-        /// An emoji or a picture is drawn at this size.
         let textSize: UIContentSizeCategory
-        /// What a picture is drawn from; nil for any other icon.
-        let picture: Picture?
-
-        struct Picture: Equatable {
-            let cache: ObjectIdentifier?
-            let loads: Int
-        }
+        /// What a chosen picture is read from.
+        let pictures: ObjectIdentifier?
     }
 
     /// Everything the cells draw, built in `updateProperties()`.
@@ -266,17 +265,11 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.defaultsDidChange() }
         }
-        iconLoadObserver = NotificationCenter.default.addObserver(
-            forName: .oppiEntityIconDidLoad, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.setNeedsUpdateProperties() }
-        }
         setNeedsUpdateProperties()
     }
 
     deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
-        if let iconLoadObserver { NotificationCenter.default.removeObserver(iconLoadObserver) }
     }
 
     override func updateProperties() {
@@ -428,28 +421,38 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             model.mainItems.append(placeTree?.end == .gone ? .empty : .loading)
         }
         guard let tree else { return }
-        let folded = folds.folds(server: server.id, entry: ServerPlaces.treeEntry, scope: "server")
-        model.archiveFolded = folded[Self.archiveFold] ?? true
+        let open: String? = if case .utility(.serverPlace(let place)) = navigation.currentPlace, place.serverId == server.id {
+            place.placeId
+        } else {
+            nil
+        }
+        let path = open.map(tree.path(to:)) ?? []
+        var folded = projectFolds[server.id] ?? ProjectFolds()
+        folded.chosen = folds.folds(server: server.id, entry: ServerPlaces.treeEntry, scope: "server")
+        folded.reach(path)
+        projectFolds[server.id] = folded
+        model.archiveFolded = folded.chosen[Self.archiveFold] ?? true
+        let holder = folded.holder(of: path)
         func add(_ rows: [PlaceTree.Row]) {
             for row in rows {
-                let place = NavigationPlace.utility(.serverPlace(.init(serverId: server.id, placeId: row.node.id)))
-                model.projects[row.node.id] = ProjectRow(
-                    row: row, isSelected: navigation.currentPlace == place, isArchived: tree.isArchived(row.node.id),
+                let id = row.node.id
+                model.projects[id] = ProjectRow(
+                    row: row, parent: ProjectLevel.namesParent(row.depth) ? tree.parent(of: id)?.title : nil,
+                    isSelected: id == open, holdsSelection: id == holder, isArchived: tree.isArchived(id),
                     textSize: traitCollection.preferredContentSizeCategory,
-                    picture: row.node.icon?.assetId.map { _ in
-                        .init(cache: connection.iconAssetCache.map(ObjectIdentifier.init), loads: EntityIcon.loadGeneration)
-                    }
+                    pictures: connection.iconAssetCache.map(ObjectIdentifier.init)
                 )
-                model.mainItems.append(.project(row.node.id))
+                model.mainItems.append(.project(id))
             }
         }
-        add(tree.rows { folded[$0] ?? false })
+        add(tree.rows(folded: folded.isFolded))
         guard tree.hasArchive else { return }
         model.mainItems.append(.archive)
-        if !model.archiveFolded { add(tree.archiveRows { folded[$0] ?? false }) }
+        if !model.archiveFolded { add(tree.archiveRows(folded: folded.isFolded)) }
     }
 
-    private static let archiveFold = "\u{1}archive"
+    /// Where the Archive's fold is kept, beside the projects'.
+    static let archiveFold = "\u{1}archive"
 
     /// Folds are this device's, by server and place.
     private func toggleFold(_ id: String, isFolded: Bool) {
@@ -613,7 +616,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             configureProject(cell, project, palette: palette)
         case .archive:
             let isFolded = model.archiveFolded
-            cell.contentConfiguration = treeRow(ServerPlaceWords.archive, .icon(.entityArchive), palette: palette)
+            cell.contentConfiguration = archiveRow(palette: palette)
             let fold = foldButton(isFolded: isFolded, palette: palette)
             fold.isAccessibilityElement = false
             cell.accessories = [Self.accessory(fold)]
@@ -675,17 +678,24 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         return content
     }
 
-    /// A place of the tree, in smaller letters than a sidebar place: its symbol, its name, the mark when something
+    /// A project of the tree, drawn as a workspace is and stepped in by its level: the mark when something
     /// waits there, and its fold, one column of them at the trailing edge.
+    ///
+    /// The fold is a button of the row's own, not UIKit's outline disclosure: that one lies under the row's
+    /// element, where neither a touch nor VoiceOver reaches it.
     private func configureProject(_ cell: SidebarListCell, _ project: ProjectRow, palette: ThemePalette) {
         let row = project.row
         let id = row.node.id
-        cell.contentConfiguration = treeRow(
-            row.node.title,
-            ServerPlaceRows.image(row.node.icon, symbol: row.node.symbol, assets: root.windowConnectionOrStandIn.iconAssetCache),
-            palette: palette, depth: row.depth,
-            color: project.isArchived ? palette.ui.comment : project.isSelected ? palette.ui.blue : nil,
-            large: project.textSize.isAccessibilityCategory
+        let isLarge = project.textSize.isAccessibilityCategory
+        let isOnPath = project.isSelected || project.holdsSelection
+        cell.contentConfiguration = WorkspaceSidebarRowConfiguration(
+            project: row.node.title, icon: ProjectIcons.icon(of: row.node),
+            .init(
+                parent: project.parent, indent: ProjectLevel.indent(row.depth, isLarge: isLarge),
+                nameColor: isOnPath ? palette.ui.blue : project.isArchived ? palette.ui.comment : nil, isLarge: isLarge
+            ),
+            themeID: appliedThemeID ?? root.themeStore.activeThemeID,
+            iconAssetCache: root.windowConnectionOrStandIn.iconAssetCache
         )
         if row.waits { cell.accessories = [ServerPlaceRows.waitingMark(palette: palette)] }
         if row.hasPlacesInside {
@@ -701,38 +711,56 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         }
         cell.element.accessibilityIdentifier = "workspace.project.\(id)"
         cell.element.accessibilityLabel = row.node.title
-        cell.element.accessibilityValue = row.waits ? ServerPlaceWords.mark(.needsYou) : nil
+        cell.element.accessibilityValue = [
+            row.waits ? ServerPlaceWords.mark(.needsYou) : nil,
+            project.holdsSelection ? ServerPlaceWords.holdsOpenProject : nil,
+            row.hasPlacesInside ? (row.isFolded ? String(localized: "Collapsed") : String(localized: "Expanded")) : nil,
+            row.depth > 0 ? ServerPlaceWords.level(row.depth + 1) : nil,
+            project.parent.map(ServerPlaceWords.inside),
+        ].compactMap(\.self).joined(separator: ", ")
         if project.isSelected { cell.element.accessibilityTraits.insert(.selected) }
     }
 
-    private func treeRow(
-        _ title: String, _ image: UIImage, palette: ThemePalette, depth: Int = 0, color: UIColor? = nil, large: Bool = false
-    ) -> UIListContentConfiguration {
-        var content = ServerPlaceRows.named(
-            title, image: image, tint: color ?? palette.ui.fgDim, column: 26, large: large, palette: palette
-        )
+    private func archiveRow(palette: ThemePalette) -> UIListContentConfiguration {
+        var content = UIListContentConfiguration.cell()
+        content.image = .icon(.entityArchive)
+        content.imageProperties.tintColor = palette.ui.fgDim
+        content.imageProperties.preferredSymbolConfiguration = .init(textStyle: .subheadline)
+        content.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 0)
+        content.imageProperties.maximumSize = CGSize(width: 24, height: 24)
+        content.imageToTextPadding = SessionRowIdentity.spacing
+        content.text = ServerPlaceWords.archive
         content.textProperties.font = Self.font(.subheadline, .medium)
-        if let color { content.textProperties.color = color }
+        content.textProperties.color = palette.ui.fg
+        content.textProperties.numberOfLines = 2
         content.axesPreservingSuperviewLayoutMargins = []
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 8 + CGFloat(depth) * 18, bottom: 12, trailing: 8)
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 8, bottom: 12, trailing: 8)
         return content
     }
 
+    /// The fold takes the glyph's width of the row; its button reaches past that, over the end of the name.
     private static func accessory(_ button: UIButton) -> UICellAccessory {
-        .customView(configuration: .init(customView: button, placement: .trailing()))
+        .customView(configuration: .init(customView: button, placement: .trailing(), reservedLayoutWidth: .custom(16), maintainsFixedSize: true))
     }
 
     private static func foldChevron(isFolded: Bool) -> UIImage? {
         UIImage(systemName: isFolded ? "chevron.right" : "chevron.down")
     }
 
+    /// 32 by 38 pt, which `SidebarListCell.hitTest` widens to 44 by the height of the shortest row. The glyph
+    /// stops growing before it takes the name's room.
     private func foldButton(isFolded: Bool, palette: ThemePalette) -> UIButton {
         var configuration = UIButton.Configuration.plain()
+        let size = min(traitCollection.preferredContentSizeCategory, .accessibilityMedium)
         configuration.image = Self.foldChevron(isFolded: isFolded)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: Self.font(.caption1, .semibold))
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+            font: .scaled(.footnote, .semibold, traits: UITraitCollection(preferredContentSizeCategory: size))
+        )
         configuration.baseForegroundColor = palette.ui.comment
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 4)
-        return UIButton(configuration: configuration)
+        configuration.contentInsets = .zero
+        let button = UIButton(configuration: configuration)
+        button.frame.size = CGSize(width: 32, height: 38)
+        return button
     }
 
     private func configureNotice(

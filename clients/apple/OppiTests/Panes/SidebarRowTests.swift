@@ -153,4 +153,78 @@ struct SidebarRowTests {
         #expect(!drawer.isSidebarOpen, "the drawer closed")
         #expect(panes.cellLayout == before, "closing the drawer changed the panes")
     }
+
+    // MARK: The row's view
+
+    /// Where a row 300 pt wide puts its icon and its texts, top to bottom.
+    private func drawn(_ configuration: WorkspaceSidebarRowConfiguration, width: CGFloat = 300)
+        -> (height: CGFloat, icon: CGRect, texts: [(text: String, frame: CGRect, font: UIFont, lines: Int)]) {
+        let view = configuration.makeContentView()
+        let size = view.systemLayoutSizeFitting(
+            CGSize(width: width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        )
+        view.frame = CGRect(origin: .zero, size: size)
+        view.layoutIfNeeded()
+        func all(_ view: UIView) -> [UIView] { view.isHidden ? [] : [view] + view.subviews.flatMap(all) }
+        let icon = all(view).first { $0 is IconChoiceUIView }.map { $0.convert($0.bounds, to: view) } ?? .zero
+        let texts = all(view).compactMap { $0 as? UILabel }.filter { $0.text?.isEmpty == false }.map {
+            (text: $0.text ?? "", frame: $0.convert($0.bounds, to: view), font: $0.font as UIFont, lines: $0.numberOfLines)
+        }
+        return (size.height, icon, texts)
+    }
+
+    private func workspaceRow(_ name: String, description: String? = nil) -> WorkspaceSidebarRowConfiguration {
+        var workspace = makeTestWorkspace(id: "w", name: name)
+        workspace.description = description
+        return .init(
+            workspace: workspace, status: .init(), gitSummary: nil, isSelected: false, lockBadge: .none, themeID: .dark, iconAssetCache: nil
+        )
+    }
+
+    private func projectRow(_ name: String, _ project: WorkspaceSidebarRowConfiguration.Project = .init()) -> WorkspaceSidebarRowConfiguration {
+        .init(project: name, icon: nil, project, themeID: .dark, iconAssetCache: nil)
+    }
+
+    /// An Oppi server's workspace: its name on one line, level with the icon's top.
+    @Test func aWorkspacesRowStandsAsItDid() throws {
+        let row = drawn(workspaceRow("Bakery"))
+        #expect(row.height == 54)
+        #expect(row.icon.minX == 8 && row.icon.size == CGSize(width: 32, height: 32))
+        let name = try #require(row.texts.first)
+        #expect(name.frame.minX == 50 && name.lines == 1)
+        #expect(abs(name.frame.minY - (row.icon.minY - 1)) < 0.5)
+        #expect(drawn(workspaceRow("Bakery", description: "Orders and recipes")).texts.map(\.text) == ["Bakery", "Orders and recipes"])
+        #expect(drawn(workspaceRow(String(repeating: "Long name ", count: 12))).height == 54, "a long name ends in dots")
+    }
+
+    @Test func aProjectsRowIsAWorkspacesWithItsNameOnTheIconsMiddle() throws {
+        let (workspace, project) = (drawn(workspaceRow("Bakery")), drawn(projectRow("Bakery")))
+        #expect(project.height == workspace.height && project.icon.minX == workspace.icon.minX && project.icon.size == workspace.icon.size)
+        let (theirs, ours) = (try #require(workspace.texts.first), try #require(project.texts.first))
+        #expect(ours.frame.minX == theirs.frame.minX && ours.font == theirs.font)
+        #expect(abs(ours.frame.midY - project.icon.midY) < 1.5)
+
+        // Deeper, the same tile a step in; a long name takes a second line.
+        let deep = drawn(projectRow("Bakery", .init(parent: "Shops", indent: 60)))
+        #expect(abs(deep.icon.minX - 68) < 0.5 && abs(deep.icon.width - 32) < 0.5 && deep.height == 54)
+        #expect(deep.texts.map(\.text) == ["Bakery", "in Shops"])
+        let long = drawn(projectRow(String(repeating: "Long name ", count: 12)))
+        #expect(try #require(long.texts.first).frame.height > ours.frame.height * 1.5 && long.height < 70)
+    }
+
+    /// One cell draws a workspace after a project, as the sidebar goes to another server.
+    @Test func aReusedRowDrawsAWorkspaceAsItWas() throws {
+        let view = projectRow("Bakery", .init(parent: "Shops", indent: 60, nameColor: .red, isLarge: true)).makeContentView()
+        view.configuration = workspaceRow("Bakery")
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 54)
+        view.layoutIfNeeded()
+        let fresh = drawn(workspaceRow("Bakery"))
+        func all(_ view: UIView) -> [UIView] { view.isHidden ? [] : [view] + view.subviews.flatMap(all) }
+        let labels = all(view).compactMap { $0 as? UILabel }.filter { $0.text?.isEmpty == false }
+        #expect(labels.count == 1)
+        let name = try #require(labels.first)
+        #expect(name.convert(name.bounds, to: view) == fresh.texts.first?.frame)
+        #expect(name.numberOfLines == 1 && name.textColor != .red)
+        #expect(all(view).first { $0 is IconChoiceUIView }.map { $0.convert($0.bounds, to: view) } == fresh.icon)
+    }
 }

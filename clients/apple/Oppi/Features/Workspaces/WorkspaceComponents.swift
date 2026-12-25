@@ -246,14 +246,58 @@ struct WorkspaceServerStatusPresentation: Equatable, Sendable {
 /// counts, description, and git summary. A locked workspace shows its name
 /// only. The sidebar cell's button (`SidebarRowElement`) takes the tap and
 /// speaks for the row.
+///
+/// A project of a server's tree is the same row (`init(project:…)`), stepped in by its level.
 struct WorkspaceSidebarRowConfiguration: UIContentConfiguration {
-    let workspace: Workspace
-    let status: WorkspaceSidebarSessionStatus
-    let gitSummary: WorkspaceSidebarGitSummary?
-    let isSelected: Bool
-    let lockBadge: ScopedLockState
+    /// How a project's row differs from a workspace's.
+    struct Project {
+        /// The project it is in, said under the name; nil where the indent shows it.
+        var parent: String?
+        var indent: CGFloat = 0
+        /// Nil: a workspace's color.
+        var nameColor: UIColor?
+        /// At the accessibility text sizes a name takes the lines it needs.
+        var isLarge = false
+    }
+
+    let icon: IconChoiceUIView.Content
+    let name: String
+    let detail: String?
+    var status = WorkspaceSidebarSessionStatus()
+    var gitSummary: WorkspaceSidebarGitSummary?
+    /// A project's cell paints the wash, which goes under its fold too.
+    var isSelected = false
+    var lockBadge = ScopedLockState.none
+    var lockKey = ""
+    /// Nil for a workspace.
+    var project: Project?
     let themeID: ThemeID
     let iconAssetCache: IconAssetCache?
+
+    init(
+        workspace: Workspace, status: WorkspaceSidebarSessionStatus, gitSummary: WorkspaceSidebarGitSummary?,
+        isSelected: Bool, lockBadge: ScopedLockState, themeID: ThemeID, iconAssetCache: IconAssetCache?
+    ) {
+        icon = .choice(workspace.icon, purpose: .workspace, sandbox: workspace.runtime == .sandbox)
+        name = workspace.name
+        detail = workspace.description
+        self.status = status
+        self.gitSummary = gitSummary
+        self.isSelected = isSelected
+        self.lockBadge = lockBadge
+        lockKey = workspace.id
+        self.themeID = themeID
+        self.iconAssetCache = iconAssetCache
+    }
+
+    init(project name: String, icon: IconChoice?, _ project: Project, themeID: ThemeID, iconAssetCache: IconAssetCache?) {
+        self.icon = .entity(.project(icon))
+        self.name = name
+        detail = project.parent.map(ServerPlaceWords.inside)
+        self.project = project
+        self.themeID = themeID
+        self.iconAssetCache = iconAssetCache
+    }
 
     func makeContentView() -> any UIView & UIContentView {
         WorkspaceSidebarRowContentView(configuration: self)
@@ -273,6 +317,13 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
     private let statusView = WorkspaceSidebarStatusView()
     private let descriptionLabel = UILabel()
     private let gitLabel = UILabel()
+    /// Gone from a project's row: its two-line name would share the width with it.
+    private let spacer = SessionRowSpacer(minWidth: 0)
+    private var leading: NSLayoutConstraint?
+    private var iconTop: NSLayoutConstraint?
+    /// A workspace's text starts at the icon's top; a project's name stands on the icon's middle.
+    private var columnTop: NSLayoutConstraint?
+    private var columnMiddle: NSLayoutConstraint?
     private var applied: WorkspaceSidebarRowConfiguration
 
     var configuration: UIContentConfiguration {
@@ -294,12 +345,11 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
         selection.translatesAutoresizingMaskIntoConstraints = false
         addSubview(selection)
 
-        nameLabel.font = UIFont.scaled(.body, .semibold)
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         lockLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         lockLabel.setContentHuggingPriority(.required, for: .horizontal)
-        let nameRow = UIStackView(arrangedSubviews: [nameLabel, lockLabel, SessionRowSpacer(minWidth: 0), statusView])
+        let nameRow = UIStackView(arrangedSubviews: [nameLabel, lockLabel, spacer, statusView])
         nameRow.alignment = .firstBaseline
         nameRow.spacing = 5
         nameRow.setCustomSpacing(8, after: lockLabel)
@@ -322,12 +372,18 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
         // The row is as short as its content allows, never shorter than 54 pt.
         let rowHug = heightAnchor.constraint(equalToConstant: 54)
         rowHug.priority = .defaultLow
+        let leading = content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        let iconTop = icon.topAnchor.constraint(equalTo: content.topAnchor, constant: 1)
+        columnTop = column.topAnchor.constraint(equalTo: content.topAnchor)
+        columnMiddle = column.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        self.leading = leading
+        self.iconTop = iconTop
         NSLayoutConstraint.activate([
             selection.topAnchor.constraint(equalTo: topAnchor),
             selection.bottomAnchor.constraint(equalTo: bottomAnchor),
             selection.leadingAnchor.constraint(equalTo: leadingAnchor),
             selection.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            leading,
             content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             content.centerYAnchor.constraint(equalTo: centerYAnchor),
             content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 5),
@@ -335,11 +391,11 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
             hug,
             rowHug,
             icon.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            icon.topAnchor.constraint(equalTo: content.topAnchor, constant: 1),
+            iconTop,
             content.bottomAnchor.constraint(greaterThanOrEqualTo: icon.bottomAnchor),
             column.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
             column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            column.topAnchor.constraint(equalTo: content.topAnchor),
+            column.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor),
             content.bottomAnchor.constraint(greaterThanOrEqualTo: column.bottomAnchor),
         ])
         apply(configuration)
@@ -350,26 +406,21 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
 
     private func apply(_ configuration: WorkspaceSidebarRowConfiguration) {
         applied = configuration
-        let workspace = configuration.workspace
         let colors = SessionRowStyle.for(configuration.themeID).colors
         // A locked workspace shows its name only.
         let hidesDetails = configuration.lockBadge == .locked
 
         selection.isHidden = !configuration.isSelected
         selection.backgroundColor = colors.fg.withAlphaComponent(0.08)
-        icon.apply(
-            .choice(workspace.icon, purpose: .workspace, sandbox: workspace.runtime == .sandbox),
-            assetCache: configuration.iconAssetCache
-        )
-        nameLabel.text = workspace.name
-        nameLabel.textColor = colors.fg
-        SessionRowText.setLockBadge(configuration.lockBadge, on: lockLabel, color: colors.comment, key: workspace.id)
+        icon.apply(configuration.icon, assetCache: configuration.iconAssetCache)
+        applyName(configuration, colors: colors)
+        SessionRowText.setLockBadge(configuration.lockBadge, on: lockLabel, color: colors.comment, key: configuration.lockKey)
 
         let status = configuration.status
         statusView.isHidden = !status.isVisible || hidesDetails
         statusView.apply(status, colors: colors, palette: configuration.themeID.palette)
 
-        let description = workspace.description ?? ""
+        let description = configuration.detail ?? ""
         descriptionLabel.isHidden = hidesDetails || description.isEmpty
         descriptionLabel.text = description
         descriptionLabel.textColor = colors.comment
@@ -380,6 +431,31 @@ final class WorkspaceSidebarRowContentView: UIView, UIContentView {
         } else {
             gitLabel.isHidden = true
         }
+    }
+
+    private func applyName(_ configuration: WorkspaceSidebarRowConfiguration, colors: ComposerThemeColors) {
+        let project = configuration.project
+        let isLarge = project?.isLarge == true
+        let font = UIFont.scaled(.body, .semibold)
+        nameLabel.font = font
+        nameLabel.textColor = project?.nameColor ?? colors.fg
+        nameLabel.text = configuration.name
+        nameLabel.numberOfLines = project == nil ? 1 : isLarge ? 0 : 2
+        descriptionLabel.numberOfLines = isLarge ? 0 : 1
+        if isLarge {
+            // A word wider than the row breaks with a hyphen.
+            let style = NSMutableParagraphStyle()
+            style.hyphenationFactor = 1
+            nameLabel.attributedText = NSAttributedString(string: configuration.name, attributes: [
+                .font: font, .foregroundColor: nameLabel.textColor ?? colors.fg, .paragraphStyle: style,
+            ])
+        }
+        spacer.isHidden = project != nil
+        leading?.constant = 8 + (project?.indent ?? 0)
+        // At a large text the icon stands on the first line's middle.
+        iconTop?.constant = isLarge ? max(1, (font.lineHeight - 32) / 2) : 1
+        (project == nil ? columnMiddle : columnTop)?.isActive = false
+        (project == nil ? columnTop : columnMiddle)?.isActive = true
     }
 
     /// One glyph and its text in a `metricLine`.

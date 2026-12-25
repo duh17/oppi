@@ -68,19 +68,37 @@ struct PlaceTree: Decodable, Equatable, Sendable {
             defer { if nodes[place.id] == nil { nodes[place.id] = place } }
             return nodes[place.id] == nil
         }
-        var parents: [String: String] = [:]
-        for place in places {
-            guard let parent = place.parent, nodes[parent] != nil,
-                  !sequence(first: parent, next: { parents[$0] }).contains(place.id) else { continue }
-            parents[place.id] = parent
+        let parents = Self.parents(of: places, in: nodes)
+        let inside = Dictionary(grouping: places.filter { parents[$0.id] != nil }) { parents[$0.id] ?? "" }
+        var archived: Set<String> = []
+        var left = places.filter { $0.archived == true }
+        while let place = left.popLast() {
+            if archived.insert(place.id).inserted { left += inside[place.id] ?? [] }
         }
         self.places = places
         self.nodes = nodes
         self.parents = parents
-        inside = Dictionary(grouping: places.filter { parents[$0.id] != nil }) { parents[$0.id] ?? "" }
-        archived = Set(places.map(\.id).filter { id in
-            sequence(first: id, next: { parents[$0] }).contains { nodes[$0]?.archived == true }
-        })
+        self.inside = inside
+        self.archived = archived
+    }
+
+    /// The parent of each place that has one here. Of a circle, the place listed last has none. Each place
+    /// is walked once, however deep the tree is.
+    private static func parents(of places: [Node], in nodes: [String: Node]) -> [String: String] {
+        var parents = nodes.compactMapValues { place in place.parent.flatMap { nodes[$0]?.id } }
+        let order = Dictionary(uniqueKeysWithValues: places.enumerated().map { ($1.id, $0) })
+        var walked: Set<String> = []
+        for place in places {
+            var walk: [String] = []
+            var next: String? = place.id
+            while let id = next, walked.insert(id).inserted {
+                walk.append(id)
+                next = parents[id]
+            }
+            guard let next, let start = walk.firstIndex(of: next) else { continue }
+            if let last = walk[start...].max(by: { order[$0, default: 0] < order[$1, default: 0] }) { parents[last] = nil }
+        }
+        return parents
     }
 
     static func == (one: Self, other: Self) -> Bool { one.places == other.places }
@@ -100,6 +118,14 @@ struct PlaceTree: Decodable, Equatable, Sendable {
         return sequence(first: parent, next: { parents[$0] }).compactMap { nodes[$0] }.reversed()
     }
 
+    /// The place `id` is right inside.
+    func parent(of id: String) -> Node? { parents[id].flatMap { nodes[$0] } }
+
+    /// The places a list unfolds to show `id`, outermost first: an archived one's are in the Archive too.
+    func path(to id: String) -> [Node] {
+        ancestors(of: id).filter { isArchived($0.id) == isArchived(id) }
+    }
+
     /// The places right inside `id` that are drawn there: an archived one is in the Archive, unless
     /// `id` is there too.
     func places(inside id: String) -> [Node] {
@@ -108,30 +134,40 @@ struct PlaceTree: Decodable, Equatable, Sendable {
 
     /// The tree's lines, `folded` saying which places hide what is inside them.
     func rows(folded: (String) -> Bool) -> [Row] {
-        places.filter { parents[$0.id] == nil && !isArchived($0.id) }.flatMap { rows(from: $0, depth: 0, folded: folded) }
+        rows(from: places.filter { parents[$0.id] == nil && !isArchived($0.id) }, depth: 0, folded: folded)
     }
 
     /// The Archive's lines, one level in, under the Archive's own.
     func archiveRows(folded: (String) -> Bool) -> [Row] {
-        places.filter { place in
+        rows(from: places.filter { place in
             isArchived(place.id) && !(parents[place.id].map(isArchived) ?? false)
-        }.flatMap { rows(from: $0, depth: 1, folded: folded) }
+        }, depth: 1, folded: folded)
     }
 
     var hasArchive: Bool { !archived.isEmpty }
 
-    private func rows(from node: Node, depth: Int, folded: (String) -> Bool) -> [Row] {
-        let places = places(inside: node.id)
-        let isFolded = !places.isEmpty && folded(node.id)
-        let row = Row(
-            node: node, depth: depth, hasPlacesInside: !places.isEmpty, isFolded: isFolded,
-            waits: isFolded ? waits(within: node) : node.waiting ?? 0 > 0
-        )
-        return [row] + (isFolded ? [] : places.flatMap { rows(from: $0, depth: depth + 1, folded: folded) })
+    private func rows(from outermost: [Node], depth: Int, folded: (String) -> Bool) -> [Row] {
+        var rows: [Row] = []
+        var left = outermost.reversed().map { (node: $0, depth: depth) }
+        while let (node, depth) = left.popLast() {
+            let places = places(inside: node.id)
+            let isFolded = !places.isEmpty && folded(node.id)
+            rows.append(Row(
+                node: node, depth: depth, hasPlacesInside: !places.isEmpty, isFolded: isFolded,
+                waits: isFolded ? waits(within: node) : node.waiting ?? 0 > 0
+            ))
+            if !isFolded { left += places.reversed().map { ($0, depth + 1) } }
+        }
+        return rows
     }
 
     private func waits(within node: Node) -> Bool {
-        node.waiting ?? 0 > 0 || places(inside: node.id).contains(where: waits(within:))
+        var left = [node]
+        while let place = left.popLast() {
+            if place.waiting ?? 0 > 0 { return true }
+            left += places(inside: place.id)
+        }
+        return false
     }
 }
 

@@ -69,18 +69,155 @@ struct ServerPlaceScreenTests {
             .compactMap(\.accessibilityLabel)
     }
 
+    private func row(_ id: String, in fixture: Fixture) -> SidebarRowElement? {
+        Self.views(in: fixture.window).compactMap { $0 as? SidebarRowElement }.first { $0.accessibilityIdentifier == id }
+    }
+
+    private func press(foldOf id: String, in fixture: Fixture) {
+        Self.views(in: fixture.window).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "workspace.project.\(id).fold" }?
+            .sendActions(for: .primaryActionTriggered)
+    }
+
+    private func openProject(_ id: String, in fixture: Fixture) {
+        fixture.root.navigation.open(.place(.utility(.serverPlace(.init(serverId: Self.serverId, placeId: id)))))
+    }
+
+    private var savedFolds: [String: Bool] {
+        PluginScreenDeviceMemory().folds(server: Self.serverId, entry: ServerPlaces.treeEntry, scope: "server")
+    }
+
+    private static let nested = #"""
+    {"places":[{"id":"o","title":"Orchard"},{"id":"g","parent":"o","title":"Greenhouse"},{"id":"v","parent":"g","title":"Vents","waiting":1},
+    {"id":"w","title":"Website"},{"id":"b","parent":"w","title":"Blog"},{"id":"x","title":"Barn","archived":true},{"id":"y","parent":"x","title":"Loft"}]}
+    """#
+
+    @Test func projectsStartFoldedAndTheOneOpenedShowsItsPath() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.nested)
+        fixture.window.frame.size.height = 1600
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        func shown() -> [String] { labels("workspace.project.", in: fixture) }
+        func value(_ id: String) -> String? { row("workspace.project.\(id)", in: fixture)?.accessibilityValue }
+        #expect(await eventually { shown() == ["Orchard", "Website"] })
+        // What waits inside shows on the row that stands for it.
+        #expect(value("o") == "Needs you, Collapsed")
+
+        openProject("v", in: fixture)
+        #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Vents", "Website"] })
+        #expect(value("o") == "Expanded" && value("g") == "Expanded, Level 2" && value("v") == "Needs you, Level 3")
+        #expect(row("workspace.project.v", in: fixture)?.accessibilityTraits.contains(.selected) == true)
+        #expect(savedFolds.isEmpty, "a path that opened by itself is nobody's choice")
+
+        // Another project: the first path stays, and an unopened one stays folded.
+        openProject("w", in: fixture)
+        #expect(await eventually { row("workspace.project.w", in: fixture)?.accessibilityTraits.contains(.selected) == true })
+        #expect(shown() == ["Orchard", "Greenhouse", "Vents", "Website"])
+
+        // An archived project's path opens in the Archive.
+        openProject("y", in: fixture)
+        row("workspace.archive", in: fixture)?.onActivate?()
+        #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Vents", "Website", "Barn", "Loft"] })
+    }
+
+    @Test func thePersonsFoldWinsOverThePathAndHoldsTheOpenProject() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.nested)
+        openProject("v", in: fixture)
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        func shown() -> [String] { labels("workspace.project.", in: fixture) }
+        #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Vents", "Website"] })
+
+        press(foldOf: "g", in: fixture)
+        #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Website"] })
+        #expect(savedFolds == ["g": true])
+        let holder = try #require(row("workspace.project.g", in: fixture))
+        #expect(holder.accessibilityValue == "Needs you, The open project is inside, Collapsed, Level 2")
+        #expect(!holder.accessibilityTraits.contains(.selected))
+        press(foldOf: "o", in: fixture)
+        #expect(await eventually { shown() == ["Orchard", "Website"] })
+        #expect(row("workspace.project.o", in: fixture)?.accessibilityValue == "Needs you, The open project is inside, Collapsed")
+
+        // Opened again, and in an app started anew: still as the person left it.
+        openProject("w", in: fixture)
+        openProject("v", in: fixture)
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        #expect(await eventually { shown() == ["Orchard", "Website"] })
+        press(foldOf: "o", in: fixture)
+        #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Website"] })
+    }
+
+    /// From before projects started folded: unfolded and folded mean what they meant.
+    @Test func foldsKeptOnTheDeviceKeepTheirMeaning() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        for (id, folded) in ["w": false, "o": true] {
+            PluginScreenDeviceMemory().setFolded(folded, section: id, server: Self.serverId, entry: ServerPlaces.treeEntry, scope: "server")
+        }
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.nested)
+        openProject("v", in: fixture)
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Website", "Blog"] })
+    }
+
+    /// Forty levels down, among hundreds of projects: every row keeps its name's room and says where it is.
+    @Test func aDeepProjectKeepsRoomForItsNameAndSaysItsParent() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let deep = (0..<40).map { #"{"id":"d\#($0)","title":"Project number \#($0)"\#($0 == 0 ? "" : #","parent":"d\#($0 - 1)""#)}"# }
+        let many = (0..<460).map { #"{"id":"m\#($0)","title":"Many \#($0)"}"# }
+        try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"{"places":[\#((deep + many).joined(separator: ","))]}"#)
+        openProject("d39", in: fixture)
+        fixture.window.frame.size.height = 1600
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        #expect(await eventually { row("workspace.project.d5", in: fixture) != nil })
+        let list = try #require(Self.views(in: fixture.window).compactMap { $0 as? UICollectionView }.first)
+        #expect(list.numberOfItems(inSection: 0) >= 500)
+        list.layoutIfNeeded()
+        let cells = list.visibleCells.compactMap { $0 as? SidebarListCell }
+        func name(_ id: String) throws -> (label: UILabel, cell: SidebarListCell, texts: [String]) {
+            let cell = try #require(cells.first { $0.element.accessibilityIdentifier == "workspace.project.\(id)" })
+            let labels = Self.views(in: cell.contentView).compactMap { $0 as? UILabel }.filter { $0.text?.isEmpty == false }
+            return (try #require(labels.first), cell, labels.compactMap(\.text))
+        }
+        #expect(try name("d3").texts == ["Project number 3"])
+        #expect(try name("d4").texts == ["Project number 4", "in Project number 3"])
+        let (third, fifth) = (try name("d3"), try name("d5"))
+        #expect(third.label.convert(CGPoint.zero, to: list).x == fifth.label.convert(CGPoint.zero, to: list).x)
+        #expect(fifth.label.frame.width >= fifth.cell.bounds.width * 0.45)
+    }
+
+    /// The fold is a finger's target of its own; everywhere else on the row opens the project.
+    @Test func theChevronAloneFolds() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        fixture.show(WorkspaceSidebarViewController(root: fixture.root))
+        #expect(await eventually { row("workspace.project.o", in: fixture) != nil })
+        fixture.window.layoutIfNeeded()
+        let element = try #require(row("workspace.project.o", in: fixture))
+        let cell = try #require(element.superview as? SidebarListCell)
+        let fold = try #require(cell.trailingControls.first)
+        let middle = cell.convert(CGPoint(x: fold.bounds.midX, y: fold.bounds.midY), from: fold)
+        for (x, y) in [(-21, 0), (21, 0), (0, -21), (0, 21)] as [(CGFloat, CGFloat)] {
+            #expect(cell.hitTest(CGPoint(x: middle.x + x, y: middle.y + y), with: nil) === fold)
+        }
+        #expect(cell.hitTest(CGPoint(x: middle.x - 30, y: middle.y), with: nil) === element)
+        #expect(cell.bounds.contains(CGRect(x: middle.x - 22, y: middle.y - 22, width: 44, height: 44)))
+    }
+
     @Test func theTreeStandsInForTheWorkspacesAndFollowsTheServer() async throws {
         let fixture = try await open()
         defer { fixture.end() }
         fixture.show(WorkspaceSidebarViewController(root: fixture.root))
-        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Greenhouse", "Website"] })
+        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Website"] })
         #expect(labels("workspace.sidebar.disclosure", in: fixture).isEmpty)
         #expect(labels("workspace.create", in: fixture) == ["Create New Project"])
 
         try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, #"""
         {"places":[{"id":"w","title":"Website"},{"id":"g","parent":"w","title":"Glasshouse"},{"id":"o","title":"Orchard","archived":true}]}
         """#)
-        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Website", "Glasshouse"] })
+        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Website"] })
         #expect(labels("workspace.archive", in: fixture) == ["Archived Projects"])
         // VoiceOver reaches the row and its fold.
         let spoken = Self.views(in: fixture.window).compactMap { ($0 as? SidebarListCell)?.accessibilityElements as? [UIView] }
@@ -88,12 +225,9 @@ struct ServerPlaceScreenTests {
         #expect(spoken.contains(["workspace.project.w", "workspace.project.w.fold"]))
 
         // An archived place opens too: its page says where it is.
-        func row(_ id: String) -> SidebarRowElement? {
-            Self.views(in: fixture.window).compactMap { $0 as? SidebarRowElement }.first { $0.accessibilityIdentifier == id }
-        }
-        row("workspace.archive")?.onActivate?()
-        #expect(await eventually { row("workspace.project.o") != nil })
-        row("workspace.project.o")?.sendActions(for: .touchUpInside)
+        row("workspace.archive", in: fixture)?.onActivate?()
+        #expect(await eventually { row("workspace.project.o", in: fixture) != nil })
+        row("workspace.project.o", in: fixture)?.sendActions(for: .touchUpInside)
         #expect(fixture.root.navigation.currentPlace == .utility(.serverPlace(.init(serverId: Self.serverId, placeId: "o"))))
 
         fixture.root.coordinator.connection(for: Self.serverId)?.serverCapabilities?.places = nil
@@ -261,7 +395,7 @@ struct ServerPlaceScreenTests {
         #expect(await eventually { labels("workspace.project.", in: fixture).isEmpty })
         try fixture.places.set(ServerPlaces.treeEntry, ServerPlaces.treePage, Self.tree)
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Greenhouse", "Website"] })
+        #expect(await eventually { labels("workspace.project.", in: fixture) == ["Orchard", "Website"] })
     }
 
     @Test func aPlaceStartsItsSessionsInItself() async throws {

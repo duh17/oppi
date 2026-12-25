@@ -640,7 +640,7 @@ enum OrchestratorThreadFixture {
 /// lists when the site serves sessions; everything else is a 404. The catalog stars
 /// Opus 5.5 as the server's default, so a plain Pi launch shows it; the two
 /// fixture models are what the UI tests pick.
-private final class RouterModalSitesURLProtocol: URLProtocol {
+final class RouterModalSitesURLProtocol: URLProtocol {
     private struct Sessions: Encodable { let sessions: [Session] }
     private struct Workspaces: Encodable { let workspaces: [Workspace] }
     private struct Models: Encodable { let models: [ModelInfo] }

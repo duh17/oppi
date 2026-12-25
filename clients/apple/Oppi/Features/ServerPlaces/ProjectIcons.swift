@@ -19,6 +19,10 @@ final class ProjectIcons {
     /// either, and on a server that keeps no icons.
     static func icon(of id: String?, on connection: ServerConnection?) -> IconChoice? {
         guard let id, let connection, connection.hasPlaceIcons, let place = connection.heldPlaceTree?.value?[id] else { return nil }
+        return icon(of: place)
+    }
+
+    static func icon(of place: PlaceTree.Node) -> IconChoice? {
         if let icon = place.icon, icon != .defaultValue { return icon }
         return place.symbol.map { .symbol($0) }
     }

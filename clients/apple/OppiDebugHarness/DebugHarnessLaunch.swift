@@ -89,6 +89,7 @@ enum DebugHarnessLaunch {
         // shell those routes are drawn in.
         case "router-routes": return RouterRoutesPreviewController()
         case "router-modal-sites": return RouterModalSitesPreviewController()
+        case "project-list": return ProjectListPreviewController()
         case "workspace-shell": return WorkspaceShellPreviewController()
         // Schedules over a fixture server's real week of runs, in the same shell.
         case "schedules-calendar": return ScheduleCalendarPreviewController()

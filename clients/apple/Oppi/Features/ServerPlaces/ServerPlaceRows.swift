@@ -15,6 +15,11 @@ enum ServerPlaceWords {
     static func updateForThing(on server: String) -> String { String(localized: "Update Oppi on \(server) to open this link.") }
     static var thingGone: String { String(localized: "This thing no longer exists.") }
 
+    /// Under the name of a project deep in the tree.
+    static func inside(_ parent: String) -> String { String(localized: "in \(parent)") }
+    static var holdsOpenProject: String { String(localized: "The open project is inside") }
+    static func level(_ level: Int) -> String { String(localized: "Level \(level)") }
+
     static func mark(_ mark: SessionMark) -> String {
         switch mark {
         case .needsYou: String(localized: "Needs you")
@@ -32,32 +37,9 @@ extension SessionStatusKind {
     }
 }
 
-/// The rows of a server's tree. A name takes two lines, and as many as it needs at the accessibility text
-/// sizes (`large`).
+/// What rows that name a project draw beside its name.
 @MainActor
 enum ServerPlaceRows {
-    /// A symbol in a column of its own, and a name.
-    static func named(
-        _ title: String, image: UIImage, tint: UIColor, column: CGFloat, large: Bool, palette: ThemePalette
-    ) -> UIListContentConfiguration {
-        var content = UIListContentConfiguration.cell()
-        content.axesPreservingSuperviewLayoutMargins = .horizontal
-        content.image = image
-        content.imageProperties.tintColor = tint
-        content.imageProperties.preferredSymbolConfiguration = .init(textStyle: .subheadline)
-        content.imageProperties.reservedLayoutSize = CGSize(width: column, height: 0)
-        content.imageProperties.maximumSize = CGSize(width: column - 2, height: column - 2)
-        content.imageToTextPadding = SessionRowIdentity.spacing
-        content.text = title
-        content.textProperties.font = .scaled(.subheadline)
-        content.textProperties.color = palette.ui.fg
-        content.textProperties.numberOfLines = large ? 0 : 2
-        content.secondaryTextProperties.font = .scaled(.caption1)
-        content.secondaryTextProperties.color = palette.ui.comment
-        content.textToSecondaryTextVerticalPadding = 2
-        return content
-    }
-
     /// What leads a project's row whose text is set in `style`: the emoji or picture somebody chose, at the
     /// folder's size, else the symbol they chose or the server gives it, for the row to tint. The folder for
     /// a symbol this system does not have, and while a picture is on its way.

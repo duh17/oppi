@@ -425,3 +425,30 @@ struct WorkspaceSidebarGitSummary: Equatable {
         return "\(count) \(count == 1 ? singular : plural)"
     }
 }
+
+/// Which projects of a server's tree stand folded: all of them, but those on the path to a project the
+/// sidebar showed as open. What the person folded or unfolded wins over both.
+struct ProjectFolds {
+    /// The person's, kept on the device.
+    var chosen: [String: Bool] = [:]
+    /// Never kept: the app starts with the path it starts at, not with every project opened before.
+    private(set) var reached: Set<String> = []
+
+    /// The project open now is right inside the last of `path`.
+    mutating func reach(_ path: [PlaceTree.Node]) { reached.formUnion(path.map(\.id)) }
+
+    func isFolded(_ id: String) -> Bool { chosen[id] ?? !reached.contains(id) }
+
+    /// The row that stands for a project folded away: the outermost folded one on the `path` to it.
+    func holder(of path: [PlaceTree.Node]) -> String? { path.first { isFolded($0.id) }?.id }
+}
+
+/// How a project's row shows its level. The steps end after the third, so that a name keeps its room at any
+/// depth; from there on the row names its parent.
+enum ProjectLevel {
+    private static let steps = 3
+
+    static func indent(_ depth: Int, isLarge: Bool) -> CGFloat { CGFloat(min(depth, steps)) * (isLarge ? 8 : 20) }
+
+    static func namesParent(_ depth: Int) -> Bool { depth > steps }
+}

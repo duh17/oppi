@@ -17,9 +17,11 @@ extension ConnectionCoordinator {
         _ server: PairedServer,
         apiClient: APIClient? = nil,
         durableSessions: Bool = false,
-        serverMenu: [PluginScreenSidebarEntry]? = nil
+        serverMenu: [PluginScreenSidebarEntry]? = nil,
+        keepsPlaces: Bool = false
     ) -> ServerConnection {
         let info = Self.previewServerInfo(
+            keepsPlaces: keepsPlaces,
             durableSessions: durableSessions,
             serverMenu: serverMenu
         )
@@ -45,6 +47,7 @@ extension ConnectionCoordinator {
     }
 
     private static func previewServerInfo(
+        keepsPlaces: Bool,
         durableSessions: Bool,
         serverMenu: [PluginScreenSidebarEntry]?
     ) -> ServerInfo {
@@ -70,6 +73,15 @@ extension ConnectionCoordinator {
         let off = environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []
         let on = environment["SCREENSHOT_FEATURES_ON"]?.split(separator: ",") ?? []
         capabilities.host = previewHostCapability()
+        // A Pi Roam: its projects with their icons, its Inbox, no Agents or Extensions.
+        if keepsPlaces {
+            capabilities.places = .init(version: ServerPlaces.placeEntryVersion)
+            capabilities.placeIcons = .init(version: 1)
+            capabilities.screens = .init(v: PluginScreens.version)
+            capabilities.surfaces = .init(
+                version: 1, agents: false, extensions: false, pairingApprovals: false, git: false, serverSettings: false
+            )
+        }
         var info = ServerInfo(
             name: "Preview",
             version: ServerReleaseVersion.minimumSupported,
@@ -99,6 +111,9 @@ extension ConnectionCoordinator {
             )
         }
         info.serverMenu = serverMenu
+        if keepsPlaces {
+            info.sidebar = [PluginScreenSidebarEntry(id: "roam.inbox", title: "Inbox", icon: "tray", order: 5, scopes: ["server"], at: "sidebar")]
+        }
         if pinned { info.places = [PaneRestorePinned.entry] }
         return info
     }

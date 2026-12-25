@@ -59,6 +59,80 @@ struct PlaceTreeTests {
         #expect(waits(["a"]) == ["a"])
     }
 
+    @Test func ofACircleTheOneListedLastStandsAtTheTop() {
+        let tree = Self.tree([Self.node("x", in: "z"), Self.node("under", in: "y"), Self.node("z", in: "y"), Self.node("y", in: "x")])
+        #expect(Self.lines(tree.rows { _ in false }) == ["y", "  under", "  z", "    x"])
+    }
+
+    @Test func thePathToAnArchivedPlaceStaysInTheArchive() {
+        let tree = Self.tree([
+            Self.node("a"), Self.node("b", in: "a"), Self.node("c", in: "b"),
+            Self.node("old", in: "a", archived: true), Self.node("inner", in: "old"),
+        ])
+        #expect(tree.path(to: "c").map(\.id) == ["a", "b"])
+        #expect(tree.path(to: "inner").map(\.id) == ["old"])
+        #expect(tree.path(to: "old").isEmpty)
+        #expect(tree.path(to: "gone").isEmpty)
+        #expect(tree.parent(of: "c")?.id == "b")
+    }
+
+    // MARK: Folds
+
+    @Test func everyPlaceIsFoldedButThePathReachedUnlessThePersonSaidOtherwise() {
+        let tree = Self.tree([
+            Self.node("a"), Self.node("b", in: "a"), Self.node("c", in: "b"), Self.node("d"), Self.node("e", in: "d"),
+        ])
+        var folds = ProjectFolds()
+        #expect(Self.lines(tree.rows(folded: folds.isFolded)) == ["a", "d"])
+
+        folds.reach(tree.path(to: "c"))
+        #expect(Self.lines(tree.rows(folded: folds.isFolded)) == ["a", "  b", "    c", "d"])
+        #expect(folds.holder(of: tree.path(to: "c")) == nil)
+        // Another project opens: the first path stays as it is.
+        folds.reach(tree.path(to: "e"))
+        #expect(Self.lines(tree.rows(folded: folds.isFolded)) == ["a", "  b", "    c", "d", "  e"])
+        // Nothing opened by itself becomes the person's choice.
+        #expect(folds.chosen.isEmpty)
+
+        // The person's choice wins, before and after the path was reached.
+        folds.chosen = ["a": true, "d": false]
+        folds.reach(tree.path(to: "c"))
+        #expect(Self.lines(tree.rows(folded: folds.isFolded)) == ["a", "d", "  e"])
+        #expect(folds.holder(of: tree.path(to: "c")) == "a")
+        folds.chosen = ["b": true]
+        #expect(folds.holder(of: tree.path(to: "c")) == "b")
+    }
+
+    // MARK: Any depth and length
+
+    @Test func theIndentEndsAfterThreeStepsAndTheRowThenNamesItsParent() {
+        #expect((0...6).map { ProjectLevel.indent($0, isLarge: false) } == [0, 20, 40, 60, 60, 60, 60])
+        #expect((0...5).map(ProjectLevel.namesParent) == [false, false, false, false, true, true])
+        #expect(ProjectLevel.indent(40, isLarge: true) < ProjectLevel.indent(3, isLarge: false))
+    }
+
+    /// Each place is asked for once, whatever the shape: a chain, or many beside each other.
+    @Test(arguments: [40, 500]) func aDeepOrLongTreeIsReadOnePlaceAtATime(levels: Int) {
+        let count = 500
+        // Listed innermost first, the harder order.
+        let places = (0..<count).reversed().map { Self.node("p\($0)", in: $0 % levels == 0 ? nil : "p\($0 - 1)", waiting: $0 == count - 1 ? 1 : nil) }
+        let tree = Self.tree(places)
+        var asked = 0
+        let open = tree.rows { _ in asked += 1; return false }
+        #expect(open.count == count && asked < count)
+        #expect(open.map(\.depth).max() == levels - 1)
+        #expect(open.filter(\.waits).map(\.node.id) == ["p\(count - 1)"])
+
+        let folded = tree.rows { _ in true }
+        #expect(folded.count == (count + levels - 1) / levels)
+        #expect(folded.filter(\.waits).count == 1)
+        #expect(tree.path(to: "p\(levels - 1)").count == levels - 1)
+
+        let archived = Self.tree(places.map { Self.node($0.id, in: $0.parent, archived: $0.parent == nil) })
+        #expect(archived.rows { _ in false }.isEmpty)
+        #expect(archived.archiveRows { _ in false }.count == count)
+    }
+
     // MARK: Contract
 
     private struct Contract: Decodable {
