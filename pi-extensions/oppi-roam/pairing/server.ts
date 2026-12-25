@@ -6,9 +6,10 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { canonicalJson, normalizeDeviceName, parseRelayOrigin } from "../core/oppi.js";
 import { lasting } from "../inbox/lasting.ts";
 import { messages } from "../phone/messages.ts";
+import { Fingerprint } from "../phone/links.ts";
 import { PairedPhones } from "../phone/phones.ts";
 import { oppiMobile } from "../plugin.ts";
-import { PhoneAddress, PhoneAlerts, PhonePairing } from "./contract.ts";
+import { PhoneAddress, PhoneAlerts, PhoneLinks, PhonePairing } from "./contract.ts";
 import { addressFrom, addressNow, coreOf, fromOf, PairingCore, pairingCore, refusal } from "./core.ts";
 import { phoneExtras } from "./extras.ts";
 import { watchNotices } from "./notices.ts";
@@ -166,6 +167,16 @@ export function pairing(host: FacetHost<PiRoamPrincipal>): void {
   }, { admit: admitMachineOwner });
 
   phoneExtras(host, ownBrowser);
+
+  host.serve(PhoneLinks, (_params, principal, self) => {
+    const owner = self.get(MachineOwner, {});
+    const theirs = (person: string) => principal.kind === "person" && principal.person === person;
+    return {
+      server: self.derive([owner.person, self.registry(PairedPhones), self.registry(Fingerprint)], ([person, phones, fingerprint]) =>
+        theirs(person) && phones?.length ? (fingerprint ?? null) : null,
+      ),
+    };
+  });
 
   host.serve(PhoneAlerts, (_params, _principal, _admitted, self) => {
     const mine = ownBrowser(self);

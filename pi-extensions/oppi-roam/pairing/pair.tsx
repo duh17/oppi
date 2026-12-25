@@ -171,12 +171,12 @@ const scrollerOf = (element: Element): Element => {
   return document.documentElement;
 };
 /**
- * The code to scan, at least `SCAN_PX` wide where there is room and else as large as the room, in Roam's white edge. Each
+ * The code to scan, at least `wanted` pixels wide where there is room and else as large as the room, in Roam's white edge. Each
  * square is a whole number of the screen's own dots, so all are alike and sharp. All of it is in sight once it shows.
  */
-function Scan({ text, label }: { readonly text: string; readonly label: string }) {
+export function Scan({ text, label, wanted = SCAN_PX }: { readonly text: string; readonly label: string; readonly wanted?: number }) {
   const own = useRef<HTMLDivElement>(null);
-  const [side, setSide] = useState(SCAN_PX);
+  const [side, setSide] = useState(wanted);
   useLayoutEffect(() => {
     const around = own.current?.parentElement;
     const squares = own.current?.querySelector("svg")?.viewBox.baseVal.width;
@@ -188,16 +188,17 @@ function Scan({ text, label }: { readonly text: string; readonly label: string }
       const room = Math.min(width, scroller.clientHeight - FADED_PX);
       const dots = (px: number) => (px * devicePixelRatio) / squares;
       const whole = (dots: number) => (dots * squares) / devicePixelRatio;
-      const wide = whole(Math.ceil(dots(SCAN_PX)));
+      const wide = whole(Math.ceil(dots(wanted)));
       const fits = wide <= room ? wide : whole(Math.floor(dots(room)));
-      setSide(fits >= LEAST_PX ? fits : Math.min(width, whole(Math.ceil(dots(LEAST_PX)))));
+      const least = Math.min(LEAST_PX, wanted);
+      setSide(fits >= least ? fits : Math.min(width, whole(Math.ceil(dots(least)))));
     };
     const watch = new ResizeObserver(fit);
     watch.observe(around);
     watch.observe(scroller);
     fit();
     return () => watch.disconnect();
-  }, [text]);
+  }, [text, wanted]);
   // A chat keeps its end in sight as something in it grows, which would push the code out at the top. It does so after the
   // first frame, so this comes after the second.
   useEffect(() => {

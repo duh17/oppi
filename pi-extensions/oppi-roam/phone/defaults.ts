@@ -27,7 +27,7 @@ import { tellDefault } from "./consent.ts";
 import { inFull } from "./folders.ts";
 import { Gone, isGone, keep, type Page, refused } from "./follow.ts";
 import type { Act, Acted } from "./part-pages.ts";
-import { openPlaces, placesOf, placeRows } from "./places.ts";
+import { MORE, openPlaces, placesOf, placeRows } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";
 import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn } from "./session.ts";
@@ -194,7 +194,7 @@ const page =
 const AGAIN_MS = 250;
 const RARELY_MS = 30_000;
 
-/** A place's page with its Session defaults at the end. The place shows first, and whatever becomes of these. */
+/** A place's page with its Session defaults at the end, before the way to the rest. The place shows first, and whatever becomes of these. */
 const withDefaults =
   (id: string, place: Page, asServer: (ctx: Ctx) => AsServer): Page =>
   async (ctx, tell, tries) => {
@@ -202,7 +202,10 @@ const withDefaults =
     let section: JsonRecord | undefined;
     let over = false;
     const both = () => {
-      if (shown && !over) tell(section ? { ...shown, sections: [...(shown.sections as JsonRecord[]), section] } : shown);
+      if (!shown || over) return;
+      const sections = shown.sections as JsonRecord[];
+      const rest = sections.filter(({ id }) => id === MORE);
+      tell(section ? { ...shown, sections: [...sections.filter(({ id }) => id !== MORE), section, ...rest] } : shown);
     };
     const defaults = page(id, asServer, nothing, (held, models) => {
       const { name, level, note, isSet, from: place } = modelWords(held, models);

@@ -575,8 +575,8 @@ describe("oppi.subagents in Pi Roam", () => {
       );
       const carpenterRow = (donePage.sections[0].rows as JsonRecord[]).find((r) => r.title === "carpenter")!;
       const link = String(carpenterRow.link);
-      assert.match(link, new RegExp(`^oppi://session/${sessionA}\\.[1-9]\\d*$`));
-      const subagentId = decodeURIComponent(link.slice("oppi://session/".length));
+      assert.match(link, new RegExp(`^oppi://session/${sessionA}\\.[1-9]\\d*\\?server=${pi.fingerprint()}$`));
+      const subagentId = new URL(link).pathname.slice(1);
       const conversationKey = subagentId.split(".")[1]!;
 
       // Watching oppi.subagents on a subagent id ends as gone (one level only).

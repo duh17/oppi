@@ -8,6 +8,7 @@ import type { JsonRecord } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
 import type { Act, Acted } from "./part-pages.ts";
+import { chatLink } from "./link-to.ts";
 import { allowed } from "./session.ts";
 
 /** Rows on a page. */
@@ -70,7 +71,7 @@ const named = (rows: readonly ArchivedRow[], query: string) => {
 
 /** What is archived below place `id`, from row `from` on; `query`: only what is called so. */
 const archivePage =
-  (id: string, from: number, query?: string): Page =>
+  (id: string, from: number, server: string | undefined, query?: string): Page =>
   async (ctx, tell) => {
     const [list, opens] = await Promise.all([archivedIn(ctx, id), owns(ctx)]);
     await keep([list], ctx, async () => {
@@ -100,7 +101,7 @@ const archivePage =
               subtitle: `${isChat(row) ? "Chat" : "Project"} in ${parents.get(row.parent)?.name}`,
               symbol: isChat(row) ? "bubble.left" : "folder",
               at: row.archivedAt,
-              ...(isChat(row) && opens ? { link: `oppi://session/${encodeURIComponent(row.workspace)}` } : {}),
+              ...(isChat(row) && opens ? { link: chatLink(row.workspace, server) } : {}),
               ...(parents.get(row.parent)?.may ? { action: { id: "restore", title: "Restore" } } : {}),
             })),
             ...([...parents.values()].every(({ may }) => may) ? {} : { footer: "Your role doesn't let you restore those without a button." }),
@@ -154,15 +155,15 @@ const managePage =
 /** The longest name looked for: every archived name is compared with it on the server's own thread. */
 const QUERY_MAX = 200;
 
-/** The page of `oppi.place.page` that `name` is, when it is one of these. */
-export function archiveScreen(name: string): Page | undefined {
+/** The page of `oppi.place.page` that `name` is, when it is one of these. `server`: this Pi's fingerprint, for its links. */
+export function archiveScreen(name: string, server?: string): Page | undefined {
   const [id = "", part, from, query, more] = name.split("/");
   if (part === "manage") return from === undefined ? managePage(id) : undefined;
   if (part !== "archive" || more !== undefined) return undefined;
   if (from === "find") return query === undefined ? findPage(id) : undefined;
   const looked = query === undefined ? undefined : Buffer.from(query, "base64url").toString();
   if (looked !== undefined && looked.length > QUERY_MAX) return undefined;
-  return /^\d+$/.test(from ?? "0") ? archivePage(id, Number(from ?? 0), looked) : undefined;
+  return /^\d+$/.test(from ?? "0") ? archivePage(id, Number(from ?? 0), server, looked) : undefined;
 }
 
 async function restore(ctx: Ctx, workspace: string): Promise<void> {

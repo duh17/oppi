@@ -205,6 +205,14 @@ export const messages = oppiMobile.messages({
     cardOpening: "Opening the card to set up Oppi",
     cardLooked: "Looked at how far Oppi is set up",
     cardLooking: "Looking at how far Oppi is set up",
+    /** "Open in Oppi…" of a thing or a chat (`pairing/open-in.tsx`). */
+    openIn: "Open in Oppi…",
+    openInTitle: "Open in Oppi",
+    openInOne: (name: string) => `Open “${name}” in Oppi`,
+    openInHow: "Scan this code with your iPhone's or iPad's camera.",
+    openInWho: "It opens on your paired devices only. The link lets nobody in.",
+    openInCode: "Code that opens this in Oppi. Scan it with your iPhone.",
+    openInCopy: "Copy link",
     /** The devices there are. */
     devicesTitle: "Phones and iPads",
     devicesNone: "None yet.",

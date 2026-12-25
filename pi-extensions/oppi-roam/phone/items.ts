@@ -19,6 +19,7 @@ import {
   str,
   type TableItem,
   TargetNames,
+  type TargetThing,
   type ThingListRow,
   until,
   withAbortSignal,
@@ -104,13 +105,19 @@ export function isSetting(kind: Kind): boolean {
 
 export type Item = { readonly id: string; readonly title: string; readonly symbol: string; readonly type: string };
 
-/** A thing as its place's page has it; none for a setting, or while its plugin is away. */
-export function itemOf(row: ThingListRow, { kinds, displays, webPages }: Roam): Item | undefined {
+/** The word a person reads for things of `kind`. */
+export function wordOf(kind: string, { displays }: Pick<Kinds, "displays">): string {
+  const word = kind.slice(kind.lastIndexOf(".") + 1).replaceAll(/[-_]/g, " ");
+  return displays.value.get(kind)?.value.type ?? word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** A thing as its place's page has it, `setting` for the page of its settings; none for one of the other sort, or while its plugin is away. */
+export function itemOf(row: ThingListRow, roam: Roam, setting = false): Item | undefined {
+  const { kinds, displays, webPages } = roam;
   const kind = kinds.value.get(row.kind)?.value;
   const display = displays.value.get(row.kind)?.value;
-  if (kind === undefined || (display === undefined && isSetting(kind))) return undefined;
-  const word = row.kind.slice(row.kind.lastIndexOf(".") + 1).replaceAll(/[-_]/g, " ");
-  const type = display?.type ?? word.charAt(0).toUpperCase() + word.slice(1);
+  if (kind === undefined || (display === undefined && isSetting(kind)) !== setting) return undefined;
+  const type = wordOf(row.kind, roam);
   // Said on the row, or a tap would lead nowhere.
   const opens = display?.file !== undefined || display?.rows !== undefined || webPages();
   return { id: row.thing, title: row.name, symbol: display?.symbol ?? "doc", type: opens ? type : `${type} · on computer` };
@@ -138,7 +145,7 @@ const inTime = <T>(ctx: Ctx, work: (ctx: Ctx) => Promise<T>) =>
 type Members = Readonly<Record<string, unknown>>;
 /** Thing `id` held as the person, by its kind's name. */
 type Held = {
-  readonly row: { readonly thing: string; readonly workspace: string; readonly kind: string; readonly name: string };
+  readonly row: TargetThing;
   readonly display: Display | undefined;
   readonly names: NativeWatchable<{ readonly rows: readonly Held["row"][] }>;
   /** Whether what was read to hold it is still so. */
@@ -148,12 +155,21 @@ type Held = {
   readonly state: (from: string | undefined) => NativeWatchable<unknown> | undefined;
 };
 
-async function hold(id: string, { kinds, displays }: Kinds, ctx: Ctx): Promise<Held | undefined> {
-  // Ids go to Roam as one text joined by commas.
-  if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+/** An id, as Roam makes them. They go to Roam as one text joined by commas. */
+export const ID = /^[\w-]{1,64}$/;
+
+/** Thing `id` where it lives now, for whom may see it, and what tells of its changes. */
+export async function named(id: string, ctx: Ctx): Promise<Pick<Held, "names" | "row"> | undefined> {
+  if (!ID.test(id)) return undefined;
   const names = (await ctx.get(TargetNames, { workspaces: "", things: id, at: "" as WorkspaceId })).things;
   const [row] = (await until(names, () => true, ctx)).rows;
-  if (row === undefined) return undefined;
+  return row && { names, row };
+}
+
+async function hold(id: string, { kinds, displays }: Kinds, ctx: Ctx): Promise<Held | undefined> {
+  const found = await named(id, ctx);
+  if (found === undefined) return undefined;
+  const { names, row } = found;
   const kind = kinds.value.get(row.kind)?.value;
   const display = displays.value.get(row.kind)?.value;
   const contract: Contract | undefined = display && kind?.contract;

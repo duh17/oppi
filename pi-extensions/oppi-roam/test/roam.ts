@@ -1,5 +1,6 @@
 // A real Pi Roam in memory with this plugin and the made-up ones, and phones on its screens socket.
 
+import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -12,6 +13,7 @@ import type { JsonRecord } from "../core/oppi.js";
 import { Chosen } from "../icons/chosen.ts";
 import { Extras } from "../pairing/extras.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
+import { Fingerprint } from "../phone/links.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
 
@@ -102,6 +104,8 @@ async function start(plugins: readonly string[], shared: boolean, prepare: (fold
     /** Runs `work` with place `place` held as `principal`. */
     at: <T>(principal: PiRoamPrincipal, place: string, work: (held: Place, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
       as(principal, async (ctx) => work((await ctx.get(Workspace, { workspace: place as WorkspaceId })) as unknown as Place, ctx)),
+    /** This Pi's, as the links the plugin writes name it. */
+    fingerprint: () => server.host.usableRegistry(Fingerprint)?.value ?? assert.fail("no fingerprint"),
     /** What went wrong in Roam; not a read cut off because its phone left the page meanwhile. */
     errors: () => server.errors.filter((each) => !(each.kind === "host" && each.error.kind === "transaction_cancelled" && isChordError(each.error.error, "released"))),
     close: async () => {
@@ -168,6 +172,7 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
     webPages: () => webPages.value,
     host: server.host,
     entries: () => server.host.usableRegistry(PhoneEntries)?.value ?? [],
+    server: () => server.host.usableRegistry(Fingerprint)?.value,
   };
   const raw = (words: string) => socket.emit("message", words);
   const say = (frame: JsonRecord) => raw(JSON.stringify(frame));

@@ -77,6 +77,8 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
+- **More**, the last row of a project's page: its instructions, tools and other settings. What the app can't show itself says "on computer" there, as everywhere.
+- [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
 - A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
 
@@ -172,6 +174,14 @@ A save replaces the version you opened. If the file changed on the computer mean
 A saved text keeps its owner, its group and its rights: who may read and change it, and whether it runs. One whose owner or group can't be kept is refused. Access lists and extended attributes aren't kept. This plugin puts it in place on the computer itself, for people who have Use there. What it can't rule out: a program that changes the file in the instant between the plugin's last look and the swap loses its change. For a file you add that instant is longer, since Pi Roam writes the whole file to the disk in it.
 
 Links, files outside the project's folder and files on a computer that is switched off can't be changed either.
+
+## Links
+
+Once a phone is paired, **Open in Oppi…** stands in Pi Roam on your computer: in the menu of a chat's row in the sidebar and of a thing's, such as a document or a board, and in the command menu (Cmd+K) for the one you have open. It shows a code to scan with the phone's camera and the same as a link to copy. A thing needs app 1.3.0 or newer; a chat opens in older ones too.
+
+The link has no name in it, only which thing on which Pi. It lets nobody in: it opens on your paired devices alone, and only opens. Only you have the command, for every phone paired here acts as you; others who use this Pi don't see it.
+
+The address Pi Roam's own **Copy link** gives opens in the app as well, where it stands in a chat there. The app asks this Pi what it names, and only for an address of this very Pi: the one your phone comes by, or `localhost` and `127.0.0.1` at Pi Roam's own port. A public address you gave Pi Roam itself is not among them. For something that is gone, archived or not yours to see there is one answer, which doesn't say which of these it is.
 
 ## Questions from agents
 
@@ -287,7 +297,14 @@ It signs in by the owner's link and out again, also when it fails or is ended wi
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
 
-Of its settings, a place's page shows only Session defaults. Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
+Of its settings, a place's page shows only Session defaults itself; the others are behind its last row, **More** (`<id>/more/0`). Pi Roam marks settings only on its web page, so this plugin goes by what they share on the server: one per place, there from the start, applying only below, implementing an interface, or asking agents for a higher role than people. A kind with a display is always content.
+
+**A link's thing.** `capabilities.things` (`{ "version": 1, "origins": […] }`) says that this Pi answers the two requests below, and under which web origins its own addresses may appear. Both answer 404 with the same words for whatever is gone, not the person's to see, or malformed.
+
+| Request | Answers |
+| --- | --- |
+| `GET /things/<id>` | `{ id, type, home: { session, workspace } }`: its kind in a word, the chat it lives in, and the place of that chat or its own, each null where there is none. No name, so that the app can ask for the lock of the chat or place first |
+| `POST /links/resolve` with `{ "url": … }` | `{ link }`: Pi Roam's address (`/w/<path…>` or `/at/w/<place>`, each with or without `/t/<thing>`) as a link of the app. What says only how it shows (`/-/…`, the query, the fragment) is dropped |
 
 ### What you can rely on
 
@@ -324,6 +341,10 @@ self.contribute(PhoneRoutes, {
 If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An older app sends no `sharing`, and is asked nothing.
 
 Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase letters, digits and dashes, or a parameter, which can't be the first. Paths that begin with one of Oppi's own first steps, such as `/sessions` or `/workspaces`, are refused; `OURS` in `phone/routes.ts` lists them. When two plugins give the same route, the first by plugin name keeps it. Pi Roam reports each route that is refused, and the others stay.
+
+### Link to your plugin's things
+
+`oppi://thing/<id>?server=<fingerprint>` opens thing `<id>` in the app, 1.3.0 or newer, wherever it lives now. `oppi://session/<id>?server=<fingerprint>` opens a chat, and `oppi://sessions?workspace=<id>&server=<fingerprint>` a project. The fingerprint is `identity.fingerprint` of `/server/info` (`sha256:…`, written as it is). Leave `server` out in what the app reads from this Pi, as in a page or a message: it then means this one. Put it in where the link leaves the app. You need no link of your own for the desktop: **Open in Oppi…** is there for every kind of thing.
 
 ### Name who your plugin's messages are from
 
@@ -394,7 +415,7 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - Signing in: `People`, `AllPeople`, `SignIns`, `Me`. For a device that waits or was paired, `Things` and `RequestOutcomeOf`.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`, which Pi Roam doesn't export: `phone/composer.ts` declares it again, to the letter, so compare the two at each update (`test/composer.test.ts` notices).
 
-For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
+For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For **Open in Oppi…**, the page's registry `CodingRailActions`, a command, a modal route, and `~thing/<id>`, by which the Coding app's address names a thing open beside its chat; no contract has that, and without it the command would open the chat. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 
 Where a message goes is the `baseUrl` of `SessionModels`' definition of its model, unless a sign-in names another: `authorize` of the provider's kind says so. Of pi-ai's own providers only GitHub Copilot's does, which `phone/sharing.ts` names and `test/sharing.test.ts` checks, and Azure's settings. A provider with settings answers it only for a model and its revision, which a session's worker reads from `WorkerDefinitions`. Pi Roam doesn't export that either: `phone/sharing.ts` declares it again, to the letter, and the same test notices.
 

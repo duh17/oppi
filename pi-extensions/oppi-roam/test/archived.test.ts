@@ -295,7 +295,7 @@ it("reads an archived session's subagents, each by its name", async () => {
     assert.doesNotMatch(entries, /Sent\./);
   });
   const page = await (await pi.phone(ann)).watch(SUBAGENTS, "done", [], `session:${session}`).until(({ sections }) => sections?.[0]?.rows.length === 1);
-  assert.deepEqual([page.sections[0].rows[0].title, page.sections[0].rows[0].link, page.sections[0].rows[0].actions], ["scout", `oppi://session/${found.sessionId}`, undefined]);
+  assert.deepEqual([page.sections[0].rows[0].title, page.sections[0].rows[0].link, page.sections[0].rows[0].actions], ["scout", `oppi://session/${found.sessionId}?server=${pi.fingerprint()}`, undefined]);
   await (await pi.phone(eve)).watch(SUBAGENTS, "done", [], `session:${session}`).until((_value, frame) => frame.type === "ended" && frame.reason === "gone");
 });
 

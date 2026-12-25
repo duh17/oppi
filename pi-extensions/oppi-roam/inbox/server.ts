@@ -7,6 +7,7 @@ import { Http, type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v
 import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
 import { Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { serverOf } from "../phone/defaults.ts";
+import { Fingerprint } from "../phone/links.ts";
 import { PhoneEntries } from "../phone/part-pages.ts";
 import { PairedPhones, PairingNews, PhoneCapabilities } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
@@ -58,6 +59,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
 
   contribute(host, oppiMobile.id("inbox"), (own) => {
     const icons = own.registry(Chosen);
+    const fingerprint = own.registry(Fingerprint);
     const runtime = own.registry(ServerRuntime);
     const seen = (ctx: Ctx) => {
       const signIn = signInOf(ctx);
@@ -69,7 +71,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         else opened.delete(signIn);
       };
     };
-    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, () => icons.value, seen, (ctx) => serverOf(runtime.value)(ctx)));
+    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, () => icons.value, seen, (ctx) => serverOf(runtime.value)(ctx), () => fingerprint.value));
   });
 
   contribute(host, oppiMobile.id("reading"), (own) => {

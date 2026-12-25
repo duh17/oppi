@@ -137,6 +137,18 @@ export const PhoneExtras = oppiMobile.remote("phone-extras", {
   methods: { choose: method(obj({ name: ExtraName, on: bool() })) },
 });
 
+/**
+ * What a link into the app needs (`open-in.tsx`). `server`: this Pi's fingerprint. Null for whoever can't use such a link:
+ * anybody but the machine's owner, whom every phone paired here acts as, and the owner too while no phone is paired.
+ */
+export const PhoneLinks = oppiMobile.remote("phone-links", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  state: { server: union([str(), nul()]) },
+  methods: {},
+});
+
 /** Oppi's own relay, which App Store and TestFlight builds need. */
 export const OPPI_RELAY = "https://push.oppi.chaosdonkey.dev";
 /** Where the app is. */

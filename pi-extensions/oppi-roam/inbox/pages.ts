@@ -36,7 +36,7 @@ const parse = (id: string) => {
 };
 
 const decline = { id: "decline", title: "Decline", symbol: "xmark.circle", role: "destructive", confirm: { title: "Decline this request?", button: "Decline" } };
-const chatOf = ({ session }: Source) => (session ? { link: `oppi://session/${session}` } : {});
+const chatOf = ({ link }: Source) => (link ? { link } : {});
 const headerOf = ({ who, place }: Source) => `${who} · ${place}`;
 
 /** On a card every answer is held some seconds by the app, in which the person can take it back (`undo`). */
@@ -189,7 +189,7 @@ function past(view: RequestView, source: Source): JsonRecord {
 }
 
 const listPage =
-  (alerts: () => Alerts | undefined, opened: (ctx: Ctx) => () => void, icons: (() => ChosenIcons) | undefined): Page =>
+  (alerts: () => Alerts | undefined, opened: (ctx: Ctx) => () => void, server: string | undefined, icons: (() => ChosenIcons) | undefined): Page =>
   async (ctx, tell) => {
     const inbox = await openInbox(ctx);
     const close = opened(ctx);
@@ -197,7 +197,7 @@ const listPage =
     const sources = new Map<string, Promise<Source>>();
     const from = (view: RequestView) => {
       const key = JSON.stringify([view.request, view.asker, view.place]);
-      const source = sources.get(key) ?? sourceOf(view, ctx);
+      const source = sources.get(key) ?? sourceOf(view, ctx, server);
       sources.set(key, source);
       return source;
     };
@@ -258,7 +258,7 @@ function answerCards(view: RequestView, asked: Asked | AskInput, source: Source,
 
 /** A question with its answers: a button for each choice, a field, or the form of one of our kind. */
 const answerPage =
-  (id: string, icons: (() => ChosenIcons) | undefined): Page =>
+  (id: string, server: string | undefined, icons: (() => ChosenIcons) | undefined): Page =>
   async (ctx, tell) => {
     const { request, print, what } = parse(id);
     const inbox = await openInbox(ctx);
@@ -269,7 +269,7 @@ const answerPage =
         const title = view && !view.canAnswer ? outcomeOf(view).text : "This question is gone";
         return { title: "Question", state: { kind: "empty", title, message: "It no longer waits for you." }, sections: [] };
       }
-      const source = await sourceOf(view, ctx);
+      const source = await sourceOf(view, ctx, server);
       if (icons) return { title: "Question", ...answerCards(view, asked, source, icons(), what === FORM) };
       if ("questions" in asked) {
         const { sections, submit } = askPage(asked, headerOf(source), chatOf(source), (what) => idOf(view, what), `answer:${idOf(view)}`, what === FORM);
@@ -333,16 +333,16 @@ const REACH = {
   noRelay: { text: "Gets none: this Pi has no push relay. Name one in oppi.mobile.alerts.json on your computer.", tone: "warning" },
 } as const;
 
-/** `alerts`: undefined while that part isn't running; the Inbox works without it. `icons`: the projects'. `opened`: a person has the list open. */
-export const inboxEntry = (alerts: () => Alerts | undefined, icons: () => ChosenIcons, opened: (ctx: Ctx) => () => void, asServer: (ctx: Ctx) => AsServer): PhoneEntry => ({
+/** `alerts`: undefined while that part isn't running; the Inbox works without it. `icons`: the projects'. `opened`: a person has the list open. `server`: this Pi's fingerprint, for the links. */
+export const inboxEntry = (alerts: () => Alerts | undefined, icons: () => ChosenIcons, opened: (ctx: Ctx) => () => void, asServer: (ctx: Ctx) => AsServer, server: () => string | undefined): PhoneEntry => ({
   id: INBOX,
   title: "Inbox",
   icon: "tray",
   order: 0,
   page: (name, _session, draws = []) => {
     const cards = draws.includes(DRAWS_CARDS) ? icons : undefined;
-    if (name === "list") return listPage(alerts, opened, cards);
-    if (name.startsWith("answer:")) return answerPage(name.slice("answer:".length), cards);
+    if (name === "list") return listPage(alerts, opened, server(), cards);
+    if (name.startsWith("answer:")) return answerPage(name.slice("answer:".length), server(), cards);
     const now = alerts();
     return name === "alerts" && now ? alertsPage(now) : undefined;
   },

@@ -61,6 +61,7 @@ import { Folders } from "./folders.ts";
 import { chooseIcon, pictureOf } from "./icons.ts";
 import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
+import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
@@ -180,6 +181,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
   host.serve(PhoneEntries, { compose: composeEntries });
+  host.serve(Fingerprint, { compose: (table) => table[0]?.value });
   host.serve(PairedPhones, { compose: composePhones });
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
   host.serve(PhoneRoutes, { compose: composeRoutes });
@@ -190,7 +192,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   serveRecipients(host);
   const running: { news?: News } = {};
   contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
-  contribute(host, oppiMobile.id("subagents"), (own) => own.contribute(PhoneEntries, subagentsEntry()));
+  contribute(host, oppiMobile.id("subagents"), (own) => {
+    const fingerprint = own.registry(Fingerprint);
+    own.contribute(PhoneEntries, subagentsEntry(() => fingerprint.value));
+  });
   contribute(host, REPORTER, (own) => {
     const runtime = own.registry(ServerRuntime);
     const people = own.get(People, {});
@@ -210,6 +215,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const asked = new Map<string, RequestId>();
     let reconcileMissing: (() => Promise<void>) | undefined;
     let devices: Devices | undefined;
+    const fingerprint = own.writable<string | undefined>(undefined);
+    own.contribute(Fingerprint, fingerprint);
     /** The parts of this plugin that hear what the app's event stream does (`PhoneSide`). */
     const listeners = new Set<(event: JsonRecord) => void>();
     /** The devices that wait and show their code themselves, by the words of where they come from. */
@@ -233,6 +240,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           },
           log: (words) => console.error(`oppi.mobile: ${words}`),
         });
+        fingerprint.set(devices.identity.fingerprint);
         if (locked !== undefined) {
           locked = undefined;
           console.error("oppi.mobile: paired devices file is readable again; phone access resumed.");
@@ -302,6 +310,12 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       // What it can use, such as projects' icons, which can be switched off.
       tellApps({ type: "features_changed" });
     });
+    let address: string | undefined;
+    own.on(settings, ({ value }) => {
+      // `things.origins` names it.
+      if (value?.address?.url !== address) tellApps({ type: "features_changed" });
+      address = value?.address?.url;
+    });
     const streams = own.registry(AppStreams);
     /** The sockets phones have open, for the other parts (`PairedPhones`). */
     const showing = new Map<OpenSocket, string>();
@@ -332,6 +346,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       webPages: () => pagesOf(settings.value) !== undefined,
       host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
       entries: () => parts.value,
+      server: () => devices?.identity.fingerprint,
     };
 
     /** Whether the Roam sign-in behind paired phone `device` still exists, read from Roam at the moment of asking. */
@@ -649,6 +664,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       }
     };
 
+    const origins = () => originsOf(settings.value?.address?.url, runtime.value.listening()?.port);
     const open = (handler: HttpRoute): HttpRouteOptions => ({ handler, public: true });
     const at = (method: string, path: string) => `${method} ${BASE}${path}`;
     const session = "/workspaces/:workspace/sessions/:session";
@@ -807,6 +823,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               host: { version: 1, sandbox: false, shell: false },
               places: { version: 2 },
               pins: PINS,
+              things: { version: 1, origins: origins() },
               promptContext: { version: 1 },
               sessionDefaults: { version: 2 },
               ...WRITING,
@@ -849,6 +866,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         }),
 
         ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
+        ...Object.fromEntries(Object.entries(linkRoutes(screens, origins, screens.server)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route((request, ctx) => itemContent(request.params.item ?? "", screens, ctx)),
         [at("GET", "/workspaces")]: route((request, ctx) => workspacesNow(ctx, runtime.value.home, request.query.get("draws")?.split(",").includes(DRAWS_ICONS) ? icons.value : undefined)),
         // `capabilities.placeIcons`: a project's icon, as an `IconChoice` or a picture's bytes, and the picture it names.

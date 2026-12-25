@@ -14,4 +14,6 @@ The first release on npm.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
 - A chat you pin in the app is pinned in Pi Roam too, and the other way round.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
+- "Open in Oppi…" in Pi Roam: a code to scan and a link that open a chat, a document or a board on your phone.
+- A project's page ends with "More": its instructions, tools and other settings.
 - Other plugins can show their things in the app and give their messages a name.

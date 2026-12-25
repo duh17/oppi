@@ -29,6 +29,8 @@ const SERVER_ONLY: ReadonlySet<unknown> = new Set(["oppi.places", "oppi.place", 
 export type Screens = Roam & {
   readonly host: Pick<Host<PiRoamPrincipal>, "root">;
   readonly entries: () => readonly PhoneEntry[];
+  /** This Pi's fingerprint, for its links. */
+  readonly server: () => string | undefined;
 };
 
 type Resolved = { readonly page: Page; readonly session?: string } | { readonly ended: "gone" | "unsupported" };
@@ -70,6 +72,7 @@ function chatIndexPage(session: string, entries: readonly PhoneEntry[]): Page {
                   ...(summary.since !== undefined ? { since: summary.since } : {}),
                   ...(summary.progress !== undefined ? { progress: summary.progress } : {}),
                   ...(summary.tallies !== undefined ? { tallies: summary.tallies } : {}),
+                  // Without `server`: an app takes such a link for a view of this chat only as long as it names none.
                   link: `oppi://panel?session=${encodeURIComponent(session)}&id=${encodeURIComponent(entry.id)}`,
                 },
           );
@@ -93,7 +96,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = archiveScreen(page) ?? placeScreen(page, screens, draws);
+      const found = archiveScreen(page, screens.server()) ?? placeScreen(page, screens, draws);
       return found ? { page: found } : { ended: "gone" };
     }
     if (entryId === "oppi.item") return { page: itemPage(page, draws, screens) };

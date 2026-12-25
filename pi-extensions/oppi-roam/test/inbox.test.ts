@@ -250,7 +250,7 @@ it("shows an app that draws cards a failed session with its error, its chat and 
   const section = (page: { sections?: Section[] }) => page.sections?.find(({ id }) => id === request);
   const list = await cards();
   const [head, seen, ...more] = section(await list.until(section))!.rows as unknown as JsonRecord[];
-  assert.deepEqual([head?.title, head?.subtitle, head?.state, head?.link, more], ["Failed: “Fix login”", "Its model isn't available", "failed", `oppi://session/${session}`, []]);
+  assert.deepEqual([head?.title, head?.subtitle, head?.state, head?.link, more], ["Failed: “Fix login”", "Its model isn't available", "failed", `oppi://session/${session}?server=${pi.fingerprint()}`, []]);
   // No plugin asks for anything here, and the headline names the session.
   assert.deepEqual(head?.from, { title: "Pi Roam", symbol: "bubble.left", place: "Shop" });
   assert.equal(section(await (await pi.phone(ann)).watch("oppi.inbox", "list").until(section))?.header, "Pi Roam · Shop");
@@ -278,7 +278,7 @@ it("shows a session's question in its chat until it is answered, there or elsewh
     assert.equal((await sessionNow(ctx, session)).mark, "needs_you");
     const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
     const section = sectionOf(await list.until((value) => sectionOf(value, "Delete the old table?")), "Delete the old table?");
-    assert.deepEqual([section?.header, section?.rows[0]?.link], ["Fix login · Shop", `oppi://session/${session}`]);
+    assert.deepEqual([section?.header, section?.rows[0]?.link], ["Fix login · Shop", `oppi://session/${session}?server=${pi.fingerprint()}`]);
     cards.again();
     await until(() => frames.length === 2);
     const other = await working("Other", "Hello.");
@@ -296,7 +296,7 @@ it("shows a session's question in its chat until it is answered, there or elsewh
 it("says which subagent asks, and in which session", async () => {
   const view = { asker: "Fix login's agent", place: "Root › Shop › Fix login", conversation: { session: "s1", key: "7" } };
   const ctx = { get: async () => ({ name: { value: "Scout" } }) };
-  assert.deepEqual(await sourceOf(view as never, ctx as never), { who: "Scout, a subagent of Fix login", place: "Shop", session: "s1" });
+  assert.deepEqual(await sourceOf(view as never, ctx as never, "sha256:x"), { who: "Scout, a subagent of Fix login", place: "Shop", session: "s1", link: "oppi://session/s1?server=sha256:x" });
 });
 
 it("marks a session as Roam does, live in its place, in the app's events and in its list", async () => {

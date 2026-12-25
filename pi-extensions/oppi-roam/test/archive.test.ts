@@ -59,7 +59,7 @@ it("lists what is archived below a place, and restores it from there", async () 
   assert.match(shown.note ?? "", /opens to read/);
   assert.deepEqual(shown.sections![0]!.rows.map(({ subtitle, action }) => [subtitle, action?.id]), [["Chat in Shed", "restore"], ["Chat in Farm", "restore"]]);
   // Its owner opens an archived chat to read, by its row's link.
-  assert.equal((shown.sections![0]!.rows[1] as { link?: string }).link, `oppi://session/${hay}`);
+  assert.equal((shown.sections![0]!.rows[1] as { link?: string }).link, `oppi://session/${hay}?server=${pi.fingerprint()}`);
   assert.equal((await pi.as(ann, (ctx) => sessionNow(ctx, hay))).name, "Hay · Archived");
 
   assert.equal((await page.act("restore", hay)).ok, true);

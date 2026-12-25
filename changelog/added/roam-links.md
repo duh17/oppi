@@ -1,0 +1,2 @@
+- **Client:** In Pi Roam on your computer, **Open in Oppi…** in the menu of a chat, a document or a board shows a code to scan and a link to copy, which open just that on your phone.
+- **Client:** A Pi Roam project's page ends with **More**: its instructions, tools and other settings, which the app left out before.

@@ -23,6 +23,7 @@ import { archivedCrew } from "../archived/chat.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { openInbox, questionOf, waitingNow } from "../inbox/requests.ts";
 import { Gone, isGone, keep, type Pace, type Page, refused } from "./follow.ts";
+import { chatLink } from "./link-to.ts";
 import type { Act, Acted, PhoneEntry } from "./part-pages.ts";
 import { failureWords } from "./places.ts";
 import { allowed, openSession, sessionAt } from "./session.ts";
@@ -116,10 +117,10 @@ const restoreAction = (conversation: string) => ({
   values: { conversation },
 });
 
-const chatLink = (sessionId: string, conversation: string) => `oppi://session/${encodeURIComponent(`${sessionId}.${conversation}`)}`;
-
 type RowOptions = {
   readonly sessionId: string;
+  /** This Pi's fingerprint, for the links. */
+  readonly server?: string | undefined;
   readonly canArchive: boolean;
   readonly asking: ReadonlyMap<string, RequestView>;
 };
@@ -152,21 +153,21 @@ function stateParts(row: SubagentRow, state: SubagentState, asking: ReadonlyMap<
 }
 
 /** Draws one active subagent row for its state. */
-function activeRow(row: SubagentRow, state: SubagentState, { sessionId, canArchive, asking }: RowOptions): JsonRecord {
+function activeRow(row: SubagentRow, state: SubagentState, { sessionId, server, canArchive, asking }: RowOptions): JsonRecord {
   return {
     kind: "item",
     id: rowId(row.conversation),
     title: row.name,
     symbol: "person",
     ...stateParts(row, state, asking),
-    link: chatLink(sessionId, row.conversation),
+    link: chatLink(`${sessionId}.${row.conversation}`, server),
     ...(canArchive ? { actions: [archiveAction(row.conversation)] } : {}),
   };
 }
 
 function archivedRow(
   row: SubagentRow,
-  { sessionId, canArchive }: { readonly sessionId: string; readonly canArchive: boolean },
+  { sessionId, server, canArchive }: Omit<RowOptions, "asking">,
 ): JsonRecord {
   const actions = canArchive ? { actions: [restoreAction(row.conversation)] } : {};
   return {
@@ -174,7 +175,7 @@ function archivedRow(
     id: rowId(row.conversation),
     title: row.name,
     symbol: "person",
-    link: chatLink(sessionId, row.conversation),
+    link: chatLink(`${sessionId}.${row.conversation}`, server),
     ...(row.lastActivityAt > 0 ? { at: row.lastActivityAt } : {}),
     ...actions,
   };
@@ -188,12 +189,13 @@ const archivedSection = (count: number): JsonRecord => ({
 /** Builds the main `list` page of `oppi.subagents`. Pure over the read lists. */
 export function buildListPage(input: {
   readonly sessionId: string;
+  readonly server?: string | undefined;
   readonly active: readonly SubagentRow[];
   readonly archivedCount: number;
   readonly asking: ReadonlyMap<string, RequestView>;
   readonly canArchive: boolean;
 }): JsonRecord {
-  const { sessionId, active, archivedCount, asking, canArchive } = input;
+  const { sessionId, server, active, archivedCount, asking, canArchive } = input;
   if (active.length === 0) {
     return {
       title: "Subagents",
@@ -204,7 +206,7 @@ export function buildListPage(input: {
   }
 
   const groups = groupSubagents(active, asking);
-  const options: RowOptions = { sessionId, canArchive, asking };
+  const options: RowOptions = { sessionId, server, canArchive, asking };
   /** The newest of one state, then a row that says how many there are and opens them all. */
   const rowsOf = (state: SubagentState, noun: string): JsonRecord[] => {
     const all = groups[state];
@@ -240,13 +242,14 @@ export function buildListPage(input: {
 /** Builds a pushed page for one state (`needs`, `working`, `failed`, `done`) or `archived`, paginated from `from`. */
 export function buildStatePage(input: {
   readonly sessionId: string;
+  readonly server?: string | undefined;
   readonly state: SubagentState | "archived";
   readonly from: number;
   readonly rows: readonly SubagentRow[];
   readonly asking: ReadonlyMap<string, RequestView>;
   readonly canArchive: boolean;
 }): JsonRecord {
-  const { sessionId, state, from, rows, asking, canArchive } = input;
+  const { sessionId, server, state, from, rows, asking, canArchive } = input;
   const title = state === "archived" ? "Archived" : (BUCKETS.find(({ id }) => id === state)?.title ?? "Subagents");
   const list = state === "archived" ? rows : groupSubagents(rows, asking)[state];
   if (list.length === 0 && from === 0) {
@@ -265,8 +268,8 @@ export function buildStatePage(input: {
     .slice(from, end)
     .map((row) =>
       state === "archived"
-        ? archivedRow(row, { sessionId, canArchive })
-        : activeRow(row, state, { sessionId, canArchive, asking }),
+        ? archivedRow(row, { sessionId, server, canArchive })
+        : activeRow(row, state, { sessionId, server, canArchive, asking }),
     );
   const next = list.length > end ? `${state}/${end}` : undefined;
   return {
@@ -342,10 +345,10 @@ const liveAgent = (ctx: Ctx, sessionId: string) =>
     throw error;
   });
 
-function listPage(sessionId: string, pace: Pace): Page {
+function listPage(sessionId: string, server: string | undefined, pace: Pace): Page {
   return async (ctx, tell) => {
     const agent = await liveAgent(ctx, sessionId);
-    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (active) => buildListPage({ sessionId, active, archivedCount: 0, asking: new Map(), canArchive: false }));
+    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (active) => buildListPage({ sessionId, server, active, archivedCount: 0, asking: new Map(), canArchive: false }));
     const inbox = await openInbox(ctx);
     const canArchive = withTicks(agent, "archive") !== undefined;
     try {
@@ -355,6 +358,7 @@ function listPage(sessionId: string, pace: Pace): Page {
         async () => {
           return buildListPage({
             sessionId,
+            server,
             active: agent.subagents.value.rows,
             archivedCount: agent.archivedSubagents.value.rows.length,
             asking: await askingIn(sessionId, inbox, ctx),
@@ -371,10 +375,10 @@ function listPage(sessionId: string, pace: Pace): Page {
   };
 }
 
-function statePage(sessionId: string, state: SubagentState | "archived", from: number, pace: Pace): Page {
+function statePage(sessionId: string, server: string | undefined, state: SubagentState | "archived", from: number, pace: Pace): Page {
   return async (ctx, tell) => {
     const agent = await liveAgent(ctx, sessionId);
-    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (rows) => buildStatePage({ sessionId, state, from, rows: state === "archived" ? [] : rows, asking: new Map(), canArchive: false }));
+    if (agent === undefined) return archivedPage(ctx, sessionId, tell, (rows) => buildStatePage({ sessionId, server, state, from, rows: state === "archived" ? [] : rows, asking: new Map(), canArchive: false }));
     const inbox = state === "archived" ? undefined : await openInbox(ctx);
     const canArchive = withTicks(agent, "archive") !== undefined;
     const sources: NativeWatchable<unknown>[] = [
@@ -388,6 +392,7 @@ function statePage(sessionId: string, state: SubagentState | "archived", from: n
         async () => {
           return buildStatePage({
             sessionId,
+            server,
             state,
             from,
             rows: state === "archived" ? agent.archivedSubagents.value.rows : agent.subagents.value.rows,
@@ -405,7 +410,8 @@ function statePage(sessionId: string, state: SubagentState | "archived", from: n
   };
 }
 
-export function subagentsEntry(): PhoneEntry {
+/** `server`: this Pi's fingerprint, for the links. */
+export function subagentsEntry(server: () => string | undefined = () => undefined): PhoneEntry {
   return {
     id: SUBAGENTS,
     title: "Subagents",
@@ -417,10 +423,10 @@ export function subagentsEntry(): PhoneEntry {
     inLists: true,
     page: (name, session) => {
       if (!session) return undefined;
-      if (name === "list") return listPage(session, SUBAGENT_PACE);
+      if (name === "list") return listPage(session, server(), SUBAGENT_PACE);
       const parsed = parseSubPage(name);
       if (parsed === undefined) return undefined;
-      return statePage(session, parsed.state, parsed.from, SUBAGENT_PACE);
+      return statePage(session, server(), parsed.state, parsed.from, SUBAGENT_PACE);
     },
     act: async ({ action, session, row, values }: Act, ctx): Promise<Acted | undefined> => {
       if (!session) throw new Error("No session.");
