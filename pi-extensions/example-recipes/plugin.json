@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.recipes",
+  "version": "0.1.0",
+  "title": "Recipes",
+  "description": "An example to copy: a kind of thing that the Oppi app shows natively, and a message into a chat."
+}

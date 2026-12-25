@@ -1,0 +1,11 @@
+{
+  "name": "acme-recipes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": { "./contract": "./contract.ts" },
+  "scripts": { "check": "tsc -p . && pi-roam plugin check ." },
+  "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
+  "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12", "typescript": "7.1.1-rc" }
+}
