@@ -8,4 +8,4 @@ The first release on npm.
 - See your schedules as a list, or as a calendar by day, week or month, with what came of each run.
 - When a run fails you are asked whether to run it again.
 - Agents can propose a schedule or a change to one. Nothing changes before your yes.
-- With the plugin `oppi-roam`, your schedules are in the Oppi app too.
+- With the plugin `oppi-roam`, your schedules are in the Oppi app too, and a failed run asks there whether to run it again. **Run Now** and **Run again** go only to an AI provider you allowed on that phone: else the app asks first.

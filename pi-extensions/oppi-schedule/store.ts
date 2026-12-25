@@ -468,6 +468,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
           const row = await openRun(tx, run);
           if (row === undefined || row.state === state) return null;
           const now = time();
+          if (row.state === "starting") asks.begun(tx, run);
           tx.update(runs, { run }, {
             state,
             ...(row.state === "starting" ? { startedAt: now } : {}),
@@ -492,6 +493,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
         self.tx(async (tx) => {
           const row = await openRun(tx, run);
           if (row === undefined) return null;
+          asks.begun(tx, run);
           // Dated by a clock that was ahead, a run would hold a place among the newest until then.
           const now = time();
           let chats = session === null || row.at > now ? 0 : 1;

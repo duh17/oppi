@@ -1,12 +1,14 @@
 // What people are asked about schedules, kept beside them so that each step is written in one go with what it is about: an
 // agent's proposal from its call until the agent knows the answer, and a run that went wrong until somebody has decided.
+// Beside them, which of Roam's requests are ours, and the model a run keeps to because its person allowed it.
 
 import {
-  and, arr, bool, EpochMs, eq, forbidden, gte, inArray, int, invalid, json, lt, method, ne, nul, obj, oneOf, opt, PersonId, query, type RowOf, SessionId, type Static, type StoreSelf, str, type TableDefinition,
+  and, arr, bool, EpochMs, eq, forbidden, gte, inArray, int, invalid, json, lt, method, ne, NO_TIME, nul, obj, oneOf, opt, PersonId, query, type RequestId, type RowOf, SessionId, type Static, type StoreSelf, str, type TableDefinition,
   type PiRoamPrincipal, ThingId, type Tx, union, WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { Now } from "./clock.ts";
-import { Name, ProposalId, Prompt, RunId, Trigger } from "./contract.ts";
+import { Model, Name, ProposalId, Prompt, RunId, Trigger } from "./contract.ts";
 import { schedulePlugin } from "./plugin.ts";
 
 /** How long a question waits, and how long its answer stands for the same proposal made again. */
@@ -15,6 +17,11 @@ export const WEEK_MS = 7 * 86_400_000;
 export const OPEN_MAX = 3;
 /** And of all sessions together for one project: an agent may start more sessions. */
 export const PLACE_MAX = 5;
+/**
+ * How long a request is known as ours, as none is open for longer than a week and the phone's history shows the newest
+ * few; and how long the model of a run that was allowed and never asked for is kept.
+ */
+const KNOWN_MS = 30 * 86_400_000;
 /** The schedule of a proposal for a new one, until it is made. */
 const NONE = "";
 
@@ -67,6 +74,26 @@ const Alarms = schedulePlugin.table("alarms", {
   key: ["run"],
 });
 
+/** What a request of ours asks about; "other": a proposal, or that something was not done. */
+const About = oneOf("failed", "skipped", "other");
+/** Those we raised, by the id Roam gave them. */
+const Requests = schedulePlugin.table("requests", {
+  version: 1,
+  columns: {
+    request: str<RequestId>(),
+    about: str<Static<typeof About>>(),
+    /** The run that went wrong; "": it is about none. */
+    run: str(),
+    at: EpochMs,
+    /** What running it again would have used when the phone last asked, and when that was, by this computer's own clock. */
+    model: json(Model, { version: 1 }),
+    checkedAt: EpochMs,
+  },
+  key: ["request"],
+});
+/** The model a person allowed for a run they are about to ask for, until it has started. */
+const Allowed = schedulePlugin.table("allowed", { version: 1, columns: { run: RunId, model: json(ModelChoice, { version: 1 }), at: EpochMs }, key: ["run"] });
+
 type RowIn<T> = T extends TableDefinition<infer C, infer _K> ? RowOf<C> : never;
 export type ProposalRow = RowIn<typeof Proposals>;
 export type AlarmRow = RowIn<typeof Alarms>;
@@ -78,6 +105,8 @@ export const Kept = obj({
 export type KeptProposal = Static<typeof Kept>;
 const Alarm = obj({ run: RunId, schedule: ThingId, place: WorkspaceId, person: str() });
 export type Alarm = Static<typeof Alarm>;
+const Ours = obj({ request: str<RequestId>(), about: About, run: str() });
+export type Ours = Static<typeof Ours>;
 
 export const askMembers = {
   /** Changes with everything still to be asked, done or told. */
@@ -94,6 +123,16 @@ export const askMembers = {
   alarms: method(obj({}), arr(Alarm)),
   alarmAsks: method(obj({ run: RunId, person: PersonId })),
   alarmOver: method(obj({ run: RunId })),
+  /** Notes a request as ours; one that is noted stays as it is. */
+  raised: method(Ours),
+  ours: method(obj({}), arr(Ours)),
+  /** The phone is told that saying "Run again" to `request` uses `model`. */
+  checks: method(obj({ request: str<RequestId>(), model: ModelChoice })),
+  /** What it was told last. */
+  checked: method(obj({ request: str<RequestId>() }), union([obj({ model: ModelChoice, at: EpochMs }), nul()])),
+  /** A run about to be asked for uses `model`, which its person allowed, whatever its schedule or project says by its start. */
+  keepTo: method(obj({ run: RunId, model: ModelChoice })),
+  keepsTo: method(obj({ run: RunId }), Model),
 };
 
 const keptOf = ({ same: _same, subject: _subject, at: _at, ...row }: ProposalRow): KeptProposal => row;
@@ -102,6 +141,8 @@ const keptOf = ({ same: _same, subject: _subject, at: _at, ...row }: ProposalRow
 export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
   const proposals = self.table(Proposals);
   const alarms = self.table(Alarms);
+  const requests = self.table(Requests);
+  const allowed = self.table(Allowed);
   const untold = self.query(proposals, query(Proposals).where((row) => ne(row.state, "told")), 1_000);
   const open = self.query(alarms, query(Alarms), 1_000);
   const update = (proposal: ProposalId, state: ProposalRow["state"], set: Partial<ProposalRow>, ctx: Parameters<typeof self.tx>[1]) =>
@@ -120,6 +161,8 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
       alarm: (tx: Tx, alarm: { readonly run: RunId; readonly schedule: ThingId; readonly place: WorkspaceId }) => void tx.put(alarms, { ...alarm, person: "" }),
       /** Whether the question about `run` is still open. */
       alarmed: async (tx: Tx, run: RunId) => (await tx.get(alarms, { run })) !== undefined,
+      /** `run` has started, or won't. */
+      begun: (tx: Tx, run: RunId) => void tx.delete(allowed, { run }),
       /** Whether a proposal of `session` waits: its agent doesn't know the answer yet. */
       proposes: async (tx: Tx, session: string) => (await tx.page(proposals, query(Proposals).where((row) => and(eq(row.session, session as SessionId), ne(row.state, "told"))), 1)).items.length > 0,
       forget: async (tx: Tx, schedule: ThingId) => {
@@ -190,6 +233,38 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
           tx.delete(alarms, { run });
           return null;
         }, ctx),
+      raised: ({ request, about, run }: Ours, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          if ((await tx.get(requests, { request })) !== undefined) return null;
+          const at = now() as EpochMs;
+          tx.deleteWhere(requests, (row) => lt(row.at, (at - KNOWN_MS) as EpochMs));
+          tx.put(requests, { request, about, run, at, model: null, checkedAt: NO_TIME });
+          return null;
+        }, ctx),
+      ours: (_args: object, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          const found: Ours[] = [];
+          for await (const { request, about, run } of tx.rows(requests, query(Requests))) found.push({ request, about, run });
+          return found;
+        }, ctx),
+      checks: ({ request, model }: { request: RequestId; model: ModelChoice }, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          tx.update(requests, { request }, { model, checkedAt: Date.now() as EpochMs });
+          return null;
+        }, ctx),
+      checked: ({ request }: { request: RequestId }, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          const row = await tx.get(requests, { request });
+          return row === undefined || row.model === null ? null : { model: row.model, at: row.checkedAt };
+        }, ctx),
+      keepTo: ({ run, model }: { run: RunId; model: ModelChoice }, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          const at = now() as EpochMs;
+          tx.deleteWhere(allowed, (row) => lt(row.at, (at - KNOWN_MS) as EpochMs));
+          tx.put(allowed, { run, model, at });
+          return null;
+        }, ctx),
+      keepsTo: ({ run }: { run: RunId }, ctx: Parameters<typeof self.tx>[1]) => self.tx(async (tx) => (await tx.get(allowed, { run }))?.model ?? null, ctx),
     },
   };
 }

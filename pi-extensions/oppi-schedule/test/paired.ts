@@ -44,5 +44,35 @@ export async function paired(r: Roam) {
   const answer = await eventually("the gate", () => ask("POST", "/pair", { pairingToken, deviceName: "Ann's iPhone", devicePublicKey: { kty, crv, x, y } }).catch(() => undefined));
   assert.equal(answer.status, 200);
   token = answer.json.accessToken;
-  return { gate, token, ask };
+  /** The phone's Inbox, held open as the app that draws cards holds it. */
+  const inbox = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${gate}/screens/stream`, { headers: { authorization: `Bearer ${token}` } } as never);
+    const frames: any[] = [];
+    socket.addEventListener("message", ({ data }) => void frames.push(JSON.parse(String(data))));
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    let calls = 0;
+    socket.send(JSON.stringify({ type: "watch", watch: "inbox", entry: "oppi.inbox", scope: "server", page: "list", draws: ["cards"], v: 1 }));
+    /** Every state of the page so far. */
+    const pages = (): any[] => frames.filter(({ type }) => type === "value").map(({ value }) => value);
+    const cardIn = (page: any, words: string) => page?.sections.find((section: any) => section.card && section.rows[0].title.includes(words));
+    return {
+      pages,
+      cardIn,
+      /** The card whose question has `words` in it. */
+      card: (words: string): Promise<any> => eventually(`a card with ${words}`, () => cardIn(pages().at(-1), words)),
+      gone: (words: string) => eventually(`no card with ${words}`, () => cardIn(pages().at(-1), words) === undefined),
+      past: (words: string): Promise<any> => eventually(`${words} in the history`, () => pages().at(-1)?.sections.find(({ id }: any) => id === "history")?.rows.find(({ title }: any) => title.includes(words))),
+      /** Taps `title` on `card`, saying with it what the person allowed. */
+      tap: async (card: any, title: string, sharing?: unknown): Promise<any> => {
+        const call = `c${(calls += 1)}`;
+        socket.send(JSON.stringify({ type: "act", watch: "inbox", call, action: "answer", row: card.rows.find((row: any) => row.title === title).id, values: [], ...(sharing === undefined ? {} : { sharing }) }));
+        return eventually(`what came of ${title}`, () => frames.find((frame) => frame.type === "result" && frame.call === call));
+      },
+      close: () => socket.close(),
+    };
+  };
+  return { gate, token, ask, inbox };
 }

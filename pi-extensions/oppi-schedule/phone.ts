@@ -136,7 +136,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
     const runtime = own.registry(ServerRuntime);
     const people = own.get(People, {});
     const sessions = sessionsOf({ host: () => runtime.value.host, things, people });
-    const requireRunAllowed = consentOf(own, { host: () => runtime.value.host, store, sessions, people });
+    const requireRunAllowed = consentOf({ host: () => runtime.value.host, store, sessions, people });
 
     const personOf = (ctx: Ctx) => (ctx.principal as unknown as { person: PersonId }).person;
     const entriesNow = (ctx: Ctx) => entriesFor({ kind: "person", person: personOf(ctx) }, { store, things, places: book.value }, ctx);

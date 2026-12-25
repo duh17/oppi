@@ -75,11 +75,13 @@ If the schedule was changed, renamed, paused or resumed while the question waite
 
 What can't be shown whole is refused before it reaches you: a prompt too long for one question (about 3,500 characters, and for a change the old prompt counts too), a name over 80 characters, characters that are invisible or cover others, more than two spaces in a row inside a line.
 
-**Is it really this question?** On the Mac, Pi Roam names who asks: these come from "Plugin", an agent's own from "…'s agent". The phone shows only the name, so there a question from a session called "Plugin" looks like one of these. Either way it is only a question: no answer to it makes or changes a schedule.
+**Is it really this question?** On the Mac, Pi Roam names who asks: these come from "Plugin", an agent's own from "…'s agent". The phone's Inbox shows these as "Schedules" with a calendar, and an agent's own with its session's name and a speech bubble. An alert shows only the name, so there a question from a session called "Schedules" looks like one of these. Either way it is only a question: no answer to it makes or changes a schedule.
 
 ## When a run fails
 
 You get a question in your Inbox, "The schedule “Broken links” failed.", and below it why, and when the run was due. A name too long for the question stands whole at the end. Choose **Run again** or **Leave it**. When a run was skipped because this Pi was off or asleep for too long, it says "was skipped" instead. The question waits until the schedule's next time, or a week at most, and then shows as "Expired" in the Inbox's history: that run says how things are now. A plugin can't take a question back earlier. So after a run by hand went well, or once you archived the schedule, the question may still stand there. Answering it then starts nothing, and you are told why.
+
+On the phone the question comes from "Schedules", is marked as failed, and has **Run again** as its main button. This needs the Oppi plugin.
 
 You aren't asked about a run you stopped, one whose session you put away, or one skipped because the run before still worked.
 
@@ -91,7 +93,7 @@ A tap on an old run in the Oppi app brings its archived session back for good, a
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 
-**Run Now** from a current app goes only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. This needs the Oppi plugin of the same version or newer. Runs at their own times ask nobody, and neither does **Run again** in the question about a failed run.
+**Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.
 
 **Restore and Activate** brings an archived schedule back switched on, as Resume does: in your name, from its next time on. Times that passed meanwhile are not made up for.
 

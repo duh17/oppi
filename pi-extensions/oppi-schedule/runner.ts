@@ -15,12 +15,11 @@ import {
   withCancel,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
-import { type Reason, RunId, type RunState } from "./contract.ts";
+import type { Reason, RunId, RunState } from "./contract.ts";
 import { schedulePlugin } from "./plugin.ts";
 import { restOf, sessionsOf, within } from "./session.ts";
 import { starter } from "./start.ts";
@@ -54,17 +53,12 @@ export const FAILURES: Readonly<Record<string, string>> = {
 
 const dueRun = (schedule: ScheduleId, at: number) => `${schedule}:${at}` as RunId;
 
-/** How many runs that never came to a start `keepTo` remembers. */
-const KEPT_TO = 100;
-
 export const Runner = schedulePlugin.local("runner", {
   version: 1,
   params: {},
   members: {
     /** Starts a run asked for by hand at once, not at the next look. */
     look: method(obj({})),
-    /** A run about to be asked for uses `model`, which its person allowed, whatever its schedule or project says by its start. A restart of Roam forgets it. */
-    keepTo: method(obj({ run: RunId, model: ModelChoice })),
   },
 });
 
@@ -112,7 +106,6 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
     const looks = new Map<RunId, string>();
     /** The runs that are being stopped at their limit. */
     const stopping = new Set<RunId>();
-    const keepsTo = new Map<RunId, ModelChoice>();
     /** The starts a stop of Roam cut off, until each is taken up. */
     const cutOff = new Set<RunId>();
 
@@ -151,7 +144,7 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
       if (place === undefined) return drop(each, "gone", "", ctx);
       if (place.workspace !== kept.place) return drop(each, "moved", "", ctx);
       try {
-        await start(kept, place, cutOff.has(each.run.run) ? await takenUp(each, kept, place, ctx) : each, keepsTo.get(each.run.run), ctx);
+        await start(kept, place, cutOff.has(each.run.run) ? await takenUp(each, kept, place, ctx) : each, (await store.keepsTo({ run: each.run.run }, ctx)) ?? undefined, ctx);
         look();
       } catch (error) {
         if (ctx.abortSignal?.aborted) throw error;
@@ -159,8 +152,6 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
         // Without words for a person the history says only that it failed.
         if (reason === "failed" && said === "") reportError("schedule: starting a run", error, ctx);
         await drop(each, reason, said, ctx);
-      } finally {
-        keepsTo.delete(each.run.run);
       }
     };
 
@@ -330,11 +321,6 @@ export function serveRunner(host: FacetHost<PiRoamPrincipal>): void {
     return {
       look: async () => {
         look();
-        return null;
-      },
-      keepTo: async ({ run, model }) => {
-        keepsTo.set(run, model);
-        if (keepsTo.size > KEPT_TO) keepsTo.delete(keepsTo.keys().next().value!);
         return null;
       },
     };

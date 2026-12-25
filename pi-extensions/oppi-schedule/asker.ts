@@ -4,20 +4,22 @@
 
 import { createHash } from "node:crypto";
 import {
-  type Ctx, contribute, type FacetHost, isChordError, NO_TIME, type PersonId, type PiRoamPrincipal, Question, reportError, type RequestOutcome, sessionOf, sleep, type ThingId, until,
+  type Ctx, contribute, type FacetHost, isChordError, NO_TIME, type PersonId, type PiRoamPrincipal, plugin, Question, reportError, type RequestOutcome, sessionOf, sleep, type ThingId, until,
   withTicks, Workspace, type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { People, raiseAsServer, RequestOutcomeOf, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { type Alarm, type KeptProposal, WEEK_MS } from "./asks-store.ts";
+import { type Alarm, type KeptProposal, type Ours, WEEK_MS } from "./asks-store.ts";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
-import { type ProposalId, ScheduleKind } from "./contract.ts";
+import { modelsToCheck } from "./consent.ts";
+import { type ProposalId, type RunId, ScheduleKind } from "./contract.ts";
 import { decidersOf, mayDecide } from "./deciders.ts";
 import { messages, whyOf } from "./messages.ts";
 import { schedulePlugin } from "./plugin.ts";
 import { failureWords, type Now, oneLine, plainText, proposalParts, QUESTION_MAX, timeOf } from "./proposal-text.ts";
-import { wordsOf } from "./refusals.ts";
+import { Refusal, wordsOf } from "./refusals.ts";
 import { FAILURES } from "./runner.ts";
 import { NoRight, sessionsOf } from "./session.ts";
 import { manualRun, OPEN, type ScheduleId, Store } from "./store.ts";
@@ -32,9 +34,26 @@ export const NEVER = "No, and nothing more from this session";
 export const AGAIN = "Run again";
 export const LEAVE = "Leave it";
 
-type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number };
+type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number; readonly about?: Pick<Ours, "about" | "run"> };
 /** How a question ended; "nobody": there was nobody to ask, "gone": its place went. */
 type End = RequestOutcome | "nobody" | "gone";
+
+/**
+ * Who asks, for the Inbox of the Oppi app, by the Oppi plugin's registry of that name: Roam tells a reader only that a
+ * plugin asks. Where that plugin isn't installed, or doesn't have it yet, Roam ignores this.
+ */
+type AskerOf = {
+  readonly title: string;
+  readonly symbol: string;
+  readonly asked: (request: string) => { readonly state?: "failed"; readonly main?: string; readonly mainSymbol?: string } | boolean;
+  readonly starts: (request: string, answer: string, ctx: Ctx) => Promise<{ readonly place: string; readonly model: { readonly provider: string; readonly model: string } } | undefined>;
+};
+const PhoneAskers = plugin("oppi.mobile").registry<AskerOf, unknown>("askers", { version: 1 });
+/**
+ * How soon after `starts` an answer came by the phone that asked it: the phone's check takes 3 seconds at most. A later
+ * one was given elsewhere, after a Not Now, and is nobody's yes to what the phone was told: it goes by the model of then.
+ */
+const CHECKED_MS = 10_000;
 
 const Asker = schedulePlugin.local("asker", { version: 1, params: {}, members: {} });
 
@@ -50,8 +69,16 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
     const roam = { sessions, things };
     const nameOf = async (person: PersonId, ctx: Ctx) => (await people.named({ person }, ctx))?.name ?? "Somebody";
 
-    const raise = ({ key, workspace, to, text, why, choices, lasts }: Asked, ctx: Ctx) =>
-      raiseAsServer(things, Question, { workspace, input: { question: text, choices }, why, by: BY, key, to: [...to], ...(lasts ? { lasts } : {}) }, ctx);
+    /** The requests we raised, as the store has them: `asked` answers from here. */
+    const ours = new Map<string, Ours>();
+    const raise = async ({ key, workspace, to, text, why, choices, lasts, about = { about: "other", run: "" } }: Asked, ctx: Ctx) => {
+      const raised = await raiseAsServer(things, Question, { workspace, input: { question: text, choices }, why, by: BY, key, to: [...to], ...(lasts ? { lasts } : {}) }, ctx);
+      const one = { request: raised.request, ...about };
+      // At once: a phone that has its Inbox open reads the new request now.
+      ours.set(one.request, one);
+      await store.raised(one, ctx);
+      return raised;
+    };
     /** Asks, once for each key, and waits for the end of it. */
     const ask = async (asked: Asked, ctx: Ctx): Promise<End> => {
       const raised = await raise(asked, ctx).catch(async (error: unknown) => {
@@ -213,7 +240,7 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
         due: found && kept ? `${found.run.kind === "due" ? "Was due" : "Started by hand"} ${timeOf(found.run.at, kept.definition.trigger, clock.value())}` : "",
       });
       return {
-        key: `failed:${run}`, workspace: place, to: [person], text, why, choices: [AGAIN, LEAVE],
+        key: `failed:${run}`, workspace: place, to: [person], text, why, choices: [AGAIN, LEAVE], about: { about: found?.run.state === "skipped" ? "skipped" : "failed", run },
         lasts: kept && kept.definition.next !== NO_TIME ? Math.max(1, Math.min(WEEK_MS, kept.definition.next - clock.value())) : WEEK_MS,
       };
     };
@@ -230,10 +257,24 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
         await store.alarmAsks({ run, person }, ctx);
       }
       const end = await ask(await alarmed(row, person, ctx), ctx);
-      if (typeof end === "object" && end.kind === "resolved" && (end.result as { text: string }).text === AGAIN && end.answers[0]) await runAgain(row, end.answers[0].person, ctx);
+      if (typeof end === "object" && end.kind === "resolved" && (end.result as { text: string }).text === AGAIN && end.answers[0]) await runAgain(row, end.answers[0].person, await allowedBy(end, ctx), ctx);
       await store.alarmOver({ run }, ctx);
     };
-    const runAgain = async ({ run, schedule, place }: Alarm, person: PersonId, ctx: Ctx) => {
+    /** The model that was checked for the answer `end` before the phone gave it; undefined for one given elsewhere. */
+    const allowedBy = async ({ request, at }: RequestOutcome, ctx: Ctx): Promise<ModelChoice | undefined> => {
+      const checked = await store.checked({ request }, ctx);
+      return checked !== null && at - checked.at < CHECKED_MS ? checked.model : undefined;
+    };
+    /** The same for the same question, and for no other: however often this is tried, it is one run. */
+    const againOf = (run: RunId) => `again:${createHash("sha256").update(run).digest("base64url")}`;
+    /** Whether another run has ended since `run`, which stands for how things are now. */
+    const overtaken = async ({ run, schedule }: Alarm, ctx: Ctx) => {
+      const newest = (await store.newest({ schedule: schedule as ScheduleId, limit: 200 }, ctx)).find(({ state, reason }) => state !== "skipped" || reason === "late");
+      return newest !== undefined && !OPEN.includes(newest.state) && newest.run !== run && newest.run !== manualRun(schedule as ScheduleId, againOf(run));
+    };
+    /** `model`: what the person allowed for it; undefined: whatever it uses by then. */
+    const runAgain = async (row: Alarm, person: PersonId, model: ModelChoice | undefined, ctx: Ctx) => {
+      const { run, schedule, place } = row;
       // It may have been renamed since, for others to see than the one who answered.
       const mayKnow = await mayDecide(roam, person, place, schedule, ctx);
       const not = async (words: string) => {
@@ -242,10 +283,9 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
       };
       const home = book.value?.[schedule]?.workspace;
       if (home === undefined) return not("it is gone.");
-      // The same for the same question, and for no other: however often this is tried, it is one run.
-      const request = `again:${createHash("sha256").update(run).digest("base64url")}`;
-      const newest = (await store.newest({ schedule: schedule as ScheduleId, limit: 200 }, ctx)).find(({ state, reason }) => state !== "skipped" || reason === "late");
-      if (newest && !OPEN.includes(newest.state) && newest.run !== run && newest.run !== manualRun(schedule as ScheduleId, request)) return not("another run has ended since.");
+      if (await overtaken(row, ctx)) return not("another run has ended since.");
+      const request = againOf(run);
+      if (model) await store.keepTo({ run: manualRun(schedule as ScheduleId, request), model }, ctx);
       try {
         await sessions.as(person, async (own) => {
           const edit = withTicks(await own.get(ScheduleKind.contract, { workspace: home, thing: schedule as ScheduleId }), "edit");
@@ -258,6 +298,44 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
         await not(wordsOf(error) ?? "it can't run now.");
       }
     };
+
+    const modelToCheck = modelsToCheck({ host: () => runtime.value.host, sessions, people });
+    self.contribute(PhoneAskers, {
+      title: "Schedules",
+      symbol: "calendar",
+      asked: (request) => {
+        const about = ours.get(request)?.about;
+        // One that was skipped didn't fail. A yes to a proposal is consent: no choice of it leads.
+        return about === "failed" || about === "skipped" ? { ...(about === "failed" ? { state: about } : {}), main: AGAIN, mainSymbol: "arrow.clockwise" } : about !== undefined;
+      },
+      starts: async (request, answer, ctx) => {
+        const about = ours.get(request);
+        if (about === undefined || about.run === "" || answer !== AGAIN) return undefined;
+        try {
+          const row = (await store.alarms({}, ctx)).find(({ run }) => run === about.run);
+          const kept = row && (await store.one({ schedule: row.schedule as ScheduleId }, ctx));
+          // Then nothing starts, and `runAgain` says why.
+          if (!kept || (await overtaken(row, ctx))) return undefined;
+          // It runs there or, moved since, nowhere.
+          const model = await modelToCheck(kept, kept.place, ctx);
+          await store.checks({ request: about.request, model }, ctx);
+          return { place: kept.place, model: { provider: model.provider, model: model.model } };
+        } catch (error) {
+          const words = wordsOf(error);
+          if (words === undefined && !ctx.abortSignal?.aborted) reportError("schedule: what Run again would use", error, ctx);
+          throw new Refusal(words ?? "Something went wrong in Pi Roam. Nothing was started. Try again.");
+        }
+      },
+    });
+    // Read before the plugin counts as started, so before a phone can ask.
+    self.open(async (ctx) => {
+      for (const each of await store.ours({}, ctx as Ctx)) ours.set(each.request, each);
+      const noted = new Set([...ours.values()].map(({ run }) => run));
+      // Asked by a version that noted none: raised again it is the same question. What fails is tried again, and told, below.
+      for (const row of await store.alarms({}, ctx as Ctx))
+        if (row.person !== "" && !noted.has(row.run)) await alarmed(row, row.person as PersonId, ctx as Ctx).then((asked) => raise(asked, ctx as Ctx)).catch(() => {});
+      return ours;
+    }, () => {});
 
     let wake: (() => void) | undefined;
     let looked = false;

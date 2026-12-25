@@ -30,8 +30,9 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Client:** A further phone or tablet waits for your yes and shows a six-digit code. Compare it with the one in Pi Roam or on a device you already paired.
 - **Client:** On Pi Roam, read a project's documents, files and Git changes, change its text files, and choose the model, thinking level and folder its new chats start with.
 - **Client:** Pi Roam's Inbox shows what waits for you as cards. Answer with a tap, and take an answer back within 5 seconds. [Alerts](docs/notifications.md#on-pi-roam) tell you when Oppi is closed, once you turn them on.
-- **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox and at **Run Now** ([what is asked](docs/privacy.md#ai-sharing-consent)).
+- **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox, and at **Run Now** and **Run again** ([what is asked](docs/privacy.md#ai-sharing-consent)).
 - **Client:** With the plugins `oppi-schedule` and `oppi-usage` in your Pi Roam, the app also shows your [schedules](docs/pi-roam.md#schedules-and-usage) and what is left of your model limits.
+- **Client:** A failed schedule's question in Pi Roam's Inbox comes from **Schedules**, is marked as failed, and leads with **Run again**.
 - **Client:** Two extras for Pi Roam are off until you turn them on there, in **Settings → Oppi**: agents' questions with pictures and files to pick from, and an icon for each project.
 - **Client:** Dictate straight to a [transcription server you choose](docs/settings.md#dictation-server): your own computer or a company's service that speaks OpenAI's transcription API. Set it up in **Settings → Voice & Dictation → Dictation Server**. When it can't transcribe, this device does.
 - **Client:** **Settings → Voice & Dictation → [Words](docs/settings.md#words)** keeps your own names and terms for dictation on the device, with no server needed. On-device dictation and your dictation server both use them, and you can copy the phrases of a paired server's Dictation Dictionary.
