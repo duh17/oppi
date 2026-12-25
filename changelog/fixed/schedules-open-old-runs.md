@@ -1,1 +1,0 @@
-- **Client:** On a Pi Roam, a tap on an old scheduled run opens it again, from the schedule's page and the calendar, also when its session was put away.

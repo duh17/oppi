@@ -1,3 +1,0 @@
-- **Client:** Servers that keep sessions in projects say Project, not Workspace, and **New Project** asks for a name and a folder. A create the server refuses now says why, on every server; the sheet stayed open without a word.
-- **Client:** **New Workspace** says "Looking for folders…" while it reads the server's usual project folders, and "Could not look for folders" with the reason when it can't. It said it was scanning projects.
-- **Client:** When a server's data can't be shown, All Sessions says so without speaking of workspaces.

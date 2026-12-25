@@ -1,1 +1,0 @@
-- **Client:** On Pi Roam, holding a session's row now offers **Rename**. A locked session asks to unlock first.

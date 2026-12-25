@@ -1,0 +1,1 @@
+- **Client:** Large CSV and TSV files open full screen with all their rows, a filter that counts the matches, and a first column that stays in place.

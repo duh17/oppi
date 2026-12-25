@@ -1,0 +1,3 @@
+- **Client:** Relaunching with a chat open shows that it is connecting until an attempt really fails, instead of flashing "Is Offline".
+- **Client:** Buttons above the composer, such as Subagents, stay in reach while an agent's question is open.
+- **Client:** Provider names are no longer cut off when there is room, and empty lists show their title and description on separate lines.

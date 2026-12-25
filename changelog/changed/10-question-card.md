@@ -1,0 +1,1 @@
+- **Client:** An agent's question opens on the composer as one surface and shows all its text. Leave the chat without losing a half-written answer. **Ignore** is now **Decline**, or **Skip** for one of several questions.

@@ -1,0 +1,1 @@
+- **Compatibility:** Pi Roam needs iOS app 1.3.0 and the plugin `oppi-roam`. App 1.3.0 works with `oppi-server` 0.57.0 and newer; asking again when a provider moves, or at a model switch, needs `oppi-server` 0.61.0 as well.

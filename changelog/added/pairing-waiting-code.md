@@ -1,1 +1,0 @@
-- **Client:** While a new iPhone or iPad waits to be approved, it shows the server's address and the request's six-digit code when the server sends one. **Approve New Device?** on your other devices then says to approve only if the codes match, or that the new device shows none.

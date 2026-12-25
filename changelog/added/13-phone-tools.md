@@ -1,0 +1,1 @@
+- **Client:** [Phone tools](docs/phone-tools.md) (iPhone and iPad) let an agent list your calendars, read events, and add an event, in an Oppi server's durable sessions outside a sandbox. Turn them on from the **Phone** row atop **MCP Servers**. Each call asks you on the device first, until you choose **Always Allow**.

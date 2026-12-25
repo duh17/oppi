@@ -1,1 +1,0 @@
-- **Server:** On Pi Roam, **Run Now** asks before a schedule goes to an AI provider, or to an address of one, that you have not allowed in the app. Runs at their own times still ask nobody.

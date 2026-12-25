@@ -55,3 +55,15 @@ oppi server restart
 ```
 
 Oppi does not check that the two sign-ins match, so turn the setting off if they stop matching. The row is labelled `OpenAI (ChatGPT plan via legacy Codex)`.
+
+## OpenRouter
+
+With an OpenRouter key, the server asks `openrouter.ai` with that key, and nobody else:
+
+| Shown | When | Asked |
+|---|---|---|
+| What is left of the key's spending limit, as a daily, weekly, monthly, or lasting limit | The key has a limit | `/api/v1/key` |
+| What the key spent today, this week, and this month | OpenRouter reports it | `/api/v1/key` |
+| The account's credit balance | The key may read it, as a management key may; otherwise it is left out | `/api/v1/credits` |
+
+Daily, weekly, and monthly limits start again at 00:00 UTC. A lasting limit has no reset, so it shows no pace. A key without a limit shows no bar. A key on OpenRouter's free tier is marked `Free`.

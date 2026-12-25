@@ -1,1 +1,0 @@
-- **Client:** Plugin pages can show cards with files as small pictures. Tap one to open it large.

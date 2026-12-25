@@ -1,1 +1,0 @@
-- **Client:** Archive, Delete, Stop, Resume, and Dismiss on a locked session (or a child of one) now ask for Face ID or your passcode before running, from swipes, the row menu, and VoiceOver. Cancelling leaves the session untouched. Delete asks again if the lock closed while its confirmation was open.

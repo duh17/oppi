@@ -1,0 +1,1 @@
+- **Client:** Queued messages that return to the composer on Stop no longer replace a draft behind an open question or a review comment, and dictation goes on behind them, also when a call or Siri ends it.

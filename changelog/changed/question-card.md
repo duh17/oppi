@@ -1,1 +1,0 @@
-- **Client:** An agent's question opens on the composer as one surface and shows all its text. Type a remark beside your pick, and leave the chat without losing a half-written answer.

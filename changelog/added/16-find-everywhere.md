@@ -1,0 +1,1 @@
+- **Client:** **Find** now works in PDFs, HTML pages, tables, code, plain text, diffs, JSON and the in-app browser, not only in Markdown, Org and terminal output.

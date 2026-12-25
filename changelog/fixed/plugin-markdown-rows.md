@@ -1,0 +1,1 @@
+- **Client:** Wrapped Markdown text on plugin pages is no longer cut off in the middle of a line.

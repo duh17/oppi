@@ -1,0 +1,1 @@
+- **Client:** Archive, Delete, Stop, Resume, and Dismiss on a locked session (or one it started) now ask for Face ID or your passcode before running, from swipes, the row menu, and VoiceOver. Cancelling leaves the session untouched.

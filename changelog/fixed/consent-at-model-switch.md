@@ -1,1 +1,0 @@
-- **Client:** Switching a chat to a model of a provider you have not allowed asks right away, not at your next message. A running answer and waiting messages no longer go to that provider unasked, and **Not Now** keeps the old model. Update the server too.

@@ -1,0 +1,1 @@
+- **Client:** GPX, KML, TCX and FIT files open as [maps](docs/viewers.md). A recorded activity also shows its distance, pace, climb and splits, with charts for pace, heart rate, elevation, cadence and power.

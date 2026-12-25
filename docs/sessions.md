@@ -173,7 +173,7 @@ When a durable session has `codemode`, the model is offered five tools directly:
 - Tools with several actions are one tool per action in a namespace named after the old tool: `subagent__spawn`, `subagent__send`, `subagent__wait`, `subagent__stop`, `subagent__list` (namespace `subagent`), and `background_job__start`, `background_job__cancel` (namespace `background_job`).
 - A tool list that names a namespace grants or excludes all its tools: `oppi session create --tools read,bash,background_job`, a subagent spawn's `tools` or `excludeTools` (such as `["read", "subagent"]`), and lists saved before the split. In a spawn's `tools`, a tool that scripts call brings `codemode` with it. A durable Agent with its own Pi tool set gets `codemode` when it turns on **Ask**, **Notify**, **Subagents**, a plugin, or an MCP server, unless a spawn excludes `codemode`; its tools are then offered directly.
 - Without `codemode` (turned off under **Agents → Pi → Tools**, or by an Agent that does not name it and reaches no other tool), every tool is offered directly, as before.
-- The server keeps at most 32 scripts alive across all sessions, scripts waiting on you (an `ask`, an approval) or on a subagent included; past that a new script fails to start until one ends.
+- The server runs at most 32 scripts at once across all sessions. A script that waits only on you (an `ask`), on a subagent, or on a `bash` job doesn't count. When all 32 places are taken, the next script, or one that goes on after waiting, waits for its turn. **Stop** and the script's own time limit still end it there.
 - **Classic** sessions are unchanged: every tool is offered directly.
 
 ### When a model fails

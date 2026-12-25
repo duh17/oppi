@@ -1,2 +1,2 @@
-- **Server:** Pane layout files are gone: `oppi layout`, `GET /workspaces/{id}/layouts`, the layout cards after an agent writes `.oppi/layouts/`, and Pane layouts in the docs. The app never opened them; panes, pins and `oppi://` links are unchanged.
-- **Server:** `PUT /server/features` now refuses the retired switch names (`agents`, `skills`, `browserPane`, `godotPane` and the like) as unknown. Saved Godot pins and retired switches in `config.json` are dropped once when the server loads them.
+- **Server:** Pane layout files are gone: `oppi layout`, `GET /workspaces/{id}/layouts` and `.oppi/layouts/`. The app never opened them; panes, pins and `oppi://` links are unchanged.
+- **Server:** `PUT /server/features` refuses the names of switches that no longer exist, such as `agents` and `skills`.

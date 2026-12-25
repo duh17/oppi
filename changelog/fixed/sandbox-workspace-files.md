@@ -1,2 +1,0 @@
-- **Server:** A classic sandbox loads an extension that only its workspace names, also one outside the folder or picked by an Agent, just when `sandboxConfig.hostExtensions` lists its ID ([Host extensions](docs/sandbox.md#host-extensions)). Your own extensions load as before.
-- **Server:** A classic sandbox no longer reads the workspace's Pi settings, `APPEND_SYSTEM.md` or prompt templates when they lead out of its folder or to a file it hides, or are over 1 MB. A warning in the session names them.

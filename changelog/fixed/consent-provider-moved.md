@@ -1,4 +1,0 @@
-- **Client:** Oppi asks again when a model provider's address moves to another host, and its question names the host. Update the server too.
-- **Client:** **Switch model** on a failed answer asks before the first send to a new provider. A model set for titles and suggestions is asked about once; **Not Now** leaves them to the chat's own provider.
-- **Server:** Dictation through an xAI-compatible `asr.sttEndpoint` is named by that address instead of xAI, so the app asks about the service that hears you.
-- **Client:** Read aloud asks before a message's text first goes to the server's text-to-speech service, and names the service. Dictation permissions do not cover it.

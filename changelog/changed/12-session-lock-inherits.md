@@ -1,0 +1,1 @@
+- **Client:** Locking a session now also locks its subagents and the sessions it launched. Those of an Incognito session are locked while App Lock is on. When you delete a locked session, the ones it launched stay locked.

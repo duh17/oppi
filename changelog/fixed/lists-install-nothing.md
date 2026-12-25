@@ -1,1 +1,0 @@
-- **Server:** Listing a workspace's prompts, skills or extensions no longer installs missing packages. A trusted host project's packages install when a session starts there; a classic sandbox session no longer installs the packages its workspace lists and names them in a warning.

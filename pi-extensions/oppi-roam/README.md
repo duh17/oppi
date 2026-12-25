@@ -91,7 +91,7 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 4. **Alerts** are off until you turn them on.
 5. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
 
-**If you had this plugin before it had these ticks,** both stay on: where a device was ever paired, an icon was chosen or an agent asked such a question, the plugin finds that out once, at its first start, and remembers it. While it can't read the list of your devices, both stay on too, and no new device can be paired. What your files say of the two comes first.
+What your files say of the two comes first.
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
 

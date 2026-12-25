@@ -1,1 +1,0 @@
-- **Server:** The server keeps answering when a sandbox workspace's Git folder holds something other than a plain file where Git expects one, such as `HEAD` or `config`.

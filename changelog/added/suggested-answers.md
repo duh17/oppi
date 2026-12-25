@@ -1,0 +1,1 @@
+- **Server:** The optional `composer-suggestions` plugin can also draft an answer to an agent's question. A tap puts it in the composer and never sends. Plugins can do the same with `onUIRequest` ([Plugins](docs/extensions/plugins.md)).

@@ -1,0 +1,1 @@
+- **Client:** **+ → Scan Object** makes a 3D model of an object with the camera and attaches it to your message, on an iPhone or iPad with LiDAR. The photos stay on the device. See [Sessions](docs/sessions.md).

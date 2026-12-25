@@ -1,1 +1,0 @@
-- **Client:** The first screen and **Add Server** start with Pi Roam: a sentence to copy or share to your computer, then **Scan the Code from Pi Roam**. Set-up and scanning for an Oppi server are under **I Have an Oppi Server**; manual entry and going on without a computer are under **More Ways to Connect** ([Oppi for Pi Roam](docs/pi-roam.md)).

@@ -1,1 +1,0 @@
-- **Client:** On Pi Roam, the busy send modes are called **Steer** and **Queue**, and texts that still said "workspace" say "project".

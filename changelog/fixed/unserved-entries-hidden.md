@@ -1,2 +1,0 @@
-- **Client:** Files, Git and Outline are hidden where the connected server does not serve them. They opened to "Not found".
-- **Client:** Set as default in the model picker and Save as Default for thinking are hidden on servers without such a setting, where they failed or saved nothing.

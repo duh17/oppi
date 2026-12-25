@@ -1,1 +1,0 @@
-- **Client:** Servers that keep projects in a tree show their project tree in the sidebar, with **New Project** alongside it. Each project has a page with its things, sessions, and inner projects, and its documents update while you read them.

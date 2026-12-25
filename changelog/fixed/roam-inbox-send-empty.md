@@ -1,1 +1,0 @@
-- **Client:** On a question's page in Pi Roam's Inbox, **Send answer** stays off until you pick or write something, as in a chat. Before, a tap without an answer seemed to do nothing. This needs the app and the Oppi plugin of this release.

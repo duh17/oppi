@@ -1,1 +1,1 @@
-- **Client:** An open thread's Stopped row counts sessions that stopped on an error as errors ("3 Stopped · 1 Error"), as the thread's card does, so the two counts agree.
+- **Client:** In an open thread, the row of stopped sessions counts sessions that stopped on an error as errors ("3 Stopped · 1 Error"), as the thread's card does, so the two counts agree.

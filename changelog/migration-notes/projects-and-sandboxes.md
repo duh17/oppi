@@ -1,0 +1,4 @@
+- **Server:** A classic sandbox loads an extension that only its workspace brings when `sandboxConfig.hostExtensions` lists its ID ([Host extensions](docs/sandbox.md#host-extensions)). Install packages that the workspace lists on the server yourself; a warning in the session names them.
+- **Server:** In a project you marked not trusted, global MCP command servers start in a folder of Oppi's own. For a server that needs the project's folder, trust the project or set an absolute `cwd` ([Project trust](docs/mcp.md#project-trust)).
+- **Server:** Lists of prompts, skills and extensions show what is installed. A missing package of a trusted project is installed when a session starts there. A project's `mcp.json` can have at most 1 MB.
+- **Server:** A relative path in Pi's `npmCommand` now counts from your home folder.

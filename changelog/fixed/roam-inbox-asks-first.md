@@ -1,1 +1,0 @@
-- **Client:** An answer in Pi Roam's Inbox asks before it goes to an AI provider you have not allowed, as an answer in a chat does, and is sent by itself once you tap **Allow**. This needs the app and the Oppi plugin of this release.

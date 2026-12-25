@@ -1,2 +1,0 @@
-- **Client:** On Pi Roam, the app no longer offers Pi Settings, Agents, or Paired Devices, or the Context panel's buttons to pages Roam doesn't serve: they only led to errors.
-- **Client:** On Pi Roam, **About This Server** shows Roam's version under Roam's own name instead of "Pi SDK", and **Providers** says they are set up in Roam.

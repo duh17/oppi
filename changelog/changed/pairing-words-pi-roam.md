@@ -1,1 +1,0 @@
-- **Client:** **Enter manually** says where Pi Roam and where an Oppi server show their code and link, and pairing errors now say "code" and "link" instead of "invite".
