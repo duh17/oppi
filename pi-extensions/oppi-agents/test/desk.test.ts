@@ -5,6 +5,8 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
@@ -16,11 +18,16 @@ import { eventually, roam, type Roam } from "./roam.ts";
 
 const q = JSON.stringify;
 const FACE = "[data-agent-face]";
+/** With OPPI_AGENTS_SHOTS=<folder> it leaves its pictures there. */
+const { OPPI_AGENTS_SHOTS: SHOTS } = process.env;
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/;
 
 describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
   let r: Roam;
   let browser: Browser;
+  /** Another site, and what was asked of it. */
+  let site: Server;
+  const visits: string[] = [];
   let [desk, orchard, foreman, grower, plain] = ["", "", "", "", ""];
   before(async () => {
     r = await roam({ plugins: ["row"] });
@@ -32,6 +39,14 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
     [desk, orchard] = [await r.project("Desk"), await r.project("Orchard")];
     foreman = await r.start("foreman", desk, "foreman-begins", { about: "Morning" });
     await r.editor(orchard, foreman);
+    site = createServer(({ url = "" }, response) => void (visits.push(url), response.end()));
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    const at = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+    r.model.on("Fix them.", { say: [
+      "## Stamps", "**Fixed:** the glue is `wheat paste`, and it comes off again.", "> Use *little* of it.", "- Dry them flat.\n- Keep them dry.",
+      `![A stamp](${at}/picture.png) <img src="${at}/tag.png"> <script>fetch("${at}/script")</script> [The shop](${at}/shop)`,
+      `${"Each one was pressed for an hour. ".repeat(50)}`, "**The end.**",
+    ].join("\n\n") });
     grower = (await r.run(foreman, `return await tools.oppi__agents__agents__start(${q({ agent: "Grower", project: orchard, title: "stamps", task: "Fix them." })})`)).session;
     plain = await r.place(orchard, async (place, ctx) => (await place.makeWorkspace({ kind: "pi.sessions.session", name: "Plain", input: { model: { ...(await r.mainModel(foreman)), thinking: "off" } } }, ctx)).workspace as string);
     await signIn(browser, r.server, r.ann);
@@ -47,6 +62,7 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
   });
   after(async () => {
     await browser?.close();
+    site?.close();
     await r?.close();
   });
   const row = (session: string) => `[data-coding-row=${q(session)}]`;
@@ -113,7 +129,7 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
   });
 
   it("shows a start and its report as cards that open the session, with no id in sight, though the model has it", async () => {
-    await there("[data-agents-report]");
+    await eventually("the report of the stamps", () => browser.evaluate<boolean>(`[...document.querySelectorAll("[data-agents-report]")].some((each) => each.innerText.includes("Grower: stamps"))`));
     await there("[data-agent-started]");
     const chat = await browser.evaluate<string>("document.querySelector('main, [role=main]')?.innerText ?? document.body.innerText");
     assert.match(chat, /Grower: stamps/);
@@ -121,8 +137,33 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
     assert.doesNotMatch(chat, ID);
     // The card may stand there before the model is asked.
     await eventually("the model told", () => r.model.of("foreman-begins").some(({ messages }) => messages.some((message) => message.includes(`“Grower: stamps” (session ${grower}) is done`))));
+    // Its answer as Roam draws one, and nothing in it loaded or run: the words are another agent's.
+    const CARD = `[...document.querySelectorAll("[data-agents-report]")].find((each) => each.innerText.includes("Grower: stamps"))`;
+    const drawn = () => browser.evaluate<{ text: string; tags: string[]; links: string[] }>(`(() => { const answer = ${CARD}.querySelector("[data-agents-answer]"); const all = [...answer.querySelectorAll("*")]; return { text: answer.innerText, tags: [...new Set(all.map((each) => each.localName))], links: all.filter((each) => each.localName === "a").map((each) => new URL(each.href).pathname) }; })()`);
+    const first = await drawn();
+    assert.doesNotMatch(first.text, /`wheat|^> |^## /m);
+    assert.deepEqual(["code", "blockquote", "li"].filter((tag) => !first.tags.includes(tag)), []);
+    assert.deepEqual(["img", "script", "iframe", "video", "audio", "object"].filter((tag) => first.tags.includes(tag)), []);
+    // Addresses are links to press, the one in the script's text too.
+    assert.deepEqual(first.links, ["/picture.png", "/script", "/shop"]);
+    assert.doesNotMatch(first.text, /The end\./);
+    if (SHOTS !== undefined)
+      for (const scheme of ["light", "dark"] as const) {
+        await browser.colorScheme(scheme);
+        await browser.evaluate(`${CARD}.scrollIntoView({ block: "start" })`);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await browser.screenshot(join(SHOTS, `report-card-${scheme}.png`));
+      }
+    await browser.evaluate(`[...${CARD}.querySelectorAll("button")].find((each) => each.textContent === "Show all").click()`);
+    await eventually("all of it", async () => (await drawn()).text.includes("The end."));
+    assert.deepEqual(visits, []);
     await browser.evaluate("document.querySelector('[data-agent-started] a').click()");
     await browser.wait(`location.pathname.includes(${q(grower)})`);
+    // Pi Roam's own drawing of the same words, in the chat they come from: bold too, which 1.11.0 leaves with its asterisks.
+    const OWN = "[data-transcript-markdown]";
+    await there(`${OWN} blockquote`);
+    const own = await browser.evaluate<string>(`[...document.querySelectorAll(${q(OWN)})].map((each) => each.innerText).find((text) => text.includes("wheat paste"))`);
+    assert.deepEqual(own.split("\n").filter(Boolean).slice(0, 5), first.text.split("\n").filter(Boolean).slice(0, 5));
     // Roam's word for the moment in which another plugin's row had come and ours hadn't stepped aside.
     const said = await browser.evaluate<string[]>("said");
     assert.equal(said.length, 1);

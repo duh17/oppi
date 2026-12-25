@@ -318,6 +318,17 @@
   overflow-wrap: anywhere;
 }
 
+/* As Pi Roam's own answers: the typeface of the page, with the spacing of prose. */
+.answer {
+  --semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);
+  --semantic-typography-prose-secondary-font-family: var(--semantic-typography-ui-secondary-font-family);
+
+  min-inline-size: 0;
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
 .file {
   font: var(--semantic-typography-code-secondary);
   overflow-wrap: anywhere;
