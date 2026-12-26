@@ -17,11 +17,11 @@
       "release": true,
       "target": "Oppi",
       "marketingVersion": "1.3.0",
-      "build": 66,
+      "build": 67,
       "whatsNewFromBuild": 66
     }
   },
   "candidateTTLHours": 336,
-  "whatToTestPath": ".internal/release-notes/testflight-build-66-what-to-test.md",
-  "changelogPath": ".internal/release-notes/testflight-build-66-changelog.md"
+  "whatToTestPath": ".internal/release-notes/testflight-build-67-what-to-test.md",
+  "changelogPath": ".internal/release-notes/testflight-build-67-changelog.md"
 }
