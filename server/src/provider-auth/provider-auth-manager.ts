@@ -3,10 +3,13 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
-import { isLoopbackHostname } from "../shared/loopback-host.js";
+import { isSafeAuthorizationUrl } from "../shared/authorization-url.js";
 import { destinationForProvider, prettifyProviderName } from "../shared/provider-destination.js";
+import {
+  SIGN_IN_AGENT_NAME,
+  signInPresentationForProvider,
+} from "../shared/provider-sign-in-presentation.js";
 import { ProviderAuthFlowStore, createDeferred, type Deferred } from "./flow-store.js";
-import { SIGN_IN_AGENT_NAME, signInPresentationForProvider } from "./sign-in-presentation.js";
 import {
   ProviderAuthError,
   type ProviderAuthFlowSnapshot,
@@ -94,21 +97,6 @@ function redactSensitiveError(message: string): string {
   return message
     .replace(/(code|token|access_token|refresh_token)=([^&\s]+)/gi, "$1=<redacted>")
     .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, "Bearer <redacted>");
-}
-
-/**
- * Authorization URLs are opened in a browser on the server or the phone.
- * Allow https anywhere and http only on loopback (local OAuth callback servers).
- */
-function isSafeAuthorizationUrl(value: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  if (url.protocol === "https:") return true;
-  return url.protocol === "http:" && isLoopbackHostname(url.hostname);
 }
 
 function flowTypeForProvider(_provider: Provider): ProviderAuthFlowType {

@@ -1,4 +1,22 @@
-import type { ProviderSignInPresentation } from "./types.js";
+/**
+ * Wording a provider's sign-in terms require wherever the sign-in is offered. Clients show
+ * it as given and add only their own generic labels ("Got it", "Manage usage").
+ */
+export interface ProviderSignInPresentation {
+  /** Title of the sign-in action, in place of the client's generic "Sign In". */
+  actionTitle: string;
+  /** Short line shown with the provider's models while it is signed in this way. */
+  planLabel?: string;
+  /** Shown once after the first sign-in, with the client's own "Got it" and "Manage usage". */
+  notice?: { title: string; message: string };
+  /** Page where the user manages the plan's usage limits. */
+  manageUsageUrl?: string;
+  /**
+   * Error codes the provider answers with when the plan's usage limit is reached; a chat error
+   * carrying one offers the usage page.
+   */
+  usageLimitErrorCodes?: string[];
+}
 
 /** The name Oppi introduces itself with in sign-in flows that ask for one (OpenAI's agent name hint). */
 export const SIGN_IN_AGENT_NAME = "Oppi";

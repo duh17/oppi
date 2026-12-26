@@ -114,14 +114,42 @@ struct ProviderLocalSection: Codable, Sendable, Equatable {
     let services: [ProviderLocalService]
 }
 
+/// A place of a server with places (`capabilities.places`), and what people call it.
+struct ProviderPlace: Codable, Sendable, Equatable, Hashable {
+    let id: String
+    let title: String
+}
+
+/// What a signed sign-in is for (`capabilities.providerSignIn`), as the server said it: the app shows
+/// `place` and `address` before it starts, and sends and signs all of it (`ProviderSignInSigning`).
+struct ProviderSignInTarget: Codable, Sendable, Equatable, Hashable {
+    /// Where the provider is, or will be.
+    let place: ProviderPlace
+    /// The server's own word for providers of this sort. It means nothing here.
+    let kind: String
+    /// The provider to sign in to again; nil makes a new one.
+    let thing: String?
+    /// Where its requests go, when that isn't the provider's own address.
+    let address: String?
+}
+
+/// What Add Provider offers on a server with `capabilities.providerSignIn`, for a new provider in `place`.
+struct ProviderAdding: Codable, Sendable, Equatable {
+    let place: ProviderPlace
+    let providers: [ProviderAuthProviderStatus]
+}
+
 /// `GET /provider-auth/status`. An older server sends no `local`.
 struct ProviderAuthStatusResponse: Codable, Sendable, Equatable {
     let providers: [ProviderAuthProviderStatus]
     let local: ProviderLocalSection?
+    /// Nil: Add Provider offers the `providers` that aren't connected, or this person may add none.
+    let adding: ProviderAdding?
 
-    init(providers: [ProviderAuthProviderStatus], local: ProviderLocalSection? = nil) {
+    init(providers: [ProviderAuthProviderStatus], local: ProviderLocalSection? = nil, adding: ProviderAdding? = nil) {
         self.providers = providers
         self.local = local
+        self.adding = adding
     }
 }
 
@@ -145,6 +173,12 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
     let capabilities: [ProviderCapabilityTag]?
     /// One of the few providers Add Provider suggests first.
     let suggested: Bool?
+    /// What a sign-in is for on a server with `capabilities.providerSignIn`; nil where this person may not.
+    let signIn: ProviderSignInTarget?
+    /// Its sign-in stopped working: it needs a new one.
+    let needsSignIn: Bool?
+    /// Why this person can't sign in to it from here and where they can, in the server's words.
+    let signInNote: String?
 
     init(
         id: String,
@@ -159,7 +193,10 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         configuredAuth: ProviderConfiguredAuth? = nil,
         endpointStatus: ProviderEndpointStatus? = nil,
         capabilities: [ProviderCapabilityTag]? = nil,
-        suggested: Bool? = nil
+        suggested: Bool? = nil,
+        signIn: ProviderSignInTarget? = nil,
+        needsSignIn: Bool? = nil,
+        signInNote: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -174,6 +211,9 @@ struct ProviderAuthProviderStatus: Codable, Sendable, Identifiable, Equatable {
         self.endpointStatus = endpointStatus
         self.capabilities = capabilities
         self.suggested = suggested
+        self.signIn = signIn
+        self.needsSignIn = needsSignIn
+        self.signInNote = signInNote
     }
 
     enum CredentialType: String, Codable, Sendable {
@@ -245,5 +285,21 @@ struct ProviderAuthFlowSnapshot: Codable, Sendable, Identifiable, Equatable {
         let placeholder: String?
         let allowEmpty: Bool?
         let options: [Option]?
+        /// Which question this is, for its answer to name (`capabilities.providerSignIn`).
+        let id: String?
+        /// The answer is a key: the field is masked.
+        let secret: Bool?
+
+        init(
+            message: String, placeholder: String?, allowEmpty: Bool?, options: [Option]?,
+            id: String? = nil, secret: Bool? = nil
+        ) {
+            self.message = message
+            self.placeholder = placeholder
+            self.allowEmpty = allowEmpty
+            self.options = options
+            self.id = id
+            self.secret = secret
+        }
     }
 }

@@ -272,6 +272,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Each workspace keeps what its new sessions start with, answered by `GET /models?place=`. v2:
         /// it names what they really get, and a thinking level only where one is set.
         var sessionDefaults: CapabilityVersion? = nil
+        /// This device can add a model provider and sign in to one again, by signing for it
+        /// (`ProviderSignInCapability` in `server/src/shared/types/capabilities.ts`). It counts whatever
+        /// `features.providerAuth` says, which such a server leaves off for an app from before this.
+        var providerSignIn: CapabilityVersion? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).

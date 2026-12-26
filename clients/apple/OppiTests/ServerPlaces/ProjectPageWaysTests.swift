@@ -132,6 +132,29 @@ struct ProjectPageWaysTests {
         .utility(.serverPlace(ServerPlaceNavTarget(serverId: Self.serverId, placeId: id)))
     }
 
+    // MARK: Providers
+
+    @Test func theProvidersOfTheProjectOpenWhereASignInIsSignedForThere() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        #expect(!menu(fixture).contains("Providers"))
+        fixture.connection.serverCapabilities?.providerSignIn = .init(version: 1)
+        fixture.screen.setNeedsUpdateProperties()
+        #expect(await eventually { menu(fixture).contains("Providers") })
+        let item = (fixture.screen.navigationItem.titleView as? UIButton)?.menu.flatMap { Self.action("serverPlace.providers", in: $0) }
+        try #require(item).performWithSender(nil, target: nil)
+        #expect(fixture.root.navigation.mainPaneRoute.elements.last
+            == .modelProviders(ModelProvidersNavTarget(serverId: Self.serverId, placeId: "g")))
+    }
+
+    private static func action(_ id: String, in menu: UIMenu) -> UIAction? {
+        for child in menu.children {
+            if let action = child as? UIAction, action.accessibilityIdentifier == id { return action }
+            if let inner = child as? UIMenu, let found = action(id, in: inner) { return found }
+        }
+        return nil
+    }
+
     // MARK: Search
 
     @Test(arguments: ["g", "global"])

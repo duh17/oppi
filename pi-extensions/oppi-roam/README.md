@@ -81,6 +81,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](#say-what-is-left-of-the-model-limits); without one there is none.
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
+- [Your model providers](#model-providers): the app's Providers page lists them, adds one, and signs in to one again.
 - [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
 - A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
@@ -194,6 +195,19 @@ An agent can ask you to make a thing for it, or to make it Admin of a place. The
 The yes is signed by a key the app makes for this alone, so that iOS asks for Face ID or your passcode at each use. It counts once, for the request as it was shown: when that has changed, you see the new one. A page names such a request by `approval` on a text row; everything the app shows and signs comes from `/requests/<id>/approval`. The app makes the key the first time you approve on a device, and enrols it once, with your face or passcode; from then on only a yes by the old key changes it, or unpairing the phone and pairing it again. With a push relay all your phones hear of a new one. If a phone says it has another key than you gave it, unpair it.
 
 This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, whoever holds the unlocked phone can also open [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where requests need no such key.
+
+### Model providers
+
+The app's **Providers** page lists the model providers new sessions can use. **Add Provider** signs in to a new one, by its page in your phone's browser, by a code, or by an API key, whatever it has. Where it goes stands above the list and in the sheet: Global, or a project when you open Providers from the menu under that project's name. Its models are in the model picker as soon as it says Signed in. **Sign In Again** gives one that is there a new sign-in or key. Removing one stays in Pi Roam.
+
+- **Pi Roam does all of it:** its own sign-in, its own rules, its own store for the key. You need Editor in the place to add one, and to sign in again what Pi Roam asks for that. Agents can't do either.
+- **When the browser ends on a page that can't load** (`localhost`): copy that page's address and paste it in the app, as in Pi Roam's own form. Or choose the way with a code to paste, where the provider has one.
+- **The key or code goes once** from your phone to this computer, straight into Pi Roam's sign-in. It is in no log and no file of this plugin, and nothing sends it back.
+- **One at a time.** Pi Roam has one sign-in per person: starting another, on the computer or the phone, ends the one before, and the app says so. Canceled, too late or failed, nothing is added.
+- **A phone's access alone isn't enough.** A provider somebody else added would get what you write from then on. So the phone signs each start with the key it is paired by, for this place, provider and address, once. You aren't asked for Face ID, except with App Lock on.
+- **An address of your own** (a compatible endpoint) is added in Pi Roam: it needs its models written there too. Once it is there, its key can be replaced from the phone. The sheet names the address the key is used at, and a key typed for one is never used at another. Where a model of the provider has an address of its own, you sign in to it in Pi Roam, and the app says so.
+
+This keeps out who has a phone's access token, also with `"pages": true`: [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where providers can be added too, opens only for a phone that signs with its key. It does not keep out who holds the unlocked phone, a program running as your user on this computer, nor an agent that can write files there: Pi Roam also takes providers from its `models.json`.
 
 ## Changing files
 

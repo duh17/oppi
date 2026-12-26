@@ -123,6 +123,8 @@ final class SSHTerminalTextFieldCell: UICollectionViewListCell {
         textField.delegate = nil
         textField.accessibilityIdentifier = nil
         textField.accessibilityLabel = nil
+        // `configure` leaves a field that has the keyboard as it is: another row must not start with this one's text.
+        textField.text = nil
     }
 
     @objc private func changed() {

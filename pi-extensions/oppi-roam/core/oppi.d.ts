@@ -27,6 +27,13 @@ export declare function requireSharing(sharing: AiSharing | undefined, recipient
 export declare class AiSharingRequiredError extends Error {}
 export declare function sharingRefusal(error: AiSharingRequiredError): { error: string; code: string; sharingRequired: ModelRecipient };
 
+/** Whether a sign-in's page may be opened: https, or http on the computer itself. */
+export declare function isSafeAuthorizationUrl(value: string): boolean;
+/** The words a provider's sign-in program asks of whoever offers it, by Pi's id of the provider. */
+export declare function signInPresentationForProvider(provider: string): JsonRecord | undefined;
+/** Whether Add Provider lists a provider first, by Pi's id. */
+export declare function isSuggestedProvider(provider: string): boolean;
+
 export type Challenge = { nonce: string; audience: string; expiresAt: number };
 export type EnrollResult = {
   deviceId: string;

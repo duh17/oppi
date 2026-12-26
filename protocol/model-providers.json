@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
+    "description": "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local; a host with capabilities.providerSignIn adds signIn, needsSignIn, signInNote and adding) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.",
     "source": "server/src/shared/types/protocol.ts, server/src/provider-auth/types.ts",
     "modelCount": 4,
     "providerCount": 8
@@ -225,6 +225,7 @@
       "configuredAuth": {
         "source": "models_json_command"
       },
+      "signInNote": "Sign in to it on the computer: one of its models has another address.",
       "destination": {
         "kind": "network",
         "name": "proxy.lan"
@@ -260,6 +261,16 @@
       "destination": {
         "kind": "cloud",
         "name": "gateway.example.com"
+      },
+      "needsSignIn": true,
+      "signIn": {
+        "place": {
+          "id": "p_garden",
+          "title": "Garden"
+        },
+        "kind": "acme.providers.gateway",
+        "thing": "t_gateway",
+        "address": "https://gateway.example.com/v1"
       }
     }
   ],
@@ -296,6 +307,35 @@
             "label": "Voice"
           }
         ]
+      }
+    ]
+  },
+  "adding": {
+    "place": {
+      "id": "p_garden",
+      "title": "Garden"
+    },
+    "providers": [
+      {
+        "id": "openrouter",
+        "name": "OpenRouter",
+        "supportsApiKey": true,
+        "oauth": {
+          "flowType": "oauth",
+          "supportsServerBrowserLaunch": false,
+          "supportsPhoneBrowserLaunch": true,
+          "supportsManualCodeInput": true,
+          "mayPromptForInput": true
+        },
+        "authenticated": false,
+        "suggested": true,
+        "signIn": {
+          "place": {
+            "id": "p_garden",
+            "title": "Garden"
+          },
+          "kind": "acme.providers.openrouter"
+        }
       }
     ]
   }

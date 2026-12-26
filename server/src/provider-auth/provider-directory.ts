@@ -4,6 +4,7 @@
 import { resolveAsrProvider } from "../dictation-types.js";
 import { FISH_REALTIME_LABEL } from "../grok-live-voice.js";
 import { isLoopbackBaseUrl } from "../shared/provider-destination.js";
+import { isSuggestedProvider } from "../shared/suggested-providers.js";
 import { resolveTtsProvider } from "../speech-synthesis.js";
 import type { ServerConfig } from "../types.js";
 import type { VoiceBackendHealthEntry, VoiceBackendState } from "../voice-backend-health.js";
@@ -21,15 +22,6 @@ const TAGS: Record<ProviderCapabilityKind, ProviderCapabilityTag> = {
   classifier: { kind: "classifier", label: "Classifier" },
   voice: { kind: "voice", label: "Voice" },
 };
-
-/** The few providers Add Provider lists first, by name. */
-const SUGGESTED_PROVIDER_IDS = new Set([
-  "anthropic",
-  "openai-codex",
-  "openai",
-  "google",
-  "openrouter",
-]);
 
 /**
  * Providers Oppi's voice adapters serve by credential alone: xAI (speech to text, read aloud, Grok
@@ -102,7 +94,7 @@ export async function describeProviders(
       return {
         ...provider,
         ...(capabilities.length > 0 ? { capabilities } : {}),
-        ...(SUGGESTED_PROVIDER_IDS.has(provider.id) ? { suggested: true } : {}),
+        ...(isSuggestedProvider(provider.id) ? { suggested: true } : {}),
       };
     }),
     local: {

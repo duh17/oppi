@@ -215,6 +215,7 @@ struct ModelInfoCodableTests {
             let models: [ModelInfo]
             let providers: [ProviderAuthProviderStatus]
             let local: ProviderLocalSection
+            let adding: ProviderAdding
         }
 
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("model-providers.json"))
@@ -242,8 +243,20 @@ struct ModelInfoCodableTests {
         let command = try #require(fixture.providers.first { $0.id == "lan-proxy" })
         #expect(command.configuredAuth?.source == "models_json_command")
         #expect(command.endpointStatus == nil)
+        #expect(command.signInNote == "Sign in to it on the computer: one of its models has another address.")
         #expect(fixture.providers.first { $0.id == "lab-box" }?.endpointStatus?.isChecking == true)
         #expect(fixture.providers.first { $0.id == "gateway" }?.endpointStatus?.httpStatus == 401)
+
+        // From a host that has a sign-in signed for: what each is for, and what can be added where.
+        let gateway = try #require(fixture.providers.first { $0.id == "gateway" })
+        #expect(gateway.needsSignIn == true)
+        #expect(gateway.signIn == ProviderSignInTarget(
+            place: ProviderPlace(id: "p_garden", title: "Garden"), kind: "acme.providers.gateway",
+            thing: "t_gateway", address: "https://gateway.example.com/v1"
+        ))
+        #expect(omlxProvider.signIn == nil && omlxProvider.needsSignIn == nil)
+        #expect(fixture.adding.place.title == "Garden")
+        #expect(fixture.adding.providers.first?.signIn?.thing == nil)
 
         // What each connected provider offers, the suggestions, and the host's own machine.
         #expect(fixture.providers.first { $0.id == "openai" }?.capabilities?.map(\.label) == ["Chat", "Image", "Classifier", "Voice"])

@@ -21,7 +21,8 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         case linkUnavailable
         case instructions
         case option(String)
-        case input
+        /// A field for each question: none is ever drawn with what was typed for another.
+        case input(ProviderAuthFlowAttempt.Question?)
         case submit
         case progress
         case error
@@ -69,7 +70,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         self.onDone = onDone
         self.onCancel = onCancel
         super.init(
-            title: "Sign in to \(attempt.providerName)",
+            title: attempt.title ?? "Sign in to \(attempt.providerName)",
             listIdentifier: "server.modelProviders.signIn",
             headers: true, footers: true, dismissesKeyboardOnDrag: true
         )
@@ -183,7 +184,10 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     override func sections() -> [ListSection<Section, Item>] {
         let flow = attempt.flow
-        var summary: [Item] = [.value("Provider"), .value("Status")]
+        var summary: [Item] = [.value("Provider")]
+        if attempt.target != nil { summary.append(.value("Place")) }
+        if attempt.target?.address != nil { summary.append(.value("Address")) }
+        summary.append(.value("Status"))
         if attempt.serverId != visibleServerId() { summary.append(.value("Server")) }
         var sections: [ListSection<Section, Item>] = [ListSection(.summary, items: summary)]
 
@@ -192,17 +196,21 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             if auth.instructions?.isEmpty == false { items.append(.instructions) }
             sections.append(ListSection(.signIn, header: "Sign In", items: items))
         }
-        if flow.status == .awaitingPrompt, let prompt = flow.prompt {
+        // One the server no longer knows asks nothing.
+        let question = attempt.question
+        if question?.status == .awaitingPrompt, let prompt = flow.prompt {
             let items: [Item]
             if let options = prompt.options, !options.isEmpty {
                 items = Self.unique(options.map(\.id)).map(Item.option)
             } else {
-                items = [.input, .submit]
+                items = [.input(question), .submit]
             }
-            sections.append(ListSection(.prompt, header: prompt.message, items: items))
+            sections.append(ListSection(
+                .prompt, header: prompt.message, footer: prompt.secret == true ? keyFooter : nil, items: items
+            ))
         }
-        if flow.status == .awaitingManualCode {
-            sections.append(ListSection(.manualCode, header: "Authorization Code", items: [.input, .submit]))
+        if question?.status == .awaitingManualCode {
+            sections.append(ListSection(.manualCode, header: flow.prompt?.message ?? "Authorization Code", items: [.input(question), .submit]))
         }
         if flow.lastProgress?.isEmpty == false {
             sections.append(ListSection(.progress, header: "Progress", items: [.progress]))
@@ -219,6 +227,11 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         }
         sections.append(ListSection(.finish, items: [.finish]))
         return sections
+    }
+
+    /// Where a key goes, said under its field.
+    private var keyFooter: String {
+        String(localized: "The key goes straight to \(attempt.serverName) over the existing Oppi connection and is saved there, not on this device.")
     }
 
     /// The sign-in link, the question, the code, the progress, and the error
@@ -238,9 +251,9 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
         case .value: AnyHashable([AnyHashable(statusText), AnyHashable(attempt.serverName), AnyHashable(attempt.providerName)])
         case .openLink, .linkUnavailable: AnyHashable([AnyHashable(flow.auth?.url)])
         case .instructions: AnyHashable([AnyHashable(flow.auth?.instructions)])
-        case .option: AnyHashable([AnyHashable(isBusy), AnyHashable(flow.prompt?.options?.map(\.label))])
+        case .option: AnyHashable([AnyHashable(isBusy), AnyHashable(flow.prompt?.options?.map(\.label)), AnyHashable(attempt.question)])
         case .input: AnyHashable([AnyHashable(isBusy), AnyHashable(flow.status.rawValue), AnyHashable(flow.prompt?.placeholder)])
-        case .submit: AnyHashable([AnyHashable(canSubmit)])
+        case .submit: AnyHashable([AnyHashable(canSubmit), AnyHashable(attempt.question)])
         case .progress: AnyHashable([AnyHashable(flow.lastProgress)])
         case .error: AnyHashable([AnyHashable(flow.error)])
         case .refreshError: AnyHashable([AnyHashable(attempt.refreshError)])
@@ -257,8 +270,8 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     // MARK: - Rows
 
-    private lazy var field = UICollectionView.CellRegistration<SSHTerminalTextFieldCell, Item> { [weak self] cell, _, _ in
-        self?.configureInput(cell)
+    private lazy var field = UICollectionView.CellRegistration<SSHTerminalTextFieldCell, Item> { [weak self] cell, _, item in
+        if case .input(let question) = item { self?.configureInput(cell, for: question) }
     }
 
     // A registration must exist before the first row is dequeued.
@@ -267,13 +280,15 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
-        item == .input
-            ? collectionView.dequeueConfiguredReusableCell(using: field, for: indexPath, item: item)
-            : cardCell(for: item, at: indexPath)
+        if case .input = item {
+            return collectionView.dequeueConfiguredReusableCell(using: field, for: indexPath, item: item)
+        }
+        return cardCell(for: item, at: indexPath)
     }
 
-    private func configureInput(_ cell: SSHTerminalTextFieldCell) {
+    private func configureInput(_ cell: SSHTerminalTextFieldCell, for question: ProviderAuthFlowAttempt.Question?) {
         let isPrompt = attempt.flow.status == .awaitingPrompt
+        let isSecret = isPrompt && attempt.flow.prompt?.secret == true
         let palette = palette
         cell.configure(
             text: attempt.input,
@@ -281,12 +296,16 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
                 ? attempt.flow.prompt?.placeholder ?? "Enter response"
                 : "Paste authorization code or redirect URL",
             identifier: "server.modelProviders.signIn.input",
-            keyboard: isPrompt ? .default : .URL,
+            isSecure: isSecret,
+            keyboard: isSecret ? .asciiCapable : isPrompt ? .default : .URL,
+            // The key is no password of this device's: iOS must not offer to keep it. UIKit has no word for that, and
+            // guesses at a masked field with none; a one-time code is a masked one it doesn't store.
+            contentType: isSecret ? .oneTimeCode : nil,
             textColor: palette.ui.fg,
             enabled: !isBusy,
             returnKey: .go,
-            onReturn: { [weak self] in self?.submit() },
-            onChange: { [weak self] text in self?.attempt.input = text }
+            onReturn: { [weak self] in self?.submit(for: question) },
+            onChange: { [weak self] text in self?.attempt.type(text, for: question) }
         )
     }
 
@@ -299,6 +318,8 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             let value = switch title {
             case "Provider": attempt.providerName
             case "Status": statusText
+            case "Place": attempt.target?.place.title ?? ""
+            case "Address": attempt.target?.address ?? ""
             default: attempt.serverName
             }
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
@@ -325,15 +346,16 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             }
         case .option(let id):
             let label = flow.prompt?.options?.first { $0.id == id }?.label ?? id
+            let question = attempt.question
             ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.option.\(id)", label: label, enabled: !isBusy) { [weak self] in
-                guard let attempt = self?.attempt else { return }
-                Task { await attempt.submitPromptResponse(id) }
+                guard let attempt = self?.attempt, let question else { return }
+                Task { await attempt.submitPromptResponse(id, for: question) }
             }
             cell.contentConfiguration = Self.actionContent(label, color: isBusy ? palette.comment : palette.blue)
         case .submit:
-            let enabled = canSubmit
+            let enabled = canSubmit, question = attempt.question
             ListScreen.buttonRow(cell, identifier: "server.modelProviders.signIn.submit", label: "Submit", enabled: enabled) { [weak self] in
-                self?.submit()
+                self?.submit(for: question)
             }
             cell.contentConfiguration = Self.actionContent("Submit", color: enabled ? palette.blue : palette.comment)
         case .progress:
@@ -402,13 +424,13 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
 
     // MARK: - Actions
 
-    private func submit() {
-        guard canSubmit else { return }
+    private func submit(for question: ProviderAuthFlowAttempt.Question?) {
+        guard canSubmit, let question, question == attempt.question else { return }
         let attempt = attempt
+        let value = attempt.input
         view.endEditing(true)
-        if attempt.flow.status == .awaitingPrompt {
-            let value = attempt.input
-            Task { await attempt.submitPromptResponse(value) }
+        if question.status == .awaitingPrompt {
+            Task { await attempt.submitPromptResponse(value, for: question) }
         } else {
             Task { await attempt.submitManualCode() }
         }

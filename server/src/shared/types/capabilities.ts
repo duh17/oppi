@@ -199,3 +199,24 @@ export interface RequestApprovalsCapability {
 export interface ChatOffersCapability {
   version: 1;
 }
+
+/**
+ * Adding a model provider, and signing in again to one, by a client that signs for it (`capabilities.providerSignIn`):
+ * its access token alone starts none. It counts whatever `features.providerAuth` says, which such a host leaves `false`:
+ * an app from before this then offers no sign-in, instead of one that is refused. Signing out isn't offered.
+ * - `GET /provider-auth/status?signIn=1` answers each provider's `signIn` target and, with `endpoints=1`, what can be
+ *   added (`adding`). `place=<id>` asks for another place than Global.
+ * - `POST /provider-auth/challenge` takes `{ signIn, method }`, `method` being `oauth` or `api_key`, and answers
+ *   `{ nonce, person, expiresAt }`.
+ * - `POST /provider-auth/flows` takes `{ signIn, method, nonce, signature }` and answers `{ flow }`. The signature is by the
+ *   key the device is paired by (P-256, SHA-256, raw, base64url) over these lines, joined by a line feed:
+ *   `oppi-provider-sign-in-v1`, `add` or `again`, person, device, the host's identity fingerprint, place id, kind, thing or
+ *   `none`, method, address or `none`, nonce.
+ * - The other `/provider-auth/flows` routes are an Oppi server's, for the device that started the flow: its id is told to
+ *   nobody else. An API key is the answer to a question marked `secret`. An answer names its question (`prompt`).
+ * Oppi servers have none.
+ * @public
+ */
+export interface ProviderSignInCapability {
+  version: 1;
+}

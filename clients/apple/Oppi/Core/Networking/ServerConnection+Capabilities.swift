@@ -110,6 +110,8 @@ extension ServerConnection {
     func offers(_ feature: ServerFeature) -> Bool {
         serverCapabilities?.offers(feature) ?? true
     }
+    /// Whether a provider sign-in here is signed for with this device's key (`capabilities.providerSignIn`).
+    var signsProviderSignIn: Bool { serverCapabilities?.providerSignIn?.version ?? 0 >= 1 }
     /// Whether this server supports saved Agents (`capabilities.surfaces.agents`).
     var offersAgents: Bool { serverCapabilities?.offersAgents ?? !hasPlaces }
     /// Whether the app changes Agents here, and Pi beside them; else it only shows and starts them

@@ -18,6 +18,8 @@ import Testing
 /// - `fileEditingCapability(for:)`: a synchronous read of the capabilities `/server/info` recorded.
 /// - `openAgentScheduleRun`: Pi Roam's schedule plugin serves it, for the runs it gives an
 ///   `archivedSessionId`. The Oppi server sends none and has no such route (`AgentScheduleAPIClientTests`).
+/// - `startProviderAuthFlow(for:method:as:)`: only a server with `capabilities.providerSignIn` has its challenge
+///   route, and no Oppi server does (`ProviderSignInSigningTests`).
 /// - `uploadMetricKitPayload`, `uploadClientLogs`: both return before building a request unless
 ///   `TelemetrySettings.allowsRemoteDiagnosticsUpload` is on, which it is not under test.
 /// - `get`, `post`, `put`, `patch`, `delete` and their `as:` forms, `request` (five overloads),

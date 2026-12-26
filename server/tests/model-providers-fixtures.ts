@@ -1,7 +1,8 @@
 import resolvePath from "node:path";
 
-import { signInPresentationForProvider } from "../src/provider-auth/sign-in-presentation.js";
+import { signInPresentationForProvider } from "../src/shared/provider-sign-in-presentation.js";
 import type {
+  ProviderAdding,
   ProviderAuthProviderStatus,
   ProviderLocalSection,
 } from "../src/provider-auth/types.js";
@@ -10,7 +11,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/model-providers.json`: the shapes `GET /models`, `GET /provider-auth/status` (with
- * `?endpoints=1`, its `providers` with capability tags and suggestions, and `local`) answer,
+ * `?endpoints=1`, its `providers` with capability tags and suggestions, `local`, and what a host with
+ * `capabilities.providerSignIn` adds) answer,
  * including `destination { kind, name, forwardsTo? }` a model's `endpointHost`, and the `sideModels` plugins are set to use.
  *
  * Only this serializer defines the bytes. The server test rebuilds it in memory
@@ -21,13 +23,15 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const MODEL_PROVIDERS_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "model-providers.json");
 
 export const MODEL_PROVIDERS_FIXTURE_DESCRIPTION =
-  "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
+  "Canonical GET /models and GET /provider-auth/status (?endpoints=1 adds providers' capabilities and suggested, and local; a host with capabilities.providerSignIn adds signIn, needsSignIn, signInNote and adding) payloads including destination { kind: host | network | cloud, name, forwardsTo?: modelHost } each model's endpointHost, and sideModels. Built by server/tests/model-providers-fixtures.ts; server/tests/model-providers-fixtures.test.ts fails when the committed bytes differ, and Apple ModelCodableTests decodes every example.";
 
 export interface ModelProvidersFixturePayload {
   models: ModelInfo[];
   sideModels: SideModel[];
   providers: ProviderAuthProviderStatus[];
   local: ProviderLocalSection;
+  /** Only a host with `capabilities.providerSignIn` sends it, with `signIn` on what it offers. */
+  adding: ProviderAdding;
 }
 
 export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
@@ -173,6 +177,8 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         supportsApiKey: true,
         authenticated: true,
         configuredAuth: { source: "models_json_command" },
+        // From a host with `capabilities.providerSignIn`: why there is no `signIn`.
+        signInNote: "Sign in to it on the computer: one of its models has another address.",
         destination: { kind: "network", name: "proxy.lan" },
       },
       {
@@ -194,6 +200,14 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         credentialType: "api_key",
         endpointStatus: { state: "error", httpStatus: 401, checkedAt: 1_765_000_000_000 },
         destination: { kind: "cloud", name: "gateway.example.com" },
+        // From a host with `capabilities.providerSignIn`: what to sign in to again, and where its key goes.
+        needsSignIn: true,
+        signIn: {
+          place: { id: "p_garden", title: "Garden" },
+          kind: "acme.providers.gateway",
+          thing: "t_gateway",
+          address: "https://gateway.example.com/v1",
+        },
       },
     ],
     local: {
@@ -213,6 +227,26 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
           serves: ["Live Voice"],
           detail: "Fish Realtime is not running at http://127.0.0.1:7939 (connect ECONNREFUSED).",
           capabilities: [{ kind: "voice", label: "Voice" }],
+        },
+      ],
+    },
+    adding: {
+      place: { id: "p_garden", title: "Garden" },
+      providers: [
+        {
+          id: "openrouter",
+          name: "OpenRouter",
+          supportsApiKey: true,
+          oauth: {
+            flowType: "oauth",
+            supportsServerBrowserLaunch: false,
+            supportsPhoneBrowserLaunch: true,
+            supportsManualCodeInput: true,
+            mayPromptForInput: true,
+          },
+          authenticated: false,
+          suggested: true,
+          signIn: { place: { id: "p_garden", title: "Garden" }, kind: "acme.providers.openrouter" },
         },
       ],
     },

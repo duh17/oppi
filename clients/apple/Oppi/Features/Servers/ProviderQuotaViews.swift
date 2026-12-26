@@ -323,6 +323,8 @@ struct ProviderRowConfiguration: UIContentConfiguration {
     let hostLabel: String
     /// The row sits under the host's own machine ("On this Mac"), which already says where it runs.
     let inHostSection: Bool
+    /// The place the provider is in, where the page shows one place's and those above it.
+    let place: String?
 
     init(
         provider: ProviderAuthProviderStatus,
@@ -331,7 +333,8 @@ struct ProviderRowConfiguration: UIContentConfiguration {
         themeID: ThemeID,
         now: Date,
         hostLabel: String = "This server",
-        inHostSection: Bool = false
+        inHostSection: Bool = false,
+        place: String? = nil
     ) {
         self.provider = provider
         self.usage = usage
@@ -340,6 +343,7 @@ struct ProviderRowConfiguration: UIContentConfiguration {
         self.now = now
         self.hostLabel = hostLabel
         self.inHostSection = inHostSection
+        self.place = place
     }
 
     func makeContentView() -> UIView & UIContentView {
@@ -370,9 +374,9 @@ private final class ProviderRowContentView: UIView, UIContentView {
     private var textToTrailingConstraint: NSLayoutConstraint?
     private var onAction: (() -> Void)?
     private var iconKey: (provider: String, theme: ThemeID)?
-    /// The provider whose actions the button's menu carries. A reused view
+    /// The provider whose actions the button's menu carries, and what it is signed in to again as. A reused view
     /// shows other providers, so their menus are never kept for it.
-    private var menuProviderId: String?
+    private var menuSubject: AnyHashable?
 
     var configuration: UIContentConfiguration {
         didSet { apply() }
@@ -524,7 +528,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
                 providerTitle: provider.name,
                 hostLabel: configuration.hostLabel,
                 inHostSection: configuration.inHostSection
-            )
+            ) ?? configuration.place
             : nil
         UIView.performWithoutAnimation {
             credentialLabel.attributedText = credentialText
@@ -551,7 +555,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
                 identifier: "server.modelProviders.\(provider.id).capabilities"
             )
             Self.setHidden(tagsRow, (provider.capabilities ?? []).isEmpty)
-            applyAction(configuration.action, palette: palette, providerId: provider.id, name: provider.name)
+            applyAction(configuration.action, palette: palette, provider: provider)
         }
         applyUsage(configuration.usage, provider: provider, palette: palette, now: configuration.now)
         setNeedsLayout()
@@ -566,7 +570,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
     }
 
-    private func applyAction(_ action: ProviderRowAction, palette: ThemePalette, providerId: String, name: String) {
+    private func applyAction(_ action: ProviderRowAction, palette: ThemePalette, provider: ProviderAuthProviderStatus) {
+        let providerId = provider.id, name = provider.name
         onAction = nil
         let isBusy: Bool
         let showButton: Bool
@@ -574,11 +579,11 @@ private final class ProviderRowContentView: UIView, UIContentView {
         case .noAction:
             isBusy = false
             showButton = false
-            setMenu(nil, providerId: providerId)
+            setMenu(nil, for: provider)
         case .busy:
             isBusy = true
             showButton = false
-            setMenu(nil, providerId: providerId)
+            setMenu(nil, for: provider)
         case .menu(let menu):
             isBusy = false
             showButton = true
@@ -589,7 +594,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
             config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 0)
             actionButton.configuration = config
             actionButton.isEnabled = true
-            setMenu(menu, providerId: providerId)
+            setMenu(menu, for: provider)
             actionButton.showsMenuAsPrimaryAction = true
             actionButton.accessibilityLabel = "Manage \(name)"
             actionButton.accessibilityIdentifier = "server.modelProviders.\(providerId).manage"
@@ -608,7 +613,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
             }
             actionButton.configuration = config
             actionButton.isEnabled = enabled
-            setMenu(menu, providerId: providerId)
+            setMenu(menu, for: provider)
             actionButton.showsMenuAsPrimaryAction = menu != nil
             onAction = action
             actionButton.accessibilityLabel = "\(title), \(name)"
@@ -715,10 +720,17 @@ private final class ProviderRowContentView: UIView, UIContentView {
     /// The key's source, then the endpoint's live status: one line, green only for an endpoint that runs.
     static func credentialLine(_ provider: ProviderAuthProviderStatus, palette: ThemePalette) -> NSAttributedString? {
         guard let status = statusText(provider) else { return nil }
+        if provider.needsSignIn == true {
+            let words = provider.signInNote ?? String(localized: "Sign in again to use it")
+            return NSAttributedString(string: words, attributes: [.foregroundColor: palette.ui.orange])
+        }
         let line = NSMutableAttributedString(string: status, attributes: [.foregroundColor: palette.comment])
         if provider.authenticated, let endpoint = provider.endpointStatus {
             line.append(NSAttributedString(string: " · ", attributes: [.foregroundColor: palette.comment]))
             line.append(endpointText(endpoint, palette: palette))
+        }
+        if let note = provider.signInNote {
+            line.append(NSAttributedString(string: "\n\(note)", attributes: [.foregroundColor: palette.comment]))
         }
         return line
     }
@@ -770,14 +782,15 @@ private final class ProviderRowContentView: UIView, UIContentView {
 
     /// A usage refresh redraws the row, and replacing an open menu would close
     /// it. The menu stays only for the same provider with the same choices:
-    /// its actions capture that provider.
-    private func setMenu(_ menu: UIMenu?, providerId: String) {
-        guard menu == nil || menuProviderId != providerId || !Self.sameChoices(actionButton.menu, menu) else { return }
+    /// its actions capture that provider, and the address a sign-in is signed for.
+    private func setMenu(_ menu: UIMenu?, for provider: ProviderAuthProviderStatus) {
+        let subject = AnyHashable([AnyHashable(provider.id), AnyHashable(provider.signIn)])
+        guard menu == nil || menuSubject != subject || !Self.sameChoices(actionButton.menu, menu) else { return }
         actionButton.menu = menu
-        menuProviderId = menu == nil ? nil : providerId
+        menuSubject = menu == nil ? nil : subject
     }
 
-    /// Same titles and enablement: for one provider, the actions do the same thing.
+    /// Same titles and enablement: for one provider at one address, the actions do the same thing.
     static func sameChoices(_ lhs: UIMenu?, _ rhs: UIMenu?) -> Bool {
         func choices(_ menu: UIMenu?) -> [String]? {
             menu?.children.map { element in

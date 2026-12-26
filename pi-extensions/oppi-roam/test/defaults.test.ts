@@ -11,6 +11,7 @@ import { owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider 
 import { defaultsRoutes } from "../phone/defaults.ts";
 import { isGone } from "../phone/follow.ts";
 import { placesNow } from "../phone/places.ts";
+import { ProviderSignIns } from "../phone/provider-sign-in.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
@@ -68,7 +69,8 @@ const ask = (who: PagePerson, name: string, { place: at, body }: { place?: strin
   pi.as(who, (ctx) => {
     const asServer = (own: Ctx) => (work: (root: Ctx) => Promise<unknown>) => pi.server.host.root((root) => work(root as Ctx), own);
     const request = { query: new URLSearchParams(at ? { place: at } : {}), params: { workspace: at }, json: async () => body };
-    return defaultsRoutes(asServer as never)[name]!(request as never, ctx as Ctx);
+    const signingIn = new ProviderSignIns({ host: pi.server.host, kinds: pi.kinds.kinds, asServer } as never);
+    return { ...defaultsRoutes(asServer as never), ...signingIn.routes() }[name]!(request as never, ctx as Ctx);
   });
 const PUT = "PUT /workspaces/:workspace/session-defaults";
 

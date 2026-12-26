@@ -4,8 +4,8 @@ import Observation
 /// Provider sign-in calls for one flow. `APIClient` conforms; tests use a fake.
 protocol ProviderAuthFlowClient: Sendable {
     func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot
-    func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot
-    func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot
+    func submitProviderAuthPromptResponse(flowId: String, value: String, question: String?) async throws -> ProviderAuthFlowSnapshot
+    func submitProviderAuthManualCode(flowId: String, input: String, question: String?) async throws -> ProviderAuthFlowSnapshot
     func cancelProviderAuthFlow(flowId: String, reason: String?) async throws -> ProviderAuthFlowSnapshot
 }
 
@@ -139,6 +139,10 @@ final class ProviderAuthFlowAttempt {
     let providerName: String
     /// The provider's sign-in capabilities as its host reported them.
     let oauth: ProviderAuthOAuthCapabilities?
+    /// What the sheet is called; nil: "Sign in to" the provider.
+    let title: String?
+    /// Where the provider is or will be, and the address its key goes to; nil on a server without places.
+    let target: ProviderSignInTarget?
     private let client: any ProviderAuthFlowClient
     private let sleep: Sleep
 
@@ -149,8 +153,43 @@ final class ProviderAuthFlowAttempt {
     private(set) var isSubmitting = false
     /// Last failed poll. Polling keeps retrying; cleared by the next good read.
     private(set) var refreshError: String?
+    /// What was typed for `question` and not sent yet: it can be a key, so it never outlives its question.
     var input = ""
     var actionError: String?
+
+    /// What the sign-in waits for an answer to. Two that differ in anything are two: an answer is for one alone.
+    struct Question: Hashable, Sendable {
+        let status: ProviderAuthFlowSnapshot.Status
+        /// The server's name for it, where it has one.
+        let id: String?
+        let message: String?
+    }
+
+    var question: Question? {
+        guard !isGone, [.awaitingPrompt, .awaitingManualCode].contains(flow.status) else { return nil }
+        return Question(status: flow.status, id: flow.prompt?.id, message: flow.prompt?.message)
+    }
+
+    /// Text typed in the field of `asked`; one whose question is over changes nothing.
+    func type(_ text: String, for asked: Question?) {
+        if asked != nil, asked == question { input = text }
+    }
+
+    /// The one way a newer word of the server's is shown. What was typed for a question goes with it, and so does
+    /// a failure of its answer. Without a question before, `input` can be a browser's callback that came early: that
+    /// stays for the code the server asks for next, and for nothing else.
+    private func show(_ snapshot: ProviderAuthFlowSnapshot) {
+        let before = question
+        flow = snapshot
+        guard question != before || isSettled, before != nil || question?.status != .awaitingManualCode else { return }
+        input = ""
+        actionError = nil
+    }
+
+    private func showGone() {
+        isGone = true
+        input = ""
+    }
 
     private var pollTask: Task<Void, Never>?
     private var pollGeneration = 0
@@ -163,6 +202,8 @@ final class ProviderAuthFlowAttempt {
         serverName: String,
         providerName: String,
         oauth: ProviderAuthOAuthCapabilities? = nil,
+        title: String? = nil,
+        target: ProviderSignInTarget? = nil,
         sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
     ) {
         self.flow = flow
@@ -171,6 +212,8 @@ final class ProviderAuthFlowAttempt {
         self.serverName = serverName
         self.providerName = providerName
         self.oauth = oauth
+        self.title = title
+        self.target = target
         self.sleep = sleep
         logStep("started")
     }
@@ -222,7 +265,7 @@ final class ProviderAuthFlowAttempt {
                 } catch {
                     guard generation == self.pollGeneration else { return }
                     if Self.isNotFound(error) {
-                        self.isGone = true
+                        self.showGone()
                         self.logStep("gone from host", warning: true, flush: true)
                     } else {
                         failures += 1
@@ -248,39 +291,49 @@ final class ProviderAuthFlowAttempt {
     /// The sheet closed without Cancel Sign-In. Never cancels the server flow.
     /// Returns whether to keep the attempt reachable: true while it is still live.
     func sheetDismissed() -> Bool {
+        // What was typed and not sent goes with the sheet: it can be a key.
+        input = ""
         guard isSettled else { return true }
         stopPolling()
         return false
     }
 
-    func submitPromptResponse(_ value: String) async {
-        guard flow.status == .awaitingPrompt, !isSubmitting, !isCancelling else { return }
+    /// Sends `value` as the answer to `asked`, the question it was given for, and to no other that came since.
+    func submitPromptResponse(_ value: String, for asked: Question) async {
+        guard asked == question, asked.status == .awaitingPrompt, !isSubmitting, !isCancelling else { return }
         isSubmitting = true
         defer { isSubmitting = false }
         do {
-            let snapshot = try await client.submitProviderAuthPromptResponse(flowId: flow.flowId, value: value)
-            apply(snapshot)
-            input = ""
-            actionError = nil
+            let snapshot = try await client.submitProviderAuthPromptResponse(flowId: flow.flowId, value: value, question: asked.id)
+            answered(asked, with: snapshot)
         } catch {
+            guard asked == question else { return }
             actionError = "Failed to submit response: \(error.localizedDescription)"
         }
     }
 
     func submitManualCode() async {
         let code = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard flow.status == .awaitingManualCode, !code.isEmpty, !isSubmitting, !isCancelling else { return }
+        guard let asked = question, asked.status == .awaitingManualCode, !code.isEmpty, !isSubmitting, !isCancelling else { return }
         isSubmitting = true
         defer { isSubmitting = false }
         do {
             logStep("manual code submitted")
-            let snapshot = try await client.submitProviderAuthManualCode(flowId: flow.flowId, input: code)
-            apply(snapshot)
-            input = ""
-            actionError = nil
+            let snapshot = try await client.submitProviderAuthManualCode(flowId: flow.flowId, input: code, question: asked.id)
+            answered(asked, with: snapshot)
         } catch {
+            guard asked == question else { return }
             actionError = "Failed to submit code: \(error.localizedDescription)"
         }
+    }
+
+    /// The server took the answer to `asked`. A poll may have brought the next question first: what is typed for
+    /// that one stays.
+    private func answered(_ asked: Question, with snapshot: ProviderAuthFlowSnapshot) {
+        apply(snapshot)
+        guard question == nil || question == asked else { return }
+        input = ""
+        actionError = nil
     }
 
     /// Returns true once the server acknowledged the cancel, or no longer has the flow.
@@ -296,12 +349,12 @@ final class ProviderAuthFlowAttempt {
             let snapshot = try await client.cancelProviderAuthFlow(flowId: flow.flowId, reason: reason)
             stopPolling()
             // The cancel reply is the server's latest word (it may say `completed`).
-            if snapshot.flowId == flow.flowId { flow = snapshot }
+            if snapshot.flowId == flow.flowId { show(snapshot) }
             return true
         } catch {
             if Self.isNotFound(error) {
                 stopPolling()
-                isGone = true
+                showGone()
                 return true
             }
             actionError = "Failed to cancel login: \(error.localizedDescription)"
@@ -316,7 +369,7 @@ final class ProviderAuthFlowAttempt {
               !flow.status.isTerminal,
               snapshot.updatedAt >= flow.updatedAt else { return }
         let previous = flow.status
-        flow = snapshot
+        show(snapshot)
         guard snapshot.status != previous else { return }
         let failed = snapshot.status == .failed || snapshot.status == .expired
         logStep(

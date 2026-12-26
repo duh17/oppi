@@ -1,4 +1,5 @@
 import { HttpStatusError } from "../shared/http-status-error.js";
+import type { ProviderSignInPresentation } from "../shared/provider-sign-in-presentation.js";
 import type { ModelDestination } from "../shared/types/protocol.js";
 
 export type ProviderAuthLaunchMode = "server_browser" | "phone_browser" | "none";
@@ -27,6 +28,10 @@ export interface ProviderAuthPromptOption {
 
 export interface ProviderAuthPrompt {
   message: string;
+  /** Which question this is, from a host with `capabilities.providerSignIn`: its answer names it. */
+  id?: string;
+  /** The answer is a key or another secret: the client masks it. Only from such a host. */
+  secret?: boolean;
   placeholder?: string;
   allowEmpty?: boolean;
   options?: ProviderAuthPromptOption[];
@@ -45,26 +50,6 @@ export interface ProviderAuthFlowSnapshot {
   createdAt: number;
   updatedAt: number;
   expiresAt: number;
-}
-
-/**
- * Wording a provider's sign-in terms require wherever the sign-in is offered. Clients show
- * it as given and add only their own generic labels ("Got it", "Manage usage").
- */
-export interface ProviderSignInPresentation {
-  /** Title of the sign-in action, in place of the client's generic "Sign In". */
-  actionTitle: string;
-  /** Short line shown with the provider's models while it is signed in this way. */
-  planLabel?: string;
-  /** Shown once after the first sign-in, with the client's own "Got it" and "Manage usage". */
-  notice?: { title: string; message: string };
-  /** Page where the user manages the plan's usage limits. */
-  manageUsageUrl?: string;
-  /**
-   * Error codes the provider answers with when the plan's usage limit is reached; a chat error
-   * carrying one offers the usage page.
-   */
-  usageLimitErrorCodes?: string[];
 }
 
 export interface ProviderAuthOAuthCapabilities {
@@ -162,6 +147,33 @@ export interface ProviderLocalSection {
   services: ProviderLocalService[];
 }
 
+/** A place of a host with `capabilities.places`, by its id, and what people call it. */
+export interface ProviderPlace {
+  id: string;
+  title: string;
+}
+
+/**
+ * What a signed sign-in is for (`capabilities.providerSignIn`), as the host says it: the client shows `place` and
+ * `address` before it starts, and sends and signs all of it.
+ */
+export interface ProviderSignInTarget {
+  /** Where the provider is, or will be. */
+  place: ProviderPlace;
+  /** What the host calls providers of this sort. It means nothing to a client. */
+  kind: string;
+  /** The provider to sign in to again; absent: a new one is made. */
+  thing?: string;
+  /** Where its requests go, when that isn't the provider's own address. */
+  address?: string;
+}
+
+/** What Add Provider offers on a host with `capabilities.providerSignIn`, for a new provider in `place`. */
+export interface ProviderAdding {
+  place: ProviderPlace;
+  providers: ProviderAuthProviderStatus[];
+}
+
 /**
  * `GET /provider-auth/status`. A full Oppi server adds `local` and each provider's `capabilities`
  * and `suggested`; older servers and hosts that are not full Oppi servers leave them out, and the
@@ -170,6 +182,8 @@ export interface ProviderLocalSection {
 export interface ProviderAuthStatusResponse {
   providers: ProviderAuthProviderStatus[];
   local?: ProviderLocalSection;
+  /** Absent: Add Provider offers the `providers` that aren't connected, or this person may add none here. */
+  adding?: ProviderAdding;
 }
 
 export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {
@@ -188,6 +202,12 @@ export interface ProviderAuthProviderStatus extends ProviderAuthProviderInfo {
   capabilities?: ProviderCapabilityTag[];
   /** One of the few providers Add Provider suggests first. */
   suggested?: boolean;
+  /** What a sign-in here is for, on a host with `capabilities.providerSignIn`; absent where this person may not sign in. */
+  signIn?: ProviderSignInTarget;
+  /** Its sign-in stopped working: it needs a new one. */
+  needsSignIn?: boolean;
+  /** Why this person can't sign in to it from here and where they can, in a whole sentence. Beside it there is no `signIn`. */
+  signInNote?: string;
 }
 
 export function isTerminalProviderAuthStatus(status: ProviderAuthFlowStatus): boolean {

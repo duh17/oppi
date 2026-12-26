@@ -115,7 +115,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
     // MARK: Bars
 
     /// The name, over the places it is inside; a tap on it goes up to one of them, chooses the project's
-    /// icon, opens a terminal in its folder, or locks it.
+    /// icon, opens a terminal in its folder, shows the model providers in effect here, or locks it.
     private func showTitle(_ name: String, _ connection: ServerConnection) {
         let above = reading.tree?.value?.ancestors(of: place.placeId) ?? []
         var own: [UIMenuElement] = []
@@ -143,6 +143,15 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
             ) { [weak self] _ in self?.openTerminal() }
             terminal.accessibilityIdentifier = "serverPlace.terminal"
             own.append(terminal)
+        }
+        if connection.signsProviderSignIn {
+            let destination = HostSwitcherDestination.modelProviders
+            let providers = UIAction(title: destination.title, image: UIImage(systemName: destination.systemImage)) { [weak self] _ in
+                guard let self else { return }
+                root.navigation.open(.page(.modelProviders(ModelProvidersNavTarget(serverId: place.serverId, placeId: place.placeId))))
+            }
+            providers.accessibilityIdentifier = "serverPlace.providers"
+            own.append(providers)
         }
         showTitle(name, above: above, menu: own.isEmpty ? places : [UIMenu(options: .displayInline, children: places)] + own)
     }

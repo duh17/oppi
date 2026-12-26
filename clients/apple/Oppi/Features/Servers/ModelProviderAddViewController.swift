@@ -8,12 +8,14 @@ import UIKit
 final class ModelProviderAddViewController: ListScreenController<
     ModelProviderAddViewController.Section, ModelProviderAddViewController.Item
 > {
-    enum Section: Hashable, Sendable { case suggested, all }
+    enum Section: Hashable, Sendable { case place, suggested, all }
 
     enum Item: Hashable, Sendable {
         case provider(String)
         /// Nothing left to connect.
         case allConnected
+        /// Where the new provider goes.
+        case place
     }
 
     /// What the sheet lists, read from the page each pass.
@@ -21,6 +23,8 @@ final class ModelProviderAddViewController: ListScreenController<
         /// The providers not connected yet.
         var providers: [ProviderAuthProviderStatus]
         var hostLabel: String
+        /// Where a new provider goes, on a server with places.
+        var place: ProviderPlace?
     }
 
     /// The rows of each section for `query`: the suggested providers (as the host flags them) and
@@ -96,6 +100,12 @@ final class ModelProviderAddViewController: ListScreenController<
         let model = model()
         let groups = Self.groups(providers: model.providers, query: query)
         var sections: [ListSection<Section, Item>] = []
+        // Where it goes, above whatever is offered; a search that finds nothing says only that.
+        if let place = model.place, !(groups.suggested.isEmpty && groups.all.isEmpty) {
+            sections.append(ListSection(
+                .place, footer: String(localized: "Sessions in \(place.title), and in the projects inside it, can use it."), items: [.place]
+            ))
+        }
         if !groups.suggested.isEmpty {
             sections.append(ListSection(.suggested, header: String(localized: "Suggested"), items: groups.suggested.map(Item.provider)))
         }
@@ -124,6 +134,8 @@ final class ModelProviderAddViewController: ListScreenController<
                                 AnyHashable(provider.supportsApiKey), AnyHashable(enabled), AnyHashable(model.hostLabel)])
         case .allConnected:
             return AnyHashable(0)
+        case .place:
+            return AnyHashable(model.place)
         }
     }
 
@@ -170,6 +182,11 @@ final class ModelProviderAddViewController: ListScreenController<
             content.text = String(localized: "All providers are currently connected")
             content.textProperties.color = palette.ui.comment
             cell.contentConfiguration = content
+        case .place:
+            ListScreen.staticRow(cell, identifier: "server.modelProviders.add.place")
+            cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
+                ControlRowViews.valueRow(String(localized: "Add to"), model.place?.title ?? "", palette: palette, style: .body)
+            }
         }
     }
 }

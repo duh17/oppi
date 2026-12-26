@@ -7,7 +7,8 @@ import Testing
 private func flowSnapshot(
     id: String = "pa_1",
     status: ProviderAuthFlowSnapshot.Status,
-    updatedAt: Double
+    updatedAt: Double,
+    prompt: ProviderAuthFlowSnapshot.Prompt? = nil
 ) -> ProviderAuthFlowSnapshot {
     ProviderAuthFlowSnapshot(
         flowId: id,
@@ -16,7 +17,7 @@ private func flowSnapshot(
         launchMode: .phoneBrowser,
         status: status,
         auth: nil,
-        prompt: nil,
+        prompt: prompt,
         lastProgress: nil,
         error: nil,
         createdAt: 0,
@@ -29,12 +30,15 @@ private func flowSnapshot(
 private actor ScriptedProviderAuthClient: ProviderAuthFlowClient {
     enum Call: Equatable {
         case get(String)
+        case answer(String, to: String?)
         case manualCode(String, String)
         case cancel(String)
     }
 
     private(set) var calls: [Call] = []
     private var pendingGets: [CheckedContinuation<ProviderAuthFlowSnapshot, Error>] = []
+    private var holdsAnswers = true
+    private var pendingAnswers: [CheckedContinuation<ProviderAuthFlowSnapshot, Error>] = []
     private let cancelResult: Result<ProviderAuthFlowSnapshot, Error>
 
     init(cancelResult: Result<ProviderAuthFlowSnapshot, Error>) {
@@ -42,6 +46,13 @@ private actor ScriptedProviderAuthClient: ProviderAuthFlowClient {
     }
 
     var pendingGetCount: Int { pendingGets.count }
+    var pendingAnswerCount: Int { pendingAnswers.count }
+
+    /// Answers the one sent; a later one fails at once, so a test that sends one too many ends.
+    func reply(with result: Result<ProviderAuthFlowSnapshot, Error>) {
+        holdsAnswers = false
+        pendingAnswers.removeFirst().resume(with: result)
+    }
 
     func answerGet(_ index: Int, with result: Result<ProviderAuthFlowSnapshot, Error>) {
         pendingGets.remove(at: index).resume(with: result)
@@ -52,11 +63,13 @@ private actor ScriptedProviderAuthClient: ProviderAuthFlowClient {
         return try await withCheckedThrowingContinuation { pendingGets.append($0) }
     }
 
-    func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
-        throw APIError.invalidResponse
+    func submitProviderAuthPromptResponse(flowId: String, value: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
+        calls.append(.answer(value, to: question))
+        guard holdsAnswers else { throw URLError(.networkConnectionLost) }
+        return try await withCheckedThrowingContinuation { pendingAnswers.append($0) }
     }
 
-    func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+    func submitProviderAuthManualCode(flowId: String, input: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
         calls.append(.manualCode(flowId, input))
         return flowSnapshot(id: flowId, status: .awaitingExternal, updatedAt: 5)
     }
@@ -82,10 +95,11 @@ private func eventually(_ condition: () async -> Bool) async throws {
 struct ProviderAuthFlowAttemptTests {
     private func makeAttempt(
         client: ScriptedProviderAuthClient,
+        flow: ProviderAuthFlowSnapshot = flowSnapshot(status: .awaitingManualCode, updatedAt: 1),
         sleep: @escaping ProviderAuthFlowAttempt.Sleep = { _ in try await Task.sleep(for: .seconds(3_600)) }
     ) -> ProviderAuthFlowAttempt {
         ProviderAuthFlowAttempt(
-            flow: flowSnapshot(status: .awaitingManualCode, updatedAt: 1),
+            flow: flow,
             client: client,
             serverId: "server-a",
             serverName: "Studio",
@@ -107,6 +121,107 @@ struct ProviderAuthFlowAttemptTests {
         #expect(await starter.calls == [.manualCode("pa_1", "pasted-code"), .cancel("pa_1")])
         #expect(attempt.flow.status == .cancelled)
         #expect(attempt.isSettled)
+    }
+
+    // MARK: What is typed is for one question
+
+    private static func asks(_ id: String, _ message: String, secret: Bool = false, updatedAt: Double) -> ProviderAuthFlowSnapshot {
+        flowSnapshot(
+            status: .awaitingPrompt, updatedAt: updatedAt,
+            prompt: .init(message: message, placeholder: nil, allowEmpty: true, options: nil, id: id, secret: secret)
+        )
+    }
+    private static let key = "a made-up key"
+    private static let asksForKey = asks("q-1", "Key", secret: true, updatedAt: 1)
+    private static let asksForAccount = asks("q-2", "Account", updatedAt: 2)
+
+    /// The server has the key, its reply is lost, and the next question is one everybody can read.
+    @Test func aKeyWhoseReplyIsLostNeverStandsInTheNextQuestionsField() async throws {
+        let client = ScriptedProviderAuthClient(cancelResult: .failure(APIError.invalidResponse))
+        let attempt = makeAttempt(client: client, flow: Self.asksForKey, sleep: { _ in })
+        let forKey = try #require(attempt.question)
+        attempt.type(Self.key, for: forKey)
+        #expect(attempt.input == Self.key)
+        let sent = Task { await attempt.submitPromptResponse(attempt.input, for: forKey) }
+        try await eventually { await client.pendingAnswerCount == 1 }
+        await client.reply(with: .failure(URLError(.networkConnectionLost)))
+        await sent.value
+        #expect(attempt.input == Self.key, "it can be sent again to the same question")
+        #expect(attempt.actionError != nil)
+
+        attempt.startPolling()
+        try await eventually { await client.pendingGetCount == 1 }
+        await client.answerGet(0, with: .success(Self.asksForAccount))
+        try await eventually { attempt.flow.prompt?.id == "q-2" }
+        attempt.stopPolling()
+        #expect(attempt.input.isEmpty)
+        #expect(attempt.actionError == nil, "the answer did arrive")
+
+        // What the key's field still says, or a tap from before, is no answer to this one.
+        attempt.type(Self.key, for: forKey)
+        #expect(attempt.input.isEmpty)
+        await attempt.submitPromptResponse(Self.key, for: forKey)
+        #expect(await client.calls.filter { $0 != .get("pa_1") } == [.answer(Self.key, to: "q-1")])
+    }
+
+    /// A poll brings the next question while the answer to the first is still out, whatever becomes of that.
+    @Test(arguments: [true, false])
+    func anAnswersReplyLeavesTheNextQuestionsTextAlone(arrives: Bool) async throws {
+        let client = ScriptedProviderAuthClient(cancelResult: .failure(APIError.invalidResponse))
+        let attempt = makeAttempt(client: client, flow: Self.asksForKey)
+        let forKey = try #require(attempt.question)
+        attempt.type(Self.key, for: forKey)
+        let sent = Task { await attempt.submitPromptResponse(Self.key, for: forKey) }
+        try await eventually { await client.pendingAnswerCount == 1 }
+        attempt.startPolling()
+        try await eventually { await client.pendingGetCount == 1 }
+        await client.answerGet(0, with: .success(Self.asksForAccount))
+        try await eventually { attempt.flow.prompt?.id == "q-2" }
+        attempt.stopPolling()
+        #expect(attempt.input.isEmpty)
+        attempt.type("acorn", for: attempt.question)
+        await client.reply(with: arrives ? .success(Self.asksForAccount) : .failure(URLError(.timedOut)))
+        await sent.value
+        #expect(attempt.input == "acorn")
+        #expect(attempt.actionError == nil)
+    }
+
+    @Test(arguments: [ProviderAuthFlowSnapshot.Status.completed, .failed, .cancelled, .expired, nil])
+    func whatIsTypedEndsWithTheSignIn(as end: ProviderAuthFlowSnapshot.Status?) async throws {
+        let client = ScriptedProviderAuthClient(cancelResult: .failure(APIError.invalidResponse))
+        let attempt = makeAttempt(client: client, flow: Self.asksForKey)
+        attempt.type(Self.key, for: attempt.question)
+        attempt.startPolling()
+        try await eventually { await client.pendingGetCount == 1 }
+        await client.answerGet(0, with: end.map { .success(flowSnapshot(status: $0, updatedAt: 2)) }
+            ?? .failure(APIError.server(status: 404, message: "Flow not found")))
+        try await eventually { attempt.isSettled }
+        #expect(attempt.input.isEmpty)
+        #expect(attempt.question == nil)
+        attempt.type(Self.key, for: attempt.question)
+        #expect(attempt.input.isEmpty, "nothing is asked any more")
+    }
+
+    @Test func cancelingForgetsWhatIsTyped() async throws {
+        let client = ScriptedProviderAuthClient(cancelResult: .success(flowSnapshot(status: .cancelled, updatedAt: 9)))
+        let attempt = makeAttempt(client: client, flow: Self.asksForKey)
+        attempt.type(Self.key, for: attempt.question)
+        #expect(await attempt.cancel(reason: "Cancelled by user"))
+        #expect(attempt.input.isEmpty)
+    }
+
+    /// The browser can be back before the server asks for its code.
+    @Test(arguments: [true, false])
+    func anEarlyCallbackWaitsForTheCodeAlone(isCode: Bool) async throws {
+        let client = ScriptedProviderAuthClient(cancelResult: .failure(APIError.invalidResponse))
+        let attempt = makeAttempt(client: client, flow: flowSnapshot(status: .awaitingExternal, updatedAt: 1))
+        attempt.input = "orchard://back"
+        attempt.startPolling()
+        try await eventually { await client.pendingGetCount == 1 }
+        await client.answerGet(0, with: .success(isCode ? flowSnapshot(status: .awaitingManualCode, updatedAt: 2) : Self.asksForAccount))
+        try await eventually { attempt.question != nil }
+        attempt.stopPolling()
+        #expect(attempt.input == (isCode ? "orchard://back" : ""))
     }
 
     @Test func dismissingALiveSheetKeepsTheLoginAndPolling() async throws {

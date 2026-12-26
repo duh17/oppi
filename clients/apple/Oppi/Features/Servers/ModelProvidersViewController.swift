@@ -13,6 +13,11 @@ import UIKit
 /// providers up outside Oppi: the page lists the connected ones with their usage,
 /// offers no Add Provider, sign-in or sign-out, and says why in one line.
 ///
+/// A server that has each sign-in signed for (`capabilities.providerSignIn`) says what each provider can be
+/// signed in to again as, and what Add Provider offers, where: the place shows there and in every sheet.
+/// Opened for a project (`ModelProvidersNavTarget.placeId`), the page has the providers in effect there, and
+/// while that project is locked it shows the lock's cover alone: no sheet of its stays, and nothing loads or starts.
+///
 /// Usage reloads on appearance, pull to refresh, a return to the foreground,
 /// and after a credential change, so the even-pace tick on each bar reflects
 /// the current time.
@@ -63,6 +68,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     let root: AppRootEnvironment
     let aiConsent: AISharingConsent
+    private var lockCover: ScopedLockCoverViewController?
     private var switcher: SessionListServerSwitcher?
     private var foregroundObserver: NSObjectProtocol?
 
@@ -72,6 +78,10 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
     /// What runs on the host's own machine, as the host words it; nil from an older host.
     private(set) var local: ProviderLocalSection? {
+        didSet { setNeedsUpdateProperties() }
+    }
+    /// What Add Provider offers and where, as such a server says it; nil from every other.
+    private var adding: ProviderAdding? {
         didSet { setNeedsUpdateProperties() }
     }
     private var setupState: ProviderSetupState = .unknown {
@@ -192,14 +202,36 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             reloadIfVisible(serverId: attempt.serverId)
         }
         attemptWasSettled = settled
+        let locked = isLocked
+        if locked, lockCover == nil {
+            // Its sheet sits over the cover. A sign-in already started stays the server's, unwatched, and can be
+            // returned to after the unlock; the other sheets go with the page's rows.
+            flowAttempt?.stopPolling()
+            if let flowSheet { Router.finish(flowSheet) }
+        }
+        let isUnlocked = !locked && lockCover != nil && viewIfLoaded?.window != nil
         addSheet?.refresh()
         super.updateProperties()
+        lockCover = ScopedLockCoverViewController.sync(
+            lockCover, locked: locked, over: self, target: lockTarget, title: placeTitle ?? navigationItem.subtitle ?? String(localized: "Project")
+        )
+        if isUnlocked { resumeFlowPollingIfLive() }
     }
+
+    // MARK: - Lock
+
+    private var lockTarget: ScopedLockTarget { .workspace(serverId: target.serverId, workspaceId: target.placeId ?? "") }
+
+    /// The project the page is for is locked now.
+    private var isLocked: Bool { placeId != nil && ScopedLockService.shared.isLocked(lockTarget) }
+
+    /// The project's name, as the server's tree has it: it is all a locked one shows.
+    private var placeTitle: String? { placeId.flatMap { loadConnection()?.heldPlaceTree?.value?[$0]?.title } }
 
     override var loadPolicy: LoadPolicy { .eachAppearance }
 
-    /// The visible server: it owns the providers and the usage.
-    override func loadSubject() -> AnyHashable? { AnyHashable(server?.id) }
+    /// The visible server: it owns the providers and the usage. A lock drops them, and its end loads them again.
+    override func loadSubject() -> AnyHashable? { AnyHashable([AnyHashable(server?.id), AnyHashable(isLocked)]) }
 
     /// The visible server's connection: the base reloads the page by itself when it
     /// installs an API client again after a rebuild.
@@ -213,6 +245,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     override func subjectDidChange() {
         statuses = []
         local = nil
+        adding = nil
         setupState = .unknown
         quotas = nil
         quotaReadFailed = false
@@ -259,11 +292,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     /// a newer one replaced it) leaves the providers it had, which are hidden
     /// with the failure and kept for the retry.
     override func load() async throws {
-        guard let serverId = server?.id else { return }
+        guard let serverId = server?.id, !isLocked else { return }
         quotaTask?.cancel()
         guard let client = await coordinator.apiClientReady(for: serverId) else {
             throw noConnectionFailure()
         }
+        guard !isLocked else { return }
         // Usage is provider round-trips on the server, often seconds: it loads
         // beside the providers and fills in when it lands, so the load (and a
         // pull to refresh) ends with the providers. A read that fails keeps the
@@ -271,18 +305,20 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         let usage = Task { try? await client.fetchProviderQuotas() }
         let page: ProviderAuthStatusResponse
         do {
-            page = try await client.providersPageStatus()
+            page = try await client.providersPageStatus(placeId: placeId)
         } catch {
             usage.cancel()
             throw error
         }
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, !isLocked else {
             usage.cancel()
             return
         }
         let loaded = page.providers
         statuses = loaded
         local = page.local
+        adding = page.adding
+        navigationItem.subtitle = placeId.flatMap { _ in page.adding?.place.title ?? placeTitle }
         setupState = ProviderSetupState(providerStatuses: loaded)
         // The host answers `checking` rather than hold the list for a slow endpoint; its probe
         // ends within seconds, so one reload then shows the result.
@@ -326,8 +362,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         Self.providerGroups(statuses: statuses, local: local)
     }
 
-    /// The providers Add Provider lists: those not connected yet.
+    /// The project whose providers the page shows; nil for the whole server, and once another server is visible.
+    private var placeId: String? { server?.id == target.serverId ? target.placeId : nil }
+
+    /// The providers Add Provider lists: those not connected yet, or what the server says can be added.
     private var addableProviders: [ProviderAuthProviderStatus] {
+        if signsSignIn { return adding?.providers ?? [] }
         let ids = Set(groups.addable)
         return statuses.filter { ids.contains($0.id) }
     }
@@ -345,15 +385,22 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         flowAttempt.map { !$0.isSettled } ?? false
     }
 
-    /// The visible server takes sign-ins, keys, and sign-outs (`ServerFeature.providerAuth`); on
-    /// until its capabilities load.
-    var signInOn: Bool {
-        loadConnection()?.offers(.providerAuth) ?? true
-    }
+    /// The visible server takes sign-ins and keys; on until its capabilities load.
+    var signInOn: Bool { signsSignIn || signOutOn }
+
+    /// Add Provider has something to offer. A server that has sign-ins signed for says what; nothing, where this
+    /// person may add none.
+    private var offersAdding: Bool { signsSignIn ? adding != nil : signInOn }
+
+    /// Each sign-in there is signed for by this device (`capabilities.providerSignIn`).
+    private var signsSignIn: Bool { loadConnection()?.signsProviderSignIn ?? false }
+
+    /// The server takes sign-ins, keys and sign-outs by this device's access alone (`ServerFeature.providerAuth`).
+    private var signOutOn: Bool { loadConnection()?.offers(.providerAuth) ?? true }
 
     override func sections() -> [ListSection<Section, Item>] {
-        // Without a server there is nothing to list: the page is its state.
-        guard server != nil else { return [] }
+        // Without a server there is nothing to list: the page is its state. Locked, it is the cover.
+        guard server != nil, !isLocked else { return [] }
         var sections: [ListSection<Section, Item>] = []
         if flowAttempt != nil, flowSheet == nil {
             sections.append(ListSection(.signInAttempt, items: [.signInAttempt]))
@@ -370,12 +417,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             }
             if !groups.connected.isEmpty {
                 sections.append(folding(.connected, header: String(localized: "Connected"), footer: connectedFooterText, items: groups.connected))
-            } else if signInOn, !connectsModels {
+            } else if offersAdding, !connectsModels {
                 // No model provider connected anywhere: the first step, in place of the group.
                 sections.append(ListSection(.connected, header: String(localized: "Connected"), items: [.onboarding]))
             }
             // Add Provider right under what is connected, before the host's machine.
-            sections.append(signInOn
+            sections.append(offersAdding
                 ? ListSection(.addProvider, items: [.addProvider])
                 : ListSection(.signInOff, items: [.signInOff]))
             if let local, !groups.local.isEmpty {
@@ -458,12 +505,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(local != nil),
                 AnyHashable(usage(for: provider)),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
-                AnyHashable(signInOn),
+                AnyHashable(signInOn), AnyHashable(provider.signIn), AnyHashable(provider.needsSignIn), AnyHashable(provider.signInNote),
             ])
         case .localService(let id):
             return AnyHashable(local?.services.first { $0.id == id })
         case .addProvider:
-            return AnyHashable(addableProviders.count)
+            return AnyHashable([AnyHashable(addableProviders.count), AnyHashable(adding?.place)])
         case .error:
             return AnyHashable([AnyHashable(errorMessage)])
         case .onboarding:
@@ -475,6 +522,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     /// Where this server's providers are set up: a server with places does it itself, by its own name.
     private var signInOffMessage: String {
+        if signsSignIn { return String(localized: "Your role here doesn\u{2019}t let you add a provider.") }
         guard let connection = loadConnection(), connection.hasPlaces else {
             return String(localized: "Provider sign-in is off on this server. Its providers are set up outside Oppi.")
         }
@@ -537,7 +585,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 themeID: root.themeStore.activeThemeID,
                 now: Date(),
                 hostLabel: hostLabel,
-                inHostSection: local != nil
+                inHostSection: local != nil,
+                place: placeId == nil ? nil : provider.signIn?.place.title
             )
         case .localService(let id):
             configureLocalServiceRow(cell, id: id, palette: palette)
@@ -610,10 +659,18 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             title: signInTitle,
             attributes: hasLiveSignIn ? .disabled : []
         ) { [weak self] _ in perform { self?.askWhereToSignIn(provider) } }
-        let apiKey = UIAction(title: provider.apiKeyActionTitle) { [weak self] _ in
-            perform { self?.presentAPIKeyEditor(for: provider) }
+        // A key that is signed for is a sign-in like any other, one at a time: the server asks for it, and for
+        // whatever else that provider wants to know.
+        let asksForKey = signsSignIn
+        let setKey: @MainActor () -> Void = { [weak self] in
+            guard asksForKey else { self?.presentAPIKeyEditor(for: provider); return }
+            self?.startFlow(provider, launchMode: .phoneBrowser, method: .apiKey)
         }
-        if provider.authenticated {
+        let apiKey = UIAction(
+            title: provider.apiKeyActionTitle,
+            attributes: asksForKey && hasLiveSignIn ? .disabled : []
+        ) { _ in perform(setKey) }
+        if provider.authenticated, provider.needsSignIn != true {
             var items: [UIMenuElement] = []
             if provider.oauth != nil { items.append(signIn) }
             if provider.supportsApiKey { items.append(apiKey) }
@@ -623,7 +680,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 })
             }
             // Only a stored credential can be removed; a key from the host's configuration stays there.
-            if provider.credentialType != nil {
+            if signOutOn, provider.credentialType != nil {
                 items.append(UIAction(title: "Sign Out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"), attributes: .destructive) { [weak self] _ in
                     self?.confirmSignOut(provider)
                 })
@@ -642,10 +699,9 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             }
         }
         if provider.supportsApiKey {
-            return .connect(title: apiKey.title, enabled: idle, menu: nil) { [weak self] in
-                perform { self?.presentAPIKeyEditor(for: provider) }
-            }
+            return .connect(title: apiKey.title, enabled: idle && !(asksForKey && hasLiveSignIn), menu: nil) { perform(setKey) }
         }
+        if signsSignIn { return .noAction }
         return .connect(title: "Connect", enabled: false, menu: nil, action: nil)
     }
 
@@ -655,7 +711,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         let title = String(localized: "Add Provider")
         let count = addableProviders.count
         let providersText = count == 1 ? String(localized: "1 provider") : String(localized: "\(count) providers")
-        let detail = providersText
+        let detail = adding.map { String(localized: "\(providersText) for \($0.place.title)") } ?? providersText
         ListScreen.buttonRow(cell, identifier: "server.modelProviders.addProvider", label: title, value: detail) { [weak self] in
             self?.presentAddProvider()
         }
@@ -664,12 +720,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     /// Add Provider over this page: a provider's action there closes the sheet, then runs here.
     func presentAddProvider() {
+        guard !isLocked else { return }
         guard addSheet?.navigationController?.presentingViewController == nil else { return }
         let sheet = ModelProviderAddViewController(
             root: root,
             model: { [weak self] in
                 guard let self else { return .init(providers: [], hostLabel: "") }
-                return .init(providers: addableProviders, hostLabel: hostLabel)
+                return .init(providers: addableProviders, hostLabel: hostLabel, place: adding?.place)
             },
             action: { [weak self] provider, sheet in
                 self?.rowAction(for: provider) { [weak sheet] run in
@@ -845,9 +902,20 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     // MARK: - Sign-in flow
 
-    private func startFlow(_ provider: ProviderAuthProviderStatus, launchMode: ProviderAuthFlowSnapshot.LaunchMode) {
+    private func startFlow(
+        _ provider: ProviderAuthProviderStatus,
+        launchMode: ProviderAuthFlowSnapshot.LaunchMode,
+        method: ProviderSignInMethod = .oauth
+    ) {
+        guard !isLocked else { return }
         guard !hasLiveSignIn, let server, let api = apiClient() else {
             if !hasLiveSignIn { errorMessage = "Invalid server address" }
+            return
+        }
+        let target = signsSignIn ? provider.signIn : nil
+        let signer = target == nil ? nil : loadConnection()?.deviceSigner
+        if signsSignIn, signer == nil {
+            errorMessage = String(localized: "This device can\u{2019}t sign in to providers there. Pair it again.")
             return
         }
         actionInFlightId = provider.id
@@ -855,9 +923,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             defer { self?.actionInFlightId = nil }
             guard await AppLockService.shared.authorizeProtectedAction(
                 reason: String(localized: "Sign in to \(provider.name)")
-            ) else { return }
+            ), self?.isLocked == false else { return }
             do {
-                let flow = try await api.startProviderAuthFlow(providerId: provider.id, launchMode: launchMode)
+                let flow = if let target, let signer {
+                    try await api.startProviderAuthFlow(for: target, method: method, as: signer)
+                } else {
+                    try await api.startProviderAuthFlow(providerId: provider.id, launchMode: launchMode)
+                }
                 guard let self else { return }
                 flowAttempt?.stopPolling()
                 let attempt = ProviderAuthFlowAttempt(
@@ -866,12 +938,14 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                     serverId: server.id,
                     serverName: server.name,
                     providerName: provider.name,
-                    oauth: provider.oauth
+                    oauth: provider.oauth,
+                    title: method == .apiKey ? provider.apiKeyActionTitle : nil,
+                    target: target
                 )
                 attemptWasSettled = false
                 flowAttempt = attempt
                 errorMessage = nil
-                attempt.startPolling()
+                resumeFlowPollingIfLive()
                 presentFlowSheet()
             } catch {
                 self?.errorMessage = "Failed to start login: \(error.localizedDescription)"
@@ -880,7 +954,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     private func presentFlowSheet() {
-        guard let attempt = flowAttempt, flowSheet == nil else { return }
+        guard let attempt = flowAttempt, flowSheet == nil, !isLocked else { return }
         let sheet = ProviderSignInViewController(
             attempt: attempt,
             root: root,
@@ -895,7 +969,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     private func resumeFlowPollingIfLive() {
-        guard let attempt = flowAttempt, !attempt.isSettled else { return }
+        guard let attempt = flowAttempt, !attempt.isSettled, !isLocked else { return }
         attempt.startPolling()
     }
 

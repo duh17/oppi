@@ -238,10 +238,10 @@ struct ModelProvidersPageTests {
             func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot {
                 throw APIError.invalidResponse
             }
-            func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+            func submitProviderAuthPromptResponse(flowId: String, value: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
                 throw APIError.invalidResponse
             }
-            func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+            func submitProviderAuthManualCode(flowId: String, input: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
                 submittedManualCodes.append(input)
                 return ProviderAuthFlowSnapshot(
                     flowId: flowId,
@@ -428,10 +428,10 @@ struct ModelProvidersPageTests {
             func getProviderAuthFlow(flowId: String) async throws -> ProviderAuthFlowSnapshot {
                 throw APIError.invalidResponse
             }
-            func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+            func submitProviderAuthPromptResponse(flowId: String, value: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
                 throw APIError.invalidResponse
             }
-            func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+            func submitProviderAuthManualCode(flowId: String, input: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
                 submittedManualCodes.append(input)
                 return ProviderAuthFlowSnapshot(
                     flowId: flowId,
@@ -909,11 +909,11 @@ private final class RefusingProviderAuthClient: ProviderAuthFlowClient, @uncheck
         throw APIError.invalidResponse
     }
 
-    func submitProviderAuthPromptResponse(flowId: String, value: String) async throws -> ProviderAuthFlowSnapshot {
+    func submitProviderAuthPromptResponse(flowId: String, value: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
         throw APIError.invalidResponse
     }
 
-    func submitProviderAuthManualCode(flowId: String, input: String) async throws -> ProviderAuthFlowSnapshot {
+    func submitProviderAuthManualCode(flowId: String, input: String, question: String?) async throws -> ProviderAuthFlowSnapshot {
         throw APIError.invalidResponse
     }
 

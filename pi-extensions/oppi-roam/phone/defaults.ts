@@ -30,7 +30,7 @@ import type { Act, Acted } from "./part-pages.ts";
 import { openPlaces, placesOf, placeRows, SETTINGS } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";
-import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn, providersIn } from "./session.ts";
+import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn } from "./session.ts";
 
 /** Roam's thinking levels, in the app's words. */
 const LEVELS: Readonly<Record<string, string>> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -454,13 +454,6 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
           }
         : {}),
     };
-  },
-  // Signing in and out stays on Roam's own page (`features.providerAuth`), so a provider listed is one in use.
-  "GET /provider-auth/status": async (request, ctx) => {
-    const asked = request.query.get("place");
-    const workspace = asked === null ? PI_WORKSPACE : (await hold(ctx, asked)).workspace;
-    const providers = await asServer(ctx)((root) => providersIn(root, workspace, "new"));
-    return { providers: providers.map(({ id, name }) => ({ id, name, supportsApiKey: false, authenticated: true })) };
   },
   "PUT /workspaces/:workspace/session-defaults": async (request, ctx) => {
     const held = await hold(ctx, request.params.workspace ?? "");

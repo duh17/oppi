@@ -121,6 +121,8 @@ struct ServerDetailsNavTarget: Hashable, Sendable {
 
 struct ModelProvidersNavTarget: Hashable, Sendable {
     let serverId: String
+    /// The place of a server with places whose providers these are, and where a new one goes; nil: all of it.
+    var placeId: String?
 }
 
 /// One pane leaf's route: its root place (nil for a side leaf, whose bottom

@@ -55,7 +55,7 @@ Oppi can process the following when you use the matching feature:
 - Photos and videos from the photo library, camera captures, object scans (**Scan Object**), and images or files shared through the Share extension.
 - Things you send to a chat, such as a board with its picture, and their names in a message you have not sent yet.
 - Microphone audio while dictation or a Live Voice call is active.
-- Model-provider credentials you enter or authorize through an Oppi server's provider setup.
+- Model-provider credentials you enter or authorize in the app's Providers screen, for an Oppi server or a Pi Roam.
 - Optional voice-reply text and audio produced by a server-side voice extension.
 
 Oppi needs no photo, camera, or microphone access to pair or to show existing sessions. iOS permission prompts control those features.
@@ -151,7 +151,7 @@ An HTML page an agent made, or one from your files, opens in a sandboxed web vie
 
 ## Model providers and server extensions
 
-Oppi operates no hosted model service. The paired server uses the providers and credentials set up on it. On an Oppi server, the Providers screen sends API-key entry to the server over the existing Oppi connection and the server saves the credential through its provider runtime; OAuth flows can open a provider authorization page in a browser. For a configured provider with its own OpenAI-compatible base URL, an Oppi server lists that endpoint's models (`GET <baseUrl>/models`) with the provider's key when you open Providers (at most every 15 seconds while it is open), sending the key only to that base URL. With Pi Roam, you sign in to providers in Pi Roam on your computer. Depending on your settings and session, Pi or a provider can receive prompt text, conversation context, tool results, selected files, images, and other content needed to respond, and can process or retain it under its own terms. Check the provider's privacy policy before sending sensitive content.
+Oppi operates no hosted model service. The paired server uses the providers and credentials set up on it. On an Oppi server, the Providers screen sends API-key entry to the server over the existing Oppi connection and the server saves the credential through its provider runtime; OAuth flows can open a provider authorization page in a browser. For a configured provider with its own OpenAI-compatible base URL, an Oppi server lists that endpoint's models (`GET <baseUrl>/models`) with the provider's key when you open Providers (at most every 15 seconds while it is open), sending the key only to that base URL. With Pi Roam, a key or code you enter there goes the same way, once, into Pi Roam's own sign-in, and Pi Roam keeps it. Oppi's plugin neither stores nor logs it. Depending on your settings and session, Pi or a provider can receive prompt text, conversation context, tool results, selected files, images, and other content needed to respond, and can process or retain it under its own terms. Check the provider's privacy policy before sending sensitive content.
 
 ### AI sharing consent
 

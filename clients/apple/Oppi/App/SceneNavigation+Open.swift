@@ -51,6 +51,8 @@ enum NavigationDestination: Equatable {
             WorkspaceLinkedFileViewController.lockTarget(for: file)
         case .utility(.serverPlace(let place))?:
             place.lockTarget
+        case .modelProviders(let target)?:
+            target.placeId.map { .workspace(serverId: target.serverId, workspaceId: $0) }
         case .fileBrowser(let folder)?:
             if case .workspace(let workspaceId, _) = folder.scope {
                 .workspace(serverId: folder.serverId, workspaceId: workspaceId)

@@ -73,6 +73,7 @@ import { CHALLENGE_MS, cookieOf, GRACE_MS, linkPage, pageLines, Pages } from "./
 import { PairDevice, sayYesOnly } from "./pair-request.ts";
 import { servePinStore } from "./pin-store.ts";
 import { PinPlace, pinRoutes, PINS } from "./pins.ts";
+import { ProviderSignIns } from "./provider-sign-in.ts";
 import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessionNow, sessionsNow, workspacesNow } from "./places.ts";
 import { Checking } from "../pairing/reach.ts";
 import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
@@ -301,6 +302,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const pages = new Pages();
     /** The pages phones asked to open, each by the nonce to sign for it. */
     const pageChallenges = new Challenges<string>(CHALLENGE_MS);
+    /** The sign-ins to model providers phones have running; undefined while this part starts. */
+    let providerSignIns: ProviderSignIns | undefined;
     let pagesOrigin: string | undefined;
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
@@ -382,6 +385,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       for (const socket of (signIn && sockets.get(signIn)) ?? []) closeSocket(socket, 4001, "auth_expired");
       if (signIn) git.end(signIn);
       pages.end(device);
+      providerSignIns?.end(device);
       store.revoke(device, tellPhones);
     };
     // Ending a phone's sign-in in Roam unpairs it: Roam closes only its own page's links. Every request reads the sign-in
@@ -713,6 +717,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const open = (handler: HttpRoute): HttpRouteOptions => ({ handler, public: true });
     const at = (method: string, path: string) => `${method} ${BASE}${path}`;
     const session = "/workspaces/:workspace/sessions/:session";
+    const signingIn = new ProviderSignIns({
+      host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options), usableRegistry: (registry) => runtime.value.host.usableRegistry(registry) },
+      kinds: screens.kinds,
+      devices: () => devices!,
+      device: (request) => devices!.access(tokenOf(request))?.device ?? "",
+      alive,
+      asServer,
+    });
+    providerSignIns = signingIn;
+    own.onLive((ctx) => untilAborted(ctx).finally(() => signingIn.end()));
     const approvals = approvalRoutes({ devices: () => devices!, device: (request) => devices!.access(tokenOf(request))?.device ?? "", kinds: screens, enrolled: () => tellPairings() });
 
     own.contribute(Http, {
@@ -786,7 +800,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("POST", "/auth/pairing-approvals/:approval/deny")]: route(async (request) =>
           devices!.pairing.deny(request.params.approval ?? "", devices!.access(tokenOf(request))?.device ?? "") ? { ok: true } : failed(404, "unknown_approval"),
         ),
-        ...Object.fromEntries(Object.entries(approvals).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
+        ...Object.fromEntries(Object.entries({ ...approvals, ...signingIn.routes() }).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("POST", "/auth/challenge")]: open(async (request, ctx) => {
           const store = loadDevices();
           if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
@@ -887,6 +901,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               sessionDefaults: { version: 2 },
               ...WRITING,
               requestApprovals: { version: 1 },
+              ...(signingIn.offered() ? { providerSignIn: { version: 1 } } : {}),
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
               askAnswers: { version: 1 },

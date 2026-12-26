@@ -39,6 +39,9 @@ export { PushSender } from "../../../server/src/shared/push/push-sender.ts";
 export { checkPushRegistration } from "../../../server/src/shared/push/registration.ts";
 export { parseRelayOrigin } from "../../../server/src/shared/push/relay-origin.ts";
 export { ensureIdentityMaterial, identityConfigForDataDir } from "../../../server/src/shared/security.ts";
+export { isSafeAuthorizationUrl } from "../../../server/src/shared/authorization-url.ts";
+export { signInPresentationForProvider } from "../../../server/src/shared/provider-sign-in-presentation.ts";
+export { isSuggestedProvider } from "../../../server/src/shared/suggested-providers.ts";
 export {
   parseConversationStreamAttach,
   parseConversationStreamOlder,
