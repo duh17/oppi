@@ -1166,10 +1166,13 @@ struct SandboxWebHostIntegrationTests {
         let control = try LoopbackListener(parameters: .tcp)
         defer { control.cancel() }
         let controlPort = try #require(await control.ready())
-        try await loadSideChannelPage("""
-        <!doctype html><html><head><link rel="preconnect" href="http://localhost:\(controlPort)"></head>
-        <body><script>setTimeout(() => { window.__probe = "done"; }, 3000);</script></body></html>
-        """, guarded: false)
+        // A preconnect is a hint, which a busy WebKit may leave out once.
+        for _ in 0..<4 where control.connectionCount == 0 {
+            try await loadSideChannelPage("""
+            <!doctype html><html><head><link rel="preconnect" href="http://localhost:\(controlPort)"></head>
+            <body><script>setTimeout(() => { window.__probe = "done"; }, 3000);</script></body></html>
+            """, guarded: false)
+        }
         #expect(control.connectionCount > 0)
 
         let tcp = try LoopbackListener(parameters: .tcp)
