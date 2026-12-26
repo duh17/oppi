@@ -2203,10 +2203,13 @@ private final class RefusedSaveURLProtocol: URLProtocol, @unchecked Sendable {
             return answer(200, file.body, headers: ["Content-Type": "text/plain; charset=utf-8", "ETag": file.etag])
         }
         let bytes = request.httpBodyStream.map(Self.drain) ?? request.httpBody ?? Data()
-        let refuse: @Sendable () -> Void = { [self] in
+        // Whether the compiler takes this class for Sendable depends on the files it compiles it with.
+        struct Load: @unchecked Sendable { let it: RefusedSaveURLProtocol }
+        let load = Load(it: self)
+        let refuse: @Sendable () -> Void = {
             switch file.refusal {
-            case .success(let status): answer(status, Data(#"{"error":"refused"}"#.utf8))
-            case .failure(let error): client?.urlProtocol(self, didFailWithError: error)
+            case .success(let status): load.it.answer(status, Data(#"{"error":"refused"}"#.utf8))
+            case .failure(let error): load.it.client?.urlProtocol(load.it, didFailWithError: error)
             }
         }
         let isHeld = Self.files.withLock {
