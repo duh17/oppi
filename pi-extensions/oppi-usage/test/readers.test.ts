@@ -160,8 +160,10 @@ for (const { type, credential, addresses, headers, normal, less, changed } of PR
       for (const url of addresses) servers[new URL(url).hostname] = (each) => (answers[each.url] ?? (() => new Response(null, { status: 404 })))(each);
     };
     const all = (body: (each: Asked) => Response) => Object.fromEntries(addresses.map((url) => [url, body]));
-    const told = async (expected: Case) => {
+    /** `of` is asked once the clock has moved: what it expects goes by that. */
+    const told = async (of: () => Case) => {
       later();
+      const expected = of();
       answer(expected.answers);
       const { state, reading } = (await usage())!;
       assert.equal(state, "ok");
@@ -205,13 +207,13 @@ for (const { type, credential, addresses, headers, normal, less, changed } of PR
     });
 
     it("shows what the provider says", async () => {
-      await told(normal());
+      await told(normal);
       assert.deepEqual(mine().map(({ url, method }) => [url, method]).sort(), addresses.map((url) => [url, "GET"]).sort());
       for (const each of mine()) assert.deepEqual(Object.fromEntries(each.headers), { accept: "application/json", "user-agent": "oppi-usage", ...headers });
     });
 
     it("shows what is left of an answer with less in it", async () => {
-      for (const expected of less()) await told(expected);
+      for (const which of less().keys()) await told(() => less()[which]!);
     });
   });
 
