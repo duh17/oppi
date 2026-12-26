@@ -391,9 +391,9 @@ struct HTMLDOMElementAnnotationTests {
         #expect(!(hit is WKWebView), "control hit \(String(describing: hit)) point \(point)")
         #expect(hit is HTMLDOMPickShieldView || !(hit is WKWebView))
         #expect(fixture.view.webViewForTesting.isUserInteractionEnabled == false)
-        // Picking injects nothing into the page: its only user script is the host's WebRTC removal.
-        #expect(fixture.view.webViewForTesting.configuration.userContentController.userScripts.map(\.source)
-            == [SandboxWebHost.removeWebRTCScript])
+        // Picking injects nothing into the page: its only user scripts are the host's: WebRTC's removal, and storage's two.
+        #expect(fixture.view.webViewForTesting.configuration.userContentController.userScripts.first?.source == SandboxWebHost.removeWebRTCScript)
+        #expect(fixture.view.webViewForTesting.configuration.userContentController.userScripts.count == 3)
         #expect(controller.bannerTextForTesting == "Pick mode pauses scrolling. Browse to scroll.")
 
         controller.pick(at: point)

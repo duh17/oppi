@@ -115,10 +115,10 @@ struct SandboxWebLiveReloadIntegrationTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { renderView.isRenderReady })
         let entryURL = renderView.hostedEntryURLForTesting
 
-        // Mutate the URL to a non-existent virtual SPA path.
-        _ = try await renderView.webViewForTesting.evaluateJavaScript("history.pushState({}, '', '/page/nonexistent-spa-route')")
-        let pushedPath = try await renderView.webViewForTesting.evaluateJavaScript("location.pathname") as? String
-        #expect(pushedPath == "/page/nonexistent-spa-route")
+        // A virtual path: the page keeps its state, and its address, which has no origin to change it in.
+        _ = try await renderView.webViewForTesting.evaluateJavaScript("history.pushState({ at: 'route' }, '', '/page/nonexistent-spa-route')")
+        let pushed = try await renderView.webViewForTesting.evaluateJavaScript("history.state.at + location.pathname") as? String
+        #expect(pushed == "route/page/index.html")
 
         // Content swap must load entryURL cleanly (not 404 on the pushed virtual route).
         renderView.load(v2)
@@ -364,7 +364,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         let htmlView = try #require(viewer.reader?.installedBodyView as? HTMLRenderView)
         let initialHost = htmlView.hostedViewHostForTesting
         #expect(await waitForJSString(htmlView.webViewForTesting, "document.getElementById('title')?.textContent || ''", equals: "server-v1"))
-        _ = try await htmlView.webViewForTesting.evaluateJavaScript("sessionStorage.setItem('srvState', 'keep-me')")
+        _ = try await htmlView.webViewForTesting.evaluateJavaScript("sessionStorage.setItem('srvState', 'keep-me'); addEventListener('pagehide', () => sessionStorage.setItem('late', 'too'))")
 
         // Update entry HTML on the server and deliver the existing workspace change notification.
         htmlBox.value = "<!doctype html><html><body><h1 id=\"title\">server-v2</h1></body></html>"
@@ -386,6 +386,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         #expect(currentHTMLView.hostedViewHostForTesting == initialHost)
         let preserved = try await currentHTMLView.webViewForTesting.evaluateJavaScript("sessionStorage.getItem('srvState')") as? String
         #expect(preserved == "keep-me")
+        #expect(try await currentHTMLView.webViewForTesting.evaluateJavaScript("sessionStorage.getItem('late')") as? String == "too")
     }
 
     @Test("older slow read does not overwrite newer hosted HTML")

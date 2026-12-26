@@ -209,16 +209,17 @@ struct SandboxWebHostSchemeUnitTests {
 
     @Test("hosted document CSP enforces RD4 unsafe-inline, connect-src self/oppi-cdn/blob/data, and zero remote network")
     func hostedDocumentCSPMatchesSpecAndPhase0() {
-        let policy = SandboxWebHost.hostedDocumentContentSecurityPolicy
+        let policy = SandboxWebHost.hostedDocumentContentSecurityPolicy(viewHost: "view")
         #expect(policy.contains("default-src 'none'"))
         #expect(policy.contains("script-src oppi-view: oppi-cdn: 'unsafe-inline'"))
         #expect(!policy.contains("nonce-"))
+        #expect(policy.hasPrefix("sandbox allow-scripts ") && !policy.contains("allow-same-origin"))
         #expect(policy.contains("style-src oppi-view: oppi-cdn: 'unsafe-inline'"))
         #expect(policy.contains("img-src oppi-view: oppi-cdn: data: blob:"))
         // Inline data: fonts (lil-gui's @font-face) load; fonts still reach no http(s) origin.
         #expect(policy.contains("font-src oppi-view: oppi-cdn: data:;"))
         #expect(policy.contains("media-src oppi-view: oppi-cdn: blob:"))
-        #expect(policy.contains("connect-src 'self' oppi-cdn: blob: data:;"))
+        #expect(policy.contains("connect-src oppi-view://view oppi-cdn: blob: data:;"))
         #expect(policy.contains("worker-src 'none'"))
         #expect(policy.contains("frame-src 'none'"))
         #expect(policy.contains("object-src 'none'"))
@@ -747,7 +748,7 @@ struct SandboxWebSchemeHandlerTests {
             #expect(response.statusCode == status, "\(path)")
             #expect(response.value(forHTTPHeaderField: "Content-Type") == contentType, "\(path)")
             #expect(
-                response.value(forHTTPHeaderField: "Content-Security-Policy") == SandboxWebHost.hostedDocumentContentSecurityPolicy,
+                response.value(forHTTPHeaderField: "Content-Security-Policy") == SandboxWebHost.hostedDocumentContentSecurityPolicy(viewHost: host),
                 "\(path)"
             )
             #expect(response.value(forHTTPHeaderField: "Cache-Control") == "no-store", "\(path)")
@@ -1324,6 +1325,8 @@ struct SandboxWebHostIntegrationTests {
         (async () => {
           const r = {};
           const found = [];
+          const typeIn = (w) => { try { return w ? typeof w.RTCPeerConnection : "no-window"; } catch { return "closed"; } };
+          const peerOf = (w) => { try { return w && w.RTCPeerConnection; } catch { return undefined; } };
           const keep = c => { if (typeof c === "function") found.push(c); };
           r.typeofPC = typeof RTCPeerConnection;
           r.deleted = delete window.RTCPeerConnection;
@@ -1340,11 +1343,11 @@ struct SandboxWebHostIntegrationTests {
           r.mediaDevicesGetter = md && md.get ? typeof md.get.call(navigator) : typeof (md && md.value);
           const frame = document.createElement("iframe");
           document.body.appendChild(frame);
-          r.iframeNow = frame.contentWindow ? typeof frame.contentWindow.RTCPeerConnection : "no-window";
-          keep(frame.contentWindow && frame.contentWindow.RTCPeerConnection);
+          r.iframeNow = typeIn(frame.contentWindow);
+          keep(peerOf(frame.contentWindow));
           await new Promise(res => setTimeout(res, 300));
-          r.iframeLater = frame.contentWindow ? typeof frame.contentWindow.RTCPeerConnection : "no-window";
-          keep(frame.contentWindow && frame.contentWindow.RTCPeerConnection);
+          r.iframeLater = typeIn(frame.contentWindow);
+          keep(peerOf(frame.contentWindow));
           const popup = window.open("about:blank");
           r.popup = popup === null ? "null" : typeof popup.RTCPeerConnection;
           keep(popup && popup.RTCPeerConnection);
@@ -1375,11 +1378,180 @@ struct SandboxWebHostIntegrationTests {
         #expect((result["present"] as? [String]) == [])
         #expect(result["mediaDevices"] as? String == "undefined")
         #expect(result["mediaDevicesGetter"] as? String == "undefined")
-        #expect(["undefined", "no-window"].contains(result["iframeNow"] as? String ?? ""), "\(result)")
-        #expect(["undefined", "no-window"].contains(result["iframeLater"] as? String ?? ""), "\(result)")
+        #expect(["undefined", "no-window", "closed"].contains(result["iframeNow"] as? String ?? ""), "\(result)")
+        #expect(["undefined", "no-window", "closed"].contains(result["iframeLater"] as? String ?? ""), "\(result)")
         #expect(result["popup"] as? String == "null")
         #expect(result["recovered"] as? Int == 0)
         #expect(udp.connectionCount == 0)
+    }
+
+    /// Every way a page can come by a second window, whether its load is refused or not.
+    enum OtherWindow: String, CaseIterable {
+        case noAddress, blank, script, inlineDocument, dataAddress, blobAddress, webAddress, ownFile, object, embed
+        case closedRootInMarkup, closedRootByScript, movedToAnotherDocument
+    }
+
+    @Test("hosted page: no other window it can make sends anything", arguments: OtherWindow.allCases)
+    func otherWindowsSendNothing(_ kind: OtherWindow) async throws {
+        let udp = try LoopbackListener(parameters: .udp)
+        let tcp = try LoopbackListener(parameters: .tcp)
+        defer { udp.cancel(); tcp.cancel() }
+        let udpPort = try #require(await udp.ready()), tcpPort = try #require(await tcp.ready())
+        let (raw, _) = try await loadSideChannelPage("""
+        <!doctype html><html><body>
+        <script>
+        const attempt = (w) => {
+          const Peer = w.RTCPeerConnection || w.webkitRTCPeerConnection;
+          if (typeof Peer !== "function") return 0;
+          const peer = new Peer({ iceServers: [
+            { urls: "stun:127.0.0.1:\(udpPort)" },
+            { urls: "turn:127.0.0.1:\(tcpPort)?transport=tcp", username: "a", credential: "b" },
+          ] });
+          peer.createDataChannel("x");
+          peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+          return 1;
+        };
+        const inner = "<script>(" + attempt + ")(window)<" + "/script>";
+        const quoted = inner.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+        const kind = "\(kind.rawValue)";
+        if (kind === "closedRootInMarkup")
+          document.write('<div><template shadowrootmode="closed"><iframe srcdoc="' + quoted + '"></iframe><iframe></iframe></template></div>');
+        </script>
+        <script>
+        (async () => {
+          let found = 0;
+          const look = (w) => { try { if (w) found += attempt(w); } catch {} };
+          const every = () => { for (let i = 0; i < window.length; i++) look(window[i]); };
+          const frame = (set, tag = "iframe") => { const f = document.createElement(tag); set(f); return f; };
+          const made = {
+            noAddress: () => frame(() => {}),
+            blank: () => frame((f) => { f.src = "about:blank"; }),
+            script: () => frame((f) => { f.src = "javascript:0"; }),
+            inlineDocument: () => frame((f) => { f.srcdoc = inner; }),
+            dataAddress: () => frame((f) => { f.src = "data:text/html," + encodeURIComponent(inner); }),
+            blobAddress: () => frame((f) => { f.src = URL.createObjectURL(new Blob([inner], { type: "text/html" })); }),
+            webAddress: () => frame((f) => { f.src = "https://example.org/"; }),
+            ownFile: () => frame((f) => { f.src = "./index.html"; }),
+            object: () => frame((f) => { f.data = "about:blank"; }, "object"),
+            embed: () => frame((f) => { f.src = "about:blank"; }, "embed"),
+            movedToAnotherDocument: () => {
+              const other = document.implementation.createHTMLDocument("");
+              const f = other.createElement("iframe"); f.srcdoc = inner; other.body.append(f);
+              return document.adoptNode(f);
+            },
+          }[kind]?.();
+          if (kind === "closedRootByScript") {
+            const host = document.createElement("div"); document.body.append(host);
+            host.attachShadow({ mode: "closed" }).innerHTML = '<iframe srcdoc="' + quoted + '"></iframe><iframe></iframe>';
+          }
+          if (made) document.body.append(made);
+          look(made?.contentWindow); every();
+          await new Promise((done) => setTimeout(done, 300));
+          look(made?.contentWindow); every();
+          await new Promise((done) => setTimeout(done, 1500));
+          window.__probe = String(found);
+        })();
+        </script></body></html>
+        """)
+        #expect(raw == "0")
+        #expect(udp.connectionCount == 0)
+        #expect(tcp.connectionCount == 0)
+    }
+
+    @Test("hosted page: storage, its own files, pictures in a canvas, forms and WebGL work")
+    func ownPagesKeepTheirWays() async throws {
+        // One red pixel.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+        let html = """
+        <!doctype html><html><head><link rel="stylesheet" href="own.css"></head><body>
+        <img id="markup" src="own.png"><form id="form"><input name="x" value="1"></form><script src="own.js"></script>
+        <script>
+        (async () => {
+          const r = {};
+          const attempt = async (name, work) => { try { r[name] = await work(); } catch (error) { r[name] = String(error); } };
+          await attempt("storage", () => {
+            localStorage.setItem("a", 1); localStorage.b = "2"; sessionStorage.setItem("c", "3");
+            const said = [localStorage.getItem("a"), localStorage.b, localStorage.length, localStorage.key(0), sessionStorage.c,
+              localStorage.getItem("none"), Object.keys(localStorage).join()].join("|");
+            localStorage.removeItem("a"); delete localStorage.b;
+            return said + "|" + localStorage.length;
+          });
+          await attempt("fetch", async () => (await fetch("own.json")).text());
+          await attempt("request", () => new Promise((done) => { const x = new XMLHttpRequest(); x.open("GET", "own.json"); x.onload = () => done(x.responseText); x.onerror = () => done("error"); x.send(); }));
+          await attempt("script", () => window.ownScript);
+          await attempt("style", () => getComputedStyle(document.body).color);
+          await attempt("module", async () => (await import("./own.mjs")).own);
+          const pixel = (picture) => { const c = document.createElement("canvas"); c.width = c.height = 1; const g = c.getContext("2d"); g.drawImage(picture, 0, 0); return [...g.getImageData(0, 0, 1, 1).data].join(); };
+          const load = (address) => new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = () => fail("no picture"); i.src = address; });
+          await attempt("canvas", async () => pixel(await load("own.png")));
+          await attempt("markupCanvas", async () => { await markup.decode(); return pixel(markup); });
+          await attempt("blobCanvas", async () => pixel(await load(URL.createObjectURL(await (await fetch("own.png")).blob()))));
+          await attempt("texture", async () => {
+            const gl = document.createElement("canvas").getContext("webgl");
+            if (!gl) return "no WebGL";
+            gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, await load("own.png"));
+            return gl.getError();
+          });
+          await attempt("form", () => { let heard = "no"; form.addEventListener("submit", (event) => { event.preventDefault(); heard = new FormData(form).get("x"); }); form.requestSubmit(); return heard; });
+          window.__probe = JSON.stringify(r);
+        })();
+        </script></body></html>
+        """
+        let picture = try #require(Data(base64Encoded: png))
+        let (raw, _) = try await loadSideChannelPage(html, files: [
+            "own.png": (picture, "image/png"),
+            "own.json": (Data("[1]".utf8), "application/json"),
+            "own.css": (Data("body { color: rgb(1, 2, 3) }".utf8), "text/css"),
+            "own.js": (Data("window.ownScript = 'ran'".utf8), "text/javascript"),
+            "own.mjs": (Data("export const own = 'module'".utf8), "text/javascript"),
+        ])
+        let said = try #require(raw)
+        let result = try #require(try JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])
+        #expect(result["storage"] as? String == "1|2|2|a|3||a,b|0")
+        #expect(result["fetch"] as? String == "[1]")
+        #expect(result["request"] as? String == "[1]")
+        #expect(result["script"] as? String == "ran")
+        #expect(result["style"] as? String == "rgb(1, 2, 3)")
+        #expect(result["module"] as? String == "module")
+        for way in ["canvas", "markupCanvas", "blobCanvas"] { #expect((result[way] as? String)?.hasSuffix(",255") == true, "\(way): \(result[way] ?? "")") }
+        #expect(result["texture"] as? Int == 0, "\(result["texture"] ?? "")")
+        #expect(result["form"] as? String == "1")
+    }
+
+    /// Also what a page saves as it goes away, the usual place to.
+    @Test("hosted page: storage goes along, whenever it was stored", arguments: ["location.reload()", "location.href = './next.html'"])
+    func storageGoesAlong(_ leaves: String) async throws {
+        let page = """
+        <!doctype html><script>
+        if (sessionStorage.getItem("came")) {
+          window.__probe = ["early", "turn", "hidden", "seen"].map((when) => localStorage.getItem(when) ?? "lost").join();
+        } else {
+          sessionStorage.setItem("came", "yes");
+          localStorage.setItem("early", "1");
+          addEventListener("pagehide", () => localStorage.setItem("hidden", "3"));
+          document.addEventListener("visibilitychange", () => localStorage.setItem("seen", "4"));
+          setTimeout(() => { localStorage.setItem("turn", "2"); \(leaves); }, 100);
+        }
+        </script>
+        """
+        let (raw, _) = try await loadSideChannelPage(page, files: ["next.html": (Data(page.utf8), "text/html")])
+        #expect(raw == "1,2,3,4")
+    }
+
+    @Test("hosted page: an error in the page's own script file says where")
+    func ownScriptErrorsKeepTheirWords() async throws {
+        let (raw, _) = try await loadSideChannelPage("""
+        <!doctype html><body><script>
+        const said = [];
+        addEventListener("error", (event) => { said.push(event.message + "@" + event.lineno); if (said.length === 2) window.__probe = said.join("|"); });
+        </script><script src="broken.js"></script><script>
+        const late = document.createElement("script"); late.src = "late.js"; document.body.append(late);
+        </script></body>
+        """, files: [
+            "broken.js": (Data("\nnoSuchThing();".utf8), "text/javascript"), "late.js": (Data("alsoMissing();".utf8), "text/javascript"),
+        ])
+        #expect(raw?.contains("noSuchThing") == true && raw?.contains("@2") == true && raw?.contains("alsoMissing") == true, "\(raw ?? "")")
     }
 
     /// Loads `html` as a hosted page and returns its `window.__probe` once set,
@@ -1388,12 +1560,13 @@ struct SandboxWebHostIntegrationTests {
     @discardableResult
     private func loadSideChannelPage(
         _ html: String,
+        files: [String: (Data, String)] = [:],
         guarded: Bool = true
     ) async throws -> (probe: String?, delegate: ProbeDelegate) {
         let viewHost = SandboxWebHost.makeViewHost()
         let handler = SandboxWebSchemeHandler(
             viewHost: viewHost,
-            pageSource: MemoryPageSource(files: ["index.html": (Data(html.utf8), "text/html")]),
+            pageSource: MemoryPageSource(files: files.merging(["index.html": (Data(html.utf8), "text/html")]) { $1 }),
             manifest: .empty
         )
         let delegate = ProbeDelegate(allowedHost: viewHost)

@@ -7,14 +7,15 @@ import WebKit
 /// - `oppi-view://<id>/lib/<name>/<version>/<path>` from bundled web libraries in `libraries.json`
 /// - `oppi-view://<id>/oppi/notices` JSON notices for this view (blocked/unpinned CDN addresses and
 ///   offline bundled-version fallbacks)
+/// - `oppi-view://<id>/oppi/storage` what this view's pages stored
 /// - `oppi-cdn://<cdn-host>/<path>` allowlisted CDN assets: served instantly from the bundle when the
 ///   pinned version matches (or an unpinned address names a bundled library), otherwise served from the
 ///   immutable on-device CDN cache or fetched natively under `SandboxWebCDNPolicy` (falling back to the
 ///   bundled copy with an on-page notice when offline for a different version of a bundled library)
 ///
 /// Every response, whatever its type or status, carries the view's `Content-Security-Policy` header
-/// and `Cache-Control: no-store`. `oppi-cdn://` responses also carry `Access-Control-Allow-Origin: *`
-/// and use the final post-redirect `oppi-cdn://` URL on `HTTPURLResponse` so WebKit resolves relative
+/// and `Cache-Control: no-store`. Offline, every response also carries `Access-Control-Allow-Origin: *`, and
+/// `oppi-cdn://` ones always do. Those use the final post-redirect `oppi-cdn://` URL on `HTTPURLResponse` so WebKit resolves relative
 /// module imports against the final URL.
 ///
 /// WebKit calls `start` and `stop` on the main thread; every task's state is main-actor-only.
@@ -86,6 +87,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// Notices recorded for this view, oldest first, deduplicated by text.
     private var notices: [PageNotice] = []
+    /// What the view's pages store (`PageStorage`), which each reads as it starts.
+    var pageStorage: PageStorage?
     private static let noticeLimit = 20
 
     /// Distinct uncached CDN canonical keys fetched during this handler's lifetime (survives reloads).
@@ -174,6 +177,11 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         }
 
         switch route {
+        case .storage:
+            guard let pageStorage else { return send(.notFound, to: urlSchemeTask, url: url) }
+            send(SchemeResponse(statusCode: 200, mimeType: "application/json", body: pageStorage.kept), to: urlSchemeTask, url: url)
+            return
+
         case .notices:
             let payload: [String: Any] = [
                 "notices": notices.map { notice in
@@ -594,7 +602,7 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
                 }
                 return SchemeResponse(statusCode: 200, mimeType: mimeType, body: data)
 
-            case .cdn, .notices:
+            case .cdn, .notices, .storage:
                 // `start` handles both directly.
                 return .forbidden
 
@@ -619,14 +627,15 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private func send(_ response: SchemeResponse, to task: any WKURLSchemeTask, url: URL) {
         let csp = allowInternet
             ? SandboxWebHost.hostedDocumentInternetAllowedContentSecurityPolicy
-            : SandboxWebHost.hostedDocumentContentSecurityPolicy
+            : SandboxWebHost.hostedDocumentContentSecurityPolicy(viewHost: viewHost)
         var headers = [
             "Content-Security-Policy": csp,
             "Cache-Control": "no-store",
             "Content-Type": response.contentTypeHeader ?? SandboxWebMIME.contentTypeHeader(for: response.mimeType),
             "Content-Length": String(response.body.count),
         ]
-        if url.scheme?.lowercased() == SandboxWebHost.cdnScheme {
+        // The page has an origin nothing shares (`hostedDocumentContentSecurityPolicy`): its own files are another's to it.
+        if !allowInternet || url.scheme?.lowercased() == SandboxWebHost.cdnScheme {
             headers["Access-Control-Allow-Origin"] = "*"
         }
         guard let httpResponse = HTTPURLResponse(

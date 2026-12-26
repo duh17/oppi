@@ -62,6 +62,8 @@ enum SandboxWebRoute: Equatable, Sendable {
     case cdn(url: URL)
     /// On-page notices for this view (blocked/unpinned CDN addresses and offline version fallbacks).
     case notices
+    /// What the view's pages stored.
+    case storage
 }
 
 /// Strict path confinement and route parsing for `oppi-view://` requests.
@@ -218,6 +220,9 @@ enum SandboxWebPathConfinement {
 
         if rawRelative == "oppi/notices" {
             return .notices
+        }
+        if rawRelative == "oppi/storage" {
+            return .storage
         }
 
         throw PageSourceError.forbidden

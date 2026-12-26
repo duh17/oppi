@@ -11,7 +11,8 @@ import Foundation
 ///    `cdnjs.cloudflare.com`) to `oppi-cdn://<host>/...` when offline.
 ///    Why: HTML import maps only cover ES module specifiers (`import` / `import()`),
 ///    never classic `<script src>` or `<link href>` stylesheets/preloads.
-/// 3. Extracts all valid JSON `<script type="importmap">` blocks (handling odd
+/// 3. Has the page ask for its own pictures, media, scripts and styles with `crossorigin` when offline.
+/// 4. Extracts all valid JSON `<script type="importmap">` blocks (handling odd
 ///    attribute whitespace/quoting, `>` in attribute values, multiple maps,
 ///    `<\/script>` inside JSON strings, scopes, and maps after module scripts),
 ///    rewrites CDN origins in their `imports`/`scopes`/`integrity` entries when
@@ -36,6 +37,22 @@ enum SandboxWebHTMLRewriter {
     private static let rawTextElements: Set<String> = [
         "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript",
     ]
+
+    /// Whether the tag loads a file beside the page that the page may want to look into: a picture's pixels, a style's
+    /// rules, the words of a script's error. The page has an origin nothing shares, so it must ask for them that way.
+    private static func asksForOwnFile(_ tagName: String, _ attributes: [Attribute]) -> Bool {
+        func value(_ name: String) -> String? {
+            attributes.first { $0.name == name }?.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard value("crossorigin") == nil else { return false }
+        let address: String? = switch tagName {
+        case "img", "video", "audio", "script": value("src")
+        case "link" where value("rel")?.lowercased() == "stylesheet": value("href")
+        default: nil
+        }
+        guard let address, !address.isEmpty, !address.hasPrefix("//") else { return false }
+        return !address.prefix { $0 != "/" && $0 != "?" && $0 != "#" }.contains(":")
+    }
 
     static func hostedPage(
         _ html: String,
@@ -137,6 +154,10 @@ enum SandboxWebHTMLRewriter {
             let (attributes, tagEnd) = parseAttributes(in: html, from: nameEnd)
             guard let tagEnd else { break }
             let afterOpenTag = html.index(after: tagEnd)
+
+            if !allowInternet, asksForOwnFile(tagName, attributes) {
+                edits.append(Edit(range: nameEnd..<nameEnd, replacement: #" crossorigin="anonymous""#, isInsertion: true))
+            }
 
             switch tagName {
             case "head":

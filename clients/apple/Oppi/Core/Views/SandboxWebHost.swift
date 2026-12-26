@@ -55,21 +55,25 @@ enum SandboxWebHost {
     /// and `oppi-cdn://<cdn-host>/` in the default (offline + app-cached CDN) mode.
     ///
     /// Matches render-scope §3.4, RD4 (`script-src oppi-view: oppi-cdn: 'unsafe-inline'` with no nonce),
-    /// and Phase 0 check (c) (`connect-src 'self'` matches only the view's own `oppi-view://<uuid>`
-    /// origin while blocking cross-view `oppi-view://` and all `http(s):` fetches).
+    /// and Phase 0 check (c) (`connect-src` names only the view's own `oppi-view://<uuid>`, which
+    /// `'self'` doesn't match without an origin, while blocking cross-view `oppi-view://` and all `http(s):` fetches).
     /// Widened only for `oppi-cdn:` (handled natively by the scheme handler with strict pinned-CDN rules).
     /// `connect-src` also allows `blob:` and `data:`: in-memory payloads such as a
     /// model loader's embedded textures, which never reach the network. `font-src`
     /// allows `data:` for inline `@font-face` fonts (lil-gui injects one).
-    static let hostedDocumentContentSecurityPolicy: String = {
+    ///
+    /// `sandbox` without `allow-same-origin` gives the page an origin nothing shares. Its own files answer it
+    /// through `Access-Control-Allow-Origin`, and `PageStorage` stands in for what else its origin gave it.
+    static func hostedDocumentContentSecurityPolicy(viewHost: String) -> String {
         [
+            "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock",
             "default-src 'none'",
             "script-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
             "style-src \(viewScheme): \(cdnScheme): 'unsafe-inline'",
             "img-src \(viewScheme): \(cdnScheme): data: blob:",
             "font-src \(viewScheme): \(cdnScheme): data:",
             "media-src \(viewScheme): \(cdnScheme): blob:",
-            "connect-src 'self' \(cdnScheme): blob: data:",
+            "connect-src \(viewScheme)://\(viewHost) \(cdnScheme): blob: data:",
             "worker-src 'none'",
             "frame-src 'none'",
             "object-src 'none'",
@@ -77,7 +81,7 @@ enum SandboxWebHost {
             "base-uri 'none'",
             "form-action 'none'",
         ].joined(separator: "; ")
-    }()
+    }
 
     /// Relaxed `Content-Security-Policy` used only after the person explicitly
     /// confirms "Allow Internet for This Page?" for this view's lifetime.
@@ -196,8 +200,8 @@ enum SandboxWebHost {
     /// When `allowInternet` is false (default), CSP does not govern two channels, so the
     /// hosted view closes them itself: its data store sends every network connection
     /// (preconnect included) to a proxy that refuses it, and WebRTC is removed from the
-    /// page before any page script runs. CSP's `frame-src 'none'` and `worker-src 'none'`
-    /// keep the page from making a fresh realm that would still have WebRTC. The caller
+    /// page before any page script runs. CSP's `sandbox`, `frame-src 'none'` and
+    /// `worker-src 'none'` keep the page out of any other realm it could make. The caller
     /// must `installNetworkBlocker(in:)` on the view's user content controller before its
     /// first load.
     ///
@@ -222,6 +226,8 @@ enum SandboxWebHost {
                 forMainFrameOnly: false,
                 in: .page
             ))
+            let storage = PageStorage.install(in: configuration.userContentController)
+            (schemeHandler as? SandboxWebSchemeHandler)?.pageStorage = storage
         }
         return configuration
     }
