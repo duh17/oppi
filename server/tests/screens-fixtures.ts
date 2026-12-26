@@ -327,8 +327,14 @@ function placesContract() {
   const tree: PlaceTree = {
     places: [
       { id: "global", title: "Global", symbol: "globe" },
-      { id: "p-orchard", title: "Orchard", symbol: "tree", waiting: 2 },
-      { id: "p-greenhouse", parent: "p-orchard", title: "Greenhouse", symbol: "leaf" },
+      { id: "p-orchard", title: "Orchard", symbol: "tree", waiting: 2, private: true },
+      {
+        id: "p-greenhouse",
+        parent: "p-orchard",
+        title: "Greenhouse",
+        symbol: "leaf",
+        private: false,
+      },
       { id: "p-drip", parent: "p-greenhouse", title: "Drip Lines" },
       { id: "p-website", title: "Website", symbol: "safari" },
     ],

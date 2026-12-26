@@ -208,13 +208,15 @@ it("shows no such section to whom Roam doesn't show its Share", async () => {
 it("says in the list of places which are Private, themselves", async () => {
   const phone = await pi.phone(ann);
   const tree = phone.watch("oppi.places", "tree");
-  const marked = (places: { id: string; private?: true }[] = []) => places.filter((each) => each.private).map(({ id }) => id);
+  const marked = (places: { id: string; private?: boolean }[] = []) => places.filter((each) => each.private).map(({ id }) => id);
   await tree.until(({ places }) => places?.length);
   await share(orchard, (held, ctx) => held.setPrivate({ private: true }, ctx));
   const { places } = await tree.until(({ places }) => marked(places).length);
   // Greenhouse is inside it, and not Private itself.
   assert.deepEqual(marked(places), [orchard]);
-  assert.ok(places.every((each: object) => !("private" in each) || (each as { private: unknown }).private === true));
+  // Said of each place, so that an app can tell one that isn't from a list that doesn't say; Global has no place above.
+  assert.deepEqual(new Map(places.map((each: { id: string; private?: boolean }) => [each.id, each.private])).get(greenhouse), false);
+  assert.deepEqual(places.filter((each: object) => !("private" in each)).map(({ title }: { title: string }) => title), ["Global"]);
   const shed = await place("Shed", orchard);
   await share(shed, (held, ctx) => held.setPrivate({ private: true }, ctx));
   await tree.until(({ places }) => marked(places).sort().join() === [orchard, shed].sort().join());
@@ -225,6 +227,7 @@ it("says in the list of places which are Private, themselves", async () => {
   const kit = await person(pi.server, { name: "Kit", in: [greenhouse as never], role: "viewer" }, context);
   const way = await (await pi.phone(kit)).watch("oppi.places", "tree").until(({ places }) => places?.some(({ id }: { id: string }) => id === greenhouse));
   assert.deepEqual([way.places.some(({ id }: { id: string }) => id === orchard), marked(way.places)], [true, []]);
+  assert.ok(!("private" in way.places.find(({ id }: { id: string }) => id === orchard)));
   await share(orchard, (held, ctx) => held.setPrivate({ private: false }, ctx));
   assert.ok(tree.frames().every(({ type }) => type === "value"));
 });

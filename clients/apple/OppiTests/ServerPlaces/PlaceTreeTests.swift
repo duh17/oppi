@@ -159,6 +159,7 @@ struct PlaceTreeTests {
         let contract = try Self.contract()
         var replica = PluginScreenReplica()
         let before = try #require(try replica.apply(.value(watch: "w1", value: contract.tree), as: PlaceTree.self))
+        #expect(before.places.map(\.private) == [nil, true, false, nil, nil])
         #expect(Self.lines(before.rows { _ in false }) == ["global", "p-orchard", "  p-greenhouse", "    p-drip", "p-website"])
         let after = try #require(try replica.apply(.ops(watch: "w1", ops: contract.treeOps), as: PlaceTree.self))
         #expect(after == (try Self.decode(PlaceTree.self, contract.changed)))

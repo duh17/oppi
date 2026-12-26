@@ -386,13 +386,13 @@ export async function workspacesNow(ctx: Ctx, home: string, icons?: ChosenIcons)
 }
 
 /**
- * The ids of the Private places right inside place `id`, followed, from what Roam says of each to who is let in there; none
- * of one they only pass through. Sessions are among a place's children too, and change with every turn: only another set
- * of ids is told.
+ * The places right inside place `id`, followed, each `+<id>` when it is Private and `-<id>` when it isn't, from what Roam
+ * says of each to who is let in there; none of one they only pass through. Sessions are among a place's children too, and
+ * change with every turn: only another such list is told.
  */
 async function privatesIn(ctx: Ctx, id: string): Promise<NativeWatchable<string> | undefined> {
   const at = await orRefused(() => ctx.get(Workspace, { workspace: id as WorkspaceId }));
-  const ids = (rows: readonly Static<typeof ChildRow>[]) => rows.flatMap(({ workspace, leaf, presence }) => (!leaf && presence.kind === "present" && presence.access.private ? [workspace] : []));
+  const ids = (rows: readonly Static<typeof ChildRow>[]) => rows.flatMap(({ workspace, leaf, presence }) => (!leaf && presence.kind === "present" ? [`${presence.access.private ? "+" : "-"}${workspace}`] : []));
   return at && picked(at.children, ({ rows }) => ids(rows).join());
 }
 /** Global, and the places with places inside: whose children tell which places are Private. */
@@ -414,7 +414,7 @@ export const treePage = ({ icons }: Pick<Roam, "icons">, draws: readonly unknown
     const live = placesOf(rows);
     // The first place inside another: that one is asked too.
     if (holders(live).some((id) => !asked.has(id))) return undefined;
-    const closed = new Set(privates.flatMap(({ value }) => value.split(",")));
+    const isPrivate = new Map(privates.flatMap(({ value }) => value.split(",")).map((each) => [each.slice(1), each.startsWith("+")]));
     const [global] = live.keys();
     const waiting = new Map<string, number>();
     // What a session asks waits at the session's place.
@@ -432,7 +432,7 @@ export const treePage = ({ icons }: Pick<Roam, "icons">, draws: readonly unknown
           ...(place.id === global ? { symbol: "globe" } : {}),
           ...asIcon(iconOf(place, icons.value), drawn),
           ...(waiting.has(place.id) ? { waiting: waiting.get(place.id) } : {}),
-          ...(closed.has(place.id) ? { private: true } : {}),
+          ...(isPrivate.has(place.id) ? { private: isPrivate.get(place.id) } : {}),
         })),
         ...archive.value.rows
           .filter(({ kind }) => kind !== SessionWorkspace.name)

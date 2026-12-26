@@ -173,7 +173,8 @@ extension ServerConnection {
             onValue: { [weak self] tree in
                 guard let self, let serverId = currentServerId else { return }
                 scopedLocks.rememberProjects(
-                    serverId: serverId, parents: Dictionary(uniqueKeysWithValues: tree.places.map { ($0.id, $0.parent ?? "") })
+                    serverId: serverId, parents: Dictionary(uniqueKeysWithValues: tree.places.map { ($0.id, $0.parent ?? "") }),
+                    isPrivate: Dictionary(uniqueKeysWithValues: tree.places.compactMap { place in place.private.map { (place.id, $0) } })
                 )
             }
         )
@@ -181,10 +182,11 @@ extension ServerConnection {
         return tree
     }
 
-    /// Follows the tree for the locks while one of its projects is locked, whatever shows: a project moved
-    /// into a locked one is locked at once.
+    /// Follows the tree for the locks while one of its projects is locked, or a Private one would be, whatever
+    /// shows: a project moved into a locked one, and one made Private, is locked at once.
     func followLockedProjects() {
-        guard let currentServerId, offersPlaces, scopedLocks.hasWorkspaceLock(on: currentServerId) else {
+        guard let currentServerId, offersPlaces,
+              scopedLocks.hasWorkspaceLock(on: currentServerId) || scopedLocks.locksPrivate(on: currentServerId) else {
             lockedPlaceTree = nil
             return
         }

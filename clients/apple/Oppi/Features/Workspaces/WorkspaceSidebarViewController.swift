@@ -880,7 +880,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 }
             ))
         }
-        return items + ProjectLock.items(.init(serverId: server.id, placeId: id), tree: placeTree?.value)
+        return items + ProjectLock.items(.init(serverId: server.id, placeId: id), tree: placeTree?.value, server: server.name)
     }
 
     // MARK: Actions

@@ -20,7 +20,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case summary, warnings, pages, badge, wireGuard, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable
         case feature(ServerFeature)
-        case notifications, lock, remove
+        case notifications, lock, lockPrivate, remove
     }
 
     enum Item: Hashable, Sendable {
@@ -34,7 +34,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case feature(ServerFeature)
         case pushSwitch, pushWorking, pushError
         case liveActivitySwitch, liveActivityWorking, liveActivityError, liveActivitySystemOff
-        case name, badge, wireGuard, lock, remove
+        case name, badge, wireGuard, lock, lockPrivate, remove
     }
 
     /// The server this page is pinned to, as it was when the page was made.
@@ -300,6 +300,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 scope: .device,
                 items: [.lock]
             ),
+        ] + (locks.saysPrivate(server.id) ? [ListSection(
+            .lockPrivate,
+            footer: String(localized: "Locks what is Private in \(name), with everything inside it, on this device only."),
+            scope: .device,
+            items: [.lockPrivate]
+        )] : []) + [
             ListSection(
                 .remove,
                 footer: String(localized: "Removing a server only unpairs this device. It does not delete the server or its data."),
@@ -486,6 +492,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 AnyHashable(locks.isAuthenticating),
                 AnyHashable(toggleRevision),
             ])
+        case .lockPrivate:
+            return AnyHashable([
+                AnyHashable(locks.locksPrivate(on: server.id)),
+                AnyHashable(locks.isAuthenticating),
+                AnyHashable(toggleRevision),
+            ])
         case .remove:
             return AnyHashable([current.nameWithHost, String(removingLastServer)])
         }
@@ -582,7 +594,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case .remove:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
         case .warning, .mobileOutputGuide, .oppiDocsPrompt, .oppiCliPrompt, .serverMetrics, .durableSessions, .startDurable,
-             .feature, .pushSwitch, .liveActivitySwitch, .lock:
+             .feature, .pushSwitch, .liveActivitySwitch, .lock, .lockPrivate:
             super.dequeue(item, at: indexPath)
         }
     }
@@ -633,6 +645,14 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 identifier: "server.lock",
                 isEnabled: !locks.isAuthenticating
             ) { [weak self] isOn in self?.lockSwitchChanged(isOn) }
+        case .lockPrivate:
+            switchRow(
+                cell,
+                title: String(localized: "Lock Private Projects"),
+                isOn: locks.locksPrivate(on: server.id),
+                identifier: "server.lockPrivate",
+                isEnabled: !locks.isAuthenticating
+            ) { [weak self] isOn in self?.lockPrivateSwitchChanged(isOn) }
         default:
             break
         }
@@ -867,6 +887,20 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             let locks = locks
             Task { [weak self] in
                 _ = await locks.removeLock(scope)
+                self?.redrawToggles()
+            }
+        }
+    }
+
+    /// As the lock's own switch: on never asks, off asks and stays on after a cancel.
+    private func lockPrivateSwitchChanged(_ isOn: Bool) {
+        if isOn {
+            locks.lockPrivate(on: server.id)
+            redrawToggles()
+        } else {
+            let (locks, id) = (locks, server.id)
+            Task { [weak self] in
+                await locks.stopLockingPrivate(on: id)
                 self?.redrawToggles()
             }
         }

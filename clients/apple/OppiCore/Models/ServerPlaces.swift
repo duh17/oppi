@@ -36,6 +36,8 @@ struct PlaceTree: Decodable, Equatable, Sendable {
         /// The icon somebody chose; one this app cannot read is `defaultValue`, which draws as none.
         var icon: IconChoice?
         var waiting: Int?
+        /// Whether the server closes it to who only has a role above; nil when it does not say.
+        var `private`: Bool?
         var archived: Bool?
     }
 

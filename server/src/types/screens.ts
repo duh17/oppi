@@ -671,9 +671,10 @@ export interface PlaceNode {
   waiting?: number;
   /**
    * The host closes it to people and agents who only have a role in a place above. Set on the place
-   * itself: one inside it is not marked. It is about who may see the place, not a lock on a device.
+   * itself: `false` for one inside it that is not closed too. Absent when the host does not say, as of an
+   * archived place: an app keeps what it was told last. It is about who may see the place, not a lock on a device.
    */
-  private?: true;
+  private?: boolean;
   archived?: true;
 }
 

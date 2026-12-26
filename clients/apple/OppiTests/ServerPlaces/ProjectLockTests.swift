@@ -137,7 +137,7 @@ struct ProjectLockTests {
         )
         let locks = ScopedLockService(defaults: defaults, appLock: appLock, didLock: { _ in })
         func run(_ title: String) throws {
-            try #require(ProjectLock.items(greenhouse, tree: nil, locks: locks).first { $0.title == title }).run()
+            try #require(ProjectLock.items(greenhouse, tree: nil, server: nil, locks: locks).first { $0.title == title }).run()
         }
         try run("Lock")
         #expect(answers.asked == 0 && locks.isLocked(greenhouse.lockTarget))
@@ -153,7 +153,7 @@ struct ProjectLockTests {
         try run("Remove Lock")
         #expect(await eventually { !locks.isFlagged(scope) })
         #expect(answers.asked == 3)
-        #expect(ProjectLock.items(greenhouse, tree: nil, locks: locks).map(\.title) == ["Lock"])
+        #expect(ProjectLock.items(greenhouse, tree: nil, server: nil, locks: locks).map(\.title) == ["Lock"])
     }
 
     @Test func aSidebarRowHasTheSameLockAndShowsItAndAnOppiServersRowHasNone() async throws {

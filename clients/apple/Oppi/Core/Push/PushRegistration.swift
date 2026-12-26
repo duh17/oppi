@@ -536,7 +536,7 @@ final class PushRegistration {
     /// passcode: the extension errs toward hiding.
     static func publishRedactionSnapshot(
         appLockEnabled: Bool = AppLockSettings.timeout().isEnabled,
-        flags: Set<ScopedLockScope> = ScopedLockService.shared.flags,
+        flags: Set<ScopedLockScope> = ScopedLockService.shared.locked,
         openProjects: [String: Set<String>] = ScopedLockService.shared.openProjects
     ) {
         let scopes = Set(flags.map { scope -> PushRedactionSnapshot.Scope in

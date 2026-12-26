@@ -124,7 +124,7 @@ struct ProjectsInProjectsLockTests {
             .init(id: "bench", parent: "greenhouse", title: "Bench"),
         ])
         func menu(_ id: String, tree: PlaceTree? = tree) -> [[String?]] {
-            ProjectLock.items(.init(serverId: Self.serverId, placeId: id), tree: tree, locks: locks).map { [$0.title, $0.subtitle] }
+            ProjectLock.items(.init(serverId: Self.serverId, placeId: id), tree: tree, server: nil, locks: locks).map { [$0.title, $0.subtitle] }
         }
         locks.lock(scope("orchard"))
         #expect(menu("bench") == [["Unlock for Now", "Locked with Orchard"]])

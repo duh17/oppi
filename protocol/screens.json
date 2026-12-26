@@ -4030,13 +4030,15 @@
           "id": "p-orchard",
           "title": "Orchard",
           "symbol": "tree",
-          "waiting": 2
+          "waiting": 2,
+          "private": true
         },
         {
           "id": "p-greenhouse",
           "parent": "p-orchard",
           "title": "Greenhouse",
-          "symbol": "leaf"
+          "symbol": "leaf",
+          "private": false
         },
         {
           "id": "p-drip",

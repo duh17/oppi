@@ -278,7 +278,13 @@ final class ScopedLockService {
         qos: .utility
     )
 
+    /// The locks set by hand.
     private(set) var flags: Set<ScopedLockScope>
+    /// The places locked because their server says they are Private, while that is on for it (`locksPrivate`).
+    /// Made from `parentLinks` whenever they change.
+    private var privateScopes: Set<ScopedLockScope> = []
+    /// Everything that counts as locked.
+    var locked: Set<ScopedLockScope> { privateScopes.isEmpty ? flags : flags.union(privateScopes) }
     /// Workspace of each locked session, recorded when it was locked, so
     /// deleting the workspace forgets session locks the device no longer lists.
     private var sessionWorkspaceIds: [ScopedLockScope: String] = [:]
@@ -293,8 +299,16 @@ final class ScopedLockService {
     ///
     /// Which project lies in which is kept here too, under a key of its own (`projectsKey`): child -> parent,
     /// "" for one the server said lies in none. A project it no longer lists stays where it was.
+    ///
+    /// Which are Private is beside it (`privateKey`), `isPrivate` or `isNotPrivate` by project as the server said
+    /// last, and under `locksPrivateSwitch` whether that locks them here.
     @ObservationIgnored private var parentLinks: [String: [String: String]] = [:]
     private static let projectsPrefix = "projects:"
+    private static let privatePrefix = "private:"
+    private static let isPrivate = "1"
+    private static let isNotPrivate = "0"
+    /// No place's id.
+    private static let locksPrivateSwitch = ""
     private static let deletedPrefix = "deleted:"
     private static let deletedRecordLimit = 1000
     /// The newest links to store, counted: a write that finds itself overtaken stores them again.
@@ -348,9 +362,14 @@ final class ScopedLockService {
             uniquingKeysWith: { first, _ in first }
         )
         parentLinks = Self.loadParentLinks(from: defaults)
+        privateScopes = Self.privateScopes(in: parentLinks)
     }
 
-    private var policy: ScopedLockPolicy {
+    private var policy: ScopedLockPolicy { policy(of: locked) }
+    /// What a change of the locks starts from (`apply`): the ones set by hand alone.
+    private var policyByHand: ScopedLockPolicy { policy(of: flags) }
+
+    private func policy(of flags: Set<ScopedLockScope>) -> ScopedLockPolicy {
         ScopedLockPolicy(
             flags: flags,
             unlocks: unlocks,
@@ -384,9 +403,12 @@ final class ScopedLockService {
         // Links learned meanwhile are new to the stored ones, so a deleted parent's record applies to them.
         let learned = parentLinks
         parentLinks = Self.loadParentLinks(from: defaults)
-        for (serverId, links) in learned {
+        privateScopes = Self.privateScopes(in: parentLinks)
+        for (serverId, links) in learned where !serverId.hasPrefix(Self.privatePrefix) {
             if serverId.hasPrefix(Self.projectsPrefix) {
-                rememberProjects(serverId: String(serverId.dropFirst(Self.projectsPrefix.count)), parents: links)
+                let serverId = String(serverId.dropFirst(Self.projectsPrefix.count))
+                let said = learned[Self.privateKey(serverId)]?.filter { $0.key != Self.locksPrivateSwitch } ?? [:]
+                rememberProjects(serverId: serverId, parents: links, isPrivate: said.mapValues { $0 == Self.isPrivate })
                 continue
             }
             rememberParentLinks(serverId: serverId, links: links.map { (child: $0.key, parent: $0.value) })
@@ -441,26 +463,27 @@ final class ScopedLockService {
     /// App Lock is on.
     func hasAnyLock(on serverId: String) -> Bool {
         refreshStoredFlagsAfterProtectedData()
-        return appLock.isEnabled || flags.contains { $0.serverId == serverId }
+        return appLock.isEnabled || locked.contains { $0.serverId == serverId }
     }
 
     /// Whether a project (or workspace) of `serverId` carries a lock.
     func hasWorkspaceLock(on serverId: String) -> Bool {
-        flags.contains { $0.isWorkspace(on: serverId) }
+        locked.contains { $0.isWorkspace(on: serverId) }
     }
 
     /// The nearest locked project above `target`'s, when `target` has no lock of its own: only there can the
     /// lock be removed.
     func projectHolding(_ target: ScopedLockTarget) -> String? {
-        guard !flags.contains(target.scope) else { return nil }
+        guard !locked.contains(target.scope) else { return nil }
         return resolve(target).outerWorkspaceIds.last {
-            flags.contains(.workspace(serverId: target.serverId, workspaceId: $0))
+            locked.contains(.workspace(serverId: target.serverId, workspaceId: $0))
         }
     }
 
     // MARK: - Projects in projects
 
     private static func projectsKey(_ serverId: String) -> String { projectsPrefix + serverId }
+    private static func privateKey(_ serverId: String) -> String { privatePrefix + serverId }
 
     /// The projects above `id`, outermost first, by `parents` (a value of `projectsKey`).
     private static func above(_ id: String, in parents: [String: String]) -> (ids: [String], isUnknown: Bool) {
@@ -480,21 +503,30 @@ final class ScopedLockService {
     ///
     /// A project that comes out of a locked one because that one is gone gets its own lock, as a deleted
     /// session's children do: the server freed nothing, so the person does.
-    func rememberProjects(serverId: String, parents listed: [String: String]) {
+    ///
+    /// `isPrivate`: the ones it says are Private, and are not. What it says of none stays as it was.
+    func rememberProjects(serverId: String, parents listed: [String: String], isPrivate said: [String: Bool] = [:]) {
         refreshStoredFlagsAfterProtectedData()
         let key = Self.projectsKey(serverId)
         let old = parentLinks[key] ?? [:]
         let new = old.merging(listed) { _, said in said }
-        guard !serverId.isEmpty, new != parentLinks[key] else { return }
-        func lockedAbove(_ id: String, in parents: [String: String]) -> [String] {
-            Self.above(id, in: parents).ids.filter { flags.contains(.workspace(serverId: serverId, workspaceId: $0)) }
+        let oldMarks = parentLinks[Self.privateKey(serverId)] ?? [:]
+        let marks = oldMarks.merging(said.mapValues { $0 ? Self.isPrivate : Self.isNotPrivate }) { _, said in said }
+        guard !serverId.isEmpty, new != parentLinks[key] || marks != oldMarks else { return }
+        var links = parentLinks
+        links[key] = new
+        if marks != oldMarks { links[Self.privateKey(serverId)] = marks }
+        let wasLocked = locked
+        let isLocked = flags.union(Self.privateScopes(in: links))
+        func lockedAbove(_ id: String, in parents: [String: String], _ locked: Set<ScopedLockScope>) -> [String] {
+            Self.above(id, in: parents).ids.filter { locked.contains(.workspace(serverId: serverId, workspaceId: $0)) }
         }
-        var next = policy
-        var newHolder: String?
+        var next = policyByHand
+        var newHolder = isLocked.subtracting(wasLocked).first
         for (id, parent) in listed where old[id] != parent {
-            let before = lockedAbove(id, in: old)
-            let now = lockedAbove(id, in: new)
-            if before.isEmpty, let holder = now.last { newHolder = holder }
+            let before = lockedAbove(id, in: old, wasLocked)
+            let now = lockedAbove(id, in: new, isLocked)
+            if before.isEmpty, let holder = now.last { newHolder = .workspace(serverId: serverId, workspaceId: holder) }
             guard now.isEmpty, before.contains(where: { listed[$0] == nil }) else { continue }
             let scope = ScopedLockScope.workspace(serverId: serverId, workspaceId: id)
             if access(.workspace(serverId: serverId, workspaceId: id)) == .unlocked { next.unlocks[scope] = next.generation }
@@ -502,20 +534,88 @@ final class ScopedLockService {
         }
         // Stored before the links change, as in `forgetSession`.
         apply(next)
-        parentLinks[key] = new
+        let hadLock = hasWorkspaceLock(on: serverId)
+        keep(links)
+        guard hadLock || hasWorkspaceLock(on: serverId) || locksPrivate(on: serverId) else { return }
+        publishRedaction()
+        if let newHolder { didLock(newHolder) }
+    }
+
+    /// Takes over what a server said of its projects, or the switch beside it, and stores it before this returns.
+    private func keep(_ links: [String: [String: String]]) {
+        parentLinks = links
         saveParentLinks(now: true)
         parentLinksVersion &+= 1
-        guard hasWorkspaceLock(on: serverId) else { return }
+        let next = Self.privateScopes(in: links)
+        guard next != privateScopes else { return }
+        // Made Private again it is closed again.
+        for scope in privateScopes.subtracting(next) where !flags.contains(scope) { unlocks.removeValue(forKey: scope) }
+        privateScopes = next
+    }
+
+    // MARK: - Private places
+
+    private static func privateScopes(in links: [String: [String: String]]) -> Set<ScopedLockScope> {
+        var scopes: Set<ScopedLockScope> = []
+        for (key, places) in links where key.hasPrefix(privatePrefix) && places[locksPrivateSwitch] != nil {
+            let serverId = String(key.dropFirst(privatePrefix.count))
+            for (id, mark) in places where id != locksPrivateSwitch && mark == isPrivate {
+                scopes.insert(.workspace(serverId: serverId, workspaceId: id))
+            }
+        }
+        return scopes
+    }
+
+    /// Whether `serverId` ever said of a place if it is Private: only then can that lock one.
+    func saysPrivate(_ serverId: String) -> Bool {
+        _ = parentLinksVersion
+        return parentLinks[Self.privateKey(serverId)]?.keys.contains { $0 != Self.locksPrivateSwitch } == true
+    }
+
+    /// Whether the places `serverId` says are Private count as locked here, as if by hand, with all inside them.
+    func locksPrivate(on serverId: String) -> Bool {
+        _ = parentLinksVersion
+        return parentLinks[Self.privateKey(serverId)]?[Self.locksPrivateSwitch] != nil
+    }
+
+    /// Whether `scope` is locked because it is Private.
+    func isLockedAsPrivate(_ scope: ScopedLockScope) -> Bool { privateScopes.contains(scope) }
+
+    /// Never asks, as `lock(_:)`.
+    func lockPrivate(on serverId: String) {
+        refreshStoredFlagsAfterProtectedData()
+        setLocksPrivate(true, on: serverId)
+        if let scope = privateScopes.first(where: { $0.serverId == serverId }) { didLock(scope) }
+    }
+
+    /// Always asks for device authentication, as `removeLock(_:)`. A lock set by hand stays.
+    func stopLockingPrivate(on serverId: String) async {
+        refreshStoredFlagsAfterProtectedData()
+        guard locksPrivate(on: serverId), !isAuthenticating else { return }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        guard await appLock.authenticateScopedUnlock(reason: String(localized: "Stop locking Private projects")) else { return }
+        setLocksPrivate(false, on: serverId)
+    }
+
+    private func setLocksPrivate(_ isOn: Bool, on serverId: String) {
+        var links = parentLinks
+        links[Self.privateKey(serverId), default: [:]][Self.locksPrivateSwitch] = isOn ? Self.isPrivate : nil
+        keep(links)
         publishRedaction()
-        if let newHolder { didLock(.workspace(serverId: serverId, workspaceId: newHolder)) }
+        followLockedProjects(serverId)
     }
 
     /// For what cannot ask this service (`PushRedactionSnapshot`): of each server with a locked project, the
-    /// projects no lock holds. None while the server has not said which lie in which; no entry for a server
-    /// without projects in projects.
+    /// projects no lock holds, and of one whose Private projects are locked, whether or not it has any: a
+    /// project it has not named yet may be. None while the server has not said which lie in which; no entry
+    /// for a server without projects in projects.
     var openProjects: [String: Set<String>] {
         var open: [String: Set<String>] = [:]
-        for case .workspace(let serverId, _) in flags where open[serverId] == nil {
+        let servers = locked.compactMap { $0.isWorkspace(on: $0.serverId) ? $0.serverId : nil }
+            + parentLinks.keys.filter { $0.hasPrefix(Self.privatePrefix) }.map { String($0.dropFirst(Self.privatePrefix.count)) }
+            .filter(locksPrivate(on:))
+        for serverId in Set(servers) {
             if let parents = parentLinks[Self.projectsKey(serverId)] {
                 open[serverId] = Set(parents.keys.filter {
                     !hidesContentOutsideApp(.workspace(serverId: serverId, workspaceId: $0))
@@ -528,7 +628,7 @@ final class ScopedLockService {
     }
 
     func publishRedaction() {
-        PushRegistration.publishRedactionSnapshot(flags: flags, openProjects: openProjects)
+        PushRegistration.publishRedactionSnapshot(flags: locked, openProjects: openProjects)
     }
 
     // MARK: - Parent sessions
@@ -563,7 +663,7 @@ final class ScopedLockService {
         guard !new.isEmpty else { return }
         let orphans = Set(new.filter { isRecordedDeleted(serverId: serverId, sessionId: $0.parent) }.map(\.child))
         if !orphans.isEmpty {
-            var next = policy
+            var next = policyByHand
             addOwnLocks(to: orphans, serverId: serverId, in: &next)
             apply(next)
         }
@@ -772,7 +872,7 @@ final class ScopedLockService {
     /// Content whose scope is unknown might be locked: some lock exists, or
     /// App Lock is on (Incognito sessions are locked then).
     var mayLockUnknownScope: Bool {
-        !flags.isEmpty || appLock.isEnabled
+        !locked.isEmpty || appLock.isEnabled
     }
 
     /// Something gated was unlocked in this generation, so locked content may
@@ -875,6 +975,9 @@ final class ScopedLockService {
         }
         if unlockedForNow {
             unlocks[scope] = appLock.scopedUnlockGeneration
+        } else if privateScopes.contains(scope) {
+            // Open for now as a Private one, it closes as any other.
+            unlocks.removeValue(forKey: scope)
         }
         save()
         didLock(scope)
@@ -890,7 +993,7 @@ final class ScopedLockService {
         defer { isAuthenticating = false }
         guard await appLock.authenticateScopedUnlock(reason: Self.removeReason(for: scope, serverHasPlaces: serverHasPlaces)) else { return false }
         flags.remove(scope)
-        unlocks.removeValue(forKey: scope)
+        if !privateScopes.contains(scope) { unlocks.removeValue(forKey: scope) }
         sessionWorkspaceIds.removeValue(forKey: scope)
         save()
         if scope.isWorkspace(on: scope.serverId) { followLockedProjects(scope.serverId) }
@@ -901,13 +1004,15 @@ final class ScopedLockService {
 
     func forgetServer(_ serverId: String) {
         refreshStoredFlagsAfterProtectedData()
-        let hadProjects = parentLinks.removeValue(forKey: Self.projectsKey(serverId)) != nil
-        if parentLinks.removeValue(forKey: serverId) != nil || hadProjects {
+        let forgotten = [serverId, Self.projectsKey(serverId), Self.privateKey(serverId)].compactMap { parentLinks.removeValue(forKey: $0) }
+        if !forgotten.isEmpty {
             saveParentLinks()
         }
-        var next = policy
+        var next = policyByHand
         next.forgetServer(serverId)
+        privateScopes = privateScopes.filter { $0.serverId != serverId }
         apply(next)
+        publishRedaction()
     }
 
     /// The sessions locked while recorded in the workspace. One that is loaded and names another
@@ -954,7 +1059,7 @@ final class ScopedLockService {
                 isUnderIncognito = sessionTarget(serverId: serverId, sessionId: parent).isIncognito
             }
         }
-        var next = policy
+        var next = policyByHand
         addOwnLocks(to: orphans, serverId: serverId, in: &next)
         next.forget([ScopedLockScope.workspace(serverId: serverId, workspaceId: workspaceId)]
             + removedSessionIds.map { ScopedLockScope.session(serverId: serverId, sessionId: $0) })
@@ -982,7 +1087,7 @@ final class ScopedLockService {
         let target = sessionTarget(serverId: serverId, sessionId: sessionId)
         let handsOnLock = hasSessionFlag(target)
         if handsOnLock { rememberParents(serverId: serverId, sessions: directChildren) }
-        var next = policy
+        var next = policyByHand
         if handsOnLock {
             let childIds = (parentLinks[serverId] ?? [:]).filter { $0.value == sessionId }.keys
             addOwnLocks(to: Set(childIds), serverId: serverId, in: &next)
