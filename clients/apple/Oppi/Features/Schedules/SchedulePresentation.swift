@@ -41,13 +41,6 @@ enum SchedulePresentation {
             prompt
         }
     }
-
-    static func runWithSectionTitle(_ action: AgentScheduleAction) -> String {
-        switch action {
-        case .newSession: "Run with"
-        case .existingSession: "Target"
-        }
-    }
 }
 
 func scheduleRunsByInsertingNewest(

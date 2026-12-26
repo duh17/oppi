@@ -210,17 +210,4 @@ enum MessageQueueAttachmentPresentation {
         guard !parts.isEmpty else { return nil }
         return parts.joined(separator: " • ")
     }
-
-    static func widgetSubtitle(
-        steeringCount: Int,
-        followUpCount: Int,
-        photoCount: Int,
-        fileCount: Int
-    ) -> String {
-        let counts = countSubtitle(steeringCount: steeringCount, followUpCount: followUpCount)
-        guard let media = mediaHint(photoCount: photoCount, fileCount: fileCount) else {
-            return counts
-        }
-        return "\(counts) • \(media)"
-    }
 }

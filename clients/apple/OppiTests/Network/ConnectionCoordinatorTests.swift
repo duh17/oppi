@@ -1131,24 +1131,6 @@ struct ConnectionCoordinatorTests {
         #expect(client1 === client2)
     }
 
-    @Test func allSessionsSpansServers() async {
-        let (coordinator, _) = makeCoordinator()
-        let serverA = makeServer(id: "sha256:cross-a", name: "A")
-        let serverB = makeServer(id: "sha256:cross-b", name: "B")
-
-        coordinator.serverStore.addOrUpdate(serverA)
-        coordinator.serverStore.addOrUpdate(serverB)
-
-        await coordinator.switchToTestServer(serverA)
-        coordinator.activeConnection.sessionStore.upsert(makeTestSession(id: "s1", name: "A1"))
-
-        await coordinator.switchToTestServer(serverB)
-        coordinator.activeConnection.sessionStore.upsert(makeTestSession(id: "s2", name: "B1"))
-
-        let allSessions = coordinator.allSessions
-        #expect(allSessions.count == 2)
-    }
-
     @Test func backgroundActivityIncludesInactiveBusyServer() async {
         let (coordinator, _) = makeCoordinator()
         let selected = makeServer(id: "sha256:bg-selected", name: "Selected")
@@ -1399,7 +1381,7 @@ struct ConnectionCoordinatorTests {
         #expect(result?.connection.sessionStore.session(id: "s-on-a")?.name == "On A")
     }
 
-    @Test func findOrFetchSessionUsesCachedRowWithoutHTTP() async {
+    @Test func lookupSessionUsesCachedRowWithoutHTTP() async {
         let (coordinator, _) = makeCoordinator()
         let serverA = makeServer(id: "sha256:fetch-a", name: "A")
         coordinator.serverStore.addOrUpdate(serverA)
@@ -1412,8 +1394,11 @@ struct ConnectionCoordinatorTests {
             return makeTestSession(id: sessionId, name: "Fetched")
         }
 
-        let result = await coordinator.findOrFetchSession(id: "cached")
-        #expect(result?.connection.sessionStore.session(id: "cached")?.name == "Cached")
+        guard case .found(let result) = await coordinator.lookupSession(id: "cached") else {
+            Issue.record("A cached session is found")
+            return
+        }
+        #expect(result.connection.sessionStore.session(id: "cached")?.name == "Cached")
         #expect(fetchedIds.isEmpty)
     }
 
@@ -1430,11 +1415,14 @@ struct ConnectionCoordinatorTests {
             coordinator.activeConnection.sessionStore.remove(id: sessionId)
             return makeTestSession(id: sessionId, name: "Deleted")
         }
-        #expect(await coordinator.findOrFetchSession(id: "gone") == nil)
+        guard case .unreachable = await coordinator.lookupSession(id: "gone") else {
+            Issue.record("A record refused twice leaves the session's fate open")
+            return
+        }
         #expect(asked == 2)
     }
 
-    @Test func findOrFetchSessionLoadsMissingRowFromHintedServer() async {
+    @Test func lookupSessionLoadsMissingRowFromHintedServer() async {
         let (coordinator, _) = makeCoordinator()
         let serverA = makeServer(id: "sha256:fetch-miss", name: "A")
         coordinator.serverStore.addOrUpdate(serverA)
@@ -1444,10 +1432,13 @@ struct ConnectionCoordinatorTests {
             makeTestSession(id: sessionId, workspaceId: "w1", name: "Fetched", status: .busy)
         }
 
-        let result = await coordinator.findOrFetchSession(id: "missing-child")
-        #expect(result?.serverId == "sha256:fetch-miss")
-        #expect(result?.connection.sessionStore.session(id: "missing-child")?.name == "Fetched")
-        #expect(result?.connection.sessionStore.session(id: "missing-child")?.status == .busy)
+        guard case .found(let result) = await coordinator.lookupSession(id: "missing-child") else {
+            Issue.record("The hinted server has the session")
+            return
+        }
+        #expect(result.serverId == "sha256:fetch-miss")
+        #expect(result.connection.sessionStore.session(id: "missing-child")?.name == "Fetched")
+        #expect(result.connection.sessionStore.session(id: "missing-child")?.status == .busy)
     }
 
     @Test func lookupSessionSeparatesASessionTheServerLacksFromAServerThatDidNotAnswer() async {

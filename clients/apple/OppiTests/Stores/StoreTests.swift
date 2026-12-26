@@ -99,18 +99,6 @@ struct SessionStoreTests {
         #expect(store.activeSession == nil)
     }
 
-    @Test func sortByLastActivity() {
-        let store = SessionStore()
-        let now = Date()
-        store.upsert(makeTestSession(id: "old", lastActivity: now.addingTimeInterval(-3600)))
-        store.upsert(makeTestSession(id: "recent", lastActivity: now))
-        store.upsert(makeTestSession(id: "mid", lastActivity: now.addingTimeInterval(-60)))
-
-        store.sort()
-
-        #expect(store.sessions.map(\.id) == ["recent", "mid", "old"])
-    }
-
     @Test func removeNonexistentIdIsNoOp() {
         let store = SessionStore()
         store.upsert(makeTestSession(id: "s1"))

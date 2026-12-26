@@ -35,65 +35,6 @@ func applyComposerInputTraits(
     assistant.trailingBarButtonGroups = []
 }
 
-/// Clamp raw inline composer content height to min/max line bounds.
-///
-/// - Parameters:
-///   - rawContentHeight: Measured text content height including vertical insets.
-///   - lineHeight: Single-line font height.
-///   - verticalInsets: Sum of top + bottom text container inset.
-///   - maxLines: Maximum inline lines before internal scrolling.
-func inlineComposerHeight(
-    rawContentHeight: CGFloat,
-    lineHeight: CGFloat,
-    verticalInsets: CGFloat,
-    maxLines: Int
-) -> CGFloat {
-    let safeLineHeight = max(lineHeight, 1)
-    let safeInsets = max(verticalInsets, 0)
-    let safeMaxLines = max(maxLines, 1)
-
-    let minHeight = ceil(safeLineHeight + safeInsets)
-    let maxHeight = ceil((safeLineHeight * CGFloat(safeMaxLines)) + safeInsets)
-    return min(max(ceil(rawContentHeight), minHeight), maxHeight)
-}
-
-/// Heuristic fast path for very large inline composer text.
-///
-/// For text far beyond visible inline capacity, measuring exact wrapped height
-/// requires expensive TextKit layout. Since inline composer height is clamped
-/// to `maxLines` anyway, we can safely jump straight to max height.
-func inlineComposerShouldFastPathToMaxHeight(
-    textLength: Int,
-    containerWidth: CGFloat,
-    lineHeight: CGFloat,
-    maxLines: Int
-) -> Bool {
-    let safeTextLength = max(textLength, 0)
-
-    let safeContainerWidth: CGFloat
-    if containerWidth.isFinite {
-        safeContainerWidth = max(containerWidth, 1)
-    } else {
-        safeContainerWidth = 1
-    }
-
-    let safeLineHeight: CGFloat
-    if lineHeight.isFinite {
-        safeLineHeight = max(lineHeight, 1)
-    } else {
-        safeLineHeight = 1
-    }
-
-    let safeMaxLines = max(maxLines, 1)
-
-    let estimatedCharacterWidth = max(safeLineHeight * 0.5, 1)
-    let estimatedCharsPerLine = max(floor(safeContainerWidth / estimatedCharacterWidth), 1)
-    let visibleCapacity = estimatedCharsPerLine * CGFloat(safeMaxLines)
-    let overflowThreshold = max(visibleCapacity * 2, CGFloat(safeMaxLines) * 40)
-
-    return CGFloat(safeTextLength) > overflowThreshold
-}
-
 // MARK: - Custom UITextView
 
 /// UITextView subclass that intercepts paste to extract images.

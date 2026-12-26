@@ -111,16 +111,6 @@ struct VoiceInputAudioRoutePlannerTests {
         #expect(!VoiceInputAudioRoutePlanner.shouldResetPreferredInput(preferredUID: nil, availableInputs: [Self.mic]))
     }
 
-    @Test func excludingBluetoothHFPFallsBackToBuiltInMic() {
-        let inputs = [Self.airpods, Self.input("mic", .builtInMic, [Self.frontCardioid])]
-        let plan = VoiceInputAudioRoutePlanner.plan(
-            availableInputs: VoiceInputAudioRoutePlanner.excludingBluetoothHFP(inputs)
-        )
-        #expect(plan.preferredInputUID == "mic")
-        #expect(plan.preferredDataSourceName == "Front")
-        #expect(plan.preferredPolarPattern == .cardioid)
-    }
-
     @Test @MainActor func activationUsesOnlyActivationOptions() throws {
         var categories: [AVAudioSession.CategoryOptions] = []
         var activations: [Bool] = []

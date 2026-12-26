@@ -133,30 +133,6 @@ struct WorkspaceReviewModelsTests {
         #expect(String(decoding: encoded, as: UTF8.self) == #""unknown""#)
     }
 
-    @Test func treePathCompareUsesDirectoryHierarchy() {
-        let paths = [
-            "Sources/Review/Row.swift",
-            "README.md",
-            "Sources/App.swift",
-            "Sources/Review/Detail/View.swift"
-        ]
-
-        let sorted = paths.sorted { lhs, rhs in
-            lhs.localizedTreePathCompare(to: rhs) == .orderedAscending
-        }
-
-        #expect(sorted == [
-            "README.md",
-            "Sources/App.swift",
-            "Sources/Review/Detail/View.swift",
-            "Sources/Review/Row.swift"
-        ])
-    }
-
-    @Test func treePathCompareNormalizesRelativeSeparators() {
-        #expect("./Sources\\App.swift".localizedTreePathCompare(to: "Sources/App.swift/") == .orderedSame)
-    }
-
     @Test func fileDetailRoutesMixedAdjacentFilesBetweenReviewAndWorkspacePreview() {
         let paths = [
             "Sources/App.swift",

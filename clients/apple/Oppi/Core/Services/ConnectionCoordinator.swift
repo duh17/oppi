@@ -1706,14 +1706,6 @@ final class ConnectionCoordinator {
 
     // MARK: - Cross-Server Queries
 
-    // periphery:ignore - used by ConnectionCoordinatorTests via @testable import
-    /// All sessions across all servers, ordered by last activity.
-    var allSessions: [Session] {
-        connections.values
-            .flatMap { $0.sessionStore.listProjectionSessions }
-            .sorted { $0.lastActivity > $1.lastActivity }
-    }
-
     /// Whether any server has work whose live streams should remain eligible for
     /// the app's background keep-alive window.
     var hasActiveAgentTransport: Bool {

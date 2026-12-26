@@ -887,21 +887,6 @@ struct DelimitedTableViewerPlan: Equatable, Sendable {
     let source: String
     let table: DelimitedTable
 
-    var truncationSummary: String? {
-        var parts: [String] = []
-        if table.truncatedRows {
-            parts.append("Showing \(table.displayedRowCount) of \(table.totalRowCount) rows")
-        }
-        if table.truncatedColumns {
-            parts.append("\(table.columnCount) of \(table.totalColumnCount) columns")
-        }
-        if table.truncatedCells {
-            parts.append("long cells clipped")
-        }
-        guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: " · ")
-    }
-
     /// `text` read as `format` by its `TableFormatAdapter`. The caller knows
     /// the format from the document's row, and asks only for one a grid reads.
     static func parsing(

@@ -110,253 +110,6 @@ enum ANSIParser {
         return nil
     }
 
-    // MARK: - Incremental Stripper
-
-    /// Tracks state for incremental ANSI stripping of monotonically growing content.
-    ///
-    /// During streaming, each chunk delivers the full accumulated output. Calling
-    /// `strip()` on the whole string every time creates O(n^2) total work.
-    /// `IncrementalStripper` only processes new bytes, keeping each update O(delta).
-    ///
-    /// Usage:
-    /// ```
-    /// var stripper = ANSIParser.IncrementalStripper()
-    /// // On each streaming chunk (fullOutput grows monotonically):
-    /// if let delta = stripper.delta(fullOutput) {
-    ///     label.text?.append(delta)
-    /// }
-    /// ```
-    struct IncrementalStripper {
-
-        /// Input byte count fully processed so far.
-        private(set) var processedInputBytes: Int = 0
-
-        /// UTF-16 length of all stripped output produced so far.
-        private(set) var strippedUTF16Length: Int = 0
-
-        /// Whether the last processed byte was inside an incomplete escape sequence.
-        private var pendingEscapeStart: Int = -1
-
-        /// Return stripped delta text from new bytes in a growing input.
-        ///
-        /// Returns `nil` when the input hasn't grown (or only added bytes
-        /// inside an incomplete escape sequence at the tail).
-        mutating func delta(_ fullInput: String) -> String? {
-            // Use withUTF8 for contiguous access without copying.
-            var result: String?
-            var input = fullInput
-            input.withUTF8 { buffer in
-                result = processDelta(buffer)
-            }
-            return result
-        }
-
-        /// Reset state. Call when the input is replaced (not just appended),
-        /// e.g., cell reuse for a different tool's output.
-        mutating func reset() {
-            processedInputBytes = 0
-            strippedUTF16Length = 0
-            pendingEscapeStart = -1
-        }
-
-        // MARK: - Private
-
-        private mutating func processDelta(
-            _ buf: UnsafeBufferPointer<UInt8>
-        ) -> String? {
-            let count = buf.count
-            guard count > processedInputBytes else { return nil }
-
-            // Start scanning from where we left off.
-            // If there was a pending incomplete escape, re-scan from its start.
-            let scanStart: Int
-            if pendingEscapeStart >= 0 {
-                scanStart = pendingEscapeStart
-            } else {
-                scanStart = processedInputBytes
-            }
-            pendingEscapeStart = -1
-
-            // Only emit bytes at or past the processedInputBytes boundary.
-            let emitBoundary = processedInputBytes
-
-            var out = [UInt8]()
-            out.reserveCapacity(count - scanStart)
-
-            var i = scanStart
-            while i < count {
-                if buf[i] == 0x1B {
-                    // Incomplete escape introducer at chunk boundary.
-                    if i + 1 >= count {
-                        pendingEscapeStart = i
-                        processedInputBytes = i
-                        break
-                    }
-
-                    if buf[i + 1] == 0x5B || ANSIParser.isEscStringControl(buf[i + 1]) {
-                        let sequenceStart = i + 2
-                        let end = buf[i + 1] == 0x5B
-                            ? ANSIParser.csiEnd(in: buf, from: sequenceStart)
-                            : ANSIParser.oscEnd(
-                                in: buf,
-                                from: sequenceStart,
-                                allowsBEL: buf[i + 1] == 0x5D
-                            )
-                        if let end {
-                            i = end
-                            continue
-                        }
-                        // Incomplete escape — save position for re-scan.
-                        pendingEscapeStart = i
-                        processedInputBytes = i
-                        break
-                    }
-
-                    // Unsupported / standalone ESC byte. Drop it and keep scanning.
-                    i += 1
-                    continue
-                }
-
-                if buf[i] == 0xC2 {
-                    guard i + 1 < count else {
-                        pendingEscapeStart = i
-                        processedInputBytes = i
-                        break
-                    }
-                    if buf[i + 1] == 0x9B || ANSIParser.isC1StringControl(buf[i + 1]) {
-                        let sequenceStart = i + 2
-                        let end = buf[i + 1] == 0x9B
-                            ? ANSIParser.csiEnd(in: buf, from: sequenceStart)
-                            : ANSIParser.oscEnd(
-                                in: buf,
-                                from: sequenceStart,
-                                allowsBEL: buf[i + 1] == 0x9D
-                            )
-                        if let end {
-                            i = end
-                            continue
-                        }
-                        pendingEscapeStart = i
-                        processedInputBytes = i
-                        break
-                    }
-                }
-
-                // Scan forward through non-ESC/control bytes.
-                let start = i
-                while i < count && buf[i] != 0x1B {
-                    if buf[i] == 0xC2,
-                       i + 1 < count,
-                       buf[i + 1] == 0x9B || ANSIParser.isC1StringControl(buf[i + 1]) {
-                        break
-                    }
-                    i += 1
-                }
-                // Only emit bytes past the boundary.
-                let emitStart = max(start, emitBoundary)
-                if emitStart < i {
-                    for idx in emitStart..<i {
-                        out.append(buf[idx])
-                    }
-                }
-            }
-
-            if pendingEscapeStart < 0 {
-                processedInputBytes = count
-            }
-
-            guard !out.isEmpty else { return nil }
-            let delta = String(decoding: out, as: UTF8.self)
-            strippedUTF16Length += (delta as NSString).length
-            return delta
-        }
-    }
-
-    /// Strip ANSI codes from at most `maxInputBytes` of the input.
-    ///
-    /// O(min(n, maxInputBytes)) — safe for main-thread use on any input size.
-    /// Returns the stripped prefix; the result may end mid-character if the
-    /// byte boundary falls inside a multi-byte UTF-8 sequence, but
-    /// `String(decoding:as:)` handles that gracefully.
-    static func stripPrefix(_ input: String, maxInputBytes: Int) -> String {
-        guard maxInputBytes > 0 else { return "" }
-        var result: String = ""
-        var mutableInput = input
-        mutableInput.withUTF8 { buffer in
-            let limit = min(buffer.count, maxInputBytes)
-            guard limit > 0 else { return }
-            // Fast path: no ANSI introducer in the prefix region.
-            var hasEsc = false
-            for idx in 0..<limit {
-                if buffer[idx] == 0x1B
-                    || (buffer[idx] == 0xC2 && idx + 1 < limit
-                        && (buffer[idx + 1] == 0x9B || Self.isC1StringControl(buffer[idx + 1]))) {
-                    hasEsc = true
-                    break
-                }
-            }
-            guard hasEsc else {
-                result = String(decoding: buffer[..<limit], as: UTF8.self)
-                return
-            }
-            var out = [UInt8]()
-            out.reserveCapacity(limit)
-            var i = 0
-            while i < limit {
-                if buffer[i] == 0x1B {
-                    if i + 1 < limit, buffer[i + 1] == 0x5B || Self.isEscStringControl(buffer[i + 1]) {
-                        let sequenceStart = i + 2
-                        let end = buffer[i + 1] == 0x5B
-                            ? Self.csiEnd(in: buffer, from: sequenceStart)
-                            : Self.oscEnd(
-                                in: buffer,
-                                from: sequenceStart,
-                                allowsBEL: buffer[i + 1] == 0x5D
-                            )
-                        i = end ?? limit
-                    } else {
-                        // Drop unsupported / standalone ESC byte.
-                        i += 1
-                    }
-                    continue
-                }
-
-                if buffer[i] == 0xC2,
-                   i + 1 < limit,
-                   buffer[i + 1] == 0x9B || Self.isC1StringControl(buffer[i + 1]) {
-                    let sequenceStart = i + 2
-                    let end = buffer[i + 1] == 0x9B
-                        ? Self.csiEnd(in: buffer, from: sequenceStart)
-                        : Self.oscEnd(
-                            in: buffer,
-                            from: sequenceStart,
-                            allowsBEL: buffer[i + 1] == 0x9D
-                        )
-                    i = end ?? limit
-                    continue
-                }
-
-                let start = i
-                while i < limit {
-                    if buffer[i] == 0x1B {
-                        break
-                    }
-                    if buffer[i] == 0xC2,
-                       i + 1 < limit,
-                       buffer[i + 1] == 0x9B || Self.isC1StringControl(buffer[i + 1]) {
-                        break
-                    }
-                    i += 1
-                }
-                for idx in start..<i {
-                    out.append(buffer[idx])
-                }
-            }
-            result = String(decoding: out, as: UTF8.self)
-        }
-        return result
-    }
-
     /// Strip all ANSI escape sequences, returning plain text.
     static func strip(_ input: String) -> String {
         let sanitizedInput = Self.stripStringControls(input)
@@ -436,10 +189,6 @@ enum ANSIParser {
         let chunks: [TerminalChunk]
         let displayedUTF16Count: Int
         let widestLineColumnCount: Int
-        /// SGR state after the last byte. Later sidecar windows prepend this
-        /// instead of reparsing earlier windows from scratch.
-        let trailingSGR: String
-        let nextDisplayedStartLine: Int
 
         /// Resolve a document-level selection even when it spans several
         /// mounted chunks. Ranges use the ANSI-stripped UTF-16 coordinate space
@@ -462,42 +211,12 @@ enum ANSIParser {
             return result
         }
 
-        func appendingWindow(
-            _ source: String,
-            maxLines: Int = 160,
-            maxBytes: Int = 32 * 1024,
-            wrappedColumns: Int? = nil,
-            maxVisualLines: Int = 64
-        ) -> TerminalChunkIndex {
-            guard !source.isEmpty else { return self }
-            let next = Self.build(
-                from: source,
-                maxLines: maxLines,
-                maxBytes: maxBytes,
-                wrappedColumns: wrappedColumns,
-                maxVisualLines: maxVisualLines,
-                leadingSGR: trailingSGR,
-                displayedUTF16Offset: displayedUTF16Count,
-                displayedStartLine: nextDisplayedStartLine
-            )
-            return TerminalChunkIndex(
-                chunks: chunks + next.chunks,
-                displayedUTF16Count: next.displayedUTF16Count,
-                widestLineColumnCount: max(widestLineColumnCount, next.widestLineColumnCount),
-                trailingSGR: next.trailingSGR,
-                nextDisplayedStartLine: next.nextDisplayedStartLine
-            )
-        }
-
         static func build(
             from source: String,
             maxLines: Int = 160,
             maxBytes: Int = 32 * 1024,
             wrappedColumns: Int? = nil,
-            maxVisualLines: Int = 64,
-            leadingSGR: String = "",
-            displayedUTF16Offset: Int = 0,
-            displayedStartLine: Int = 1
+            maxVisualLines: Int = 64
         ) -> TerminalChunkIndex {
             precondition(maxLines > 0 && maxBytes > 0 && maxVisualLines > 0)
             precondition(wrappedColumns == nil || (wrappedColumns ?? 0) > 0)
@@ -505,20 +224,11 @@ enum ANSIParser {
             var chunks: [TerminalChunk] = []
             chunks.reserveCapacity(max(1, bytes.count / maxBytes))
             var style = TerminalSGRCarry()
-            if !leadingSGR.isEmpty {
-                let sgrBytes = Array(leadingSGR.utf8)
-                if sgrBytes.count >= 3,
-                   sgrBytes[0] == 0x1B,
-                   sgrBytes[1] == 0x5B,
-                   sgrBytes.last == 0x6D {
-                    style.apply(sgrBytes, from: 2, to: sgrBytes.count - 1)
-                }
-            }
             var leadingStyle = style
             var chunkStart = 0
             var lineCount = 0
-            var chunkStartLine = displayedStartLine
-            var displayedStart = displayedUTF16Offset
+            var chunkStartLine = 1
+            var displayedStart = 0
             var widest = 0
             var currentLineColumns = 0
             var completedVisualLines = 0
@@ -685,9 +395,7 @@ enum ANSIParser {
             return TerminalChunkIndex(
                 chunks: chunks,
                 displayedUTF16Count: displayedStart,
-                widestLineColumnCount: widest,
-                trailingSGR: style.escapeSequence,
-                nextDisplayedStartLine: chunkStartLine
+                widestLineColumnCount: widest
             )
         }
     }

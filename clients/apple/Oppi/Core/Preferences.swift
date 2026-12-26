@@ -200,16 +200,8 @@ enum AppPreferences {
         private static let prefix = "\(AppIdentifiers.subsystem).quickSession"
 
         private static let lastWorkspaceIdKey = "\(prefix).lastWorkspaceId"
-        private static let defaultWorkspaceIdKey = "\(prefix).defaultWorkspaceId"
         private static let lastThinkingLevelKey = "\(prefix).lastThinkingLevel"
         private static let lastAgentIdKey = "\(prefix).lastAgentId"
-        private static let pendingDictationCleanupKey = "\(prefix).pendingDictationCleanup"
-
-        struct PendingDictationCleanup: Codable, Sendable, Equatable {
-            let serverId: String
-            let workspaceId: String
-            let sessionId: String
-        }
 
         // MARK: Workspace
 
@@ -217,20 +209,8 @@ enum AppPreferences {
             UserDefaults.standard.string(forKey: lastWorkspaceIdKey)
         }
 
-        static var defaultWorkspaceId: String? {
-            UserDefaults.standard.string(forKey: defaultWorkspaceIdKey)
-        }
-
         static func saveWorkspaceId(_ id: String) {
             UserDefaults.standard.set(id, forKey: lastWorkspaceIdKey)
-        }
-
-        static func saveDefaultWorkspaceId(_ id: String?) {
-            if let id, !id.isEmpty {
-                UserDefaults.standard.set(id, forKey: defaultWorkspaceIdKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: defaultWorkspaceIdKey)
-            }
         }
 
         struct PreferredWorkspaceSelection: Sendable, Equatable {
@@ -246,10 +226,6 @@ enum AppPreferences {
             let ids = Set(workspaces.map(\.id))
             if let lastWorkspaceId, ids.contains(lastWorkspaceId) {
                 return PreferredWorkspaceSelection(id: lastWorkspaceId, source: "last_used")
-            }
-
-            if let explicitDefault = defaultWorkspaceId, ids.contains(explicitDefault) {
-                return PreferredWorkspaceSelection(id: explicitDefault, source: "default")
             }
 
             return PreferredWorkspaceSelection(id: workspaces[0].id, source: "first_available")
@@ -289,48 +265,6 @@ enum AppPreferences {
                 UserDefaults.standard.removeObject(forKey: lastAgentIdKey)
             }
         }
-
-        // MARK: Pending Dictation Cleanup
-
-        static var pendingDictationCleanups: [PendingDictationCleanup] {
-            guard let data = UserDefaults.standard.data(forKey: pendingDictationCleanupKey) else {
-                return []
-            }
-            do {
-                return try JSONDecoder().decode([PendingDictationCleanup].self, from: data)
-            } catch {
-                UserDefaults.standard.removeObject(forKey: pendingDictationCleanupKey)
-                return []
-            }
-        }
-
-        static func enqueuePendingDictationCleanup(_ cleanup: PendingDictationCleanup) {
-            var items = pendingDictationCleanups
-            if !items.contains(cleanup) {
-                items.append(cleanup)
-            }
-            savePendingDictationCleanups(items)
-        }
-
-        static func removePendingDictationCleanup(_ cleanup: PendingDictationCleanup) {
-            let items = pendingDictationCleanups.filter { $0 != cleanup }
-            savePendingDictationCleanups(items)
-        }
-
-        static func clearPendingDictationCleanups() {
-            UserDefaults.standard.removeObject(forKey: pendingDictationCleanupKey)
-        }
-
-        private static func savePendingDictationCleanups(_ items: [PendingDictationCleanup]) {
-            guard !items.isEmpty else {
-                clearPendingDictationCleanups()
-                return
-            }
-            if let data = try? JSONEncoder().encode(items) {
-                UserDefaults.standard.set(data, forKey: pendingDictationCleanupKey)
-            }
-        }
-
     }
 
     // MARK: - Chat Display

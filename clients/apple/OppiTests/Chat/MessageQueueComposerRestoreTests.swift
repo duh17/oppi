@@ -243,14 +243,9 @@ struct MessageQueueAttachmentPresentationTests {
         ])
     }
 
-    @Test func widgetSubtitleNamesQueuedPhotosAndFiles() {
+    @Test func countAndMediaWordsNameWhatTheQueueHolds() {
         #expect(
-            MessageQueueAttachmentPresentation.widgetSubtitle(
-                steeringCount: 1,
-                followUpCount: 0,
-                photoCount: 0,
-                fileCount: 0
-            ) == "1 steering"
+            MessageQueueAttachmentPresentation.countSubtitle(steeringCount: 1, followUpCount: 0) == "1 steering"
         )
         #expect(
             MessageQueueAttachmentPresentation.countSubtitle(steeringCount: 0, followUpCount: 1) == "1 follow-up"
@@ -258,14 +253,6 @@ struct MessageQueueAttachmentPresentationTests {
         #expect(
             MessageQueueAttachmentPresentation.countSubtitle(steeringCount: 2, followUpCount: 3)
                 == "2 steering • 3 follow-ups"
-        )
-        #expect(
-            MessageQueueAttachmentPresentation.widgetSubtitle(
-                steeringCount: 1,
-                followUpCount: 1,
-                photoCount: 1,
-                fileCount: 2
-            ) == "1 steering • 1 follow-up • 1 photo • 2 files"
         )
         #expect(
             MessageQueueAttachmentPresentation.mediaHint(photoCount: 1, fileCount: 2)

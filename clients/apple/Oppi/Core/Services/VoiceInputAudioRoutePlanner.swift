@@ -97,12 +97,6 @@ enum VoiceInputAudioRoutePlanner {
         return !availableInputs.contains { $0.uid == preferredUID }
     }
 
-    static func excludingBluetoothHFP(
-        _ inputs: [VoiceInputAudioRouteInput]
-    ) -> [VoiceInputAudioRouteInput] {
-        inputs.filter { $0.portType != .bluetoothHFP }
-    }
-
     static func builtInFallbackOptions(
         preserveA2DPOutput: Bool
     ) -> AVAudioSession.CategoryOptions {

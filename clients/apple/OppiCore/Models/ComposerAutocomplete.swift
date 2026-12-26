@@ -80,22 +80,6 @@ enum ComposerAutocomplete {
         return updated
     }
 
-    static func insertFileMention(path: String, isDirectory: Bool, into text: String) -> String {
-        guard let tokenRange = activeTokenRange(in: text) else {
-            return text
-        }
-
-        let token = text[tokenRange]
-        guard token.hasPrefix("@") else {
-            return text
-        }
-
-        var updated = text
-        let suffix = isDirectory ? "" : " "
-        updated.replaceSubrange(tokenRange, with: "@\(path)\(suffix)")
-        return updated
-    }
-
     /// Returns the range of the active `@` token in the text, if any.
     /// Used by the pill system to strip the `@query` when converting to a pill.
     static func activeAtTokenRange(in text: String) -> Range<String.Index>? {

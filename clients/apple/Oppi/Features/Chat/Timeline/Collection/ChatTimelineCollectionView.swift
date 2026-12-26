@@ -765,23 +765,6 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         return (orderedIDs: orderedIDs, itemByID: itemByID)
     }
 
-    // periphery:ignore - used by ChatTimelineCoordinatorTests via @testable import
-    static func toolOutputCompletionDisposition(
-        output: String,
-        isTaskCancelled: Bool,
-        activeSessionID: String,
-        currentSessionID: String,
-        itemExists: Bool
-    ) -> ExpandedToolOutputLoader.CompletionDisposition {
-        ExpandedToolOutputLoader.completionDisposition(
-            output: output,
-            isTaskCancelled: isTaskCancelled,
-            activeSessionID: activeSessionID,
-            currentSessionID: currentSessionID,
-            itemExists: itemExists
-        )
-    }
-
     // MARK: - Audio State Observation
 
     private func bindAudioStateObservationIfNeeded(audioPlayer: AudioPlayerService) {

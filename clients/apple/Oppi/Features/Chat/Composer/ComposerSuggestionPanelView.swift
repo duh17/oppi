@@ -14,7 +14,6 @@ final class ComposerSuggestionPanelView: UIView, UICollectionViewDataSource, UIC
     var onSelectFile: ((FileSuggestion) -> Void)?
     var onSelectSlash: ((SlashCommand) -> Void)?
     var onHeightChange: (() -> Void)?
-    var measuredHeight: CGFloat { isHidden ? 0 : heightConstraint?.constant ?? 0 }
 
     private let maxPanelHeight: CGFloat = 260
     private let panelCornerRadius: CGFloat = 12

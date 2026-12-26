@@ -373,9 +373,3 @@ extension String {
         return trimmed.isEmpty ? nil : trimmed
     }
 }
-
-extension Optional where Wrapped == String {
-    var extensionSurfaceTrimmedNonEmpty: String? {
-        self?.extensionSurfaceTrimmedNonEmpty
-    }
-}

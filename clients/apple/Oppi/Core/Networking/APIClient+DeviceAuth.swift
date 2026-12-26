@@ -9,23 +9,6 @@ extension APIClient {
     /// Exchange a one-time pairing token for a device-key credential.
     /// The server registers `devicePublicKey` and returns a short-lived access
     /// token, not a long-lived bearer. A 202 means another device must approve.
-    func pairDevice(
-        pairingToken: String,
-        deviceName: String? = nil,
-        devicePublicKey: DevicePublicKey
-    ) async throws -> PairDeviceResponse {
-        switch try await startPairDevice(
-            pairingToken: pairingToken,
-            deviceName: deviceName,
-            devicePublicKey: devicePublicKey
-        ) {
-        case .enrolled(let response):
-            return response
-        case .approvalRequired:
-            throw APIError.server(status: 202, message: "approval_required")
-        }
-    }
-
     func startPairDevice(
         pairingToken: String,
         deviceName: String? = nil,

@@ -668,11 +668,4 @@ struct TraceRenderingTests {
         #expect(ToolCallFormatting.formatBytes(1_500_000) == "1.4 MB")
     }
 
-    @Test func toolCallFormattingParseArgValue() {
-        let summary = "command: ls -la, timeout: 30"
-        #expect(ToolCallFormatting.parseArgValue("command", from: summary) == "ls -la")
-        #expect(ToolCallFormatting.parseArgValue("timeout", from: summary) == "30")
-        #expect(ToolCallFormatting.parseArgValue("missing", from: summary) == nil)
-    }
-
 }

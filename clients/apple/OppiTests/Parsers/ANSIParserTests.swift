@@ -56,7 +56,6 @@ struct ANSIParserTests {
         #expect(ANSIParser.strip(escDCSWithBEL) == "ab")
         #expect(ANSIParser.strip(c1DCSWithBEL) == "ab")
         #expect(ANSIParser.strip("😀 Привет") == "😀 Привет")
-        #expect(ANSIParser.stripPrefix("😀 Привет", maxInputBytes: 100) == "😀 Привет")
         #expect(ANSIParser.attributedString(from: osc).string == "beforelinkafter")
         #expect(ANSIParser.attributedString(from: c1).string == "leftredright")
         #expect(ANSIParser.attributedString(from: c1StringControls).string == "abcde")
@@ -186,49 +185,6 @@ struct ANSIParserTests {
         #expect(ANSIParser.attributedString(from: "").string.isEmpty)
     }
 
-    // MARK: - stripPrefix
-
-    @Test("stripPrefix returns stripped text within byte limit")
-    func stripPrefixBasic() {
-        let input = "\u{1B}[32mHello\u{1B}[0m World"
-        // First 20 bytes should cover the full input
-        let result = ANSIParser.stripPrefix(input, maxInputBytes: 100)
-        #expect(result == "Hello World")
-    }
-
-    @Test("stripPrefix truncates at byte limit")
-    func stripPrefixTruncated() {
-        // "\u{1B}[32m" = 5 bytes, "Hello" = 5 bytes
-        // First 10 bytes = ESC[32m + Hello
-        let input = "\u{1B}[32mHello\u{1B}[0m World"
-        let result = ANSIParser.stripPrefix(input, maxInputBytes: 10)
-        #expect(result == "Hello")
-    }
-
-    @Test("stripPrefix on plain text returns prefix")
-    func stripPrefixPlainText() {
-        let input = "Just plain text here"
-        let result = ANSIParser.stripPrefix(input, maxInputBytes: 10)
-        #expect(result == "Just plain")
-    }
-
-    @Test("stripPrefix with zero bytes returns empty")
-    func stripPrefixZero() {
-        #expect(ANSIParser.stripPrefix("hello", maxInputBytes: 0).isEmpty)
-    }
-
-    @Test("stripPrefix handles empty input")
-    func stripPrefixEmpty() {
-        #expect(ANSIParser.stripPrefix("", maxInputBytes: 100).isEmpty)
-    }
-
-    @Test("stripPrefix drops trailing standalone escape byte")
-    func stripPrefixTrailingEscapeByte() {
-        let input = "hello\u{1B}"
-        let result = ANSIParser.stripPrefix(input, maxInputBytes: 100)
-        #expect(result == "hello")
-    }
-
     // MARK: - Background colors
 
     @Test("background color 41 (red) is emitted as .backgroundColor attribute")
@@ -310,150 +266,6 @@ struct ANSIParserTests {
         #expect(bg != nil, "Expected .backgroundColor for 256-color bg code")
     }
 
-    // MARK: - IncrementalStripper
-
-    @Test("incremental stripper produces same result as full strip")
-    func incrementalMatchesFullStrip() throws {
-        let chunks = [
-            "\u{1B}[32mHello",
-            "\u{1B}[32mHello\u{1B}[0m World",
-            "\u{1B}[32mHello\u{1B}[0m World\n\u{1B}[31mError\u{1B}[0m line",
-        ]
-        var stripper = ANSIParser.IncrementalStripper()
-        var accumulated = ""
-        for chunk in chunks {
-            if let delta = stripper.delta(chunk) {
-                accumulated += delta
-            }
-        }
-        let fullStrip = ANSIParser.strip((try #require(chunks.last)))
-        #expect(accumulated == fullStrip)
-    }
-
-    @Test("incremental stripper returns nil when input unchanged")
-    func incrementalNilOnUnchanged() {
-        var stripper = ANSIParser.IncrementalStripper()
-        let input = "\u{1B}[32mHello\u{1B}[0m"
-        _ = stripper.delta(input)
-        #expect(stripper.delta(input) == nil)
-    }
-
-    @Test("incremental stripper handles plain text growth")
-    func incrementalPlainText() {
-        var stripper = ANSIParser.IncrementalStripper()
-        let d1 = stripper.delta("Hello")
-        #expect(d1 == "Hello")
-        let d2 = stripper.delta("Hello World")
-        #expect(d2 == " World")
-    }
-
-    @Test("incremental stripper handles escape at chunk boundary")
-    func incrementalEscapeAtBoundary() {
-        var stripper = ANSIParser.IncrementalStripper()
-        // First chunk ends mid-escape: ESC[ but no terminator
-        let partial = "text\u{1B}["
-        let d1 = stripper.delta(partial)
-        #expect(d1 == "text")
-        // Second chunk completes the escape and adds more text
-        let full = "text\u{1B}[32mcolored"
-        let d2 = stripper.delta(full)
-        #expect(d2 == "colored")
-    }
-
-    @Test("incremental stripper handles lone ESC at chunk boundary")
-    func incrementalLoneEscapeBoundary() {
-        var stripper = ANSIParser.IncrementalStripper()
-
-        // First chunk ends with just ESC (before '[' arrives).
-        let partial = "text\u{1B}"
-        let d1 = stripper.delta(partial)
-        #expect(d1 == "text")
-
-        // Next chunk completes the CSI escape and adds text.
-        let full = "text\u{1B}[32mcolored"
-        let d2 = stripper.delta(full)
-        #expect(d2 == "colored")
-    }
-
-    @Test("incremental stripper handles string controls across chunk boundaries")
-    func incrementalStringControlBoundary() throws {
-        let chunks = [
-            "start\u{1B}Pdcs payload",
-            "start\u{1B}Pdcs payload\u{1B}\\middle\u{0090}c1 payload",
-            "start\u{1B}Pdcs payload\u{1B}\\middle\u{0090}c1 payload\u{009C}end",
-        ]
-        var stripper = ANSIParser.IncrementalStripper()
-        var accumulated = ""
-        for chunk in chunks {
-            if let delta = stripper.delta(chunk) {
-                accumulated += delta
-            }
-        }
-
-        #expect(accumulated == "startmiddleend")
-        #expect(accumulated == ANSIParser.strip((try #require(chunks.last))))
-
-        let unicodeChunks = ["😀", "😀 Пр", "😀 Привет"]
-        var unicodeStripper = ANSIParser.IncrementalStripper()
-        var unicodeAccumulated = ""
-        for chunk in unicodeChunks {
-            if let delta = unicodeStripper.delta(chunk) {
-                unicodeAccumulated += delta
-            }
-        }
-        #expect(unicodeAccumulated == "😀 Привет")
-    }
-
-    @Test("incremental stripper tracks UTF-16 length")
-    func incrementalUTF16Length() {
-        var stripper = ANSIParser.IncrementalStripper()
-        _ = stripper.delta("\u{1B}[32mcaf\u{00E9}\u{1B}[0m")
-        // "cafe\u{0301}" stripped = "caf\u{00E9}" = 4 UTF-16 units
-        #expect(stripper.strippedUTF16Length == 4)
-    }
-
-    @Test("incremental stripper reset clears state")
-    func incrementalReset() {
-        var stripper = ANSIParser.IncrementalStripper()
-        _ = stripper.delta("Hello")
-        #expect(stripper.processedInputBytes == 5)
-        stripper.reset()
-        #expect(stripper.processedInputBytes == 0)
-        #expect(stripper.strippedUTF16Length == 0)
-    }
-
-    @Test("incremental stripper handles 256-color codes at boundary")
-    func incrementalExtendedColorBoundary() {
-        var stripper = ANSIParser.IncrementalStripper()
-        // Chunk 1: text + start of extended color
-        let c1 = "before\u{1B}[38;5"
-        _ = stripper.delta(c1)
-        // Chunk 2: complete the color + text
-        let c2 = "before\u{1B}[38;5;196mRed\u{1B}[0m after"
-        let d = stripper.delta(c2)
-        // Total stripped should be "beforeRed after"
-        #expect(d == "Red after")
-    }
-
-    @Test("incremental stripper simulates streaming build log")
-    func incrementalStreamingBuildLog() {
-        // Simulate 20 streaming chunks of growing ANSI output
-        var fullOutput = ""
-        var stripper = ANSIParser.IncrementalStripper()
-        var accumulated = ""
-
-        for i in 0..<20 {
-            let line = "\u{1B}[32m\u{2713}\u{1B}[39m test_\(i) \u{1B}[2m(\(i)ms)\u{1B}[22m\n"
-            fullOutput += line
-            if let delta = stripper.delta(fullOutput) {
-                accumulated += delta
-            }
-        }
-
-        let expected = ANSIParser.strip(fullOutput)
-        #expect(accumulated == expected)
-    }
-
     @Test("RGB background 48;2;r;g;b renders as .backgroundColor")
     func bgColorRGB() {
         let input = "\u{1B}[48;2;255;0;128m magenta-bg \u{1B}[0m"
@@ -530,25 +342,6 @@ struct ANSIParserTests {
             #expect(index.displayedText(inUTF16Range: (boundary - 3)..<(boundary + 3))
                 == (displayed as NSString).substring(with: NSRange(location: boundary - 3, length: 6)))
         }
-    }
-
-    @Test("later sidecar windows continue SGR without reparsing the prefix")
-    func terminalChunkIndexContinuesSGRAcrossWindows() {
-        let prefix = "\u{1B}[32m" + String(repeating: "green line\n", count: 40)
-        let suffix = "still green without a local SGR prefix\n"
-        let first = ANSIParser.TerminalChunkIndex.build(from: prefix, maxLines: 8, maxBytes: 80)
-        #expect(!first.trailingSGR.isEmpty)
-        let combined = first.appendingWindow(suffix, maxLines: 8, maxBytes: 80)
-        #expect(combined.chunks.count > first.chunks.count)
-        let suffixStart = combined.chunks[first.chunks.count]
-        #expect(suffixStart.leadingSGR == first.trailingSGR)
-        let rendered = ANSIParser.attributedString(from: suffixStart.leadingSGR + suffixStart.rawText)
-        #expect(rendered.length > 0)
-        let color = rendered.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
-        #expect(color == UIColor.themeGreen)
-        let full = ANSIParser.TerminalChunkIndex.build(from: prefix + suffix, maxLines: 8, maxBytes: 80)
-        #expect(combined.chunks.map { ANSIParser.strip($0.rawText) }.joined()
-            == full.chunks.map { ANSIParser.strip($0.rawText) }.joined())
     }
 
     @Test("terminal chunks cap a huge single line by bytes")

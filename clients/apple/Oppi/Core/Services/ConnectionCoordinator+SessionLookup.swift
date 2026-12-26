@@ -25,16 +25,10 @@ extension ConnectionCoordinator {
         return nil
     }
 
-    /// Resolve a deep-linked session from cache, then from hinted-server HTTP.
-    /// Servers to try for `GET /sessions/:id` when the row is not cached.
-    /// Active server first, then any server that already has this ask in memory.
+    /// Resolve a deep-linked session from cache, then from hinted-server HTTP:
+    /// the active server first, then any server that already has this ask in memory.
     /// Do not probe the rest of the pairing list on the tap path.
-    func findOrFetchSession(id: String) async -> SessionLookupResult? {
-        if case .found(let result) = await lookupSession(id: id) { return result }
-        return nil
-    }
-
-    /// `findOrFetchSession` that tells a session no server has from a server that did not answer.
+    /// Tells a session no server has from a server that did not answer.
     func lookupSession(id: String) async -> SessionLookup {
         if let found = findSession(id: id) {
             return .found(found)

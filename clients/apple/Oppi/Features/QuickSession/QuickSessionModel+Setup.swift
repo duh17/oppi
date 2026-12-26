@@ -1,6 +1,4 @@
-import OSLog
-
-private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "QuickSession")
+import Observation
 
 /// Opening Quick Session: the start it was asked for, the draft, the initial
 /// destination, the microphone, and a Live Voice start's unattended launch.
@@ -40,7 +38,7 @@ extension QuickSessionModel {
         shouldRememberAgentSelection = launchContext?.agentId == nil
 
         // Inbox workspace+worktree beats last-used. Agent launch still filters
-        // to that server, then last used > explicit default > first available.
+        // to that server, then last used > first available.
         let candidates = rawServerWorkspaces.map {
             QuickSessionLaunchSelection.Candidate(
                 serverId: $0.serverId,
@@ -85,8 +83,6 @@ extension QuickSessionModel {
         }
         agentResolution = pendingAgentResolution(requestedAgentId: launchContext?.agentId)
         isInitialized = true
-        await drainPendingDictationCleanupQueue()
-        if Task.isCancelled { return }
 
         let readyAction = QuickSessionDictationLaunch.afterComposerReady(
             pendingStart: start.mode == .dictation
@@ -186,39 +182,5 @@ extension QuickSessionModel {
             observer.cancel()
         }
         deadline.cancel()
-    }
-
-    // MARK: Dictation cleanup
-
-    private func drainPendingDictationCleanupQueue() async {
-        for cleanup in AppPreferences.QuickSession.pendingDictationCleanups {
-            await attemptPendingDictationCleanup(cleanup)
-        }
-    }
-
-    private func attemptPendingDictationCleanup(
-        _ cleanup: AppPreferences.QuickSession.PendingDictationCleanup
-    ) async {
-        guard let connection = coordinator.connection(for: cleanup.serverId),
-              let api = connection.apiClient else {
-            return
-        }
-
-        do {
-            try await api.deleteSession(scope: .workspace(cleanup.workspaceId), sessionId: cleanup.sessionId)
-            connection.removeSession(cleanup.sessionId)
-            await TimelineCache.shared.dropSessions([cleanup.sessionId], serverId: cleanup.serverId)
-            AppPreferences.QuickSession.removePendingDictationCleanup(cleanup)
-        } catch let apiError as APIError {
-            if case .server(let status, _) = apiError, status == 404 {
-                connection.removeSession(cleanup.sessionId)
-                await TimelineCache.shared.dropSessions([cleanup.sessionId], serverId: cleanup.serverId)
-                AppPreferences.QuickSession.removePendingDictationCleanup(cleanup)
-            } else {
-                logger.warning("Failed to delete queued quick dictation session \(cleanup.sessionId, privacy: .public): \(apiError.localizedDescription, privacy: .public)")
-            }
-        } catch {
-            logger.warning("Failed to delete queued quick dictation session \(cleanup.sessionId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
     }
 }

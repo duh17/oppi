@@ -257,7 +257,7 @@ struct QuickSessionLaunchRoutingTests {
         #expect(plan.worktreeId == WorkspaceWorktree.mainId)
     }
 
-    @Test func filtersWorkspacesUsingAgentConstraints() {
+    @Test func agentConstraintsAllowOnlyTheirWorkspaces() {
         let host = Workspace(
             id: "host",
             name: "Host",
@@ -276,43 +276,7 @@ struct QuickSessionLaunchRoutingTests {
             requiredRuntime: .sandbox
         )
 
-        #expect(
-            QuickSessionLaunchRouting.compatibleWorkspaces(
-                for: constraints,
-                in: [host, sandbox]
-            ).map(\.id) == ["research"]
-        )
-    }
-
-    @Test func rejectedOrUndeliveredAgentLaunchNeverNavigates() {
-        let rejected = AgentSessionLaunchResponse(
-            receipt: AgentLaunchReceipt(
-                accepted: false,
-                promptDispatch: "not_sent"
-            ),
-            session: nil
-        )
-        #expect(!QuickSessionLaunchRouting.canNavigateAfterAgentLaunch(rejected))
-    }
-
-    @Test func acceptedButUndeliveredAgentLaunchWithSessionNeverNavigates() throws {
-        let response = try JSONDecoder().decode(
-            AgentSessionLaunchResponse.self,
-            from: Data("""
-            {
-              "receipt":{"accepted":true,"promptDispatch":"not_sent"},
-              "session":{
-                "id":"failed-1","status":"error","createdAt":1,"lastActivity":1,
-                "messageCount":0,
-                "tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},
-                "cost":0
-              }
-            }
-            """.utf8)
-        )
-
-        #expect(response.session != nil)
-        #expect(!QuickSessionLaunchRouting.canNavigateAfterAgentLaunch(response))
+        #expect([host, sandbox].filter(constraints.allows).map(\.id) == ["research"])
     }
 
     @Test(arguments: [
@@ -396,11 +360,11 @@ struct QuickSessionLaunchSelectionTests {
                 .init(serverId: "s1", workspaceId: "ws-1", name: "One"),
                 .init(serverId: "s1", workspaceId: "ws-2", name: "Two"),
             ],
-            preferred: .init(id: "ws-2", source: "default")
+            preferred: .init(id: "ws-2", source: "last_used")
         )
 
         #expect(pick?.workspaceId == "ws-2")
-        #expect(pick?.source == "default")
+        #expect(pick?.source == "last_used")
         #expect(pick?.worktreeId == nil)
     }
 
@@ -467,7 +431,7 @@ struct QuickSessionRequestedTargetTests {
 
     @Test func rememberedWorkspaceIsRequestedWithoutContext() {
         #expect(QuickSessionLaunchSelection.isRequestedTarget(
-            pick("s1", "ws-2", "default"), launchContext: nil, workspaces: workspaces
+            pick("s1", "ws-2", "last_used"), launchContext: nil, workspaces: workspaces
         ))
         #expect(!QuickSessionLaunchSelection.isRequestedTarget(nil, launchContext: nil, workspaces: workspaces))
     }

@@ -87,15 +87,4 @@ enum AskResponseEncoder {
         let labels = question?.options.filter { values.contains($0.value) }.map(\.label) ?? values.sorted()
         return labels.joined(separator: ", ")
     }
-
-    /// Build answer map from raw answers dict.
-    /// Returns nil values for questions that were not answered (ignored).
-    static func answerMap(
-        answers: [String: AskAnswer],
-        questions: [AskQuestion]
-    ) -> [(question: AskQuestion, answer: AskAnswer?)] {
-        questions.map { q in
-            (question: q, answer: answers[q.id])
-        }
-    }
 }

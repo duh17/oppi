@@ -267,8 +267,7 @@ struct StartOppiSessionIntent: AppIntent {
                     servers,
                     id: \.serverId,
                     name: \.serverName,
-                    lastUsedId: AppPreferences.LastActiveServer.id(),
-                    defaultId: nil
+                    lastUsedId: AppPreferences.LastActiveServer.id()
                 )
                 let entities = ranked.map { PairedServerEntity(id: $0.serverId, name: $0.serverName) }
                 let chosen = try await $server.requestDisambiguation(
@@ -285,8 +284,7 @@ struct StartOppiSessionIntent: AppIntent {
                     hits,
                     id: \.workspaceId,
                     name: \.workspaceName,
-                    lastUsedId: AppPreferences.QuickSession.lastWorkspaceId,
-                    defaultId: AppPreferences.QuickSession.defaultWorkspaceId
+                    lastUsedId: AppPreferences.QuickSession.lastWorkspaceId
                 )
                 let entities = ranked.map {
                     WorkspaceEntity(

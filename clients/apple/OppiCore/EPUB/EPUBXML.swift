@@ -40,7 +40,6 @@ enum EPUBXML {
     enum Failure: Error, Equatable {
         case tooLarge
         case entityDeclaration
-        case unparseable
     }
 
     /// Text a parser can read safely: entity declarations refused, named HTML

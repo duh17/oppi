@@ -19,7 +19,7 @@ extension APIClient {
         return try await get("/icon-assets/\(encodedAssetId)")
     }
 
-    // listAgents, createAgent, updateAgentNative (the one rename), and archiveAgent report
+    // listAgents, updateAgentNative (the one rename), and archiveAgent report
     // what they return to `AgentShortcutPhrases`, which keeps Siri's Agent names current.
 
     func listAgents(includeArchived: Bool = false) async throws -> [AgentDefinitionSummary] {
@@ -37,12 +37,6 @@ extension APIClient {
     func getAgent(_ agentId: String) async throws -> StoredAgentDefinition {
         let encodedAgentId = try percentEncodePathSegment(agentId)
         return try await get("/agents/\(encodedAgentId)", as: AgentResponse.self).agent
-    }
-
-    func createAgent(_ definition: AgentDefinition) async throws -> StoredAgentDefinition {
-        let agent = try await post("/agents", body: definition, as: AgentResponse.self).agent
-        AgentShortcutPhrases.shared.saw([.init(agent)])
-        return agent
     }
 
     /// CAS patch so a model-star tap cannot overwrite a concurrent Agent edit.
@@ -332,25 +326,6 @@ extension APIClient {
         }
         return try await post(
             "/schedules",
-            body: Body(name: name, trigger: trigger, action: action),
-            as: AgentScheduleSummaryResponse.self
-        ).schedule
-    }
-
-    func updateAgentSchedule(
-        scheduleId: String,
-        name: String,
-        trigger: AgentScheduleTrigger,
-        action: AgentScheduleAction
-    ) async throws -> AgentScheduleSummary {
-        struct Body: Encodable {
-            let name: String
-            let trigger: AgentScheduleTrigger
-            let action: AgentScheduleAction
-        }
-        let encodedScheduleId = try percentEncodePathSegment(scheduleId)
-        return try await patch(
-            "/schedules/\(encodedScheduleId)",
             body: Body(name: name, trigger: trigger, action: action),
             as: AgentScheduleSummaryResponse.self
         ).schedule

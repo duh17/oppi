@@ -10,7 +10,7 @@ struct IntentSessionRankingTests {
         let name: String
     }
 
-    @Test func lastUsedEqualToDefaultRanksOnceThenByName() {
+    @Test func lastUsedRanksFirstThenByName() {
         let ranked = IntentSessionRanking.rank(
             [
                 Item(id: "zeta", name: "Zeta"),
@@ -19,14 +19,13 @@ struct IntentSessionRankingTests {
             ],
             id: \.id,
             name: \.name,
-            lastUsedId: "preferred",
-            defaultId: "preferred"
+            lastUsedId: "preferred"
         )
 
         #expect(ranked.map(\.id) == ["preferred", "alpha", "zeta"])
     }
 
-    @Test func staleIdsFallBackToNameOrder() {
+    @Test func staleLastUsedFallsBackToNameOrder() {
         let ranked = IntentSessionRanking.rank(
             [
                 Item(id: "beta", name: "Beta"),
@@ -34,74 +33,10 @@ struct IntentSessionRankingTests {
             ],
             id: \.id,
             name: \.name,
-            lastUsedId: "gone-last",
-            defaultId: "gone-default"
+            lastUsedId: "gone-last"
         )
 
         #expect(ranked.map(\.id) == ["alpha", "beta"])
-    }
-
-    @Test func onlyLastUsedIdIsSet() {
-        let ranked = IntentSessionRanking.rank(
-            [
-                Item(id: "beta", name: "Beta"),
-                Item(id: "alpha", name: "Alpha"),
-                Item(id: "last", name: "Last"),
-            ],
-            id: \.id,
-            name: \.name,
-            lastUsedId: "last",
-            defaultId: nil
-        )
-
-        #expect(ranked.map(\.id) == ["last", "alpha", "beta"])
-    }
-
-    @Test func onlyDefaultIdIsSet() {
-        let ranked = IntentSessionRanking.rank(
-            [
-                Item(id: "beta", name: "Beta"),
-                Item(id: "alpha", name: "Alpha"),
-                Item(id: "default", name: "Default"),
-            ],
-            id: \.id,
-            name: \.name,
-            lastUsedId: nil,
-            defaultId: "default"
-        )
-
-        #expect(ranked.map(\.id) == ["default", "alpha", "beta"])
-    }
-
-    @Test func lastUsedBeatsDefaultWhenBothArePresent() {
-        let ranked = IntentSessionRanking.rank(
-            [
-                Item(id: "default", name: "Default"),
-                Item(id: "last", name: "Last"),
-                Item(id: "alpha", name: "Alpha"),
-            ],
-            id: \.id,
-            name: \.name,
-            lastUsedId: "last",
-            defaultId: "default"
-        )
-
-        #expect(ranked.map(\.id) == ["last", "default", "alpha"])
-    }
-
-    @Test func staleLastUsedFallsBackToDefault() {
-        let ranked = IntentSessionRanking.rank(
-            [
-                Item(id: "default", name: "Default"),
-                Item(id: "alpha", name: "Alpha"),
-            ],
-            id: \.id,
-            name: \.name,
-            lastUsedId: "missing",
-            defaultId: "default"
-        )
-
-        #expect(ranked.map(\.id) == ["default", "alpha"])
     }
 }
 

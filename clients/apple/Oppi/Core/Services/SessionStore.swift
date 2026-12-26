@@ -169,24 +169,6 @@ final class SessionStore {
         serverSessions[serverId] ?? []
     }
 
-    // periphery:ignore - used by SessionStoreTests via @testable import
-    /// All sessions across all servers, ordered by last activity.
-    var allSessions: [Session] {
-        serverSessions.values.flatMap { $0 }.sorted { $0.lastActivity > $1.lastActivity }
-    }
-
-    // periphery:ignore - used by SessionStoreTests via @testable import
-    /// Look up a session by ID across ALL servers.
-    /// Returns the session and its server ID, or nil.
-    func findSession(id: String) -> (session: Session, serverId: String)? {
-        for (serverId, sessions) in serverSessions {
-            if let session = sessions.first(where: { $0.id == id }) {
-                return (session, serverId)
-            }
-        }
-        return nil
-    }
-
     // ── Server switching ──
 
     /// Switch the active server partition. Called by ConnectionCoordinator.
@@ -399,15 +381,6 @@ final class SessionStore {
         guard isNewerThanDeletion(session, askedAt: askedAt) else { return false }
         cacheSessionForNavigation(session)
         return true
-    }
-
-    /// Insert or update several sessions as a single store mutation.
-    ///
-    /// Use for REST list refreshes so cold list projections are invalidated once
-    /// per response instead of once per returned session.
-    @discardableResult
-    func upsertMany(_ incoming: [Session]) -> Bool {
-        upsertMerged(incoming)
     }
 
     /// Apply the cold-lane session list projection from the stream.
@@ -1117,14 +1090,6 @@ final class SessionStore {
         }
 
         return removedIds
-    }
-
-    // periphery:ignore - used by StoreTests via @testable import
-    /// Sort sessions by last activity (most recent first).
-    func sort() {
-        var list = sessions
-        list.sort { $0.lastActivity > $1.lastActivity }
-        sessions = list
     }
 
     /// Apply a full server snapshot while preserving likely in-flight locals.

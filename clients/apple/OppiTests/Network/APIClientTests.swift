@@ -392,11 +392,15 @@ struct APIClientTests {
             return self.mockResponse(json: #"{"deviceId":"dev_1","accessToken":"at_1","expiresAt":2000000,"refreshChallenge":{"nonce":"n","audience":"oppi:refresh:v1","expiresAt":2000000}}"#)
         }
 
-        let response = try await client.pairDevice(
+        let start = try await client.startPairDevice(
             pairingToken: "pt_dual",
             deviceName: nil,
             devicePublicKey: DevicePublicKey(x: "x", y: "y")
         )
+        guard case .enrolled(let response) = start else {
+            Issue.record("A 200 enrolls the device")
+            return
+        }
 
         #expect(response.deviceId == "dev_1")
         #expect(response.accessToken == "at_1")

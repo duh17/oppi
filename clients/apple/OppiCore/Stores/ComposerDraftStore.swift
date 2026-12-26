@@ -874,12 +874,6 @@ final class ComposerDraftStore {
         ) && savedAttachments
     }
 
-    func recoverDraft(_ record: ComposerDraftRecord?) {
-        guard let record, !record.payload.isEmpty else { return }
-        mergeLoadedRecord(record)
-        scheduleSave()
-    }
-
     func flush() async {
         saveTask?.cancel()
         saveTask = nil

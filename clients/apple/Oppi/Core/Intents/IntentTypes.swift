@@ -175,8 +175,7 @@ struct PairedServerEntityQuery: EntityQuery {
             servers,
             id: \.id,
             name: \.name,
-            lastUsedId: AppPreferences.LastActiveServer.id(),
-            defaultId: nil
+            lastUsedId: AppPreferences.LastActiveServer.id()
         )
     }
 }
@@ -287,8 +286,7 @@ struct WorkspaceEntityQuery: EntityQuery, EntityStringQuery {
             entities,
             id: \.workspaceId,
             name: \.name,
-            lastUsedId: AppPreferences.QuickSession.lastWorkspaceId,
-            defaultId: AppPreferences.QuickSession.defaultWorkspaceId
+            lastUsedId: AppPreferences.QuickSession.lastWorkspaceId
         )
     }
 }
@@ -485,8 +483,7 @@ struct AgentEntityQuery: EntityQuery, EntityStringQuery {
             entities,
             id: \.agentId,
             name: \.name,
-            lastUsedId: lastAgentId,
-            defaultId: nil
+            lastUsedId: lastAgentId
         )
     }
 }

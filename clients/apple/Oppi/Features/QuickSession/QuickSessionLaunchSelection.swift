@@ -47,7 +47,7 @@ enum QuickSessionLaunchSelection {
 
     /// Whether `pick` is what the start asked for, so a session may start without the user
     /// seeing the choice: the named workspace, or, when none was named, the remembered
-    /// (last-used or default) workspace on the requested server. A first-available fallback
+    /// last-used workspace on the requested server. A first-available fallback
     /// counts only as the only workspace on a requested server; with no server requested,
     /// the remembered workspace may sit on a server that has not loaded yet.
     static func isRequestedTarget(

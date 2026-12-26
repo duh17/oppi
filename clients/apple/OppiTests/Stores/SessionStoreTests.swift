@@ -129,16 +129,16 @@ struct SessionStorePartitioningTests {
         #expect(store.listProjectionSessions.map(\.id) == ["remote"])
     }
 
-    @Test func upsertManyAppliesOneMergedBatch() {
+    @Test func upsertManySummariesAppliesOneMergedBatch() {
         let store = SessionStore()
         store.switchServer(to: "srv1")
         store.upsert(makeTestSession(id: "existing", workspaceId: "w1", status: .ready))
 
-        let didMutate = store.upsertMany([
+        let didMutate = store.upsertManySummaries([
             makeTestSession(id: "new-a", workspaceId: "w1", status: .busy),
             makeTestSession(id: "existing", workspaceId: "w1", status: .stopped),
             makeTestSession(id: "new-b", workspaceId: "w2", status: .ready)
-        ])
+        ].map { SessionSummary(from: $0) })
 
         #expect(didMutate)
         #expect(store.session(id: "existing")?.status == .stopped)
@@ -146,13 +146,13 @@ struct SessionStorePartitioningTests {
         #expect(Set(store.listProjectionSessions(workspaceId: "w1").map(\.id)) == Set(["existing", "new-a"]))
     }
 
-    @Test func upsertManyReturnsFalseForUnchangedBatch() {
+    @Test func upsertManySummariesReturnsFalseForUnchangedBatch() {
         let store = SessionStore()
         store.switchServer(to: "srv1")
         let session = makeTestSession(id: "s1", workspaceId: "w1", status: .ready)
         store.upsert(session)
 
-        #expect(!store.upsertMany([session]))
+        #expect(!store.upsertManySummaries([SessionSummary(from: session)]))
     }
 
     @Test func upsertManySummariesStoresAttentionCountsByServer() {
@@ -228,31 +228,6 @@ struct SessionStorePartitioningTests {
         store.applySummary(clearingSummary)
 
         #expect(store.listPendingAskCount(for: "s1") == 0)
-    }
-
-    @Test func allSessionsSpansServers() {
-        let store = SessionStore()
-        store.switchServer(to: "srv1")
-        store.upsert(makeTestSession(id: "s1", lastActivity: Date(timeIntervalSince1970: 100)))
-        store.switchServer(to: "srv2")
-        store.upsert(makeTestSession(id: "s2", lastActivity: Date(timeIntervalSince1970: 200)))
-
-        let all = store.allSessions
-        #expect(all.count == 2)
-        #expect(all[0].id == "s2")
-    }
-
-    @Test func findSessionAcrossServers() {
-        let store = SessionStore()
-        store.switchServer(to: "srv1")
-        store.upsert(makeTestSession(id: "s1"))
-        store.switchServer(to: "srv2")
-        store.upsert(makeTestSession(id: "s2"))
-
-        let found = store.findSession(id: "s1")
-        #expect(found?.session.id == "s1")
-        #expect(found?.serverId == "srv1")
-        #expect(store.findSession(id: "missing") == nil)
     }
 
     // MARK: - Upsert
@@ -1106,7 +1081,7 @@ struct SessionStorePartitioningTests {
             createdAt: now.addingTimeInterval(-200),
             lastActivity: now
         )
-        store.upsertMany([archive, activeA, activeB])
+        for session in [archive, activeA, activeB] { store.upsert(session) }
 
         store.applyRecentWorkspaceSummaryProjection(
             workspaceIds: Set(["w1"]),
@@ -1339,15 +1314,6 @@ struct SessionStorePartitioningTests {
         #expect(store.workspaceId(for: "s1") == "w42")
         #expect(store.workspaceId(for: "missing") == nil)
     }
-
-    @Test func sortByLastActivity() {
-        let store = SessionStore()
-        store.switchServer(to: "srv1")
-        store.upsert(makeTestSession(id: "older", lastActivity: Date(timeIntervalSince1970: 100)))
-        store.upsert(makeTestSession(id: "newer", lastActivity: Date(timeIntervalSince1970: 200)))
-        store.sort()
-        #expect(store.sessions[0].id == "newer")
-    }
 }
 
 // MARK: - Seen tracking
@@ -1375,7 +1341,7 @@ struct SessionStoreSeenTrackingTests {
     @Test func aFinishedSessionIsUnseenUntilItsChatOpens() {
         let store = SessionStore()
         store.switchServer(to: "srv1")
-        store.upsertMany([finished("a"), finished("b")])
+        for session in [finished("a"), finished("b")] { store.upsert(session) }
         #expect(status("a", in: store) == .done)
 
         store.activeSessionId = "a"
@@ -1388,7 +1354,7 @@ struct SessionStoreSeenTrackingTests {
     @Test func openingAThreadMarksEveryMemberSeen() {
         let store = SessionStore()
         store.switchServer(to: "srv1")
-        store.upsertMany([finished("root"), finished("child-1"), finished("child-2"), finished("elsewhere")])
+        for session in [finished("root"), finished("child-1"), finished("child-2"), finished("elsewhere")] { store.upsert(session) }
 
         store.markSeen(sessionIds: ["root", "child-1", "child-2"])
 
@@ -1489,7 +1455,7 @@ struct SessionStoreSeenPersistenceTests {
     private func relaunch(_ storage: SessionSeenLedgerStorage, sessions: [Session]) -> SessionStore {
         let store = SessionStore(seenStorage: storage)
         store.switchServer(to: "srv1")
-        store.upsertMany(sessions)
+        for session in sessions { store.upsert(session) }
         return store
     }
 
@@ -1497,7 +1463,7 @@ struct SessionStoreSeenPersistenceTests {
         let storage = storage()
         let firstLaunch = relaunch(storage, sessions: [])
         let result = Date().addingTimeInterval(60)
-        firstLaunch.upsertMany([finished("unopened", at: result), finished("opened", at: result)])
+        for session in [finished("unopened", at: result), finished("opened", at: result)] { firstLaunch.upsert(session) }
         firstLaunch.markSeen(sessionId: "opened")
 
         let secondLaunch = relaunch(storage, sessions: [finished("unopened", at: result), finished("opened", at: result)])

@@ -554,6 +554,7 @@ struct ComposerDraftStoreTests {
             .init(text: "debounced value", repoPointers: []),
             for: key
         ))
+        await store.flush()
         let backup = ComposerDraftRecord(
             key: key,
             payload: .init(text: "latest lifecycle value", repoPointers: []),
@@ -561,9 +562,11 @@ struct ComposerDraftStoreTests {
             updatedAt: persisted.updatedAt.addingTimeInterval(1)
         )
 
-        store.recoverDraft(backup)
+        #expect(store.saveLifecycleFallback(backup))
 
-        #expect(store.record(for: key) == backup)
+        let relaunched = fixture.makeStore()
+        await relaunched.load()
+        #expect(relaunched.record(for: key) == backup)
     }
 
     @Test func corruptStorageFailsOpenWithoutCrashing() async throws {

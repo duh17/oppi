@@ -12,10 +12,6 @@ struct ToolCallFormattingTests {
         #expect(ToolCallFormatting.breadcrumbDisplayPath("~/workspace/oppi/src/main.swift:100-149") == "~/w/o/s/main.swift:100-149")
         #expect(ToolCallFormatting.fileNameDisplayPath("~/workspace/main.swift:100-149") == "main.swift:100-149")
     }
-    @Test func parseArgValue() {
-        #expect(ToolCallFormatting.parseArgValue("command", from: "command: ls -la, timeout: 30") == "ls -la")
-        #expect(ToolCallFormatting.parseArgValue("missing", from: "path: file") == nil)
-    }
     @Test func formatBytes() {
         #expect(ToolCallFormatting.formatBytes(42) == "42 B")
         #expect(ToolCallFormatting.formatBytes(1024) == "1.0 KB")

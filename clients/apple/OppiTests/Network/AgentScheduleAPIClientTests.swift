@@ -130,35 +130,26 @@ struct AgentScheduleAPIClientTests {
         #expect(agents.first?.sessionDefaults?.thinkingLevel == .high)
     }
 
-    @Test func agentCreatePostsDefinitionAndDecodesStoredAgent() async throws {
+    @Test func getAgentDecodesStoredAgent() async throws {
         let client = makeClient()
         defer { cleanup() }
 
         TestURLProtocol.handler = { request in
-            #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/agents")
-            let body = try JSONDecoder().decode(AgentDefinition.self, from: requestBodyData(request))
-            #expect(body.name == "Reviewer")
-            #expect(body.icon == .defaultValue)
-            #expect(body.instructions?.mode == .append)
-            #expect(body.sessionDefaults?.thinkingLevel == .medium)
-            return mockResponse(status: 201, json: """
+            #expect(request.httpMethod == "GET")
+            #expect(request.url?.path == "/agents/agent-1")
+            return mockResponse(json: """
             {"agent":{"id":"agent-1","name":"Reviewer","icon":{"kind":"emoji","value":"🧘"},"status":"active","version":1,"definition":{"name":"Reviewer","icon":{"kind":"emoji","value":"🧘"},"instructions":{"mode":"append","text":"Review changes."},"sessionDefaults":{"thinkingLevel":"medium"}},"createdAt":1000,"updatedAt":1000}}
             """)
         }
 
-        let agent = try await client.createAgent(
-            AgentDefinition(
-                name: "Reviewer",
-                instructions: AgentInstructions(text: "Review changes."),
-                sessionDefaults: AgentSessionDefaults(thinkingLevel: .medium)
-            )
-        )
+        let agent = try await client.getAgent("agent-1")
 
         #expect(agent.id == "agent-1")
         #expect(agent.icon == .emoji("🧘"))
         #expect(agent.definition.icon == .emoji("🧘"))
+        #expect(agent.definition.instructions?.mode == .append)
         #expect(agent.definition.instructions?.text == "Review changes.")
+        #expect(agent.definition.sessionDefaults?.thinkingLevel == .medium)
         #expect(agent.createdAt == Date(timeIntervalSince1970: 1))
     }
 

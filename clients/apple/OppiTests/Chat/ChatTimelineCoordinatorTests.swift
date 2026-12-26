@@ -187,7 +187,7 @@ struct ChatTimelineCoordinatorTests {
     @MainActor
     @Test func toolOutputCompletionDispositionGuardsStaleAndCanceledStates() {
         #expect(
-            ChatTimelineController.toolOutputCompletionDisposition(
+            ExpandedToolOutputLoader.completionDisposition(
                 output: "ok",
                 isTaskCancelled: false,
                 activeSessionID: "s1",
@@ -197,7 +197,7 @@ struct ChatTimelineCoordinatorTests {
         )
 
         #expect(
-            ChatTimelineController.toolOutputCompletionDisposition(
+            ExpandedToolOutputLoader.completionDisposition(
                 output: "ok",
                 isTaskCancelled: true,
                 activeSessionID: "s1",
@@ -207,7 +207,7 @@ struct ChatTimelineCoordinatorTests {
         )
 
         #expect(
-            ChatTimelineController.toolOutputCompletionDisposition(
+            ExpandedToolOutputLoader.completionDisposition(
                 output: "ok",
                 isTaskCancelled: false,
                 activeSessionID: "s1",
@@ -217,7 +217,7 @@ struct ChatTimelineCoordinatorTests {
         )
 
         #expect(
-            ChatTimelineController.toolOutputCompletionDisposition(
+            ExpandedToolOutputLoader.completionDisposition(
                 output: "ok",
                 isTaskCancelled: false,
                 activeSessionID: "s1",
@@ -227,7 +227,7 @@ struct ChatTimelineCoordinatorTests {
         )
 
         #expect(
-            ChatTimelineController.toolOutputCompletionDisposition(
+            ExpandedToolOutputLoader.completionDisposition(
                 output: "",
                 isTaskCancelled: false,
                 activeSessionID: "s1",

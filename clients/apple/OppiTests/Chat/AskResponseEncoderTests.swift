@@ -115,37 +115,6 @@ struct AskResponseEncoderTests {
         #expect(AskAnswer(picks: ["a"], words: "x", multiSelect: false) == .remarked(["a"], remark: "x"))
     }
 
-    @Test("answer map keeps ignored questions as nil values")
-    func answerMapOmitsIgnoredValues() {
-        let questions = [
-            AskQuestion(id: "approach", question: "Testing approach?", options: [], multiSelect: false),
-            AskQuestion(id: "frameworks", question: "Which frameworks?", options: [], multiSelect: true),
-        ]
-        let answers: [String: AskAnswer] = ["approach": .single("unit")]
-        let map = AskResponseEncoder.answerMap(answers: answers, questions: questions)
-        #expect(map.count == 2)
-        #expect(map[0].answer == .single("unit"))
-        #expect(map[1].answer == nil)
-    }
-
-    @Test("answer map shows all questions with answered or ignored status")
-    func answerMapShowsAllQuestions() {
-        let questions = [
-            AskQuestion(id: "approach", question: "Testing approach?", options: [], multiSelect: false),
-            AskQuestion(id: "frameworks", question: "Which frameworks?", options: [], multiSelect: true),
-            AskQuestion(id: "coverage", question: "Coverage target?", options: [], multiSelect: false),
-        ]
-        let answers: [String: AskAnswer] = [
-            "approach": .single("unit"),
-            "coverage": .single("90"),
-        ]
-        let entries = AskResponseEncoder.answerMap(answers: answers, questions: questions)
-        #expect(entries.count == 3)
-        #expect(entries[0].answer == .single("unit"))
-        #expect(entries[1].answer == nil)
-        #expect(entries[2].answer == .single("90"))
-    }
-
     @Test("AskAnswer equatable distinguishes cases and values")
     func askAnswerEquatable() {
         #expect(AskAnswer.single("a") == AskAnswer.single("a"))

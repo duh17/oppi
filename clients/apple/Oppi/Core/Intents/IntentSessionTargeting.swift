@@ -19,28 +19,22 @@ enum ServerScopedEntityID {
     }
 }
 
-/// Siri/Shortcuts ranking: last used, then default, then name. Stale ids are ignored.
+/// Siri/Shortcuts ranking: last used, then name. A stale id is ignored.
 enum IntentSessionRanking {
     static func rank<T>(
         _ items: [T],
         id: (T) -> String,
         name: (T) -> String,
-        lastUsedId: String?,
-        defaultId: String?
+        lastUsedId: String?
     ) -> [T] {
         let present = Set(items.map(id))
         let lastUsed = lastUsedId.flatMap { present.contains($0) ? $0 : nil }
-        let fallbackDefault = defaultId.flatMap {
-            present.contains($0) && $0 != lastUsed ? $0 : nil
-        }
 
         return items.sorted { lhs, rhs in
             let leftId = id(lhs)
             let rightId = id(rhs)
             if leftId == lastUsed, rightId != lastUsed { return true }
             if rightId == lastUsed, leftId != lastUsed { return false }
-            if leftId == fallbackDefault, rightId != fallbackDefault { return true }
-            if rightId == fallbackDefault, leftId != fallbackDefault { return false }
             return name(lhs).localizedCaseInsensitiveCompare(name(rhs)) == .orderedAscending
         }
     }

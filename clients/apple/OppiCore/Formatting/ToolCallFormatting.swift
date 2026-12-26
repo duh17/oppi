@@ -70,20 +70,6 @@ enum ToolCallFormatting {
         )
     }
 
-    /// Parse a value from the flat argsSummary string.
-    ///
-    /// Fallback for when structured args are unavailable. Looks for `key: value`
-    /// patterns in the comma-separated summary string.
-    static func parseArgValue(_ key: String, from argsSummary: String) -> String? {
-        let prefix = "\(key): "
-        guard let range = argsSummary.range(of: prefix) else { return nil }
-        let after = argsSummary[range.upperBound...]
-        if let commaRange = after.range(of: ", ") {
-            return String(after[..<commaRange.lowerBound])
-        }
-        return String(after)
-    }
-
     /// Format byte count for display (e.g. "1.2 KB", "3.4 MB").
     static func formatBytes(_ bytes: Int) -> String {
         SessionFormatting.byteCount(bytes)

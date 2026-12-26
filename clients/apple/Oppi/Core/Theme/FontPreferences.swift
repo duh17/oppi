@@ -15,7 +15,6 @@ enum FontPreferences {
     static var standardCodeTextScale: CGFloat { CGFloat(FontPreferenceStore.standardCodeTextScale) }
     static var maximumCodeTextScale: CGFloat { CGFloat(FontPreferenceStore.maximumCodeTextScale) }
     static var minimumMessageTextScale: CGFloat { CGFloat(FontPreferenceStore.minimumMessageTextScale) }
-    static var standardMessageTextScale: CGFloat { CGFloat(FontPreferenceStore.standardMessageTextScale) }
     static var maximumMessageTextScale: CGFloat { CGFloat(FontPreferenceStore.maximumMessageTextScale) }
 
     typealias CodeFontFamily = FontPreferenceStore.CodeFontFamily
@@ -62,13 +61,6 @@ enum FontPreferences {
 
     static func messagePointSize(baseSize: CGFloat) -> CGFloat {
         CGFloat(FontPreferenceStore.messagePointSize(baseSize: Double(baseSize)))
-    }
-
-    static func messagePointSize(baseSize: CGFloat, messageTextScale: CGFloat) -> CGFloat {
-        CGFloat(FontPreferenceStore.messagePointSize(
-            baseSize: Double(baseSize),
-            messageTextScale: Double(messageTextScale)
-        ))
     }
 
     /// Current code font family.

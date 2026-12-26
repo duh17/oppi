@@ -153,14 +153,6 @@ struct QuickSessionTests {
         )
     }
 
-    @Test func defaultWorkspaceIdRoundTrip() {
-        AppPreferences.QuickSession.saveDefaultWorkspaceId("admin-ws")
-        #expect(AppPreferences.QuickSession.defaultWorkspaceId == "admin-ws")
-
-        AppPreferences.QuickSession.saveDefaultWorkspaceId(nil)
-        #expect(AppPreferences.QuickSession.defaultWorkspaceId == nil)
-    }
-
     @Test func thinkingLevelRoundTrip() {
         AppPreferences.QuickSession.saveThinkingLevel(.high)
         #expect(AppPreferences.QuickSession.lastThinkingLevel == .high)
@@ -179,25 +171,22 @@ struct QuickSessionTests {
 
     @Test func preferredWorkspacePrefersLastUsed() {
         AppPreferences.QuickSession.saveWorkspaceId("last-ws")
-        AppPreferences.QuickSession.saveDefaultWorkspaceId("explicit-ws")
 
         let preferred = AppPreferences.QuickSession.preferredWorkspaceId(
             in: [
                 (id: "last-ws", name: "oppi"),
-                (id: "explicit-ws", name: "something-else"),
+                (id: "other-ws", name: "something-else"),
                 (id: "admin-ws", name: "oppi-admin"),
             ]
         )
 
         #expect(preferred == "last-ws")
-        AppPreferences.QuickSession.saveDefaultWorkspaceId(nil)
         UserDefaults.standard.removeObject(
             forKey: "\(AppIdentifiers.subsystem).quickSession.lastWorkspaceId"
         )
     }
 
     @Test func preferredWorkspaceDoesNotSpecialCaseOppiAdmin() {
-        AppPreferences.QuickSession.saveDefaultWorkspaceId(nil)
         AppPreferences.QuickSession.saveWorkspaceId("last-ws")
 
         let preferred = AppPreferences.QuickSession.preferredWorkspaceId(
@@ -217,27 +206,8 @@ struct QuickSessionTests {
         UserDefaults.standard.removeObject(
             forKey: "\(AppIdentifiers.subsystem).quickSession.lastWorkspaceId"
         )
-        AppPreferences.QuickSession.saveDefaultWorkspaceId(nil)
         #expect(AppPreferences.QuickSession.lastWorkspaceId == nil)
     }
-
-    @Test func pendingDictationCleanupRoundTripAndDedupes() {
-        AppPreferences.QuickSession.clearPendingDictationCleanups()
-        let cleanup = AppPreferences.QuickSession.PendingDictationCleanup(
-            serverId: "server-1",
-            workspaceId: "ws-1",
-            sessionId: "sess-1"
-        )
-
-        AppPreferences.QuickSession.enqueuePendingDictationCleanup(cleanup)
-        AppPreferences.QuickSession.enqueuePendingDictationCleanup(cleanup)
-
-        #expect(AppPreferences.QuickSession.pendingDictationCleanups == [cleanup])
-
-        AppPreferences.QuickSession.removePendingDictationCleanup(cleanup)
-        #expect(AppPreferences.QuickSession.pendingDictationCleanups.isEmpty)
-    }
-
 }
 
 // MARK: - StartQuickSessionIntent (static properties)

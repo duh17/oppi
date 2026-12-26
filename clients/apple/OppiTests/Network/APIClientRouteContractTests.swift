@@ -232,9 +232,6 @@ extension APIClientEndpoint {
     private static let healthAndAuth: [APIClientEndpoint] = [
         APIClientEndpoint("health") { _ = try? await $0.health() },
         APIClientEndpoint("health(timeoutInterval:)") { _ = try? await $0.health(timeoutInterval: 5) },
-        APIClientEndpoint("pairDevice") {
-            _ = try? await $0.pairDevice(pairingToken: "pt", devicePublicKey: Placeholder.devicePublicKey)
-        },
         APIClientEndpoint("startPairDevice") {
             _ = try? await $0.startPairDevice(pairingToken: "pt", devicePublicKey: Placeholder.devicePublicKey)
         },
@@ -614,9 +611,6 @@ extension APIClientEndpoint {
         },
         APIClientEndpoint("listAgents") { _ = try? await $0.listAgents() },
         APIClientEndpoint("getAgent") { _ = try? await $0.getAgent(Placeholder.agent) },
-        APIClientEndpoint("createAgent") {
-            _ = try? await $0.createAgent(AgentDefinition(name: "Agent"))
-        },
         APIClientEndpoint("setAgentDefaultModel") {
             _ = try? await $0.setAgentDefaultModel(
                 agentId: Placeholder.agent, version: 1, model: "claude-4"
@@ -663,14 +657,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("createAgentSchedule") {
             _ = try? await $0.createAgentSchedule(
                 name: "Nightly", trigger: APIClientEndpoint.dailyTrigger, action: APIClientEndpoint.newSessionAction
-            )
-        },
-        APIClientEndpoint("updateAgentSchedule") {
-            _ = try? await $0.updateAgentSchedule(
-                scheduleId: Placeholder.schedule,
-                name: "Nightly",
-                trigger: APIClientEndpoint.dailyTrigger,
-                action: APIClientEndpoint.newSessionAction
             )
         },
         APIClientEndpoint("updateAgentScheduleNative") {

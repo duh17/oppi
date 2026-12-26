@@ -651,10 +651,6 @@ function isTestAction(args: string[]): boolean {
   return args.some((arg) => arg === "test" || arg === "build-for-testing" || arg === "test-without-building");
 }
 
-export function hasOnlyTestingTarget(bundle: string, args: string[]): boolean {
-  return args.some((arg) => arg === `-only-testing:${bundle}` || arg.startsWith(`-only-testing:${bundle}/`));
-}
-
 export function onlyTestingTargetsAre(bundle: string, args: string[]): boolean {
   let saw = false;
   for (const arg of args) {
