@@ -25,7 +25,7 @@ import { commentParts, FILE_MENTION, pickedFiles } from "./carried.ts";
 import type { Comments } from "./comments.ts";
 import { type Folder, imageTypeOf } from "./entries.ts";
 import { refused } from "./follow.ts";
-import { isCommand, offered, TemplatesList } from "./found.ts";
+import { isCommand, offered, templatesAt } from "./found.ts";
 import { type OpenSession, parseChatId, sessionAt } from "./session.ts";
 
 /** What `work` gives within `ms`, else what `late` does: a computer that is off answers late or never. */
@@ -39,9 +39,10 @@ const TEMPLATES_MS = 5000;
  * that computer, those the place's switches leave on. Roam's worker fills one in at every send that begins with its name.
  */
 export const slashCommands = (ctx: Ctx, chat: string): Promise<JsonRecord[]> =>
-  within(TEMPLATES_MS, templatesOf(ctx, chat), () => {
-    throw new Error("Pi Roam doesn't say which prompt templates there are.");
-  });
+  within(TEMPLATES_MS, templatesOf(ctx, chat), unsaid);
+const unsaid = (): never => {
+  throw new Error("Pi Roam doesn't say which prompt templates there are.");
+};
 
 async function templatesOf(ctx: Ctx, chat: string): Promise<JsonRecord[]> {
   const { session: workspace, at } = await workplaceOf(ctx, chat);
@@ -59,11 +60,11 @@ async function templatesOf(ctx: Ctx, chat: string): Promise<JsonRecord[]> {
     const switches = thing && withTicks(hold(await ctx.get(TemplatesKind.contract, { workspace, thing })), "read");
     if (!switches) return [];
     const on = { user: await until(switches.user, () => true, ctx), project: await until(switches.project, () => true, ctx) };
-    const list = hold(await ctx.get(TemplatesList, { workspace, machine: at.machine, folder: at.folder }));
-    if ((await until(list.status, (now) => now !== "reading", ctx)) === "failed") throw new Error("The computer this chat works on can't be reached now.");
+    const list = hold((await templatesAt(ctx, { workspace, machine: at.machine, folder: at.folder })) ?? unsaid());
+    const looked = await list.read(ctx);
+    if (looked.kind !== "found") throw new Error("The computer this chat works on can't be reached now.");
     // The project's come first, and the first of a name counts.
-    const { rows } = await until(list.templates, () => true, ctx);
-    return offered(rows.filter(({ name }) => isCommand(name)), on).offered.map(({ name, description, argumentHint, source }) => ({ name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source }));
+    return offered(looked.templates.filter(({ name }) => isCommand(name)), on).offered.map(({ name, description, argumentHint, source }) => ({ name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source }));
   } catch (error) {
     // No right to look at this computer: Roam's own page offers nothing then either.
     if (refused(error)) return [];

@@ -165,6 +165,13 @@ const SCAN_PX = 400;
 const LEAST_PX = 280;
 /** What a list that scrolls fades out at its two ends, with the edge of the window's own bars (`.qr`'s scroll margins). */
 const FADED_PX = 112;
+/** How often, and how many times, the code is brought into sight again (`Scan`). */
+const AGAIN_MS = 200;
+const AGAIN = 5;
+/** How much further each time: a chat undoes a move to where it came back from last. */
+const FURTHER_PX = 3;
+/** What the person does to go somewhere else on the page. */
+const THEIRS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 /** What `element` scrolls in. */
 const scrollerOf = (element: Element): Element => {
   for (let at = element.parentElement; at !== null; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
@@ -200,12 +207,30 @@ export function Scan({ text, label, wanted = SCAN_PX }: { readonly text: string;
     return () => watch.disconnect();
   }, [text, wanted]);
   // A chat keeps its end in sight as something in it grows, which would push the code out at the top. It does so after the
-  // first frame, so this comes after the second.
+  // first frame, so this comes after the second. Since Pi Roam 1.12 it also goes back to its end from a move that comes soon
+  // after it noticed something grow, so for a second the code is brought back, until the person does something: where it is
+  // in sight, nothing moves.
   useEffect(() => {
+    let tries = 0;
+    const show = () => {
+      if (own.current === null) return;
+      const scroller = scrollerOf(own.current);
+      const from = scroller.scrollTop;
+      own.current.scrollIntoView({ block: "nearest" });
+      if (scroller.scrollTop < from) scroller.scrollTop -= FURTHER_PX * tries;
+      tries += 1;
+    };
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => own.current?.scrollIntoView({ block: "nearest" }));
+      frame = requestAnimationFrame(show);
     });
-    return () => cancelAnimationFrame(frame);
+    const again = setInterval(() => (tries > AGAIN ? stop() : show()), AGAIN_MS);
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      clearInterval(again);
+      for (const each of THEIRS) window.removeEventListener(each, stop, true);
+    };
+    for (const each of THEIRS) window.addEventListener(each, stop, { capture: true, passive: true });
+    return stop;
   }, [text]);
   return <div className={styles.qr} data-oppi-scan="" ref={own} style={{ inlineSize: side }}><QrCode label={label} text={text} /></div>;
 }

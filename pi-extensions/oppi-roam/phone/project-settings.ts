@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  BACKGROUND_CONTEXT,
   compareNames,
   type Ctx,
   type KindName,
@@ -35,7 +36,7 @@ import { CREDENTIAL_REFUSED, type LocalMachine, openRoot } from "./browse.ts";
 import { holdsKey } from "./credentials.ts";
 import { bytesAnswer } from "./files.ts";
 import { followed, Gone, keep, orRefused, type Page, refused } from "./follow.ts";
-import { AgentsFilesList, isCommand, isMentionable, offered, SkillsList, TemplatesList, type Workplace, workplaceFor } from "./found.ts";
+import { agentsFilesAt, isCommand, isMentionable, type Look, type Looked, offered, skillsAt, templatesAt, type Workplace, workplaceFor } from "./found.ts";
 import { fileName, inTime, itemOf, Late, named, opens, READ_TRIES, type Roam, wordOf } from "./items.ts";
 import { openPlaces, placesOf } from "./places.ts";
 import { count, FULL, PART, plain, SHORT, words } from "./rows.ts";
@@ -283,13 +284,50 @@ const hasFiles = (part: string): part is FilePart => Object.hasOwn(FILES, part);
 
 /** A file as a list has it: what it is called, what is said of it, and where it is. */
 type Entry = { readonly title: string; readonly about?: string; readonly here: boolean; readonly from: string; readonly path: string; readonly machine: MachineId };
-type Found = { readonly status: string; readonly entries: readonly Entry[]; readonly left: readonly { readonly name: string; readonly path: string; readonly why: string }[] };
+type Entries = { readonly entries: readonly Entry[]; readonly left: readonly { readonly name: string; readonly path: string; readonly why: string }[] };
+type Found = Entries & { readonly status: string };
+/** `looked`: waits until the list has looked. `moved`: it is to be opened anew. */
+type List = { readonly moved?: () => boolean; readonly sources: readonly NativeWatchable<unknown>[]; readonly looked: (ctx: Ctx) => Promise<unknown>; readonly found: (on: Values) => Found };
+const NOTHING: Entries = { entries: [], left: [] };
+/** When a list that Roam didn't give is asked for again: it may only have been busy, or still starting. */
+const AGAIN_MS = 5_000;
+/** Something to follow that changes once, after `ms`. */
+const once = (ms: number): NativeWatchable<unknown> => ({
+  value: undefined,
+  watch: async () => {
+    let timer: NodeJS.Timeout | undefined;
+    return {
+      value: undefined,
+      start: (listener) => void (timer = setTimeout(() => void listener({ kind: "value", value: undefined }, BACKGROUND_CONTEXT), ms).unref()),
+      stop: async () => {
+        clearTimeout(timer);
+        return { kind: "stopped" };
+      },
+      closed: new Promise(() => {}),
+    };
+  },
+});
+/** `look`, followed, with what `entries` makes of what it found. One that Roam gives in no way known here can't be read for now. */
+async function openList<F>(look: Look<F> | undefined, ctx: Ctx, entries: (found: F, on: Values) => Entries): Promise<List> {
+  // A timer may be a moment early.
+  const again = Date.now() + AGAIN_MS - 100;
+  if (look === undefined) return { moved: () => Date.now() >= again, sources: [once(AGAIN_MS)], looked: async () => {}, found: () => ({ status: "failed", ...NOTHING }) };
+  await Promise.all(look.sources.map((source) => followed(source, ctx)));
+  return {
+    sources: look.sources,
+    looked: look.read,
+    found: (on) => {
+      const now: Looked<F> = look.now();
+      return { status: now.kind, ...(now.kind === "found" ? entries(now, on) : NOTHING) };
+    },
+  };
+}
 
 /** `folder` with "~" for the home folder it is in. */
 const shorter = (folder: string, home: string): string => (folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder);
 
 /** What Roam finds of `part` where new sessions of the place work, for the switches as they are; undefined where the person may not look. */
-async function openFound(held: Held, part: FilePart, at: Workplace, ctx: Ctx): Promise<{ readonly status: NativeWatchable<string>; readonly sources: readonly NativeWatchable<unknown>[]; readonly found: (on: Values) => Found } | undefined> {
+async function openFound(held: Held, part: FilePart, at: Workplace, ctx: Ctx): Promise<List | undefined> {
   const { machine, folder, device } = at;
   const asked = { workspace: held.workspace, machine, folder };
   const placed = (path: string) => (machine === device ? shorter(path, held.roam.local().home) : path);
@@ -304,64 +342,40 @@ async function openFound(held: Held, part: FilePart, at: Workplace, ctx: Ctx): P
   };
   const origin = (isHere: boolean, otherwise = "From the home folder") => ({ here: isHere, from: isHere ? "From the project's folder" : otherwise });
   return orRefused(async () => {
-    if (part === "instructions") {
-      const { status, files } = await ctx.get(AgentsFilesList, asked);
-      await Promise.all([followed(status, ctx), followed(files, ctx)]);
-      return {
-        status,
-        sources: [status, files],
-        found: (on) => {
-          // One file reached twice is read once, as the prompt does.
-          const seen = new Set<number>();
-          const kept = files.value.rows.filter(({ source, same }) => on[source] === true && !seen.has(same) && seen.add(same));
-          return {
-            status: status.value,
-            entries: kept.map(({ path, source }) => ({ title: lastName(path), ...(source === "workingFolder" ? origin(parentPath(path) === root, `From ${placed(parentPath(path) ?? path)}`) : origin(false)), path, machine: source === "serverGlobal" && device ? device : machine })),
-            left: [],
-          };
-        },
-      };
-    }
-    if (part === "skills") {
-      const { status, skills, skipped } = await ctx.get(SkillsList, asked);
-      await Promise.all([followed(status, ctx), followed(skills, ctx), followed(skipped, ctx)]);
-      return {
-        status,
-        sources: [status, skills, skipped],
-        found: (on) => {
-          const { offered: kept, taken } = offered(skills.value.rows, on);
-          return {
-            status: status.value,
-            entries: kept
-              .filter(({ name }) => isMentionable(name))
-              .map(({ name, description, path, source, disableModelInvocation }) => ({ title: name, about: words(plain(description), disableModelInvocation && "Only when mentioned with @"), ...(source === "project" ? ofProject(path) : origin(false)), path, machine })),
-            left: [
-              ...kept.filter(({ name }) => !isMentionable(name)).map(({ path }) => leftOut(path, "Its name is too long to mention with @")),
-              ...skipped.value.rows.filter(({ source }) => on[source] === true).map(({ path }) => leftOut(path, "It has no description")),
-              ...taken.map(({ entry, by }) => leftOut(entry.path, `Its name is taken by ${placed(by)}`)),
-            ],
-          };
-        },
-      };
-    }
-    const { status, templates } = await ctx.get(TemplatesList, asked);
-    await Promise.all([followed(status, ctx), followed(templates, ctx)]);
-    return {
-      status,
-      sources: [status, templates],
-      found: (on) => {
-        const { rows } = templates.value;
-        const { offered: kept, taken } = offered(rows.filter(({ name }) => isCommand(name)), on);
+    if (part === "instructions")
+      return openList(await agentsFilesAt(ctx, asked), ctx, ({ files }, on) => {
+        // One file reached twice is read once, as the prompt does.
+        const seen = new Set<number>();
+        const kept = files.filter(({ source, same }) => on[source] === true && !seen.has(same) && seen.add(same));
         return {
-          status: status.value,
-          entries: kept.map(({ name, description, argumentHint, path, source }) => ({ title: `/${name}`, about: plain(words(argumentHint, description)), ...(source === "project" ? ofProject(path) : origin(false)), path, machine })),
+          entries: kept.map(({ path, source }) => ({ title: lastName(path), ...(source === "workingFolder" ? origin(parentPath(path) === root, `From ${placed(parentPath(path) ?? path)}`) : origin(false)), path, machine: source === "serverGlobal" && device ? device : machine })),
+          left: [],
+        };
+      });
+    if (part === "skills")
+      return openList(await skillsAt(ctx, asked), ctx, ({ skills, skipped }, on) => {
+        const { offered: kept, taken } = offered(skills, on);
+        return {
+          entries: kept
+            .filter(({ name }) => isMentionable(name))
+            .map(({ name, description, path, source, disableModelInvocation }) => ({ title: name, about: words(plain(description), disableModelInvocation && "Only when mentioned with @"), ...(source === "project" ? ofProject(path) : origin(false)), path, machine })),
           left: [
-            ...rows.filter(({ name, source }) => on[source] === true && !isCommand(name)).map(({ path }) => leftOut(path, "Its name can't be typed after /")),
+            ...kept.filter(({ name }) => !isMentionable(name)).map(({ path }) => leftOut(path, "Its name is too long to mention with @")),
+            ...skipped.filter(({ source }) => on[source] === true).map(({ path }) => leftOut(path, "It has no description")),
             ...taken.map(({ entry, by }) => leftOut(entry.path, `Its name is taken by ${placed(by)}`)),
           ],
         };
-      },
-    };
+      });
+    return openList(await templatesAt(ctx, asked), ctx, ({ templates }, on) => {
+      const { offered: kept, taken } = offered(templates.filter(({ name }) => isCommand(name)), on);
+      return {
+        entries: kept.map(({ name, description, argumentHint, path, source }) => ({ title: `/${name}`, about: plain(words(argumentHint, description)), ...(source === "project" ? ofProject(path) : origin(false)), path, machine })),
+        left: [
+          ...templates.filter(({ name, source }) => on[source] === true && !isCommand(name)).map(({ path }) => leftOut(path, "Its name can't be typed after /")),
+          ...taken.map(({ entry, by }) => leftOut(entry.path, `Its name is taken by ${placed(by)}`)),
+        ],
+      };
+    });
   });
 }
 
@@ -380,15 +394,15 @@ async function openFiles(held: Held, part: FilePart, reach: boolean, ctx: Ctx, t
   const switches = () => (shown && values ? switchesOf(shown.kind, values.values()) : undefined);
   return {
     sources: [...(values?.sources ?? []), ...(at?.defaults ?? []), ...(list?.sources ?? [])],
-    moved: () => at?.moved() ?? false,
-    status: list?.status,
+    moved: () => (at?.moved() || list?.moved?.()) ?? false,
+    looked: list?.looked,
     switches,
     away: () => away && (plain(held.shown().find(({ row }) => row.thing === away)?.row.name ?? "") || "another machine"),
     /** Undefined while the setting itself can't be read: then nothing is known of what it gives. */
     found: (): Found | undefined => {
       const on = switches();
       if (on === undefined || away !== undefined) return undefined;
-      return list ? list.found(Object.fromEntries(on.switches.map(({ name, on }) => [name, on]))) : { status: "denied", entries: [], left: [] };
+      return list ? list.found(Object.fromEntries(on.switches.map(({ name, on }) => [name, on]))) : { status: "denied", ...NOTHING };
     },
   };
 }
@@ -801,7 +815,7 @@ async function openText(id: string, roam: Texts, ctx: Ctx, tries: number): Promi
   const held = await hold(ctx, place, roam);
   const files = await openFiles(held, part, true, ctx, tries);
   // One that takes longer is read once its list tells.
-  if (files.status) await inTime(ctx, (own) => until(files.status!, (now) => now !== "reading", own)).catch((error: unknown) => (error instanceof Late ? undefined : Promise.reject(error)));
+  if (files.looked) await inTime(ctx, files.looked).catch((error: unknown) => (error instanceof Late ? undefined : Promise.reject(error)));
   let title: string = FILES[part].one;
   return {
     sources: [...held.sources, ...files.sources],

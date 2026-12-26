@@ -1,12 +1,14 @@
-// Pi Roam's own files, read for archived chats, and for other plugins (`../chats/`) open ones too: its index of what was said, its main store, and a session's file, which
-// stays where it is when the session is archived. This is the one place that knows their shapes. They are Pi Roam 1.11's
-// own and no contract, so each is checked before it is read. Nothing here asks whether somebody may: `rights.ts` does.
+// Pi Roam's own files, read for archived chats, and for other plugins (`../chats/`) open ones too: its index of what was
+// said, its main store, and a session's file, which stays where it is when the session is archived. This is the one place
+// that knows their shapes. They are Pi Roam's own, as 1.10 to 1.12 have them, and no contract, so each is checked before it
+// is read. Nothing here asks whether somebody may: `rights.ts` does.
 // It runs in a process of its own (`child.ts`): a common word takes SQLite seconds, a long chat's file is hundreds of MB.
 
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { GAP_BETWEEN, joined, joinedSql, partsOf, split, WORD_BETWEEN } from "./split.ts";
 
 /** A file isn't there, is being closed, or has another shape than the one known here. */
 export class Unreadable extends Error {}
@@ -25,8 +27,11 @@ const SHAPES = {
   places: { "pi.things.store:pi.things.workspaces": ["workspace", "kind", "private", "showsThings"], "pi.things.store:pi.things.places": ["thing", "workspace", "kind"], "pi.things.store:pi.things.switches": ["workspace", "itemKey", "shown"] },
   chat: { "pi.harness.durable:entries": ["id", "conversation_id", "record"], "pi.harness.durable:conversations": ["id", "record"] },
 } as const;
-/** The index's own version: the text it takes in changes with it. */
-const INDEX_VERSION = 1;
+/** The index's own versions known here: the text it takes in changes with it. 1 has it as it was said, 2 split (`split.ts`). */
+const INDEX_VERSIONS: readonly unknown[] = [1, 2];
+const versionOf = (db: DatabaseSync): unknown => db.prepare("PRAGMA user_version").get()?.user_version;
+/** Whether the index has its text split. */
+const isSplit = (db: DatabaseSync): boolean => versionOf(db) === 2;
 
 /**
  * Reads `file` and makes nothing beside it: one that Pi Roam has open is read through that, a closed one as one that
@@ -44,7 +49,7 @@ function reading<T>(file: string, shape: keyof typeof SHAPES, work: (db: Databas
       const has = new Set((db.prepare("SELECT name FROM pragma_table_info(?)").all(table) as { name: string }[]).map(({ name }) => name));
       if ((columns as readonly string[]).some((column) => column !== "rowid" && !has.has(column))) throw new Unreadable("another shape");
     }
-    if (shape === "index" && db.prepare("PRAGMA user_version").get()?.user_version !== INDEX_VERSION) throw new Unreadable("another shape");
+    if (shape === "index" && !INDEX_VERSIONS.includes(versionOf(db))) throw new Unreadable("another shape");
     return work(db);
   } catch (error) {
     if (error instanceof Unreadable) throw error;
@@ -59,22 +64,31 @@ function reading<T>(file: string, shape: keyof typeof SHAPES, work: (db: Databas
 const SHORT = 8_000;
 /** `text` without its accents, which SQLite doesn't tell apart; as long as it was, but for rare letters. */
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
-/** Cuts a long text around the first of `terms` in it. */
+/** Cuts a long text around the first of `terms` in it, as the index has both: a gap only where the term has one. */
 function placeOf(terms: readonly string[]): (text: string) => string {
-  const first = new RegExp(`(?<![\\p{L}\\p{N}])(?:${terms.map((term) => (plain(term).match(/[\p{L}\p{N}]+/gu) ?? []).join("[^\\p{L}\\p{N}]{1,20}")).join("|")})(?![\\p{L}\\p{N}])`, "iu");
+  const pattern = (term: string) => partsOf(plain(term)).map((words) => words.join(WORD_BETWEEN)).join(GAP_BETWEEN);
+  const first = new RegExp(`(?<![\\p{L}\\p{N}\\ue000])(?:${terms.map(pattern).join("|")})(?![\\p{L}\\p{N}\\ue000])`, "iu");
   return (text) => {
-    const from = Math.max(0, plain(text).search(first) - 100);
-    return `${from > 0 ? "…" : ""}${text.slice(from, from + 400).toWellFormed()}…`;
+    const at = plain(text).search(first);
+    const said = joined(text);
+    const from = Math.max(0, joined(text.slice(0, Math.max(0, at))).length - 100);
+    return `${from > 0 ? "…" : ""}${said.slice(from, from + 400).toWellFormed()}…`;
   };
 }
 
 /** Any of `ways`, all terms of it, as SQLite's search takes them. */
 const matchOf = (ways: readonly (readonly string[])[]) => ways.map((terms) => `(${terms.map((term) => `"${term.replaceAll('"', " ")}"`).join(" AND ")})`).join(" OR ");
+/** What is looked for in the index `db`, its terms as that has its text. */
+function lookedFor(asked: readonly (readonly string[])[], db: DatabaseSync) {
+  const ways = isSplit(db) ? asked.map((terms) => terms.map(split)) : asked;
+  return { ways, match: matchOf(ways) };
+}
+const EXCERPT = "snippet(message_search, 0, '', '', '…', 24)";
 /** The words around the match in each of messages `ids` of the index. */
 function excerptsOf(db: DatabaseSync, match: string, ways: readonly (readonly string[])[], ids: readonly number[]): ReadonlyMap<number, string | undefined> {
   // SQLite's own excerpt takes the square of how often a word is in the text: 40 seconds for one long message.
   // The cast: a number comes as a decimal, and SQLite before 3.55, which Pi Roam's Node has, then takes any row.
-  const words = db.prepare("SELECT rowid AS id, substr(snippet(message_search, 0, '', '', '…', 24), 1, 400) AS snippet FROM message_search WHERE message_search MATCH ? AND rowid = CAST(? AS INTEGER)");
+  const words = db.prepare(`SELECT rowid AS id, substr(${isSplit(db) ? joinedSql(EXCERPT) : EXCERPT}, 1, 400) AS snippet FROM message_search WHERE message_search MATCH ? AND rowid = CAST(? AS INTEGER)`);
   const texts = db.prepare("SELECT CASE WHEN length(text) > ? THEN text END AS long FROM messages WHERE rowid = ?");
   const place = placeOf(ways.flat());
   return new Map(
@@ -115,10 +129,10 @@ export const reads = (dataDir: string) => {
      * newest message back for `ms` at most: SQLite takes ten seconds over all that have a very common word. `more`: it
      * hadn't seen all by then.
      */
-    search({ ways, sessions, limit, ms }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number; ms: number }): { said: Said[]; more: boolean } {
+    search({ ways: asked, sessions, limit, ms }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number; ms: number }): { said: Said[]; more: boolean } {
       const until = performance.now() + ms;
-      const match = matchOf(ways);
       const found = reading(join(dataDir, "server", "search.sqlite"), "index", (db) => {
+        const { ways, match } = lookedFor(asked, db);
         const hits = db
           .prepare(
             `SELECT m.rowid AS id, m.session AS session, m.conversation AS conversation, rank AS score
@@ -146,9 +160,9 @@ export const reads = (dataDir: string) => {
      * newest first. What it answers goes by these sessions' messages alone: no score, which counts all there are, and no
      * end but `limit`, after they were chosen.
      */
-    said({ ways, sessions, limit }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number }): Newest[] {
-      const match = matchOf(ways);
+    said({ ways: asked, sessions, limit }: { ways: readonly (readonly string[])[]; sessions: readonly string[]; limit: number }): Newest[] {
       const found = reading(join(dataDir, "server", "search.sqlite"), "index", (db) => {
+        const { ways, match } = lookedFor(asked, db);
         // One moment for both reads: a message that goes in between can leave its row's number to one of another chat.
         db.exec("BEGIN");
         const hits = db

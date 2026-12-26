@@ -455,8 +455,11 @@ it("asks no phone when Pi Roam doesn't say who may write to a session, and doesn
   await pi.as(ann, async (real) => {
     assert.equal(await whyNot(id, ann.person, real as Ctx), undefined);
     const ctx = new Proxy(real, {
-      get: (target, key) =>
-        key === "get" ? (type: { name: string }, ...rest: [never, never]) => target.get((type.name === SessionInbox.name ? Gone : type) as typeof Gone, ...rest) : Reflect.get(target, key, target),
+      get(target, key) {
+        if (key === "get") return (type: { name: string }, ...rest: [never, never]) => target.get((type.name === SessionInbox.name ? Gone : type) as typeof Gone, ...rest);
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
     }) as Ctx;
     const begun = Date.now();
     assert.equal(await whyNot(id, ann.person, ctx), "session_shared");

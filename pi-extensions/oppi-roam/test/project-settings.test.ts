@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type ManagedRow, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type Ctx, isChordError, type ManagedRow, obj, plugin, Server, ThingsList, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { messages as agentToAgent } from "@earendil-works/pi-roam/v1/agent-to-agent";
 import { messages as backup } from "@earendil-works/pi-roam/v1/backup";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -29,7 +29,7 @@ import { messages as vcs } from "@earendil-works/pi-roam/v1/vcs";
 import { type Kind, switchesOf, switchFields, titled } from "../inbox/effects.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { isGone } from "../phone/follow.ts";
-import { SkillsList } from "../phone/found.ts";
+import { AgentsFilesLists, served, SkillsLists, TemplatesLists } from "../phone/found.ts";
 import { placesNow } from "../phone/places.ts";
 import { plain } from "../phone/rows.ts";
 import { inEffect, reachOf, settingsScreen, stateOf, textContent, textPage, type Texts } from "../phone/project-settings.ts";
@@ -283,40 +283,101 @@ it("connects to another machine only where somebody asked to see its files", asy
   assert.deepEqual(await reader.until(({ show }) => show), { title: "Skill", pinnable: false, show: "elsewhere", message: "It can't be read now." });
 });
 
-it("keeps an open text while its computer is away, and ends it once the file is gone", async (t) => {
-  const path = join(folder, "glass/.pi/skills/prune/SKILL.md");
-  const item = rowsIn(await settings(ann, greenhouse), "skills").find(({ title }) => title === "prune")!.placeItem!;
-  const status = changing("found");
-  const skill = { position: 0, name: "prune", description: "Prune", path, source: "project", disableModelInvocation: false };
-  const skills = changing({ rows: [skill] });
-  const told: JsonRecord[] = [];
-  const next = async (count: number) => {
-    for (const end = Date.now() + 5_000; told.length < count; await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() < end, JSON.stringify(told));
-    return told.at(-1)!;
-  };
-  const running = pi.as(ann, async (real) => {
-    const ctx = new Proxy(real, {
-      get(target, name) {
-        if (name === "get") return async (kind: unknown, args: never) => (kind === SkillsList ? { status, skills, skipped: changing({ rows: [] }) } : target.get(kind as never, args));
-        const value = Reflect.get(target, name, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-    // Anew each time it ends, as the phone's socket has it.
-    for (;;) await textPage(item, ["file"], stand())!(ctx, (value) => void told.push(value), 0);
+/** `real`, but `get` answers what `other` does where that gives something. */
+const instead = (real: Ctx, other: (kind: unknown, args: never, options: never) => Promise<unknown> | undefined): Ctx =>
+  new Proxy(real, {
+    get(target, name) {
+      if (name === "get") return (kind: never, args: never, options: never) => other(kind, args, options) ?? target.get(kind, args, options);
+      const value = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
   });
-  // Its made-up values never end by themselves, and the Pi waits for the page when it is closed.
-  t.after(() => status.fail(new Error("the test is over")));
-  const ended = running.then(() => "over", (error: unknown) => (isGone(error) ? "gone" : String(error)));
-  assert.equal((await next(1)).show, "file");
-  skills.value = { rows: [] };
-  status.set("failed");
-  assert.deepEqual(await next(2), { title: "prune", pinnable: false, show: "elsewhere", message: "It can't be read now." });
-  skills.value = { rows: [skill] };
-  status.set("found");
-  assert.equal((await next(3)).show, "file");
-  skills.set({ rows: [] });
-  assert.equal(await ended, "gone");
+
+// Made up in both: only one version is served by the Pi Roam this runs on.
+for (const version of [1, 2] as const)
+  it(`keeps an open text while its computer is away, and ends it once the file is gone: lists in version ${version}`, async (t) => {
+    const path = join(folder, "glass/.pi/skills/prune/SKILL.md");
+    const item = rowsIn(await settings(ann, greenhouse), "skills").find(({ title }) => title === "prune")!.placeItem!;
+    const skill = { name: "prune", description: "Prune", path, source: "project", disableModelInvocation: false };
+    const status = changing("found");
+    const skills = changing({ rows: [{ position: 0, ...skill }] });
+    const looked = changing<object>({ kind: "found", skills: [skill], skipped: [] });
+    const lists = { 1: { status, skills, skipped: changing({ rows: [] }) }, 2: { looked } }[version];
+    const show = (kind: string, rows: readonly (typeof skill)[]) => {
+      if (version === 2) return looked.set(kind === "found" ? { kind, skills: rows, skipped: [] } : { kind });
+      skills.value = { rows: rows.map((row, position) => ({ position, ...row })) };
+      status.set(kind);
+    };
+    const told: JsonRecord[] = [];
+    const next = async (count: number) => {
+      for (const end = Date.now() + 5_000; told.length < count; await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() < end, JSON.stringify(told));
+      return told.at(-1)!;
+    };
+    const running = pi.as(ann, async (real) => {
+      // The other version is never answered: the page doesn't wait for it.
+      const ctx = instead(real as Ctx, (kind) => (kind === SkillsLists[version] ? Promise.resolve({ ...lists, release: () => {} }) : kind === SkillsLists[version === 1 ? 2 : 1] ? new Promise(() => {}) : undefined));
+      // Anew each time it ends, as the phone's socket has it.
+      for (;;) await textPage(item, ["file"], stand())!(ctx, (value) => void told.push(value), 0);
+    });
+    // Its made-up values never end by themselves, and the Pi waits for the page when it is closed.
+    t.after(() => (version === 1 ? status : looked).fail(new Error("the test is over")));
+    const ended = running.then(() => "over", (error: unknown) => (isGone(error) ? "gone" : String(error)));
+    assert.equal((await next(1)).show, "file");
+    show("failed", []);
+    assert.deepEqual(await next(2), { title: "prune", pinnable: false, show: "elsewhere", message: "It can't be read now." });
+    show("found", [skill]);
+    assert.equal((await next(3)).show, "file");
+    show("found", []);
+    assert.equal(await ended, "gone");
+  });
+
+it("says that skills, prompts and AGENTS.md files couldn't be read where Roam gives them in no version known here, and shows the rest", async () => {
+  // Held for real: Roam lets a version it doesn't serve wait.
+  const unknown = plugin("pi.prompt").remote("skills-list", { version: 99, params: {}, hostAddress: () => Server(), admission: obj({}), state: {} });
+  const known: unknown[] = [SkillsLists, TemplatesLists, AgentsFilesLists].flatMap((lists) => [lists[1], lists[2]]);
+  class Told extends Error {}
+  let page: Page | undefined;
+  await pi.as(ann, async (real) => {
+    const ctx = instead(real as Ctx, (kind, _args, options) => (known.includes(kind) ? real.get(unknown, {}, options) : undefined));
+    await assert.rejects(ctx.get(unknown, {}, { readyTimeout: 100 }), (error) => isChordError(error, "contract_mismatch"));
+    await settingsScreen(`${greenhouse}/settings`, stand())!(ctx, (value) => {
+      page = value as unknown as Page;
+      if (isRead(page)) throw new Told();
+    }, 0).catch((error: unknown) => {
+      if (!(error instanceof Told)) throw error;
+    });
+  });
+  for (const [part, files] of [["instructions", "AGENTS.md files"], ["skills", "skills"], ["prompts", "prompt templates"]] as const) assert.ok(linesIn(page!, part).includes(`The ${files} couldn't be read.`), JSON.stringify(page));
+  assert.ok(linesIn(page!, "instructions").some((line) => line.startsWith("House rules")));
+});
+
+it("asks again a few seconds after Roam gave no list, and shows it on the open page", async () => {
+  class Told extends Error {}
+  const unserved = plugin("pi.prompt").remote("skills-list", { version: 99, params: {}, hostAddress: () => Server(), admission: obj({}), state: {} });
+  let asked = 0;
+  const seen: string[][] = [];
+  await pi.as(ann, async (real) => {
+    // Neither version at first, as while a Pi is still starting.
+    const ctx = instead(real as Ctx, (kind) => ((kind === SkillsLists[1] || kind === SkillsLists[2]) && (asked += 1) <= 2 ? real.get(unserved, {}, { readyTimeout: 50 }) : undefined));
+    for (let run = 0; run < 3; run += 1)
+      await settingsScreen(`${greenhouse}/settings/skills`, stand())!(ctx, (value) => {
+        seen.push(linesIn(value as unknown as Page, "skills"));
+        if (seen.at(-1)!.some((line) => line.startsWith("prune"))) throw new Told();
+      }, run).catch((error: unknown) => {
+        if (!(error instanceof Told)) throw error;
+        run = 3;
+      });
+  });
+  assert.ok(seen[0]?.includes("The skills couldn't be read."), JSON.stringify(seen));
+  assert.ok(seen.at(-1)?.some((line) => line.startsWith("prune")), JSON.stringify(seen));
+});
+
+it("takes the version that is served, whatever is wrong with the other", async () => {
+  const late = <T>(work: () => T) => new Promise<void>((resolve) => setTimeout(resolve, 20)).then(work);
+  const no = (code: string) => () => Promise.reject(Object.assign(new Error(code), { code }));
+  assert.equal(await served([no("broken")(), late(() => "one")]), "one");
+  assert.equal(await served([late(() => "two"), new Promise<string>(() => {})]), "two");
+  await assert.rejects(served([no("broken")(), late(no("other"))]), /broken/);
 });
 
 it("names the folder above a project's that a skill comes from", async (t) => {

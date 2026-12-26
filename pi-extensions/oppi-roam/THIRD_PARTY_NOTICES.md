@@ -6,6 +6,8 @@
 - `@earendil-works/pi-ai`
 - `@earendil-works/pi-mcp`
 
+The rule in `archived/split.ts` is from `@earendil-works/pi-roam` 1.12.0 of the same repository, under the same licence.
+
 ```text
 MIT License
 

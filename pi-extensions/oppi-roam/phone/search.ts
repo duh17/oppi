@@ -6,6 +6,7 @@ import { type SearchHit, SessionSearch } from "@earendil-works/pi-roam/v1/search
 import { ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ask, CantRead, ReadFailed } from "../archived/reader.ts";
 import { owns } from "../archived/rights.ts";
+import { wordsIn } from "../archived/split.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { archivedIn } from "./archive.ts";
 import { withoutData } from "./cards.ts";
@@ -87,7 +88,7 @@ async function inArchive(asked: string, place: string | undefined, longest: numb
   if (chats.length === 0 || ways.length === 0) return { named, said: [] };
   const limited = withAbortSignal(AbortSignal.timeout(longest), ctx);
   const found = await ask("search", { ways, sessions: chats.map(({ workspace }) => workspace), limit: MESSAGES, ms }, limited).catch(unsearched);
-  const shown = excerptOf(ways.flat().map(wordsOf));
+  const shown = excerptOf(ways.flat());
   // A session's main conversation is known by the session's own id.
   return { named, said: found?.said.map(({ session, conversation, main, snippet }) => ({ chat: main ? session : `${session}.${conversation}`, snippet: shown(snippet) })), more: found?.more };
 }
@@ -171,7 +172,7 @@ async function byWords(asked: string, place: string | undefined, longest: number
   // A Pi without the plugin that searches never answers.
   const limited = withAbortSignal(AbortSignal.timeout(longest), ctx);
   const search = await awaitWithContext(ctx.get(SessionSearch, {}), limited);
-  const shown = excerptOf(queries.flatMap((query) => query.split(" ")).map(wordsOf));
+  const shown = excerptOf(queries.flatMap((query) => query.split(" ")));
   const chats = new Map<string, SearchHit>();
   for (const query of queries)
     for (const hit of await inTurn(() => search.search({ query, limit: MESSAGES }, limited), limited)) {
@@ -199,18 +200,19 @@ const BEFORE = 30;
 /** The app takes `<b>` and `</b>` for marks and undoes no escape: a message's own keep their look, but for an unseen character. */
 const unmarked = (text: string) => text.replace(/<(?=\/?b>)/g, "<\u200b");
 /** Cuts a text to one short line around the first of `terms` in it, each found one marked as an Oppi server marks it. */
-function excerptOf(terms: readonly (readonly string[])[]): (text: string) => string {
+function excerptOf(asked: readonly string[]): (text: string) => string {
+  const terms = asked.map((term) => wordsIn(term).map(({ word, gap }) => ({ word: folded(word), gap })));
   return (text) => {
     const line = withoutData(text).replace(/\s+/g, " ").trim();
     // Cut and marked at whole characters alone: Swift finds no mark's end that something joins on to.
     const edges = edgesOf(line);
     const down = (at: number) => edges.findLast((edge) => edge <= at) ?? 0;
     const up = (at: number) => edges.find((edge) => edge >= at) ?? line.length;
-    const words = [...line.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map(({ 0: word, index }) => ({ word: folded(word), index: down(index), end: up(index + word.length) }));
-    /** Where each term found starts and ends: the longest at a word, none inside another. */
+    const words = wordsIn(line).map(({ word, index, gap }) => ({ word: folded(word), gap, index: down(index), end: up(index + word.length) }));
+    /** Where each term found starts and ends: the longest at a word, none inside another, and none over a comma it hasn't. */
     const found: { readonly index: number; readonly end: number }[] = [];
     for (let at = 0; at < words.length; ) {
-      const length = Math.max(0, ...terms.filter((term) => term.every((word, next) => words[at + next]?.word === word)).map((term) => term.length));
+      const length = Math.max(0, ...terms.filter((term) => term.every(({ word, gap }, next) => words[at + next]?.word === word && (next === 0 || words[at + next]?.gap === gap))).map((term) => term.length));
       if (length > 0) found.push({ index: words[at]!.index, end: words[at + length - 1]!.end });
       at += length || 1;
     }

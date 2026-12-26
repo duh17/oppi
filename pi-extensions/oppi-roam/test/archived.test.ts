@@ -10,7 +10,7 @@ import { type HttpRequest, ServerRuntime } from "@earendil-works/pi-roam/v1/serv
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { ARCHIVED, refusal } from "../archived/chat.ts";
-import { ask, CANT_READ, openReader } from "../archived/reader.ts";
+import { ask, askLate, CANT_READ, openReader } from "../archived/reader.ts";
 import { archivedAt } from "../archived/rights.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { attachmentContent } from "../phone/files.ts";
@@ -22,6 +22,8 @@ import { toolOutput } from "../phone/server.ts";
 import { archive, openSession } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { SUBAGENTS } from "../phone/subagents.ts";
+import { joined, split } from "../archived/split.ts";
+import { splitCjk, upgradeIndex } from "./roam-1.12-index.ts";
 import { GLOBAL, LOCAL, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
@@ -330,11 +332,58 @@ it("says so when Pi Roam's files are not as it knows them: names are found, the 
     assert.deepEqual([only?.card.title, only?.card.body], ["Archived", CANT_READ]);
   });
   const index = join(pi.server.dataDir, "server", "search.sqlite");
-  change(index, (db) => db.exec("PRAGMA user_version = 2"));
+  let version: unknown;
+  change(index, (db) => {
+    version = db.prepare("PRAGMA user_version").get()?.user_version;
+    db.exec("PRAGMA user_version = 99");
+  });
   try {
     const [found] = await search("lantern");
     assert.deepEqual([found?.sessionId, /only names/.test(found?.snippet ?? "")], [session, true]);
   } finally {
-    change(index, (db) => db.exec("PRAGMA user_version = 1"));
+    change(index, (db) => db.exec(`PRAGMA user_version = ${version}`));
   }
+});
+
+it("splits Chinese, Japanese and Korean words as Pi Roam 1.12 does, and puts them together again", () => {
+  for (const text of ["", "A copper gutter.", "解压缩", "解压，缩小", "用app压缩v2文件", "ガラス・ケース", "か\u3099らす、はこ", "한국어 단어 하나", "压缩\n\n**文件**", "葛\u{e0100}城", "𠮷野家へ go", "ｶﾞﾗｽｰ箱"]) {
+    assert.equal(split(text), splitCjk(text));
+    assert.equal(joined(split(text)), text);
+  }
+});
+
+// Last: from here on the index of an older Pi Roam is no more its own.
+it("searches an index of Pi Roam 1.12: a word inside a Chinese sentence is found and marked, and no phrase goes over a comma", async () => {
+  const inside = await archived("Shears", "钝了?", "修枝剪需要重新打磨，然后上油。打，磨。");
+  const apart = await archived("Whetstone", "旧了?", "重新买一块打，磨刀石太旧。");
+  const korean = await archived("Hose", "물이 새?", "정원호스가 새고 있다.");
+  const plain = await archived("Rake", "The rake?", "The café rake is bent.");
+  const long = await archived("Almanac", "年历?", "年历很长。");
+  const index = join(pi.server.dataDir, "server", "search.sqlite");
+  change(index, (db) => {
+    const text = `打。磨。${"nothing here, ".repeat(700)}重新打磨刀具，${"nothing here, ".repeat(100)}\u4eca\u5929给月季施肥，gap ${"再浇水。".repeat(700)}`;
+    const stored = db.prepare("PRAGMA user_version").get()?.user_version === 1 ? text : splitCjk(text);
+    db.prepare("INSERT INTO messages (session, conversation, entry, role, messageAt, text) SELECT session, conversation, 900, role, messageAt, ? FROM messages WHERE session = ? LIMIT 1").run(stored, long);
+  });
+  upgradeIndex(index);
+  const found = async (q: string) => (await search(q)).map(({ sessionId, snippet }) => [sessionId, snippet]);
+  // Each marked where it was found, and not where something stands between the two.
+  const sharp = new Map(await found("打磨") as [string, string][]);
+  assert.deepEqual([...sharp.keys()].sort(), [inside, long].sort());
+  assert.equal(sharp.get(inside), "修枝剪需要重新<b>打磨</b>，然后上油。打，磨。");
+  assert.match(sharp.get(long)!, /重新<b>打磨<\/b>刀具/);
+  assert.deepEqual(await found('"打 磨刀石"'), [[apart, "重新买一块<b>打，磨刀石</b>太旧。"]]);
+  assert.deepEqual(await found("호스"), [[korean, "정원<b>호스</b>가 새고 있다."]]);
+  assert.deepEqual(await found("cafe rake"), [[plain, "The <b>café</b> <b>rake</b> is bent."]]);
+  const [[id, snippet] = []] = await found("月季");
+  assert.equal(id, long);
+  assert.match(snippet ?? "", /nothing here, 今天给<b>月季<\/b>施肥，gap 再浇水/);
+  // In a long text too no phrase goes over a stop: the first place with both letters isn't the one.
+  assert.match((await found("打磨刀")).find(([each]) => each === long)?.[1] ?? "", /重新<b>打磨刀<\/b>具/);
+  assert.match((await found('"打 磨"')).find(([each]) => each === long)?.[1] ?? "", /^<b>打。磨<\/b>。nothing/);
+  // Its own marks are no words, and nobody sees them.
+  assert.match((await found("gap"))[0]?.[1] ?? "", /施肥，<b>gap<\/b> 再浇水/);
+  // Of open chats too, for other plugins.
+  const said = await askLate("said", { ways: [["打磨"]], sessions: [inside, apart], limit: 5 }, context);
+  assert.deepEqual(said.map(({ session, snippet }) => [session, snippet]), [[inside, "修枝剪需要重新打磨，然后上油。打，磨。"]]);
 });

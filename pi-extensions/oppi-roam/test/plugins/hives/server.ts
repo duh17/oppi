@@ -8,9 +8,11 @@ import { hives } from "./world.ts";
 const Rows = own.local("rows", { version: 1, params: {}, members: { rows: ModelRows } });
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const MODEL = { id: "honey", name: "honey", api: "openai-completions", provider: "acme-hive", baseUrl: "https://hive.example/v1", reasoning: false, input: ["text"], cost, contextWindow: 128_000, maxTokens: 4_096 };
+/** `thinkingLevels`: since Pi Roam 1.12; one before that takes a row with it too. */
+const ROW = { model: MODEL.id as ModelId, name: MODEL.name, reasoning: false, thinkingLevels: ["off" as const], contextWindow: MODEL.contextWindow, cost };
 
 export default defineFacet((host, self) => {
-  host.serve(Rows, (_params, object) => ({ rows: modelRows(object, constant([{ model: MODEL.id as ModelId, name: MODEL.name, reasoning: false, contextWindow: MODEL.contextWindow, cost }])) }));
+  host.serve(Rows, (_params, object) => ({ rows: modelRows(object, constant([ROW])) }));
   const none = async () => {
     throw invalid("args", "made up");
   };
