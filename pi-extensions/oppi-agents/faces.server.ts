@@ -1,5 +1,5 @@
 // The server's half of `faces.ts`: it follows the sessions the person has a role in, and works their agents out anew when
-// those, the starts or the files change.
+// those, the starts or the agents change.
 
 import { allow, constant, type Ctx, deny, type FacetHost, PI_WORKSPACE, type PiRoamPrincipal, reportError, RolePlaces, untilAborted } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
@@ -8,7 +8,7 @@ import { type FaceRows, Faces } from "./faces.ts";
 import { agentFor, seenBy } from "./list.ts";
 import { inRoam, isForbidden } from "./places.ts";
 import { refusal } from "./refusal.ts";
-import { Saved } from "./saved.ts";
+import { everyOf, Saved } from "./saved.ts";
 import { Store } from "./store.ts";
 
 export function serveFaces(host: FacetHost<PiRoamPrincipal>): void {
@@ -34,7 +34,7 @@ export function serveFaces(host: FacetHost<PiRoamPrincipal>): void {
               const theirs = new Set(list.value.rows.map(({ workspace }) => workspace));
               const started = store.agents.value.filter(({ session }) => theirs.has(session));
               const used = new Set(started.map(({ agent }) => agent));
-              const { seen } = await seenBy(runtime.value.host, read.agents.filter(({ id }) => used.has(id)), by, ctx as Ctx);
+              const { seen } = await seenBy(runtime.value.host, everyOf(read).filter(({ id }) => used.has(id)), by, ctx as Ctx);
               const agents = seen.map(({ id, name, picture }) => ({ id, name, picture }));
               const now = { agents, sessions: started.filter(({ agent }) => agents.some(({ id }) => id === agent)).map(({ session, agent }) => ({ session, agent })) };
               if (JSON.stringify(now) !== JSON.stringify(rows.value)) rows.set(now);
@@ -54,10 +54,10 @@ export function serveFaces(host: FacetHost<PiRoamPrincipal>): void {
     return {
       rows: self.derive([rows], ([now]) => now),
       picture: async ({ agent }, ctx) => {
-        const read = await saved.value?.read();
-        const file = read && (await agentFor(runtime.value.host, read, agent, by, ctx as Ctx))?.pictureFile;
-        const picture = file === undefined ? undefined : await saved.value?.picture(file);
-        if (picture === undefined || typeof picture === "string") throw refusal("There is no such picture.");
+        const read = await saved.value?.read(ctx as Ctx);
+        const found = read && (await agentFor(runtime.value.host, { agents: everyOf(read) }, agent, by, ctx as Ctx));
+        const picture = await saved.value?.picture(found, ctx as Ctx);
+        if (picture === undefined) throw refusal("There is no such picture.");
         return picture;
       },
     };

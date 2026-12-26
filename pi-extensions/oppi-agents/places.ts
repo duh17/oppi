@@ -1,22 +1,21 @@
 // What is asked of Roam about projects and sessions.
 
-import { realpath } from "node:fs/promises";
-import { type Ctx, type Host, idOf, isChordError, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, sessionOf, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { agentKind, type Ctx, type Host, idOf, isChordError, PI_WORKSPACE, type PiRoamPrincipal, RolePlaces, sessionOf, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { MessagesKind } from "@earendil-works/pi-roam/v1/agent-to-agent";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { AgentTools, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { AgentConversation, AgentKind, ROOT_MAIN, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentConversation, AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import type { Saved } from "./folder.ts";
+import type { SavedAgent } from "./saved.ts";
 
 type Roam = Pick<Host<PiRoamPrincipal>, "root">;
 /** Runs `work` as the server, or as `principal`, with what Roam lets them do now. */
 export const inRoam = <T>(host: Roam, work: (ctx: Ctx) => Promise<T>, ctx: Ctx, principal?: PiRoamPrincipal): Promise<T> => host.root((own) => work(own as Ctx), ctx, ...(principal ? [{ principal }] : []));
 
 export const isForbidden = (error: unknown) => isChordError(error, "forbidden");
-const rowsAt = async (kind: string, from: string, workspace: WorkspaceId, root: Ctx) => (await until((await root.get(ThingsList, { workspace, kind: kind as never, from: from as never })).list, () => true, root)).rows;
+export const rowsAt = async (kind: string, from: string, workspace: WorkspaceId, root: Ctx) => (await until((await root.get(ThingsList, { workspace, kind: kind as never, from: from as never })).list, () => true, root)).rows;
 
 /**
  * Roam's own fence between places: the Agent to agent in effect there. Agents of two places with another one don't reach
@@ -24,23 +23,9 @@ const rowsAt = async (kind: string, from: string, workspace: WorkspaceId, root: 
  */
 export const networkAt = async (workspace: WorkspaceId, root: Ctx): Promise<string | undefined> => (await rowsAt(MessagesKind.name, "", workspace, root)).findLast(({ hidden }) => !hidden)?.thing;
 
-/** The folder of a project on this computer as the disk has it; undefined: it has none here. */
-async function folderAt(project: WorkspaceId, root: Ctx): Promise<string | undefined> {
-  const [row] = await rowsAt(SessionDefaultsKind.name, "here", project, root);
-  const thing = row && idOf(SessionDefaultsKind, row);
-  if (thing === undefined) return undefined;
-  const { location } = await until(withTicks(await root.get(SessionDefaultsKind.contract, { workspace: project, thing }), "read")!.defaults, () => true, root);
-  const device = (await rowsAt(ThisDevice.name, "", PI_WORKSPACE, root)).at(-1)?.thing;
-  return location?.kind === "folder" && location.location.machine === device ? realFolder(location.location.folder) : undefined;
-}
-const realFolder = (path: string) => realpath(path).catch(() => path);
-
-/** Whether an agent may work in `project`, as its entry in `roam.json` says. */
-export async function worksAt({ worksIn }: Pick<Saved, "worksIn">, project: WorkspaceId, root: Ctx): Promise<boolean> {
-  if (worksIn === "everywhere") return (await networkAt(project, root)) === (await networkAt(PI_WORKSPACE, root));
-  const folder = await folderAt(project, root);
-  return folder !== undefined && (await Promise.all(worksIn.map(realFolder))).includes(folder);
-}
+/** Whether an agent may work in `project`. */
+export const worksAt = async ({ worksIn }: Pick<SavedAgent, "worksIn">, project: WorkspaceId, root: Ctx): Promise<boolean> =>
+  worksIn === "everywhere" ? (await networkAt(project, root)) === (await networkAt(PI_WORKSPACE, root)) : worksIn.includes(project);
 
 /** The projects `principal` has a role in; `sessions`: only those where they may start sessions. */
 export const projectsOf = async (sessions: boolean, own: Ctx) =>
@@ -53,7 +38,7 @@ export const projectsOf = async (sessions: boolean, own: Ctx) =>
 export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string; readonly from: string };
 /**
  * The models new sessions in `workspace` may use, or those of session `workspace` itself, the nearest provider's first.
- * `id` is what an agent's file calls it, `anthropic/claude-…`: a provider Roam brings goes by its type, which nobody can
+ * `id` is what an agent's model is called, `anthropic/claude-…`: a provider Roam brings goes by its type, which nobody can
  * give another, and any other by its name, unless that is the type of one Roam brings. `shown` is what the Oppi plugin
  * calls it to the app: by its provider's name, and the nearest of two with one name has it plain.
  */
@@ -77,6 +62,29 @@ export async function modelsAt(workspace: WorkspaceId, agents: "new" | "own", ro
 }
 const BUILT_IN = "pi.providers.";
 const isBuiltIn = (type: string) => builtInKindOf(type as never) !== undefined;
+
+/** What the coding tools and code mode are called to people. */
+const OWN_TOOLS = [["read", "Read files"], ["write", "Write files"], ["edit", "Edit files"], ["bash", "Run commands"], ["codemode", "Scripts"]] as const;
+/** Kinds of tools that aren't one group: those above, and those Roam takes from every agent with a list. */
+const NO_GROUP: readonly string[] = ["pi.tools.coding", "pi.harness.codemode", "pi.subagents.tools", MessagesKind.name, "pi.control.plugins", "pi.control.tools"];
+/** Its thing only switches these: they are the `Workspace` contract's. */
+const PLACES = "pi.harness.places";
+/** An MCP server's part of its tools' names, as Pi Roam makes it of its alias or its name. */
+const partOf = (name: string) => name.replaceAll(/[^A-Za-z0-9]+/g, "_").replaceAll(/^_|_$/g, "").slice(0, 30).replace(/_$/, "") || "server";
+
+/** The tools an agent may be given in `places`, by the name Pi Roam's own list of a subagent's tools takes, and what people call them. */
+export async function toolsAt(places: readonly WorkspaceId[], root: Ctx): Promise<{ readonly id: string; readonly name: string }[]> {
+  const found = new Map<string, string>(OWN_TOOLS);
+  await Promise.all(places.map(async (workspace) => {
+    const [groups, servers] = await Promise.all([rowsAt(AgentTools.name, "", workspace, root), rowsAt(McpServerKind.name, "", workspace, root)]);
+    for (const { kind, name, available } of groups) if (available && !NO_GROUP.includes(kind)) found.set(agentKind(kind === PLACES ? Workspace.name : kind), name);
+    await Promise.all(servers.filter(({ available }) => available).map(async (row) => {
+      const alias = withTicks(await root.get(McpServerKind.contract, { workspace, thing: idOf(McpServerKind, row)! }), "read")?.alias.value;
+      found.set(`mcp__${partOf(alias || row.name)}`, row.name);
+    }));
+  }));
+  return [...found].map(([id, name]) => ({ id, name }));
+}
 
 /** The agent thing of a session, held as the server. */
 export async function agentOf(session: WorkspaceId, root: Ctx) {

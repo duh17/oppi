@@ -1,9 +1,7 @@
 // The phone's part, as the Oppi plugin asks it: its registries stand in for that plugin, whose own tests cover the rest.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
@@ -20,7 +18,7 @@ const asset = `ia_${createHash("sha256").update(picture).digest("base64url")}`;
 /** What the plugin gave the Oppi plugin. */
 const given = (name: string) => r.phone(name) as any;
 const ask = (route: string, { params = {}, body, may = async () => {}, by = r.ann }: { params?: Record<string, string>; body?: object; may?: (...args: any[]) => Promise<void>; by?: PagePerson } = {}): Promise<Json> =>
-  r.as(by, (ctx: Ctx<PiRoamPrincipal>) => given("routes").routes[route]({ params, json: async () => body, requireAllowed: may }, ctx));
+  r.as(by, (ctx: Ctx<PiRoamPrincipal>) => given("routes").routes[route.split("?")[0]!]({ params, query: new URLSearchParams(route.split("?")[1]), json: async () => body, bytes: async () => body, requireAllowed: may }, ctx));
 /** The model of `id` as the app's own list names it: by its provider's kind, which for one from `models.json` isn't its name. */
 const shownAs = (id: string) => new RegExp(`^compatible-endpoint(-\\d+)?/${id}$`);
 let count = 0;
@@ -31,9 +29,7 @@ const lists = <T>(work: (agents: any, ctx: Ctx) => Promise<T>, by: PagePerson = 
 before(async () => {
   r = await roam({ oppi: true });
   [desk, orchard] = [await r.project("Desk"), await r.project("Orchard")];
-  mkdirSync(join(r.folder, "pictures"), { recursive: true });
-  writeFileSync(join(r.folder, "pictures/grower.webp"), picture);
-  r.write({ grower: { entry: { picture: "grower.webp" } }, taster: { entry: { worksIn: [join(r.dir, "Desk")] } } });
+  await r.write({ grower: { picture }, taster: { projects: [desk] } });
   await eventually("the routes", () => given("routes").feature === "agents");
   await eventually("the picture", async () => (await ask("GET /agents")).agents.some(({ icon }: Json) => icon?.assetId === asset));
   ben = await person(r.server, { name: "Ben", in: [orchard as never], role: "editor" } as never, context);
@@ -43,10 +39,11 @@ after(() => r?.close());
 it("lists the agents as the app reads them, each with where it may start, and only those the person may see", async () => {
   const { agents } = await ask("GET /agents");
   assert.deepEqual(agents.map(({ id }: Json) => id), ["foreman", "grower", "picker", "taster"]);
-  const { launchConstraints, sessionDefaults, ...grower } = agents[1];
+  const { launchConstraints, sessionDefaults, version, updatedAt, ...grower } = agents[1];
+  assert.deepEqual([typeof version, updatedAt], ["number", 1]);
   assert.match(sessionDefaults.model, shownAs("pear"));
   assert.equal(sessionDefaults.thinkingLevel, "low");
-  assert.deepEqual(grower, { id: "grower", name: "Grower", icon: { kind: "image", assetId: asset }, status: "active", description: "Grower of the orchard.", version: 1, createdAt: 0, updatedAt: 0 });
+  assert.deepEqual(grower, { id: "grower", name: "Grower", icon: { kind: "image", assetId: asset }, status: "active", description: "Grower of the orchard.", mayEdit: true, mayPutAway: true, createdAt: 0 });
   assert.deepEqual(new Set(launchConstraints.allowedWorkspaceIds), new Set([desk, orchard]));
   assert.deepEqual(agents[3].launchConstraints.allowedWorkspaceIds, [desk]);
   const his = (await ask("GET /agents", { by: ben })).agents;
@@ -56,31 +53,52 @@ it("lists the agents as the app reads them, each with where it may start, and on
 
 it("says on an agent's page what Pi Roam's own page says, and nothing of one the person may not see", async () => {
   const { agent } = await ask("GET /agents/:id", { params: { id: "grower" } });
-  assert.deepEqual(agent.facts.map(({ title }: Json) => title), ["Works in", "Can do", "Can start", "Model"]);
+  assert.deepEqual(agent.facts.map(({ title }: Json) => title), ["Works in", "Can do", "Can start", "Model", "Chat style", "Changed by"]);
   assert.deepEqual(agent.facts[2].agents, [{ id: "picker", name: "Picker" }, { id: "taster", name: "Taster" }]);
   assert.equal(agent.facts[3].text, "Pear · Low thinking");
   assert.match(agent.definition.instructions.text, /ROLE-GROWER/);
-  assert.match(agent.file.path, /agents\/grower\.json$/);
   const { facts } = (await ask("GET /agents/:id", { params: { id: "picker" } })).agent;
   assert.match(facts[1].note, /rules, not walls/);
   const his = (await ask("GET /agents/:id", { params: { id: "grower" }, by: ben })).agent;
-  assert.deepEqual([his.definition.instructions, his.file, his.facts[2].agents], [undefined, undefined, [{ id: "picker", name: "Picker" }]]);
+  assert.deepEqual([his.definition.instructions, his.facts[2].agents], [undefined, [{ id: "picker", name: "Picker" }]]);
   for (const id of ["taster", "hermit", "nobody"]) assert.equal(await ask("GET /agents/:id", { params: { id }, by: ben }), undefined);
 });
 
+it("makes, changes and puts away one by the same rules as the page, and tells of a newer version", async () => {
+  const page = (id: string) => ask("GET /agents/:id", { params: { id } });
+  const model = (await page("grower")).agent.definition.sessionDefaults.model;
+  const make = () => ask("POST /agents", { body: { name: "Pruner", instructions: { mode: "append", text: "Cut." }, sessionDefaults: { model }, idempotencyKey: "one" } });
+  const { agent } = await make();
+  assert.deepEqual([(await make()).agent.id, agent.name, agent.mayEdit, agent.definition.capabilities, agent.definition.startedAs, agent.definition.launchConstraints], [agent.id, "Pruner", true, {}, "session", undefined]);
+  const patch = (body: object, version?: number, by = r.ann) => ask(`PATCH /agents/:id${version === undefined ? "" : `?expectedVersion=${version}`}`, { params: { id: agent.id }, body, by });
+  const changed = (await patch({ description: null, capabilities: { tools: ["read"] }, launchConstraints: { allowedWorkspaceIds: [orchard] }, chatStyle: "chat", startedAs: "subagent", sessionDefaults: { thinkingLevel: "high" } }, agent.version)).agent;
+  const { capabilities, launchConstraints, chatStyle, startedAs, sessionDefaults, instructions } = changed.definition;
+  assert.deepEqual([capabilities, launchConstraints, chatStyle, startedAs, sessionDefaults, instructions.text], [{ tools: ["read"] }, { allowedWorkspaceIds: [orchard] }, "chat", "subagent", { model, thinkingLevel: "high" }, "Cut."]);
+  await assert.rejects(patch({ name: "Cutter" }, agent.version), (error: any) => error.code === "AGENT_VERSION_CONFLICT" && error.message.includes(`${r.ann.name} changed this agent`));
+  assert.equal((await patch({ name: "Cutter", chatStyle: null })).agent.definition.chatStyle, undefined);
+  for (const [body, words] of [[{ name: 1 }, /Update both/], [{ sessionDefaults: { model: "meadow/thistle" } }, /isn't offered here/], [{ capabilities: { tools: ["pi__control__tools"] } }, /switch tools/], [{ instructions: null }, /needs instructions/]] as const) await assert.rejects(patch(body), words);
+  await assert.rejects(patch({ name: "His" }, undefined, ben), /may not change it/);
+  assert.equal((await ask("GET /agents", { by: ben })).mayMake, undefined);
+  assert.deepEqual((await ask("PUT /agents/:id/icon", { params: { id: agent.id }, body: picture })).icon, { kind: "image", assetId: asset });
+  assert.deepEqual((await ask("DELETE /agents/:id/icon", { params: { id: agent.id } })).icon, { kind: "default" });
+  assert.equal((await ask("DELETE /agents/:id", { params: { id: agent.id } })).agent.status, "archived");
+  assert.equal(await page(agent.id), undefined);
+  await assert.rejects(ask("GET /agents/options", { by: ben }), /Only an Admin/);
+  assert.ok((await ask("GET /agents/options")).tools.some(({ id }: Json) => id === "pi__docs__tools"));
+});
+
 it("says why one can't start, and starts none", async () => {
-  r.write({ grower: { entry: { picture: "grower.webp" } }, picker: { entry: { worksIn: ["~/beds"] } }, taster: { role: " " } });
+  await r.write({ grower: { picture }, picker: { projects: ["01a2a000-0000-7000-8000-000000000000"] } });
   const { agents } = await ask("GET /agents");
-  const NONE = "Can't start. It works only in ~/beds. None of your projects has this folder: make a project with it.";
-  assert.deepEqual(agents.map(({ cant }: Json) => cant), [undefined, undefined, NONE, "Can't start. Its role text is empty or longer than 100,000 characters."]);
-  await assert.rejects(start("taster"), { message: "Can't start. Its role text is empty or longer than 100,000 characters." });
+  const NONE = "Can't start. None of the projects it works in is here. Choose others for it.";
+  assert.deepEqual(agents.map(({ cant }: Json) => cant), [undefined, undefined, NONE, undefined]);
   const { agent } = await ask("GET /agents/:id", { params: { id: "picker" } });
-  assert.deepEqual([agent.cant, agent.facts[0]], [NONE, { title: "Works in", text: "~/beds (none of your projects)" }]);
+  assert.deepEqual([agent.cant, agent.facts[0]], [NONE, { title: "Works in", text: "None of your projects" }]);
   await assert.rejects(start("picker"), { message: NONE });
-  r.write({ picker: { entry: { worksIn: [join(r.dir, "Desk")] } } });
+  await r.write({ picker: { projects: [desk] } });
   await assert.rejects(start("picker"), { message: "Picker can't start in that project. Nothing was started." });
   await assert.rejects(start("hermit"), /isn't offered any more/);
-  r.write({ grower: { entry: { picture: "grower.webp" } } });
+  await r.write({ grower: { picture } });
 });
 
 it("starts one with its own model, or the one its person chose, after the app's question for that very model", async () => {
@@ -121,7 +139,7 @@ it("makes nothing when the app's question is still open, and goes on under the s
 
 it("tells the lists which agent works in a session, and gives its picture, only to who may see it", async () => {
   const [mine, plain] = [(await start("grower")).session.id, "01a2a000-0000-7000-8000-000000000000"];
-  r.write({ grower: { entry: { picture: "grower.webp" } }, foreman: { entry: { worksIn: [join(r.dir, "Desk")] } } });
+  await r.write({ grower: { picture }, foreman: { projects: [desk] } });
   const hidden = (await start("foreman", { target: { workspaceId: desk } })).session.id;
   await eventually("the change", async () => !(await ask("GET /agents", { by: ben })).agents.some(({ id }: Json) => id === "foreman"));
   const icon = { kind: "image", assetId: asset };
@@ -131,7 +149,7 @@ it("tells the lists which agent works in a session, and gives its picture, only 
   const eve = await person(r.server, { name: "Eve", in: [orchard as never], role: "viewer" } as never, context);
   assert.equal(await lists((agents, ctx) => agents.picture(asset, ctx), eve), undefined);
   assert.equal(await lists((agents, ctx) => agents.picture(`ia_${"a".repeat(43)}`, ctx)), undefined);
-  r.write();
+  await r.write();
 });
 
 it("gives an Oppi plugin from before it took agents nothing", async () => {
@@ -142,14 +160,6 @@ it("gives an Oppi plugin from before it took agents nothing", async () => {
   } finally {
     await older.close();
   }
-});
-
-it("says what is wrong with the files, to who may read them", async () => {
-  writeFileSync(join(r.folder, "roam.json"), "{");
-  const { agents, problem } = await ask("GET /agents");
-  assert.deepEqual([agents, /roam\.json.*No agent is offered/.test(problem)], [[], true]);
-  assert.deepEqual(await ask("GET /agents", { by: ben }), { agents: [] });
-  r.write();
 });
 
 it("reports nothing in the background", () => assert.deepEqual(r.errors(), []));

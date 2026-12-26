@@ -256,6 +256,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `server/src/shared/types/protocol.ts`). It offers Agents whatever `surfaces.agents` says, which stays
         /// false for an app from before this.
         var readOnlyAgents: CapabilityVersion? = nil
+        /// Beside that, this app may make, change and put away Agents by the server's own fields
+        /// (`AgentEditorCapability`).
+        var agentEditor: CapabilityVersion? = nil
 
         /// Things open by their id alone (`GET /things/<id>`, `oppi://thing/<id>`), and the web origins the
         /// host's own addresses appear under (`POST /links/resolve`). Missing: the host has no thing links.

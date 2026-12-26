@@ -100,6 +100,8 @@ final class AgentNativeEditDraft {
     var isLoadingResources = false
     var isSaving = false
     var error: String?
+    /// Only where the server names the fields itself (`ServerConnection.hasAgentEditor`).
+    var host: AgentHostFields?
 
     init(agent: StoredAgentDefinition, connection: ServerConnection, serverName: String) {
         self.agent = agent
@@ -134,6 +136,15 @@ final class AgentNativeEditDraft {
         selectedAllowedWorkspaceIds = Set(definition.launchConstraints?.allowedWorkspaceIds ?? [])
         requiredRuntime = definition.launchConstraints?.requiredRuntime
         requiredEngine = definition.launchConstraints?.requiredEngine
+        guard connection.hasAgentEditor else { return }
+        usesCustomInstructions = true
+        thinkingLevel = thinkingLevel ?? .medium
+        host = AgentHostFields(
+            agentId: agent.id.isEmpty ? nil : agent.id, mayStart: Set(definition.mayStart ?? []),
+            startedAs: definition.startedAs ?? .session
+        )
+        let opened = hostValues
+        host?.opened = opened
     }
 
     // MARK: Validation
@@ -142,7 +153,7 @@ final class AgentNativeEditDraft {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!usesCustomInstructions
                 || !instructionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && canSaveLaunchConstraints
+            && (host == nil ? canSaveLaunchConstraints : canSaveHostFields)
             && !isSaving
     }
 
@@ -426,7 +437,7 @@ final class AgentNativeEditDraft {
     // MARK: Summaries
 
     var modelDisplayName: String {
-        guard let model = model.managementNilIfBlank else { return "Server default" }
+        guard let model = model.managementNilIfBlank else { return host == nil ? "Server default" : String(localized: "Choose…") }
         return SessionFormatting.shortModelName(model) ?? model
     }
 
@@ -547,6 +558,8 @@ final class AgentNativeEditDraft {
         }
         isSaving = true
         defer { isSaving = false }
+        error = nil
+        if host != nil { return await saveHostFields(apiClient) }
         dropDurableOnlyPlugins()
 
         do {

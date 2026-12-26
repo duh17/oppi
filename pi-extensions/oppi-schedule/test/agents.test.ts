@@ -2,8 +2,6 @@
 // doesn't start, never without its agent and never on a provider nobody decided on.
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, plugin, ShareList, ThingsList, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
@@ -18,7 +16,7 @@ import { roamWithAgents, skip, type WithAgents } from "./with-agents.ts";
 
 const AGAIN = "Open the schedule and save it again to allow that.";
 const ELSEWHERE = `Picker now runs on meadow, not orchard as when you chose it. ${AGAIN}`;
-const CLOVER = { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } };
+const CLOVER = { model: "meadow/clover", thinking: "low" };
 
 describe("with the plugin Agents", { skip }, () => {
   let w: WithAgents;
@@ -72,7 +70,7 @@ describe("with the plugin Agents", { skip }, () => {
 
     it("has the agent's changed role, and another model of the same provider, from the next one on", async () => {
       const schedule = await runsAs("reshaped");
-      w.write({ picker: { role: "ROLE-CHANGED", file: { sessionDefaults: { model: "orchard/pear", thinkingLevel: "low" } } } });
+      await w.write({ picker: { role: "ROLE-CHANGED", model: "orchard/pear", thinking: "low" } });
       assert.equal((await runNow(schedule)).state, "done");
       const [asked] = r.model.of("reshaped");
       assert.deepEqual([asked!.model, asked!.thinking, asked!.system.includes("ROLE-CHANGED")], ["pear", "low", true]);
@@ -81,27 +79,15 @@ describe("with the plugin Agents", { skip }, () => {
 
   describe("a run that doesn't start says why, leaves no session and asks", () => {
     const GONE = "Picker: That agent isn't offered any more. Nothing was started.";
-    it("when the agent is gone", async () => {
+    it("when the agent was put away", async () => {
       const schedule = await runsAs("gone");
-      w.write({ picker: { entry: null } });
+      await w.write({ picker: { away: true } });
       await refused("gone", schedule, await runNow(schedule), GONE);
     });
 
-    it("when its file is gone, though it is offered", async () => {
-      const schedule = await runsAs("fileless");
-      rmSync(join(w.folder, "agents/picker.json"));
-      await refused("fileless", schedule, await runNow(schedule), "Picker: picker can't start. There is no file picker.json.");
-    });
-
-    it("when it isn't offered any more", async () => {
-      const schedule = await runsAs("unoffered");
-      w.write({ picker: { entry: { offered: false } } });
-      await refused("unoffered", schedule, await runNow(schedule), GONE);
-    });
-
-    it("when its file has another provider, until its person saves that", async () => {
+    it("when it has another provider, until its person saves that", async () => {
       const schedule = await runsAs("elsewhere");
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       await refused("elsewhere", schedule, await runNow(schedule), ELSEWHERE);
       const { version, trigger, prompt } = await schedule.definition();
       const agent = await w.chosen("picker", schedule.workspace);
@@ -121,7 +107,7 @@ describe("with the plugin Agents", { skip }, () => {
 
     it("when its model isn't there", async () => {
       const schedule = await runsAs("modelless");
-      w.write({ picker: { file: { sessionDefaults: { model: "orchard/plum", thinkingLevel: "low" } } } });
+      await w.write({ picker: { model: "orchard/plum", thinking: "low" } });
       await refused("modelless", schedule, await runNow(schedule), "Picker runs on orchard/plum, which isn't offered there. Nothing was started.");
     });
 
@@ -246,9 +232,9 @@ describe("with the plugin Agents", { skip }, () => {
     it("goes with a run that is refused then, for the agent or for its person", async () => {
       const gone = await runsAs("left-gone");
       await readyFor(gone);
-      w.write({ picker: { entry: null } });
+      await w.write({ picker: { away: true } });
       await refused("left-gone", gone, await runNow(gone), "Picker: That agent isn't offered any more. Nothing was started.");
-      w.write();
+      await w.write();
       const project = await r.project();
       const ben = await editor(project);
       const schedule = await runsAs("left-rightless", "picker", { by: ben, project });
@@ -261,7 +247,7 @@ describe("with the plugin Agents", { skip }, () => {
     it("isn't used for another provider that was chosen since, or for another agent: the run gets its own", async () => {
       const schedule = await runsAs("left-chosen");
       const left = await readyFor(schedule);
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       const agent = await eventually("Clover", async () => {
         const now = await w.chosen("picker", schedule.workspace);
         return now.provider.id !== "" && (await w.offered(schedule.workspace)).find(({ id }) => id === "picker")?.provider.name === "meadow" && now;
@@ -270,7 +256,7 @@ describe("with the plugin Agents", { skip }, () => {
       await schedule.held((held, ctx) => held.change({ version, draft: { trigger, prompt, agent } }, ctx));
       const run = await runNow(schedule);
       assert.deepEqual([run.state, run.session === left, (await schedule.sessions()).map(({ workspace }) => workspace), r.model.of("left-chosen")[0]!.model], ["done", false, [run.session], "clover"]);
-      w.write();
+      await w.write();
       const other = await runsAs("left-other");
       await readyFor(other);
       const now = await other.definition();
@@ -299,7 +285,7 @@ describe("with the plugin Agents", { skip }, () => {
       const session = await readyFor(schedule);
       await r.write(session, "[left-read] Who are you?");
       await eventually("the answer", () => r.model.of("left-read").length > 0);
-      w.write({ picker: { entry: null } });
+      await w.write({ picker: { away: true } });
       const run = await runNow(schedule);
       assert.deepEqual([run.state, run.session, (await schedule.sessions()).length], ["failed", null, 1]);
     });
@@ -317,7 +303,7 @@ describe("with the plugin Agents", { skip }, () => {
       const make = (draft: object) => code(r.schedule("never", draft, { project }));
       assert.equal(await make({ agent, model }), "agentModel");
       assert.equal(await make({ agent: { ...agent, provider: taster.provider } }), "agentShownOther");
-      w.write({ picker: { entry: { offered: false } } });
+      await w.write({ picker: { away: true } });
       for (const each of [agent, { ...agent, id: "nobody" }]) assert.equal(await make({ agent: each }), "agentNotHere");
       assert.deepEqual([await w.offered(project, ben), (await r.schedules()).filter(({ place }) => place === project)], [[], []]);
     });
@@ -334,7 +320,7 @@ describe("with the plugin Agents", { skip }, () => {
       assert.deepEqual(await change({ prompt: "[choices] Dig." }), ["saved", 1, "picker", "orchard"]);
       assert.deepEqual(await change({ model }), ["agentModel", 0, "picker", "orchard"]);
       assert.deepEqual(await change({ agent: await w.chosen("picker", schedule.workspace) }), ["saved", 0, "picker", "orchard"]);
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       await eventually("Clover", async () => (await w.chosen("picker", schedule.workspace)).provider.name === "meadow");
       assert.deepEqual(await change({ agent: await w.chosen("picker", schedule.workspace) }), ["saved", 1, "picker", "meadow"]);
       assert.deepEqual(await change({ agent: null, model }), ["saved", 1, null, undefined]);
@@ -365,9 +351,9 @@ describe("with the plugin Agents", { skip }, () => {
         }
       };
       await save("as chosen");
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       await save("on another provider");
-      w.write({ picker: { entry: null } });
+      await w.write({ picker: { away: true } });
       await save("gone");
       await w.switched(false);
       try {
@@ -376,7 +362,7 @@ describe("with the plugin Agents", { skip }, () => {
         await w.switched(true);
       }
       // No save was a yes to the other provider.
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       await eventually("Clover", async () => (await w.chosen("picker", schedule.workspace)).provider.name === "meadow");
       await refused("by-phone", schedule, await runNow(schedule), ELSEWHERE);
     });

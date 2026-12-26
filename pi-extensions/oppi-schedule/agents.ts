@@ -35,7 +35,7 @@ const WORDS_MAX = 500;
 /** What the plugin Agents knows a run by. */
 const requestOf = (run: RunId) => `oppi.schedule:${run}`;
 const same = (one: AgentProvider, other: AgentProvider) => one.id === other.id && one.type === other.type;
-/** Names from somebody's files, as every other name that isn't ours. */
+/** Names somebody else gave, as every other that isn't ours. */
 const cleaned = ({ name, model, provider, ...rest }: Startable): Startable => ({ ...rest, name: oneLine(name), model: oneLine(model), provider: { ...provider, name: oneLine(provider.name) } });
 
 export function agentsOf({ host, sessions }: { readonly host: () => ServerRuntime["host"]; readonly sessions: Sessions }) {

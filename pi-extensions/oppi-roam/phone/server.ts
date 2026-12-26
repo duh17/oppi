@@ -470,6 +470,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           return whole(typeof value.kind === "string" ? (value as HttpResponse) : json(value));
         } catch (error) {
           if (error instanceof AiSharingRequiredError) return json(sharingRefusal(error), 409);
+          // Somebody else changed it first: the app tells that apart from any other refusal.
+          const { code } = error as { code?: unknown };
+          if (typeof code === "string" && code.endsWith("_VERSION_CONFLICT")) return json({ error: said(error), code }, 409);
           if (!isGone(error) && !refused(error)) return whole(failed(400, said(error)));
           // What would change an archived chat says why it can't.
           const words = request.method === "GET" || !request.params.session ? undefined : await refusal(ctx, request.params.session);
@@ -929,6 +932,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               askAnswers: { version: 1 },
               namedPaths: { version: 2 },
               ...(others.value.features.has("agents") ? { readOnlyAgents: { version: 1 } } : {}),
+              ...(others.value.features.has("agentEditor") ? { agentEditor: { version: 1 } } : {}),
               ...entries.capability,
               ...capabilities.value,
               surfaces: {

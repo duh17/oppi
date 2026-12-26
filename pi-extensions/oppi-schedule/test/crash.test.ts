@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT as context, createHost, type Ctx, PI_WORKSPACE, Requ
 import { WebSocket } from "@earendil-works/pi-roam/v1/server";
 import { type OfferedAgent, type Run, ScheduleKind, SchedulesKind } from "../contract.ts";
 import { scriptedModel } from "./model.ts";
-import { AGENTS, skip as noAgents } from "./with-agents.ts";
+import { AGENTS, skip as noAgents, withWorld } from "./with-agents.ts";
 import { copyPlugins, eventually, HOUR, HOURLY, MINUTE, ROOT, START } from "./roam.ts";
 
 /** Where the copy halts, and the line of `start.ts` it halts before. */
@@ -146,8 +146,7 @@ export const haltAt = async (point: string) => {
 `;
   writeFileSync(plugin("halt.ts"), halts);
   if (!noAgents) {
-    const { writeWorld } = await import("../../oppi-agents/test/orchard.ts");
-    const [agents, folder] = [join(data, "plugins/agents"), join(dir, "agents")];
+    const agents = join(data, "plugins/agents");
     cpSync(AGENTS, agents, { recursive: true, filter: (path) => !/\/(node_modules|test)$/.test(path) });
     let starts = readFileSync(join(agents, "start.ts"), "utf8");
     for (const [point, line] of Object.entries(AGENT_POINTS)) {
@@ -156,9 +155,7 @@ export const haltAt = async (point: string) => {
     }
     writeFileSync(join(agents, "start.ts"), `import { haltAt } from "./halt.ts";\n${starts}`);
     writeFileSync(join(agents, "halt.ts"), halts);
-    mkdirSync(folder);
-    writeWorld(folder);
-    writeFileSync(join(data, "oppi.agents.json"), JSON.stringify({ folder }));
+    withWorld(agents);
   }
   await start();
 });

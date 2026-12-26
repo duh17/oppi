@@ -51,7 +51,7 @@ describe("a paired phone", { skip: skip || unpaired }, () => {
 
   it("starts none on another provider than was decided, though that one is allowed", async () => {
     const schedule = await asPicker("moves");
-    w.write({ picker: { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } } });
+    await w.write({ picker: { model: "meadow/clover", thinking: "low" } });
     const { status, json } = await run(schedule, await allows("clover"));
     assert.deepEqual([status >= 400, json.error, json.sharingRequired], [true, "Picker now runs on meadow, not orchard as when you chose it. Open the schedule and save it again to allow that.", undefined]);
     assert.deepEqual(await madeOf("moves", schedule), [0, 0, 0]);
@@ -76,14 +76,14 @@ describe("a paired phone", { skip: skip || unpaired }, () => {
     // Another model of the same provider since it was checked: not that one either.
     const { provider } = (await schedule.definition()).agent!;
     await r.store((store, ctx) => store.keepTo({ run: manualRun(schedule.thing, "checked"), model: { provider: provider.id, model: "apple", thinking: "high" } }, ctx));
-    w.write({ picker: { file: { sessionDefaults: { model: "orchard/pear", thinkingLevel: "low" } } } });
+    await w.write({ picker: { model: "orchard/pear", thinking: "low" } });
     await r.at(r.now() + 1_000);
     await schedule.held((held, ctx) => held.runNow({ request: "checked" }, ctx));
     assert.equal((await schedule.run("failed", "done")).said, "Picker now runs on orchard/pear, which isn't the model it was to run on. Nothing was started.");
 
     // Its person chose it on another provider since, one that nobody allowed on the phone.
     await r.store((store, ctx) => store.keepTo({ run: manualRun(schedule.thing, "before"), model: { provider: provider.id, model: "clover", thinking: "high" } }, ctx));
-    w.write({ picker: { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } } });
+    await w.write({ picker: { model: "meadow/clover", thinking: "low" } });
     const { version, trigger, prompt } = await schedule.definition();
     const agent = await w.chosen("picker", schedule.workspace);
     await schedule.held((held, ctx) => held.change({ version, draft: { trigger, prompt, agent } }, ctx));

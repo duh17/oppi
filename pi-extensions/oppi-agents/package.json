@@ -14,7 +14,7 @@
   "bugs": "https://github.com/duh17/oppi/issues",
   "homepage": "https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-agents#readme",
   "exports": { "./contract": "./contract.ts" },
-  "files": ["*.ts", "*.tsx", "*.css", "example/**", "plugin.json", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["*.ts", "*.tsx", "*.css", "plugin.json", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --import ./test/home.ts --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=6 --test-timeout=600000 \"test/*.test.ts\"",

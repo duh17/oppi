@@ -10,15 +10,18 @@ import UIKit
 /// Whose icon the picker edits. An Agent's and a workspace's icon are the same
 /// primitive with the same picker: these name the owner, and nothing else
 /// differs. A project's (`ProjectIcons`) stands still everywhere, so its picker
-/// offers no Animation and takes a picture's first frame.
+/// offers no Animation and takes a picture's first frame. An Agent whose server keeps
+/// only pictures (`capabilities.agentEditor`) is offered no symbols, and an Emoji becomes one.
 enum IconPickerPurpose: Sendable {
     case agent
+    case agentPicture
     case workspace
     case project
 
     var title: String {
         switch self {
         case .agent: return "Agent Icon"
+        case .agentPicture: return String(localized: "Agent Picture")
         case .workspace: return "Workspace Icon"
         case .project: return String(localized: "Project Icon")
         }
@@ -26,7 +29,7 @@ enum IconPickerPurpose: Sendable {
 
     var symbolSectionTitle: String {
         switch self {
-        case .agent: return "Agent Symbols"
+        case .agent, .agentPicture: return "Agent Symbols"
         case .workspace: return "Workspace Symbols"
         case .project: return String(localized: "Project Symbols")
         }
@@ -35,7 +38,7 @@ enum IconPickerPurpose: Sendable {
     /// The prefix of every identifier in the picker, e.g. `agent.iconPicker.save`.
     var accessibilityPrefix: String {
         switch self {
-        case .agent: return "agent.iconPicker"
+        case .agent, .agentPicture: return "agent.iconPicker"
         case .workspace: return "workspace.iconPicker"
         case .project: return "project.iconPicker"
         }
@@ -44,7 +47,7 @@ enum IconPickerPurpose: Sendable {
     /// The one page where the icon animates, besides the picker; nil where it never does.
     var ownPage: String? {
         switch self {
-        case .agent: return String(localized: "the Agent’s page")
+        case .agent, .agentPicture: return String(localized: "the Agent’s page")
         case .workspace: return String(localized: "the workspace’s page")
         case .project: return nil
         }
@@ -53,7 +56,7 @@ enum IconPickerPurpose: Sendable {
     /// How the picker draws a saved or chosen icon.
     func content(_ value: IconChoice) -> IconChoiceUIView.Content {
         switch self {
-        case .agent: .choice(value, purpose: .agent, sandbox: false)
+        case .agent, .agentPicture: .choice(value, purpose: .agent, sandbox: false)
         case .workspace: .choice(value, purpose: .workspace, sandbox: false)
         case .project: .entity(.project(value))
         }
@@ -71,7 +74,7 @@ enum IconPickerPurpose: Sendable {
         case .image: return "Image"
         case .fallback:
             switch self {
-            case .agent: return "Default"
+            case .agent, .agentPicture: return "Default"
             case .workspace: return "Default workspace icon"
             case .project: return String(localized: "Folder")
             }

@@ -46,7 +46,7 @@ it("offers the saved agents, says which model each brings, and asks for a save a
     const chosen = await schedule.definition();
     assert.deepEqual([chosen.agent!.id, chosen.model], ["picker", null]);
 
-    w.write({ picker: { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } } });
+    await w.write({ picker: { model: "meadow/clover", thinking: "low" } });
     await page.open(schedule);
     await says("[data-schedule-runs-as]", "Picker now runs on meadow, not orchard as when you chose it.");
     await press("Edit");
@@ -54,7 +54,7 @@ it("offers the saved agents, says which model each brings, and asks for a save a
     await press("Save");
     await eventually("the new provider", async () => (await schedule.definition()).agent!.provider.name === "meadow");
 
-    w.write({ picker: { entry: { offered: false } } });
+    await w.write({ picker: { away: true } });
     await page.open(schedule);
     await says("[data-schedule-runs-as]", "Picker can't start here");
     await press("Edit");

@@ -42,3 +42,19 @@ final class AgentNativeEditSegmentedCell: UICollectionViewListCell {
         onChange = nil
     }
 }
+
+extension SettingsMenuRowCell {
+    /// An Agent's Chat Style: the app's own setting, or one of the styles.
+    func configureChatStyle(_ current: AgentChatStyle?, identifier: String, choose: @escaping (AgentChatStyle?) -> Void) {
+        configure(
+            title: String(localized: "Chat Style"),
+            identifier: identifier,
+            value: AgentChatStyle.label(current),
+            menu: {
+                ([nil] + AgentChatStyle.allCases.map(Optional.some)).map { style in
+                    SettingsMenuOption(title: AgentChatStyle.label(style), selected: style == current) { choose(style) }
+                }
+            }
+        )
+    }
+}

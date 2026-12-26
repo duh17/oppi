@@ -11,7 +11,7 @@ import { madeUpOppi } from "./made-up-oppi.ts";
 import { eventually, HOURLY, ROOT } from "./roam.ts";
 import { roamWithAgents, skip, type WithAgents } from "./with-agents.ts";
 
-const CLOVER = { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } };
+const CLOVER = { model: "meadow/clover", thinking: "low" };
 const AS_PICKER = "“Picker”, a saved agent, with its own role text and tools on top of what you read here";
 const daily = { type: "cron", expression: "30 9 * * *", timeZone: "America/Los_Angeles" } as const;
 
@@ -88,7 +88,7 @@ describe("a saved agent", { skip }, () => {
       assert.match(unknown, /There is no saved agent “X” that whoever decides there may start in that project\.$/);
       assert.doesNotMatch(unknown, /Picker|Grower|Taster/);
       assert.equal(await refusal("Hermit"), unknown);
-      w.write({ taster: { entry: { worksIn: [join(r.dir, "elsewhere")] } } });
+      await w.write({ taster: { projects: ["01a2a000-0000-7000-8000-000000000000"] } });
       assert.equal(await refusal("Taster"), unknown);
     });
 
@@ -133,7 +133,7 @@ describe("a saved agent", { skip }, () => {
       const agent = await r.agent(project);
       await agent.propose({ name: "Moved on", trigger: HOURLY, prompt: "Look.", agent: "Picker" });
       const question = await r.asked("New schedule: “Moved on”?");
-      w.write({ picker: CLOVER });
+      await w.write({ picker: CLOVER });
       await r.answer(question, YES);
       await r.answer(await r.asked("A schedule was not set up: Picker now runs on meadow, not orchard as when you were asked."), "OK");
       await told(agent, /no\. Not done: Picker now runs on meadow/);

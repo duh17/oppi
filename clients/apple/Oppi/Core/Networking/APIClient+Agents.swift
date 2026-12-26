@@ -192,6 +192,46 @@ extension APIClient {
         return try await patch("/agents/\(encodedAgentId)", body: IconUpdateBody(icon: icon), as: AgentResponse.self).agent
     }
 
+    // MARK: With `capabilities.agentEditor`
+
+    func agentEditorOptions() async throws -> AgentEditorOptions {
+        try await get("/agents/options", as: AgentEditorOptions.self)
+    }
+
+    /// Makes an Agent of `fields`; the same `key` is one Agent, and what is sent last counts. `anyway`: also over somebody
+    /// else's change since.
+    func makeAgent(_ fields: [String: JSONValue], key: String, anyway: Bool) async throws -> StoredAgentDefinition {
+        let body = fields.merging(["idempotencyKey": .string(key)]) { _, key in key }
+        let agent = try await post("/agents\(anyway ? "?anyway=true" : "")", body: body, as: AgentResponse.self).agent
+        AgentShortcutPhrases.shared.saw([.init(agent)])
+        return agent
+    }
+
+    /// Changes only `fields`. Without `expectedVersion` they are written over whatever it is by now.
+    func changeAgent(_ agentId: String, _ fields: [String: JSONValue], expectedVersion: Int?) async throws -> StoredAgentDefinition {
+        let query = expectedVersion.map { "?expectedVersion=\($0)" } ?? ""
+        let agent = try await patch(
+            "/agents/\(try percentEncodePathSegment(agentId))\(query)", body: fields, as: AgentResponse.self
+        ).agent
+        AgentShortcutPhrases.shared.saw([.init(agent)])
+        return agent
+    }
+
+    /// Sets an Agent's picture and returns the asset it became.
+    func setAgentPicture(_ agentId: String, _ picture: Data) async throws -> String {
+        struct Response: Decodable { let icon: IconChoice }
+        let (data, response) = try await request(
+            "PUT", path: "/agents/\(try percentEncodePathSegment(agentId))/icon", body: picture, contentType: IconImageImport.uploadContentType
+        )
+        try checkStatus(response, data: data)
+        guard let assetId = try JSONDecoder().decode(Response.self, from: data).icon.assetId else { throw APIError.invalidResponse }
+        return assetId
+    }
+
+    func removeAgentPicture(_ agentId: String) async throws {
+        _ = try await delete("/agents/\(try percentEncodePathSegment(agentId))/icon")
+    }
+
     func archiveAgent(agentId: String) async throws -> StoredAgentDefinition {
         let encodedAgentId = try percentEncodePathSegment(agentId)
         let agent = try await delete("/agents/\(encodedAgentId)", as: AgentResponse.self).agent

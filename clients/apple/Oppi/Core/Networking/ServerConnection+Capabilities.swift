@@ -117,6 +117,9 @@ extension ServerConnection {
     /// Whether the app changes Agents here, and Pi beside them; else it only shows and starts them
     /// (`capabilities.readOnlyAgents`).
     var changesAgents: Bool { serverCapabilities?.hasReadOnlyAgents != true }
+    /// Whether Agents the app shows and starts can be made and changed here too, with the fields such a server has
+    /// (`capabilities.agentEditor`). Which of them this person may change, each Agent says.
+    var hasAgentEditor: Bool { !changesAgents && serverCapabilities?.agentEditor?.version ?? 0 >= 1 }
     /// Whether this server exposes server-managed Extensions (`capabilities.surfaces.extensions`).
     var offersExtensions: Bool { serverCapabilities?.offersExtensions ?? !hasPlaces }
     /// Whether this server supports pairing approvals (`capabilities.surfaces.pairingApprovals`).

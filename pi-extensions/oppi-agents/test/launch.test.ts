@@ -1,7 +1,6 @@
 // What another plugin gets from the registry `oppi.agents.launch`: a person's agents, and starts as that person.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { AllPeople, BACKGROUND_CONTEXT as context, type Ctx, type PersonId, withCancel } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
@@ -43,9 +42,9 @@ describe("a person's agents", () => {
   });
 
   it("leave out one that can't start there, and all for somebody who starts no sessions there or is gone", async () => {
-    r.write({ grower: { file: { capabilities: {} } }, picker: { entry: { worksIn: [join(r.dir, "Desk")] } }, taster: { file: { sessionDefaults: { model: "meadow/thistle", thinkingLevel: "low" } } } });
+    await r.write({ grower: { away: true }, picker: { projects: [desk] }, taster: { model: "meadow/thistle", thinking: "low" } });
     assert.deepEqual((await agents([orchard])).map(({ id }) => id), ["foreman"]);
-    r.write();
+    await r.write();
     const ben = await person(r.server, { name: "Ben", in: [orchard as never], role: "participant" } as never, context);
     assert.deepEqual([await agents([orchard], ben), await agents(undefined, ben)], [[], []]);
     assert.deepEqual(await launch().agents({ person: "nobody" as PersonId }, context as Ctx), []);
@@ -54,9 +53,9 @@ describe("a person's agents", () => {
 
 describe("a start for another plugin", () => {
   it("is the agent as saved, named by what it is about, waits for its first message, and is one for one request", async () => {
-    r.write({ picker: { entry: { lasting: true } } });
+    await r.write({ picker: { lasting: true } });
     const [one, two] = await Promise.all([1, 2].map(() => start("picker", { request: "acme:same" }))) as { session: string }[];
-    r.write();
+    await r.write();
     assert.equal(one!.session, two!.session);
     assert.deepEqual((await r.sessions(orchard)).filter(({ workspace }) => workspace === one!.session).map(({ name }) => name), ["Picker: stamps"]);
     assert.equal(r.model.asked.length, 0);
@@ -69,11 +68,11 @@ describe("a start for another plugin", () => {
     assert.notEqual(await r.start("picker", orchard, "", { request: "acme:same" }), one!.session);
   });
 
-  it("gives a request its session also after a change of the agent's file, and another one once it is asked for otherwise", async () => {
+  it("gives a request its session also after a change of the agent, and another one once it is asked for otherwise", async () => {
     const [begun, meadow] = [await sessions(), (await find("taster")).provider];
     const asked = (more: Partial<LaunchAsked> = {}) => start("picker", { request: "acme:decided", ...more });
     const { session: first } = (await asked()) as { session: string };
-    r.write({ picker: { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } } });
+    await r.write({ picker: { model: "meadow/clover", thinking: "low" } });
     assert.deepEqual([await asked(), await asked({ about: "other stamps" })], [{ session: first }, { session: first }]);
     // For the provider it runs on now: another session, on that one, and the first is away.
     const { session: second } = (await asked({ provider: meadow })) as { session: string };
@@ -86,7 +85,7 @@ describe("a start for another plugin", () => {
     // Refused, it leaves none.
     assert.match((await refused(asked({ provider: orchards }))).refused, /now runs on meadow/);
     assert.equal(await sessions(), begun);
-    r.write();
+    await r.write();
     // Somebody has written in it: it stays, and is the request's.
     const { session: third } = (await asked()) as { session: string };
     await r.say(third, "decided-begins");
@@ -120,15 +119,15 @@ describe("a start for another plugin", () => {
   it("needs the provider it was asked for, and the model if one is named; another model of that provider is its own", async () => {
     const before = await sessions();
     const other = (await find("taster")).provider;
-    r.write({ picker: { file: { sessionDefaults: { model: "meadow/clover", thinkingLevel: "low" } } } });
+    await r.write({ picker: { model: "meadow/clover", thinking: "low" } });
     assert.deepEqual(await refused(start("picker")), { refused: "Picker now runs on meadow, which isn't the provider it was to run on. Nothing was started.", provider: other });
     assert.match((await refused(start("picker", { provider: { ...other, type: "clover" } }))).refused, /now runs on meadow/);
-    r.write({ picker: { file: { sessionDefaults: { model: "orchard/pear", thinkingLevel: "low" } } } });
+    await r.write({ picker: { model: "orchard/pear", thinking: "low" } });
     const answer = await refused(start("picker", { model: "apple" as never }));
     assert.deepEqual([answer.refused, answer.provider], ["Picker now runs on orchard/pear, which isn't the model it was to run on. Nothing was started.", undefined]);
     assert.equal(await sessions(), before);
     assert.ok("session" in (await start("picker")));
-    r.write();
+    await r.write();
   });
 
   it("is refused in words where the page refuses it, and leaves nothing", async () => {
@@ -136,11 +135,11 @@ describe("a start for another plugin", () => {
     const NONE = "That agent isn't offered any more. Nothing was started.";
     const ben = await person(r.server, { name: "Ben", in: [orchard as never], role: "participant" } as never, context);
     for (const [agent, more] of [["nobody", {}], ["hermit", {}], ["picker", { person: ben.person }]] as const) assert.equal((await refused(start(agent, more))).refused, NONE);
-    r.write({ picker: { entry: { worksIn: [join(r.dir, "Orchard")] } } });
+    await r.write({ picker: { projects: [orchard] } });
     assert.match((await refused(start("picker", { project: desk as never }))).refused, /Picker doesn't work in this project/);
-    r.write({ picker: { file: { sessionDefaults: { model: "orchard/plum", thinkingLevel: "low" } } } });
+    await r.write({ picker: { model: "orchard/plum", thinking: "low" } });
     assert.match((await refused(start("picker"))).refused, /Picker runs on orchard\/plum, which isn't offered there/);
-    r.write();
+    await r.write();
     const vault = await r.closed("Vault");
     assert.match((await refused(start("picker", { project: vault as never }))).refused, /this one is closed/);
     await r.as(r.ann, async (ctx) => (await ctx.get(AllPeople, {})).removePerson({ person: ben.person }, ctx));

@@ -1,4 +1,4 @@
-// A real Pi Roam in this process with the plugin, a made-up folder of agents and a scripted model.
+// A real Pi Roam in this process with the plugin, made-up agents and a scripted model.
 
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { Crew } from "../crew.ts";
 import { agentsPlugin } from "../plugin.ts";
 import { type ReportRow, type StartRow, Store } from "../store.ts";
 import { type Asked, scriptedModel } from "./model.ts";
-import { writeWorld } from "./orchard.ts";
+import { type Changes, writeWorld } from "./orchard.ts";
 
 export const ROOT = join(import.meta.dirname, "..");
 
@@ -38,16 +38,14 @@ export default defineFacet((host) => {
 `;
 /**
  * `plugins`: more of them, by their folder in `test/plugins`; they are off until `switched` turns them on. `oppi`: with a
- * stand-in for the Oppi plugin; "older": for one from before it took agents.
+ * stand-in for the Oppi plugin; "older": for one from before it took agents. `empty`: without an agent.
  */
-export async function roam({ plugins = [], oppi = false }: { plugins?: string[]; oppi?: boolean | "older" } = {}) {
+export async function roam({ plugins = [], oppi = false, empty = false }: { plugins?: string[]; oppi?: boolean | "older"; empty?: boolean } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "oppi-agents-test-")));
-  const [data, folder, shared] = ["data", "agents", "shared"].map((name) => join(dir, name)) as [string, string, string];
-  for (const made of [data, folder, shared]) mkdirSync(made, { mode: 0o700 });
+  const [data, shared] = ["data", "shared"].map((name) => join(dir, name)) as [string, string];
+  for (const made of [data, shared]) mkdirSync(made, { mode: 0o700 });
   const model = await scriptedModel();
   writeFileSync(join(data, "models.json"), JSON.stringify(model.providers));
-  writeFileSync(join(data, "oppi.agents.json"), JSON.stringify({ folder }));
-  writeWorld(folder);
   // In a shared folder: one given as under test can't be turned off.
   copyPlugin(join(shared, "agents"));
   for (const name of plugins) cpSync(join(ROOT, "test/plugins", name), join(shared, name), { recursive: true });
@@ -75,8 +73,9 @@ export async function roam({ plugins = [], oppi = false }: { plugins?: string[];
   let count = 0;
 
   const self = {
-    server, dir, data, folder, model, ann, as, place,
-    write: (...world: Parameters<typeof writeWorld> extends [string, ...infer Rest] ? Rest : never) => writeWorld(folder, ...world),
+    server, dir, data, model, ann, as, place,
+    /** Makes the agents what `test/orchard.ts` says, with `changes` to some, past all rules. */
+    write: (changes: Changes = {}) => as(undefined, (ctx) => writeWorld(ctx as Ctx, ann.person, changes)),
     project: async (name: string): Promise<string> => {
       const at = join(dir, name);
       mkdirSync(at);
@@ -154,6 +153,8 @@ export async function roam({ plugins = [], oppi = false }: { plugins?: string[];
     },
   };
   for (const name of plugins) await self.switched(false, `zz.${name}`);
+  if (empty) return self;
+  await self.write();
   // Roam makes the providers of `models.json` a moment after its start.
   await eventually("the models", async () => (await self.list()).agents.some(({ model: name }) => name === "Pear")).catch(async (error: unknown) => {
     await self.close();

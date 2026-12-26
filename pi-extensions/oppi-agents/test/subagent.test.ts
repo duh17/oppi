@@ -9,10 +9,10 @@ import { AgentsKind } from "../contract.ts";
 import { eventually, roam, rolesIn, type Roam } from "./roam.ts";
 
 let r: Roam;
-let [orchard, grower] = ["", ""];
+let [desk, orchard, grower] = ["", "", ""];
 before(async () => {
   r = await roam();
-  orchard = await r.project("Orchard");
+  [desk, orchard] = [await r.project("Desk"), await r.project("Orchard")];
   grower = await r.start("grower", orchard, "grower-begins");
 });
 after(() => r?.close());
@@ -52,7 +52,7 @@ describe("spawn with an agent's name", () => {
 
   it("sends nothing to a provider that nobody allowed for it, and says what would", async () => {
     const words = await refused({ agent: "Picker", model: await choice("faraway/fig") });
-    assert.match(words, /Picker may not run on faraway\/fig.*add “faraway\/fig” to “otherModels” of “picker” in roam\.json/);
+    assert.match(words, /Picker may not run on faraway\/fig.*add it to Picker's other models, on the page Agents/);
     assert.deepEqual(r.model.asked.filter(({ model }) => model === "fig"), []);
   });
 
@@ -60,16 +60,14 @@ describe("spawn with an agent's name", () => {
     assert.match(await refused({ agent: "Nobody" }), /You may start no agent named “Nobody”\. You may start: Picker, Taster\./);
     assert.match(await refused({ agent: "Hermit" }), /You may start no agent named “Hermit”/);
     assert.match(await refused({ agent: "Picker", tools: ["write"] }), /leave `tools` out/);
-    r.write({ picker: { entry: { worksIn: [r.dir] } } });
+    await r.write({ picker: { projects: [desk] } });
     assert.match(await refused({ agent: "Picker" }), /Picker doesn't work in this project/);
-    r.write({ picker: { file: { name: "Taster" } } });
-    assert.match(await refused({ agent: "Taster" }), /can't start\. Two agents are named Taster/);
-    r.write();
+    await r.write();
     assert.equal(r.model.of("never-asked").length, 0);
   });
 
   it("shows whom this session may start, and nobody else", async () => {
-    // The files were changed a moment ago.
+    // They were changed a moment ago.
     const shown = await eventually("both by their names", async () => {
       const text: string = await r.run(grower, `return await api("pi__subagents__tools__spawn")`);
       return text.includes("Picker (Picker of the orchard); Taster (Taster of the orchard)") && text;

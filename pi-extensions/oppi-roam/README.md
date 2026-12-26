@@ -592,7 +592,7 @@ self.contribute(PhoneRoutes, {
 });
 ```
 
-`feature` names the part of the app to show while your routes under `/<feature>` are there: `schedules`, or `agents`, which the app then lists, shows and starts but doesn't change (`ReadOnlyAgentsCapability` in Oppi's `server/src/shared/types/protocol.ts` has the routes). A handler gets `method`, `path`, `params`, `query` and `json()` (at most 1 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
+`feature` names the part of the app to show while your routes under `/<feature>` are there: `schedules`, or `agents`, which the app then lists, shows and starts, and changes [if you serve that](#saved-agents) (`ReadOnlyAgentsCapability` in Oppi's `server/src/shared/types/protocol.ts` has the routes). A handler gets `method`, `path`, `params`, `query`, `json()` (at most 1 MiB) and `bytes(max)`, the body as it came (at most 2 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
 
 If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An app older than 1.3.0 sends no `sharing`: it is told to update.
 
@@ -678,6 +678,8 @@ It is asked for every answer given on the phone to a plugin's request, right bef
 ### Saved agents
 
 The app asks for the list with `GET /agents?draws=readOnlyAgents`. An app from before it could start these agents says nothing there and gets an empty list; your plugin isn't asked.
+
+If a person may make and change agents in the app, serve `GET /agents/options`, `POST /agents`, `PATCH /agents/:id` and `DELETE /agents/:id` as well, and `PUT` and `DELETE /agents/:id/icon` for their pictures. `/server/info` then has `capabilities.agentEditor` (`AgentEditorCapability` in `capabilities.ts` has the shapes), and the app offers **+**, **Edit** and **Put Away**. Say in `mayMake`, `mayEdit` and `mayPutAway` what this person may do, and check it again in each route. When somebody else changed an agent first, throw an error with `code: "AGENT_VERSION_CONFLICT"` and words that say who: the app keeps what was typed and asks.
 
 A plugin with saved agents also says which of the sessions the phone lists each one works in, and gives their pictures: contribute to the registry `oppi.mobile.agents`.
 

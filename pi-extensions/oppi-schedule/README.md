@@ -46,7 +46,7 @@ With the plugin Agents ([`oppi-agents`](../oppi-agents/README.md)) beside this o
 - What was changed while a run waited for Agents counts: the schedule's words, its agent, its person, and that it was moved.
 - When Agents is switched off in the middle of a start, that session, "Starting (…)", is put away once Agents is on again. One that a stop of Pi Roam left ready is put away when its run comes to nothing. Only if Agents stays off then, an empty "Picker: …" may stay for you to archive.
 - A run ends when its own agent and that one's subagents rest. A session it started by name goes on by itself, has no limit from the schedule, and isn't stopped with it.
-- Sessions and subagents that the agent itself starts run on those agents' own providers. The rule about the schedule's provider doesn't cover them; whom it may start is in the agent's files.
+- Sessions and subagents that the agent itself starts run on those agents' own providers. The rule about the schedule's provider doesn't cover them; whom it may start is on the agent's page.
 - An agent may propose a schedule that runs as one of your agents. The question then says **Runs as** with its name, model and provider.
 
 Without Agents, nothing of this shows and every schedule runs as before.
@@ -148,6 +148,6 @@ What doesn't come over: a worktree, an existing session as the target (each run 
 
 - **An agent with a shell on this Mac.** It can do what you can do there: read Pi Roam's data, use your sign-in, change this plugin. That holds for all of Pi Roam. So does an agent you let install or change plugins.
 - **What a run reads.** You approve the words, not the files, instructions, skills, model defaults or web pages they lead to. An agent that may edit those changes what a run does without changing the schedule.
-- **A saved agent's files.** Whoever changes its role text, tools or model within the same provider changes what the next run is, and you aren't asked. Only another provider needs your yes, and only for the agent itself, not for those it starts.
+- **A saved agent.** Whoever made it can give it another role text, other tools or another model of the same provider. The next run has them, and you aren't asked. Only another provider needs your yes, and only for the agent itself, not for those it starts.
 - **An agent with Admin on a project.** Give Admin only to an agent you trust as you trust a person. It can make an invite link for that project and, if it can send web requests, use the link itself. To Pi Roam it is then a person, who can say yes to its own proposals and change your schedules. It can also remove schedules, move or archive the project, and take people's roles away.
 - **An agent with Editor on a project** can rename a schedule. Its runs are never told the name.

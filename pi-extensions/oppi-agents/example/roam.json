@@ -1,7 +1,0 @@
-{
-  "agents": {
-    "foreman": { "offered": true, "whenAgentStarts": "session", "worksIn": "everywhere", "mayStart": ["picker", "taster"], "picture": "foreman.png" },
-    "picker": { "offered": true, "whenAgentStarts": "subagent", "worksIn": "everywhere", "picture": "picker.png" },
-    "taster": { "offered": true, "whenAgentStarts": "subagent", "worksIn": "everywhere", "picture": "taster.png" }
-  }
-}

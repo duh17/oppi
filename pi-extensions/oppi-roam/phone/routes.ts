@@ -14,6 +14,8 @@ export type PhoneRequest = {
   readonly params: Readonly<Record<string, string>>;
   readonly query: URLSearchParams;
   readonly json: () => Promise<unknown>;
+  /** The body as it came, such as a picture; refused past `max` bytes, and past `BODY_MAX` whatever that says. */
+  readonly bytes: (max: number) => Promise<Uint8Array>;
   /**
    * For a request that has a new session in `place` send its person's words to `model`: refuses it unless `sharing`, as the
    * app put it in the body, allows the provider and the address of now. Let what it throws through as it is: by that the
@@ -36,13 +38,17 @@ export type RoutesOf = {
 };
 /** A route by its steps (`["", "schedules", ":id"]`). */
 type Served = { readonly plugin: string; readonly method: string; readonly steps: readonly string[]; readonly answer: PhoneRoute; /** Its plugin declares the feature it is under. */ readonly own: boolean };
-/** `served`: those with fewer parameters first. */
+/** `features`: also `agentEditor`, where the plugin with the agents makes and changes them. `served`: those with fewer parameters first. */
 export type Routes = { readonly features: ReadonlySet<string>; readonly served: readonly Served[] };
 
 /** The first steps of this plugin's own paths, served today or not: nobody else's, so no later path of ours changes theirs. */
 const OURS = new Set(["app", "auth", "files", "health", "host", "icon-assets", "items", "links", "me", "models", "pair", "provider-auth", "requests", "screens", "server", "sessions", "skills", "things", "web-pages", "workspaces"]);
 const ROUTE = /^(GET|POST|PUT|PATCH|DELETE) ((?:\/(?::[a-zA-Z]+|[a-z0-9][a-z0-9-]*))+)$/;
 const LONGEST_MS = 15_000;
+/** The largest body a plugin's route gets. */
+const BODY_MAX = 2 * 1024 * 1024;
+/** With all of these the app offers New Agent and Edit. */
+const EDITS_AGENTS = ["POST /agents", "PATCH /agents/:", "DELETE /agents/:", "GET /agents/options"];
 /** What a path answers while no plugin serves it: the app's schedule editor lists saved agents. */
 const NOBODY: Readonly<Record<string, unknown>> = { "GET /agents": { agents: [] } };
 /** What an app says in `GET /agents?draws=` when it knows `readOnlyAgents`. Any other is told of none: it would offer them in Shortcuts, and then start plain Pi. */
@@ -106,6 +112,7 @@ export function composeRoutes(table: RegistryTable<RoutesOf>, { report }: Compos
     if (!FEATURES.includes(feature)) refuse(`there is no part ${JSON.stringify(feature)} of the app to show`);
     else if (serves.has(feature)) features.add(feature);
   }
+  if (features.has("agents") && EDITS_AGENTS.every((shape) => served.get(shape)?.own)) features.add("agentEditor");
   const open = ({ steps }: Served) => steps.filter((step) => step.startsWith(":")).length;
   return { features, served: [...served.values()].sort((a, b) => open(a) - open(b)) };
 }
@@ -138,7 +145,12 @@ export async function answerRoute({ served }: Routes, request: HttpRequest, path
   if (route === undefined || params === undefined || isOlder) return NOBODY[`${method} ${path}`];
   const limit = AbortSignal.timeout(LONGEST_MS);
   const late = new Promise<never>((_, reject) => limit.addEventListener("abort", () => reject(new Error(method === "GET" ? "This took too long. Try again." : "This took too long. Look whether it was done before you try again.")), { once: true }));
-  const asked = { method, path, params, query, json: () => request.json() };
+  const bytes = async (max: number) => {
+    const parts: Uint8Array[] = [];
+    for await (const part of request.body(Math.min(max, BODY_MAX))) parts.push(part);
+    return new Uint8Array(Buffer.concat(parts));
+  };
+  const asked = { method, path, params, query, json: () => request.json(), bytes };
   const checks = (own: Ctx): PhoneRequest["requireAllowed"] => async (sharing, to) => {
     const given = sharingOf(sharing);
     const asServer: AsServer = (work) => host.root((root) => work(root as Ctx), own) as never;

@@ -89,9 +89,9 @@ Two plugins are for the agents in Pi Roam. You install them the same way, and ne
 pi-roam plugin install npm:oppi-agents
 ```
 
-Your agents are files in a folder of yours. Until you name that folder in Pi Roam's config folder, the page **Agents** is empty. The plugin brings three examples, and [its first step](../pi-extensions/oppi-agents/README.md#install) copies them. A role is a request, not a wall: an agent that may run commands can do on this computer what you can.
+You make them on the page **Agents** in Pi Roam, or in the app: a name, instructions and a model are enough. Three examples are [one press away](../pi-extensions/oppi-agents/README.md#install). A role is a request, not a wall: an agent that may run commands can do on this computer what you can.
 
-In the app, **Agents** in the sidebar lists the agents you may start. Open one to read what it may do and to start a session with it, or use the Agent button in a new session.
+In the app, **Agents** in the sidebar lists the agents you may start. Open one to read what it may do and to start a session with it, or use the Agent button in a new session. An Admin of your Pi makes agents there with **+**, and changes their own with **Edit**.
 
 **[Other chats](../pi-extensions/oppi-chats/README.md)** lets agents find, list and read your other chats, archived ones too. It needs `oppi-roam` in the same Pi; no phone has to be paired:
 
@@ -156,8 +156,7 @@ Pi Roam itself updates in one of two ways:
 | This Pi's key for phones, the list of paired devices, and what alerts need | In the folder `oppi.mobile` in Pi Roam's data folder |
 | Project icons, and what you chose on the page **Oppi** | In Pi Roam's data |
 | Settings files you wrote yourself | `oppi.mobile*.json` in Pi Roam's config folder |
-| Your folder of agents and `oppi.agents.json`, which names it | Where you put them |
-| Who started which agent's session | In Pi Roam's data |
+| Your saved agents, and who started which one's session | In Pi Roam's data |
 | The switches of Other chats, which do nothing without the plugin | In Pi Roam's data. Turn them off first if it shouldn't be on when you install it again |
 
 If you made an address for the phone, turn it off where you made it, for example in Tailscale.
@@ -166,7 +165,6 @@ If you made an address for the phone, turn it off where you made it, for example
 
 An Oppi server has these. Pi Roam with the plugins does not:
 
-- Making and changing saved agents on a page. [The plugin for them](#saved-agents-and-other-chats) reads files you write.
 - Cost and usage over time.
 - What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/README.md#say-what-is-left-of-the-model-limits).
 - Live streams of the Simulator, a browser or the screen, and Live Activities.
@@ -187,7 +185,7 @@ These do not come along to Pi Roam:
 | In your Oppi server | In Pi Roam |
 |---|---|
 | Chats | They stay in the Oppi server, and you open them there. There is no tool to move them |
-| Saved agents | They stay. [The plugin Agents](#saved-agents-and-other-chats) reads files of the same kind; you write them anew |
+| Saved agents | They stay. [The plugin Agents](#saved-agents-and-other-chats) has the same kind; you make them anew |
 | Model sign-ins, skills, prompts, `AGENTS.md`, MCP servers | Set them up again, or copy the files: Pi Roam reads `~/.config/pi`, not `~/.pi/agent` |
 | Extensions and plugins | They don't load in Pi Roam, which has plugins of its own |
 | Schedules | They stay. You can [bring them over one by one](../pi-extensions/oppi-schedule/README.md#moving-from-oppi). One that is on in both runs twice |
@@ -206,7 +204,7 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 |---|---|---|
 | `oppi-roam` | `oppi.mobile` | Connects the app; this is the one to install |
 | `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
-| `oppi-agents` | `oppi.agents` | Agents started by name, from files in a folder; only when the person asks for it |
+| `oppi-agents` | `oppi.agents` | Agents started by name, which the person makes; only when the person asks for it |
 | `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
 | `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 

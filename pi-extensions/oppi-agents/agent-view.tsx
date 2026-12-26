@@ -1,8 +1,9 @@
 // One agent: a new session with it, then what it is and may do.
 
-import { ButtonLink, Collapsible, EmptyState, Heading, KeyValue, Notice, Text } from "@earendil-works/elanor-react";
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ArrowBackIcon, ChevronRightIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { Button, ButtonLink, Collapsible, EmptyState, Heading, KeyValue, Notice, Text } from "@earendil-works/elanor-react";
+import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ArrowBackIcon, ChevronRightIcon, ConfirmPopover, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type Editing, timeOf } from "./agent-form.tsx";
 import styles from "./agents.module.css";
 import type { AgentsProps, LinkTo } from "./agents-view.tsx";
 import type { Agent } from "./contract.ts";
@@ -19,10 +20,12 @@ type AgentViewProps = {
   readonly project: WorkspaceId | undefined;
   readonly choose: (project: WorkspaceId) => void;
   readonly to: LinkTo;
+  readonly edit: (what: Editing) => void;
+  readonly putAway: (ctx: Context) => Promise<void>;
 };
 
-export function AgentView({ agent, agents, held, pictureOf, project, choose, to }: AgentViewProps) {
-  const { t } = useMessages(messages);
+export function AgentView({ agent, agents, held, pictureOf, project, choose, to, edit, putAway }: AgentViewProps) {
+  const { t, locale } = useMessages(messages);
   const kept = project && { project };
   return (
     <div className={`${styles.page} ${styles.one}`} data-agent-page={agent?.id ?? ""}>
@@ -43,6 +46,13 @@ export function AgentView({ agent, agents, held, pictureOf, project, choose, to 
             <div className={styles.lines}>
               <Heading level={1} size={2}>{agent.name}</Heading>
               {agent.purpose !== "" && <Text>{agent.purpose}</Text>}
+              {agent.mayPutAway && (
+                <div className={styles.acts}>
+                  {agent.mayEdit && <Button density="compact" hierarchy="secondary" onClick={() => edit({ agent: agent.id, like: null })} data-agent-edit="">{t("edit")}</Button>}
+                  {agent.mayEdit && <Button density="compact" hierarchy="tertiary" onClick={() => edit({ agent: null, like: agent.id })} data-agent-duplicate="">{t("duplicate")}</Button>}
+                  <ConfirmPopover trigger={<Button density="compact" hierarchy="tertiary" data-agent-put-away="">{t("putAwayAct")}</Button>} title={t("putAwayAsk", agent.name)} text={t("putAwayWhat")} act={t("putAwayAct")} onConfirm={putAway} />
+                </div>
+              )}
             </div>
           </div>
           {agent.cant === null ? (
@@ -60,12 +70,7 @@ export function AgentView({ agent, agents, held, pictureOf, project, choose, to 
               <Collapsible.Panel><p className={styles.instructions}>{agent.instructions}</p></Collapsible.Panel>
             </Collapsible.Root>
           )}
-          {agent.file !== null && (
-            <div className={styles.lines}>
-              <code className={styles.file}>{agent.file}</code>
-              <Text className={styles.muted}>{t("change")}</Text>
-            </div>
-          )}
+          {agent.changed !== null && <Text className={styles.muted} data-agent-changed="">{t("changed", agent.changed.by, timeOf(agent.changed.at, locale))}</Text>}
         </>
       )}
     </div>
@@ -74,14 +79,13 @@ export function AgentView({ agent, agents, held, pictureOf, project, choose, to 
 
 type FactsProps = Pick<AgentViewProps, "agents" | "pictureOf"> & { readonly agent: Agent; readonly link: (agent: string) => ReturnType<LinkTo> };
 
-function Facts({ agent: { worksIn, tools, limits, without, mayStart, model, thinking }, agents, pictureOf, link }: FactsProps) {
+function Facts({ agent: { worksIn, tools, limits, mayStart, model, thinking }, agents, pictureOf, link }: FactsProps) {
   const { t } = useMessages(messages);
   const list = (each: readonly string[]) => each.filter(Boolean).join(" · ");
   return (
     <KeyValue.Grid className={styles.facts}>
       {worksIn !== "" && <><KeyValue.Key>{t("worksIn")}</KeyValue.Key><KeyValue.Value>{worksIn}</KeyValue.Value></>}
       {tools.length > 0 && <><KeyValue.Key>{t("canDo")}</KeyValue.Key><KeyValue.Value className={styles.lines}><span>{list(tools)}</span>{limits !== null && <span className={styles.muted} data-agent-limits="">{limits}</span>}</KeyValue.Value></>}
-      {without.length > 0 && <><KeyValue.Key>{t("without")}</KeyValue.Key><KeyValue.Value>{list(without)}</KeyValue.Value></>}
       {mayStart.length > 0 && (
         <>
           <KeyValue.Key>{t("canStart")}</KeyValue.Key>

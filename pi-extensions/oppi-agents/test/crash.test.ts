@@ -13,7 +13,7 @@ import { WebSocket } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { AgentsKind } from "../contract.ts";
 import { scriptedModel } from "./model.ts";
-import { writeWorld } from "./orchard.ts";
+import { roleOf } from "./orchard.ts";
 import { copyPlugin, eventually, ROOT, rolesIn } from "./roam.ts";
 
 /** Where the copy halts, the line of `start.ts` it halts before, and whether the message was decided by then. */
@@ -81,6 +81,10 @@ async function signIn(printed: string) {
   const root = <T>(work: (ctx: Ctx) => Promise<T>) => host.root((ctx) => work(ctx as Ctx), context);
   const place = <T>(workspace: string, work: (place: any, ctx: Ctx) => Promise<T>) => root(async (ctx) => work(await ctx.get(Workspace, { workspace: workspace as never }), ctx));
   const talk = (session: string, tick: string) => async (ctx: Ctx) => (withTicks as any)(await ctx.get(AgentConversation, { session: session as never, conversation: ROOT_MAIN }), tick);
+  const agents = async (ctx: Ctx): Promise<any> => {
+    const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: AgentsKind.name, from: "" })).list, (now) => now.rows.length > 0, ctx);
+    return ctx.get(AgentsKind.contract, { workspace: PI_WORKSPACE, thing: idOf(AgentsKind, rows[0]!)! });
+  };
   return {
     place,
     project: async (name: string): Promise<string> => {
@@ -88,10 +92,12 @@ async function signIn(printed: string) {
       return place(PI_WORKSPACE, async (pi, ctx) => (await pi.makeWorkspace({ kind: "pi.coding.project", name, input: { folder: join(dir, name) } }, ctx)).workspace);
     },
     sessions: (project: string) => place(project, async (held, ctx) => ((await until<any>(held.children, () => true, ctx)).rows as { workspace: string; name: string }[])),
-    start: (agent: string, project: string, request = "r") => root(async (ctx) => {
-      const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: AgentsKind.name, from: "" })).list, (now) => now.rows.length > 0, ctx);
-      const agents: any = await ctx.get(AgentsKind.contract, { workspace: PI_WORKSPACE, thing: idOf(AgentsKind, rows[0]!)! });
-      return (await agents.start({ agent, project, request }, ctx)).session as string;
+    /** As a person does on the page, once the models are there. */
+    make: (name: string, more: object): Promise<string> => eventually(`${name} made`, () => root(async (ctx) => (await (await agents(ctx)).make({ request: name, fields: { name, role: roleOf(name), ...more } }, ctx)).agent as string).catch(() => false)),
+    start: (name: string, project: string, request = "r") => root(async (ctx) => {
+      const held = await agents(ctx);
+      const agent = (await held.list({}, ctx)).agents.find((each: { name: string }) => each.name === name).id;
+      return (await held.start({ agent, project, request }, ctx)).session as string;
     }),
     say: (session: string, text: string) => root(async (ctx) => (await talk(session, "send")(ctx)).submit({ parts: [text], whenBusy: "followUp", requestId: `w${Math.random()}` }, ctx)),
     /** Puts another Agent to agent in `project`, which closes it to agents from elsewhere. */
@@ -107,12 +113,8 @@ async function signIn(printed: string) {
 
 before(async () => {
   model = await scriptedModel();
-  const folder = join(dir, "agents");
-  for (const made of [data, join(dir, "home"), join(data, "plugins"), folder]) mkdirSync(made, { recursive: true, mode: 0o700 });
+  for (const made of [data, join(dir, "home"), join(data, "plugins")]) mkdirSync(made, { recursive: true, mode: 0o700 });
   writeFileSync(join(data, "models.json"), JSON.stringify(model.providers));
-  writeFileSync(join(data, "oppi.agents.json"), JSON.stringify({ folder }));
-  // One with a tool list, in a session of its own.
-  writeWorld(folder, { taster: { entry: { whenAgentStarts: "session" } } });
   const plugin = join(data, "plugins/agents");
   copyPlugin(plugin);
   let code = readFileSync(join(plugin, "start.ts"), "utf8");
@@ -137,6 +139,9 @@ export const haltAt = async (point: string) => {
 };
 `);
   await start();
+  // One with a tool list, in a session of its own.
+  const taster = await page!.make("Taster", { model: "meadow/clover", tools: ["read"] });
+  await page!.make("Foreman", { model: "orchard/apple", mayStart: [taster] });
 });
 // Also when the test itself is stopped.
 process.once("SIGTERM", () => process.exit(1));
@@ -151,7 +156,7 @@ describe("a crash in the middle of an agent's start", () => {
   let [desk, foreman, orchard] = ["", "", ""];
   before(async () => {
     desk = await page!.project("Desk");
-    foreman = await page!.start("foreman", desk);
+    foreman = await page!.start("Foreman", desk);
     orchard = await page!.project("Orchard");
     await page!.place(orchard, (place, ctx) => place.setRole({ party: { kind: "agent", session: foreman }, role: "editor" }, ctx));
   });
@@ -193,7 +198,7 @@ describe("a crash in the middle of an agent's start", () => {
 
   /** Has a Foreman of its own start a Taster, halts at `point`, does `meanwhile` with that one's session, and starts Roam again after a kill. */
   const cut = async (task: string, point: string, meanwhile: (starter: string, session: string) => Promise<unknown>) => {
-    const starter = await page!.start("foreman", desk, task);
+    const starter = await page!.start("Foreman", desk, task);
     await page!.place(orchard, (place, ctx) => place.setRole({ party: { kind: "agent", session: starter }, role: "editor" }, ctx));
     writeFileSync(halt, point);
     await page!.say(starter, model.script(`return await tools.oppi__agents__agents__start(${JSON.stringify({ agent: "Taster", project: orchard, title: task, task, request: task })})`));
@@ -236,7 +241,7 @@ describe("a crash in the middle of an agent's start", () => {
 describe("a crash around the end of a session that an agent started", () => {
   let [foreman, orchard] = ["", ""];
   before(async () => {
-    foreman = await page!.start("foreman", await page!.project("Shed"), "ends");
+    foreman = await page!.start("Foreman", await page!.project("Shed"), "ends");
     orchard = await page!.project("Meadow");
     await page!.place(orchard, (place, ctx) => place.setRole({ party: { kind: "agent", session: foreman }, role: "editor" }, ctx));
   });

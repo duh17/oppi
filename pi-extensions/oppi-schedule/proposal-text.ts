@@ -93,7 +93,7 @@ const wholeName = (label: string, name: string): Fact[] => (quoted(name) === `â€
 /** Its lines as they are drawn: a person's own prompt may break them with other characters. */
 const linesOf = (prompt: string) => prompt.split(/\r\n|[\n\r\v\f\x1C-\x1E\x85\u2028\u2029]/);
 
-/** The saved agent a run starts as, undefined for none, and its model. The names are from somebody's files. */
+/** The saved agent a run starts as, undefined for none, and its model. Somebody else gave the names. */
 const runsOf = (agent: ScheduleAgent | null | undefined, model: string): { readonly as?: string; readonly model: string } =>
   agent ? { as: `${quoted(agent.name, SHOWN_NAME)}, a saved agent, with its own role text and tools on top of what you read here`, model: `${model}, from ${oneLine(agent.provider.name)}` } : { model };
 

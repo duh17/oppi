@@ -29,8 +29,10 @@ export default defineFacet((host) => {
         list: async () => {
           await world.listWaits;
           if (world.listFails !== undefined) throw refused(world.listFails);
-          return { agents: world.agents, problem: world.problem };
+          return { agents: world.agents, problem: world.problem, mayMake: world.mayMake, away: [], taken: null };
         },
+        // Making and changing them is tried over the plugin's own server (`page-real.test.ts`).
+        ...(Object.fromEntries(["seen", "options", "fields", "make", "change", "setPicture", "putAway"].map((name) => [name, () => Promise.reject(refused("Not here."))])) as any),
         working: async () => world.work,
         picture: async ({ agent }) => world.pictures[agent] ?? Promise.reject(refused("No such picture.")),
         start: async (asked, ctx) => {

@@ -1,39 +1,42 @@
-// A made-up folder of agents: the Foreman starts Growers, a Grower starts Pickers and Tasters.
+// The made-up agents: the Foreman starts Growers, a Grower starts Pickers and Tasters. Hermit is put away.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import type { Ctx, EpochMs, PersonId } from "@earendil-works/pi-roam/v1";
+import { type AgentRow, AgentStore } from "../agents-store.ts";
 
-type Made = { readonly file?: object; readonly entry?: object | null; readonly role?: string; readonly at?: string };
-const agent = (name: string, model: string, thinkingLevel: string, tools: string[], more: object = {}) => ({
-  name, description: `${name} of the orchard.`, instructions: { mode: "append", files: [`${name.toLowerCase()}.md`] },
-  capabilities: { tools, ask: false, notify: false, subagent: false, plugins: [], mcp: {}, ...more }, sessionDefaults: { model, thinkingLevel }, launchConstraints: { requiredEngine: "durable" },
-});
-const ALL = ["read", "bash", "edit", "write", "codemode"];
-
-export const WORLD: Readonly<Record<string, { file: any; entry: any; at?: string }>> = {
-  foreman: { at: "agents/standalone", file: agent("Foreman", "orchard/apple", "medium", ALL, { subagent: true, notify: true, plugins: ["almanac", "radio"] }), entry: { offered: true, whenAgentStarts: "session", worksIn: "everywhere", mayStart: ["grower", "taster"] } },
-  grower: { file: agent("Grower", "orchard/pear", "low", ALL, { subagent: true }), entry: { offered: true, whenAgentStarts: "session", worksIn: "everywhere", mayStart: ["picker", "taster"] } },
-  picker: { file: agent("Picker", "orchard/apple", "high", ["read", "bash", "edit"], { plugins: ["almanac", "radio"], mcp: { weather: ["read"] } }), entry: { offered: true, whenAgentStarts: "subagent", worksIn: "everywhere", otherModels: ["meadow/clover"] } },
-  taster: { file: agent("Taster", "meadow/clover", "medium", ["read"]), entry: { offered: true, whenAgentStarts: "subagent", worksIn: "everywhere" } },
-  hermit: { file: agent("Hermit", "orchard/apple", "low", ["read"]), entry: { offered: false, whenAgentStarts: "session", worksIn: "everywhere" } },
-};
+/** What a test changes of one; `picture`: its bytes. */
+export type Changes = Readonly<Record<string, Partial<Omit<AgentRow, "picture">> & { readonly picture?: Uint8Array }>>;
 export const roleOf = (id: string) => `ROLE-${id.toUpperCase()} You work in the orchard.`;
-
-/** Writes the world into `folder`, with `changes` to some of it. */
-export function writeWorld(folder: string, changes: Readonly<Record<string, Made>> = {}, plugins: object = { almanac: ["pi__docs__tools"] }): void {
-  const write = (path: string, text: string) => {
-    mkdirSync(dirname(join(folder, path)), { recursive: true });
-    writeFileSync(join(folder, path), text);
-  };
-  const entries: Record<string, object> = {};
-  for (const id of new Set([...Object.keys(WORLD), ...Object.keys(changes)])) {
-    const [is, change] = [WORLD[id], changes[id] ?? {}];
-    const file = change.file ?? is?.file;
-    if (file) write(`${change.at ?? is?.at ?? "agents"}/${id}.json`, JSON.stringify({ ...is?.file, ...file }));
-    if (file) write(`${change.at ?? is?.at ?? "agents"}/${id}.md`, change.role ?? roleOf(id));
-    if (change.entry !== null && (is?.entry || change.entry)) entries[id] = { ...is?.entry, ...change.entry };
+const LIST = ["read", "bash", "edit"];
+const WORLD: Changes = {
+  foreman: { model: "orchard/apple", mayStart: ["grower", "taster"] },
+  grower: { model: "orchard/pear", thinking: "low", mayStart: ["picker", "taster"] },
+  picker: { model: "orchard/apple", thinking: "high", tools: [...LIST, "pi__docs__tools"], whenAgentStarts: "subagent", otherModels: ["meadow/clover"] },
+  taster: { model: "meadow/clover", tools: ["read"], whenAgentStarts: "subagent" },
+  hermit: { model: "orchard/apple", thinking: "low", tools: ["read"], away: true },
+};
+/** Makes the agents that, with `changes` to some, past all rules. */
+export async function writeWorld(ctx: Ctx, person: PersonId, changes: Changes = {}): Promise<void> {
+  const store = await ctx.get(AgentStore, {});
+  const versions = new Map((await store.all({}, ctx)).map(({ agent, version }) => [agent, version]));
+  for (const { row, bytes } of worldOf(person, changes)) {
+    const was = versions.get(row.agent) ?? 0;
+    const done = await store.put({ row: { ...row, version: was + 1 }, was, ...(bytes ? { picture: { type: "image/webp" as const, bytes: bytes as never } } : {}) }, ctx);
+    if (done !== "done") throw new Error(`${row.name}: ${done}`);
   }
-  write("roam.json", JSON.stringify({ agents: entries, plugins }));
+}
+function worldOf(person: PersonId, changes: Changes): { row: AgentRow; bytes: Uint8Array | undefined }[] {
+  return Object.entries(WORLD).map(([agent, is], at) => {
+    const { picture: bytes, ...more } = { ...is, ...changes[agent] };
+    const name = agent[0]!.toUpperCase() + agent.slice(1);
+    return {
+      bytes,
+      row: {
+        agent, person, name, purpose: `${name} of the orchard.`, role: roleOf(agent), model: "", thinking: "medium", tools: null, projects: null, mayStart: [], otherModels: [], whenAgentStarts: "session", lasting: false, chatStyle: "", away: false,
+        changedBy: person, changedAt: 1 as EpochMs, createdAt: (at + 1) as EpochMs, ...more, version: 1, picture: bytes === undefined ? "" : createHash("sha256").update(bytes).digest("base64url"),
+      },
+    };
+  });
 }
 
 const webpChunk = (name: string, data: Buffer) => {

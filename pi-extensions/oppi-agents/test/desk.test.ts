@@ -4,7 +4,6 @@
 // The first test is also the alarm for a Roam update that moves the row or its look: the pictures would go, or Pin.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -25,6 +24,7 @@ const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/;
 describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
   let r: Roam;
   let browser: Browser;
+  let pictures: Awaited<ReturnType<typeof drawPictures>>;
   /** Another site, and what was asked of it. */
   let site: Server;
   const visits: string[] = [];
@@ -32,10 +32,8 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
   before(async () => {
     r = await roam({ plugins: ["row"] });
     browser = await Browser.start();
-    const pictures = await drawPictures(browser);
-    mkdirSync(join(r.folder, "pictures"));
-    for (const name of ["gardener", "grafter"]) writeFileSync(join(r.folder, "pictures", `${name}.webp`), pictures[name]!.bytes);
-    r.write({ foreman: { entry: { picture: "gardener.webp" } }, grower: { entry: { picture: "grafter.webp" } } });
+    pictures = await drawPictures(browser);
+    await r.write({ foreman: { picture: pictures.gardener!.bytes }, grower: { picture: pictures.grafter!.bytes } });
     [desk, orchard] = [await r.project("Desk"), await r.project("Orchard")];
     foreman = await r.start("foreman", desk, "foreman-begins", { about: "Morning" });
     await r.editor(orchard, foreman);
@@ -100,7 +98,7 @@ describe("Roam's own pages", { skip: BROWSER_SKIP }, () => {
     await face(taster, "grower");
     const src = () => browser.evaluate<string>(`document.querySelector(${q(row(taster))}).parentElement.querySelector(${q(FACE)}).src`);
     const before = await src();
-    r.write({ foreman: { entry: { picture: "gardener.webp" } }, grower: { entry: { picture: "gardener.webp" } } });
+    await r.write({ foreman: { picture: pictures.gardener!.bytes }, grower: { picture: pictures.gardener!.bytes } });
     await eventually("the other picture", async () => (await src()) !== before);
   });
 

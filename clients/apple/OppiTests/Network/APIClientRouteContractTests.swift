@@ -20,6 +20,8 @@ import Testing
 ///   `archivedSessionId`. The Oppi server sends none and has no such route (`AgentScheduleAPIClientTests`).
 /// - `startProviderAuthFlow(for:method:as:)`: only a server with `capabilities.providerSignIn` has its challenge
 ///   route, and no Oppi server does (`ProviderSignInSigningTests`).
+/// - `agentEditorOptions`, `makeAgent`, `changeAgent`, `setAgentPicture`, `removeAgentPicture`: only a server with
+///   `capabilities.agentEditor` has their routes or bodies, and no Oppi server does (`ReadOnlyAgentsTests`).
 /// - `uploadMetricKitPayload`, `uploadClientLogs`: both return before building a request unless
 ///   `TelemetrySettings.allowsRemoteDiagnosticsUpload` is on, which it is not under test.
 /// - `get`, `post`, `put`, `patch`, `delete` and their `as:` forms, `request` (five overloads),

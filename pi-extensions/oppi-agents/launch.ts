@@ -18,7 +18,7 @@ export type Startable = {
   readonly project: WorkspaceId;
   readonly id: string;
   readonly name: string;
-  /** As its file has it: "anthropic/claude-…". */
+  /** As it is saved: "anthropic/claude-…". */
   readonly model: string;
   readonly provider: Provider;
   /** What it would run on there. */
@@ -73,13 +73,13 @@ export function serveLaunch(host: FacetHost<PiRoamPrincipal>): void {
       agents: async ({ person, projects }, ctx) => {
         const by = await principalOf(person, ctx);
         if (by === undefined) return [];
-        const found = await startableFor(runtime.value.host, await files.read(), projects, by, ctx);
+        const found = await startableFor(runtime.value.host, await files.read(ctx), projects, by, ctx);
         return found.map(([project, { id, name, model }, on]) => ({ project, id, name, model: model.id, provider: providerOf(on), runsOn: { provider: on.provider, model: on.model, thinking: model.thinking } }));
       },
       start: async ({ agent, person, project, request, about, provider, model }, ctx) => {
         const by = await principalOf(person, ctx);
         if (by === undefined) return { refused: "Whoever it was to be started for is no longer on this Pi. Nothing was started." };
-        const found = await agentFor(runtime.value.host, await files.read(), agent, by, ctx);
+        const found = await agentFor(runtime.value.host, await files.read(ctx), agent, by, ctx);
         if (found === undefined) return { refused: NOT_OFFERED };
         const { name } = found;
         const mayGoTo = async (on: Offered) => {

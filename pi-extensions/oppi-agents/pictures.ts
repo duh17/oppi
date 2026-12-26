@@ -1,12 +1,9 @@
-// An agent's picture: only a WebP or PNG that lies right in the folder `pictures`, known by its bytes and not its name.
+// An agent's picture: a WebP or PNG, known by its bytes and not by what it is called.
 
-import type { Picture } from "./contract.ts";
-import { fileIn } from "./files.ts";
+import { type Picture, PICTURE_MAX } from "./contract.ts";
 
 const MAX_SIDE = 1024;
 const MAX_FRAMES = 120;
-/** A plain file name: no folder in it, and none that is hidden. */
-export const PICTURE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 
 type Facts = { readonly type: Picture["type"]; readonly width: number; readonly height: number; readonly frames: number };
 
@@ -40,14 +37,12 @@ function pngOf(bytes: Buffer): Facts | undefined {
 const factsOf = (bytes: Buffer): Facts | undefined =>
   bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" ? webpOf(bytes) : bytes.toString("latin1", 0, 8) === "\x89PNG\r\n\x1a\n" ? pngOf(bytes) : undefined;
 
-/** The picture `name` of the agents in `folder`, or in words why there is none. */
-export async function pictureIn(folder: string, name: string): Promise<Picture | string> {
-  if (!PICTURE_NAME.test(name)) return `“${name}” is no plain file name`;
-  const bytes = await fileIn(folder, `pictures/${name}`);
-  if (typeof bytes === "string") return `${name} ${bytes}`;
-  const facts = factsOf(bytes);
-  if (facts === undefined) return `${name} is no WebP or PNG`;
+/** `bytes` as an agent's picture, or in words why they are none. */
+export function pictureOf(bytes: Uint8Array): Picture | string {
+  if (bytes.length > PICTURE_MAX) return "The picture is larger than 1 MB.";
+  const facts = factsOf(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (facts === undefined) return "That is no WebP or PNG picture.";
   const { type, width, height, frames } = facts;
-  if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE || frames > MAX_FRAMES) return `${name} is larger than ${MAX_SIDE} by ${MAX_SIDE} pixels or has more than ${MAX_FRAMES} frames`;
+  if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE || frames > MAX_FRAMES) return `The picture is larger than ${MAX_SIDE} by ${MAX_SIDE} pixels or has more than ${MAX_FRAMES} frames.`;
   return { type, bytes: new Uint8Array(bytes) };
 }

@@ -14,13 +14,14 @@ enum AgentPages {
     }
 }
 
-/// A saved Agent the app shows and starts but doesn't change (`ServerConnection.changesAgents`): its picture and
-/// purpose, a new session with it, the server's own rows of what it is and may do, its instructions, folded, and the
-/// file it is changed in. The new session's button floats over the end of the page (`PageFootView`), and stands in the
+/// A saved Agent on a server that says itself what an Agent is (`ServerConnection.changesAgents` is false): its picture
+/// and purpose, a new session with it, the server's own rows of what it is and may do, and its instructions,
+/// folded. Who may change it (`StoredAgentDefinition.mayEdit`) gets Edit and a menu, and chooses its
+/// picture by a tap on it. The new session's button floats over the end of the page (`PageFootView`), and stands in the
 /// page at the accessibility text sizes. An Agent another one may start opens its own page.
 @MainActor
 final class AgentPageViewController: ListScreenController<AgentPageViewController.Section, AgentPageViewController.Item> {
-    enum Section: Hashable, Sendable { case hero, status, start, facts(Int), instructions, file }
+    enum Section: Hashable, Sendable { case hero, status, start, facts(Int), instructions }
     enum Item: Hashable, Sendable {
         case hero
         case start
@@ -29,13 +30,13 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
         case agent(id: String, name: String)
         case instructions
         case instructionsText(String)
-        case file(path: String, note: String?)
     }
 
     private let root: AppRootEnvironment
     private let agentId: String
     private let foot = PageFootView()
     private var footKey: AnyHashable?
+    private var barKey: AnyHashable?
 
     private var agent: StoredAgentDefinition? {
         didSet { setNeedsUpdateProperties() }
@@ -78,6 +79,81 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
         super.updateProperties()
         title = agent?.name ?? "Agent"
         updateFoot()
+        updateBarItems()
+    }
+
+    // MARK: - Changing it
+
+    private lazy var editItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: String(localized: "Edit"), primaryAction: UIAction { [weak self] _ in
+            guard let self, let agent else { return }
+            edit(agent)
+        })
+        item.accessibilityIdentifier = "agents.page.edit"
+        return item
+    }()
+    private lazy var moreItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: .icon(.actionMore))
+        item.accessibilityLabel = String(localized: "More")
+        item.accessibilityIdentifier = "agents.page.more"
+        return item
+    }()
+
+    private var mayEdit: Bool { connection.hasAgentEditor && agent?.mayEdit == true }
+
+    private func updateBarItems() {
+        var actions: [UIMenuElement] = []
+        if mayEdit {
+            actions.append(UIAction(title: String(localized: "Duplicate"), image: .icon(.actionAdd)) { [weak self] _ in
+                guard let self, let agent else { return }
+                edit(.new(like: agent))
+            })
+            if agent?.icon.assetId != nil {
+                actions.append(UIAction(title: String(localized: "Remove Picture"), image: .icon(.actionRemove)) { [weak self] _ in
+                    self?.change(String(localized: "Couldn't Remove Picture")) { client, id in try await client.removeAgentPicture(id) }
+                })
+            }
+        }
+        if connection.hasAgentEditor, agent?.mayPutAway == true, let agent {
+            let putAway = UIAction(title: String(localized: "Put Away \(agent.name)"), attributes: .destructive) { [weak self] _ in
+                self?.change(String(localized: "Couldn't Put Away Agent"), leaves: true) { client, id in _ = try await client.archiveAgent(agentId: id) }
+            }
+            putAway.subtitle = String(localized: "Its chats go on. Bring it back on your computer.")
+            actions.append(UIMenu(title: String(localized: "Put Away"), image: .icon(.entityArchive), options: .destructive, children: [putAway]))
+        }
+        let key = AnyHashable([AnyHashable(mayEdit), AnyHashable(agent?.name), AnyHashable(agent?.icon), AnyHashable(actions.count)])
+        guard key != barKey else { return }
+        barKey = key
+        moreItem.menu = UIMenu(children: actions)
+        ListScreen.setBarItems(trailing: (actions.isEmpty ? [] : [moreItem]) + (mayEdit ? [editItem] : []), leading: [], on: navigationItem)
+    }
+
+    private func edit(_ agent: StoredAgentDefinition) {
+        AgentNativeEditViewController.present(agent, from: self, root: root) { [weak self] saved in
+            guard let self else { return }
+            if saved.id == agentId { return show(saved) }
+            Router.push(AgentPageViewController(root: root, agentId: saved.id), from: self)
+        }
+    }
+
+    private func change(_ failure: String, leaves: Bool = false, _ work: @escaping (APIClient, String) async throws -> Void) {
+        Task { [weak self, agentId] in
+            guard let self else { return }
+            do {
+                try await work(requireAPIClient(), agentId)
+                if leaves { navigationController?.popViewController(animated: true) } else { setNeedsLoad() }
+            } catch {
+                errorAlerts.show(title: failure, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func choosePicture() {
+        guard let agent else { return }
+        Router.present(
+            IconPickerViewController(source: .agentPicture(agent, on: connection) { [weak self] in self?.setNeedsLoad() }),
+            presentation: .iconPicker(for: traitCollection), from: self, theme: root.themeStore
+        )
     }
 
     // MARK: - New session
@@ -117,7 +193,17 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
     override func load() async throws {
         let loaded = try await requireAPIClient().getAgent(agentId)
         guard !Task.isCancelled else { return }
+        show(loaded)
+    }
+
+    /// Never an older version than the one that stands there: an answer may have begun before a save. Its open chats
+    /// follow a style that is new to this device.
+    private func show(_ loaded: StoredAgentDefinition) {
+        guard loaded.version >= agent?.version ?? 0 else { return }
         agent = loaded
+        guard let serverId = connection.currentServerId,
+              AgentChatStyleDirectory.style(serverId: serverId, agentId: loaded.id) != loaded.definition.chatStyle else { return }
+        AgentChatStyleDirectory.remember(loaded, serverId: serverId)
     }
 
     // MARK: - List
@@ -157,9 +243,6 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
         if let text = agent.definition.instructions?.text, !text.isEmpty {
             sections.append(ListSection(.instructions, items: showsInstructions ? [.instructions, .instructionsText(text)] : [.instructions]))
         }
-        if let file = agent.file {
-            sections.append(ListSection(.file, items: [.file(path: file.path, note: file.note)]))
-        }
         return sections
     }
 
@@ -174,12 +257,12 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
 
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
-        case .hero: AnyHashable([AnyHashable(agent?.icon), AnyHashable(agent?.description)])
+        case .hero: AnyHashable([AnyHashable(agent?.icon), AnyHashable(agent?.description), AnyHashable(mayEdit)])
         case .start: AnyHashable([AnyHashable(agent?.name), AnyHashable(connection.currentServerId)])
         case .agent(let id, let name): AnyHashable([AnyHashable(name), AnyHashable(mention(id)?.icon)])
         case .instructions: AnyHashable(showsInstructions)
         // The rest says all it shows: a pass that redrew it would drop a selection.
-        case .cant, .fact, .instructionsText, .file: AnyHashable(item)
+        case .cant, .fact, .instructionsText: AnyHashable(item)
         }
     }
 
@@ -189,7 +272,13 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
         let palette = palette
         switch item {
         case .hero:
-            ListScreen.staticRow(cell)
+            if mayEdit {
+                ListScreen.buttonRow(cell, identifier: "agents.page.picture", label: String(localized: "Choose Picture"), value: agent?.description) { [weak self] in
+                    self?.choosePicture()
+                }
+            } else {
+                ListScreen.staticRow(cell)
+            }
             ListScreen.background(cell, grouped: false, palette: palette)
             guard let agent else { return }
             let assets = connection.iconAssetCache
@@ -259,15 +348,6 @@ final class AgentPageViewController: ListScreenController<AgentPageViewControlle
             ListScreen.staticRow(cell, identifier: "agents.page.instructionsText")
             cell.contentConfiguration = ControlViewContent(insets: Self.rowInsets) {
                 ControlRowViews.selectableText(text, style: .subheadline, color: palette.ui.comment)
-            }
-        case .file(let path, let note):
-            ListScreen.staticRow(cell, identifier: "agents.page.file")
-            cell.contentConfiguration = ControlViewContent(insets: Self.rowInsets) {
-                let text = ControlRowViews.selectableText(path, style: .footnote, color: palette.ui.fg)
-                text.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
-                var lines: [UIView] = [text]
-                if let note { lines.append(ControlRowViews.label(note, style: .footnote, color: palette.ui.comment)) }
-                return ControlRowViews.stack(lines, spacing: 6)
             }
         }
     }

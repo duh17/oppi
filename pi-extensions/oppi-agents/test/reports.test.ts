@@ -65,7 +65,7 @@ it("tells the answer also when Roam sums the conversation up behind it", async (
 });
 
 it("tells of a session that started others only when those are done", async () => {
-  r.write({ taster: { entry: { whenAgentStarts: "session" } } });
+  await r.write({ taster: { whenAgentStarts: "session" } });
   const held = r.model.on("low-one", { until: true, say: "LOW DONE" });
   r.model.on("middle-one", { say: "I started Taster and wait for it." });
   const middle = await grow("middle-one");
@@ -81,7 +81,7 @@ it("tells of a session that started others only when those are done", async () =
   assert.match((await hears("middle-one"))[0]!, /is done\. Its last answer:\s+Done\./);
   await pause();
   assert.equal(told("middle-one").length, 1);
-  r.write();
+  await r.write();
 });
 
 it("tells of many that fail at once, each once", async () => {

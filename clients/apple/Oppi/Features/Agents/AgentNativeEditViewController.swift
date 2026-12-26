@@ -6,10 +6,13 @@ import UIKit
 /// a navigation controller; the pages that choose plugins, MCP servers, Skills,
 /// and workspaces are pushed above it and edit the same draft, and the model
 /// picker is a sheet over it.
+///
+/// Where the server names the fields itself (`ServerConnection.hasAgentEditor`) the form has those alone, and an Agent
+/// without an id is a new one (`AgentHostEditor.swift`).
 final class AgentNativeEditViewController: ListScreenController<
     AgentNativeEditViewController.Section, AgentNativeEditViewController.Item
 > {
-    enum Section: Hashable, Sendable { case identity, prompt, defaults, fallbacks, chat, tools, context, constraints, error }
+    enum Section: Hashable, Sendable { case identity, prompt, defaults, fallbacks, chat, tools, context, constraints, more, error }
     enum Item: Hashable, Sendable {
         case name, description
         case customPrompt, promptMode, prompt
@@ -19,6 +22,7 @@ final class AgentNativeEditViewController: ListScreenController<
         case tools, askMe, notifyMe, delegate, plugins, mcpServers, skills
         case contextFiles, sessionHistory
         case runtime, engine, workspaceMode, workspaces
+        case hostTools, hostPlaces, mayStart, startedAs
         case error
     }
 
@@ -81,7 +85,7 @@ final class AgentNativeEditViewController: ListScreenController<
         self.apiClient = apiClient
         self.onSaved = onSaved
         super.init(
-            title: "Edit Agent",
+            title: agent.id.isEmpty ? String(localized: "New Agent") : "Edit Agent",
             listIdentifier: "agent.nativeEdit.list",
             scope: .server(serverName),
             headers: true,
@@ -118,6 +122,7 @@ final class AgentNativeEditViewController: ListScreenController<
             MainActor.assumeIsolated { self?.chatStyleDidChange() }
         }
         loadTask = Task { [draft, apiClient] in
+            guard draft.host == nil else { return await draft.loadHostOptions(apiClient: apiClient) }
             async let tools: Void = draft.refreshTools(apiClient: apiClient)
             async let resources: Void = draft.refreshResources(apiClient: apiClient)
             async let servers: Void = draft.refreshMcpServers(apiClient: apiClient)
@@ -152,15 +157,46 @@ final class AgentNativeEditViewController: ListScreenController<
         guard draft.canSave else { return }
         view.endEditing(true)
         Task { [weak self] in
-            guard let self, let updated = await draft.save(apiClient: apiClient) else { return }
+            guard let self else { return }
+            guard let updated = await draft.save(apiClient: apiClient) else { return askAboutNewer() }
             onSaved(updated)
             Router.finish(self)
         }
     }
 
+    /// Somebody else changed it first: what was typed stays, and is written over that only when its person says so.
+    private func askAboutNewer() {
+        guard let newer = draft.host?.newer else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let question = Confirmation(
+                title: String(localized: "Changed Meanwhile"), message: newer, actionTitle: String(localized: "Save Anyway"), style: .alert,
+                cancelTitle: String(localized: "Keep Editing"), actionIdentifier: "agent.nativeEdit.saveAnyway"
+            )
+            if await question.ask(from: self) { save() } else { draft.host?.newer = nil }
+        }
+    }
+
     // MARK: - Sections
 
+    /// What a server that names the fields itself has: the few first, and what few need below.
+    private func hostSections() -> [ListSection<Section, Item>] {
+        [
+            .init(.identity, header: "Identity", items: [.name, .description]),
+            .init(.prompt, header: String(localized: "Instructions"), items: [.prompt]),
+            .init(.defaults, items: [.model, .thinking, .hostTools, .hostPlaces, .chatStyle]),
+            .init(
+                .more, header: String(localized: "With Other Agents"),
+                footer: draft.toolsAll
+                    ? String(localized: "Started by another Agent, it gets a session of its own. With a list of tools it can be a subagent instead.")
+                    : String(localized: "Only an Agent with every tool may start others."),
+                items: draft.toolsAll ? [.mayStart] : [.startedAs]
+            ),
+        ] + (draft.error == nil ? [] : [.init(.error, items: [.error])])
+    }
+
     override func sections() -> [ListSection<Section, Item>] {
+        if draft.host != nil { return hostSections() }
         // A server that runs no classic sessions starts every session durable: no engine to require.
         let offersEngine = draft.connection.classicSessionsAvailable
         var sections: [ListSection<Section, Item>] = [
@@ -268,6 +304,10 @@ final class AgentNativeEditViewController: ListScreenController<
         case .engine: AnyHashable(draft.requiredEngine)
         case .workspaceMode: AnyHashable(draft.workspaceConstraintMode)
         case .workspaces: AnyHashable(draft.selectedAllowedWorkspaceIds)
+        case .hostTools: AnyHashable(draft.hostToolsSummary)
+        case .hostPlaces: AnyHashable([AnyHashable(draft.workspaceConstraintMode), AnyHashable(draft.selectedAllowedWorkspaceIds)])
+        case .mayStart: AnyHashable([AnyHashable(draft.host?.mayStart), AnyHashable(draft.host?.others.map(\.id))])
+        case .startedAs: AnyHashable(draft.host?.startedAs)
         case .error: AnyHashable(draft.error)
         }
     }
@@ -282,11 +322,11 @@ final class AgentNativeEditViewController: ListScreenController<
         switch item {
         case .name, .description, .prompt:
             collectionView.dequeueConfiguredReusableCell(using: textViewRow, for: indexPath, item: item)
-        case .model, .tools, .plugins, .mcpServers, .skills, .workspaces:
+        case .model, .tools, .plugins, .mcpServers, .skills, .workspaces, .hostTools, .hostPlaces, .mayStart:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .useServerModel, .addFallbackModel:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
-        case .promptMode, .thinking, .chatStyle, .runtime, .engine, .workspaceMode:
+        case .promptMode, .thinking, .chatStyle, .runtime, .engine, .workspaceMode, .startedAs:
             collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .error:
             collectionView.dequeueConfiguredReusableCell(using: stateRow, for: indexPath, item: item)
@@ -373,7 +413,7 @@ final class AgentNativeEditViewController: ListScreenController<
                 text: draft.instructionText,
                 placeholder: "",
                 identifier: "agent.nativeEdit.prompt",
-                accessibilityLabel: "System prompt",
+                accessibilityLabel: draft.host == nil ? "System prompt" : String(localized: "Instructions"),
                 minHeight: 180,
                 maxHeight: nil,
                 onChange: { [weak self] in self?.draft.instructionText = $0 },
@@ -442,6 +482,27 @@ final class AgentNativeEditViewController: ListScreenController<
                 guard let self else { return }
                 Router.push(AgentWorkspaceSelectionViewController(draft: draft), from: self)
             }
+        case .hostTools:
+            cell.configure(title: String(localized: "Tools"), image: nil, value: draft.hostToolsSummary, identifier: "agent.nativeEdit.hostTools") { [weak self] in
+                guard let self else { return }
+                Router.push(draft.hostToolsPage(), from: self)
+            }
+        case .hostPlaces:
+            let value = draft.workspaceConstraintMode == .inherit
+                ? String(localized: "Every Project") : Self.selectionCount(draft.selectedAllowedWorkspaceIds.count)
+            cell.configure(title: String(localized: "Works In"), image: nil, value: value, identifier: "agent.nativeEdit.hostPlaces") { [weak self] in
+                guard let self else { return }
+                Router.push(draft.hostPlacesPage(), from: self)
+            }
+        case .mayStart:
+            let names = (draft.host?.others ?? []).filter { draft.host?.mayStart.contains($0.id) == true }.map(\.name)
+            cell.configure(
+                title: String(localized: "May Start"), image: nil, value: names.count > 2 ? "\(names.count)" : names.isEmpty ? "None" : names.joined(separator: ", "),
+                identifier: "agent.nativeEdit.mayStart"
+            ) { [weak self] in
+                guard let self else { return }
+                Router.push(draft.hostMayStartPage(), from: self)
+            }
         default:
             break
         }
@@ -467,7 +528,7 @@ final class AgentNativeEditViewController: ListScreenController<
                 }
             )
         case .thinking:
-            let levels: [ThinkingLevel?] = [nil] + ThinkingLevel.allCases.map(Optional.some)
+            let levels: [ThinkingLevel?] = (draft.host == nil ? [nil] : []) + ThinkingLevel.allCases.map(Optional.some)
             let currentLevel = draft.thinkingLevel
             cell.configure(
                 title: "Thinking",
@@ -485,21 +546,19 @@ final class AgentNativeEditViewController: ListScreenController<
                 }
             )
         case .chatStyle:
-            let settingsLabel = "Settings (\(AppPreferences.ChatDisplay.style.label))"
-            let styles: [AppPreferences.ChatDisplay.Style?] = [nil] + AppPreferences.ChatDisplay.Style.allCases.map(Optional.some)
-            let currentStyle = draft.chatStyle
+            cell.configureChatStyle(draft.chatStyle, identifier: "agent.nativeEdit.chatStyle") { [weak self] in
+                self?.draft.chatStyle = $0
+            }
+        case .startedAs:
+            let current = draft.host?.startedAs ?? .session
+            func title(_ startedAs: AgentStartedAs) -> String {
+                startedAs == .session ? String(localized: "Its Own Session") : String(localized: "Subagent")
+            }
             cell.configure(
-                title: "Chat Style",
-                identifier: "agent.nativeEdit.chatStyle",
-                value: currentStyle?.label ?? settingsLabel,
+                title: String(localized: "When an Agent Starts It"), identifier: "agent.nativeEdit.startedAs", value: title(current),
                 menu: { [weak self] in
-                    styles.map { option in
-                        SettingsMenuOption(
-                            title: option?.label ?? settingsLabel,
-                            selected: currentStyle == option
-                        ) { [weak self] in
-                            self?.draft.chatStyle = option
-                        }
+                    AgentStartedAs.allCases.map { each in
+                        SettingsMenuOption(title: title(each), selected: each == current) { [weak self] in self?.draft.host?.startedAs = each }
                     }
                 }
             )

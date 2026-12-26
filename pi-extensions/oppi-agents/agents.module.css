@@ -329,9 +329,48 @@
   overflow-wrap: anywhere;
 }
 
-.file {
-  font: var(--semantic-typography-code-secondary);
-  overflow-wrap: anywhere;
+/* The page's name and what makes an agent, at its two ends. */
+.top,
+.awayOne {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--semantic-dimension-space-gap-small);
+}
+
+.awayOne {
+  padding: var(--semantic-dimension-space-padding-small);
+}
+
+.acts,
+.choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* What a row above it lets choose. */
+.within {
+  padding-inline-start: var(--semantic-dimension-space-padding-large);
+}
+
+/* In the form: a text that needs more room than a row has, and what ends it. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--semantic-dimension-space-gap-x-small);
+  padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--semantic-dimension-space-gap-small);
+  /* Below: room for a focus ring at the sheet's edge. */
+  padding-block: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-x-small);
 }
 
 /* No room beside the words: where it works goes below them, and the purpose takes a second line. */

@@ -103,7 +103,7 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
     await there(LIST);
   });
 
-  it("says that it loads, that there is none, what is wrong with the files, and why there is no list", async () => {
+  it("says that it loads, that there is none, what went wrong, and why there is no list", async () => {
     const waits = Promise.withResolvers<void>();
     world.listWaits = waits.promise;
     world.agents = [];
@@ -114,7 +114,7 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
     await there("[data-agents-none]");
     await shots("empty");
     world.agents = agentsOf(r.projects).slice(0, 2);
-    world.problem = "roam.json names “pruner”, but there is no pruner.json beside it.";
+    world.problem = "Your folder of agents wasn't taken over. pruner: it has no file. Put it right and start Pi Roam again.";
     await r.open();
     await there("[data-agents-problem]");
     assert.equal(await browser.evaluate(`document.querySelectorAll(${q(LIST)}).length`), 2);
@@ -123,7 +123,7 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
     await r.open();
     await there("[data-agents-problem]");
     assert.equal(await visible("[data-agents-none]"), false);
-    world.listFails = "The agents' folder can't be read.";
+    world.listFails = "The agents can't be read now.";
     await r.open();
     await there("[data-agents-failed]");
     await shot("no-list");
@@ -163,7 +163,7 @@ describe("the agents' page", { skip: BROWSER_SKIP }, () => {
   it("shows one agent, the instructions folded, and leads to those it can start", async () => {
     await openAgent("gardener");
     const words = await browser.evaluate<string>("document.querySelector('[data-agent-page]').innerText");
-    const order = ["Agents", "Gardener", "Takes one job", "New session with Gardener", "Works in", "Can do", "It can run commands, so these limits are rules, not walls.", "Starts without", "Can start", "Model", "Instructions", "~/agents/gardener.json"].map((each) => words.indexOf(each));
+    const order = ["Agents", "Gardener", "Takes one job", "New session with Gardener", "Works in", "Can do", "It can run commands, so these limits are rules, not walls.", "Can start", "Model", "Instructions", "Changed by Ann"].map((each) => words.indexOf(each));
     assert.deepEqual(order, [...order].sort((a, b) => a - b));
     assert.equal(order.includes(-1), false);
     assert.equal(words.includes("Walk the rows"), false);

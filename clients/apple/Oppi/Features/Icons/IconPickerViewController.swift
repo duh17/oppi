@@ -55,8 +55,8 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
         fileprivate var accessibilityPrefix: String { purpose.accessibilityPrefix }
 
         @MainActor fileprivate func prepareGenmoji(_ data: Data, _ contentDescription: String) async throws -> IconChoice {
-            // A project keeps a Genmoji as a picture.
-            if purpose == .project { return try await prepareImage(IconImageImport.prepare(data, keepsAnimation: false)) }
+            // A project keeps a Genmoji as a picture, and so does an Agent that has only pictures.
+            if purpose == .project || purpose == .agentPicture { return try await prepareImage(IconImageImport.prepare(data, keepsAnimation: false)) }
             let assetId = try await uploadAsset(data, NSAdaptiveImageGlyph.contentType.preferredMIMEType ?? "image/heic")
             return .genmoji(assetId: assetId, contentDescription: contentDescription)
         }
@@ -188,6 +188,9 @@ final class IconPickerViewController: ListScreenController<IconPickerViewControl
                 ?? String(localized: "Any photo works. An animated one shows its first picture."),
             items: [.importPhotos, .importFiles]
         ))
+        guard source.purpose != .agentPicture else {
+            return model.isSaving ? sections + [ListSection(.saving, items: [.saving])] : sections
+        }
         sections.append(ListSection(
             .symbolSearch,
             header: source.purpose.symbolSectionTitle,

@@ -4,9 +4,10 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// Saved Agents on a server where the app shows and starts them but changes none (`capabilities.readOnlyAgents`).
+/// Saved Agents on a server that says itself what an Agent is (`capabilities.readOnlyAgents`): the app shows and starts
+/// them, and changes them where the server takes that too (`capabilities.agentEditor`).
 @MainActor
-@Suite("Agents the app only shows and starts", .serialized)
+@Suite("Agents a server describes itself", .serialized)
 struct ReadOnlyAgentsTests {
     nonisolated private static let agents = #"""
     {"agents":[
@@ -18,8 +19,7 @@ struct ReadOnlyAgentsTests {
         #"""
         {"agent":{"id":"gardener","name":"Gardener","description":"Takes one bed from seed to harvest.","status":"active","version":1,"createdAt":0,"updatedAt":0,\#(more)
          "definition":{"name":"Gardener","instructions":{"mode":"append","text":"You keep the beds."}},
-         "facts":[{"title":"Works in","text":"Orchard"},{"title":"Can do","text":"Read files · Run commands","note":"These limits are rules, not walls."},{"title":"Can start","agents":[{"id":"picker","name":"Picker"}]},{"title":"Model","text":"Bean · Low thinking"}],
-         "file":{"path":"/agents/gardener.json","note":"To change this agent, edit this file."}}}
+         "facts":[{"title":"Works in","text":"Orchard"},{"title":"Can do","text":"Read files · Run commands","note":"These limits are rules, not walls."},{"title":"Can start","agents":[{"id":"picker","name":"Picker"}]},{"title":"Model","text":"Bean · Low thinking"}]}}
         """#
     }
 
@@ -120,7 +120,7 @@ struct ReadOnlyAgentsTests {
         #expect(!texts(in: screen).contains("v1"))
     }
 
-    @Test("The app says it knows such Agents, and an empty list says what is wrong with their files")
+    @Test("The app says it knows such Agents, and an empty list says what is wrong with them")
     func anUnreadableFolder() async throws {
         let queries = OSAllocatedUnfairLock(initialState: [String?]())
         let problem = "roam.json isn't valid JSON. No agent is offered."
@@ -154,7 +154,7 @@ struct ReadOnlyAgentsTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { button("agents.page.start", in: screen) != nil })
         #expect(button("agents.page.start", in: screen)?.accessibilityLabel == "New Session with Gardener")
         let shown = texts(in: screen)
-        for text in ["Orchard", "These limits are rules, not walls.", "Bean · Low thinking", "/agents/gardener.json"] {
+        for text in ["Orchard", "These limits are rules, not walls.", "Bean · Low thinking"] {
             #expect(shown.contains(text), "\(text) in \(shown)")
         }
         #expect(button("agents.page.agent.picker", in: screen)?.accessibilityLabel == "Picker")
@@ -184,6 +184,131 @@ struct ReadOnlyAgentsTests {
             return texts(in: screen).contains { $0.contains("There is no project.") }
         })
         #expect(button("agents.page.start", in: screen) == nil)
+    }
+
+    // MARK: - Making and changing them (`capabilities.agentEditor`)
+
+    private struct Sent: Equatable, Sendable {
+        let request: String
+        let body: JSONValue
+    }
+
+    /// A server that keeps what it is sent, and answers every change with `status` and `answer`.
+    private func editor(_ sent: OSAllocatedUnfairLock<[Sent]>, _ answer: @escaping @Sendable (URLRequest) throws -> (Data, HTTPURLResponse)) -> TestURLProtocol.RouteScope {
+        routes { request in
+            guard let method = request.httpMethod, method != "GET", let url = request.url, url.path.hasPrefix("/agents") else { return nil }
+            let body = try JSONDecoder().decode(JSONValue.self, from: request.sentBody)
+            sent.withLock { $0.append(Sent(request: "\(method) \(url.path)\(url.query.map { "?\($0)" } ?? "")", body: body)) }
+            return try answer(request)
+        }
+    }
+
+    private func editorFixture() async throws -> Fixture {
+        let fixture = try await fixture()
+        fixture.connection.serverCapabilities?.agentEditor = .init(version: 1)
+        return fixture
+    }
+
+    nonisolated private static let made = #"{"agent":{"id":"new","name":"Pruner","status":"active","version":1,"createdAt":0,"updatedAt":0,"definition":{"name":"Pruner"}}}"#
+
+    @Test("A new Agent needs a name, instructions and a model, and is one however often it is sent")
+    func aNewAgent() async throws {
+        let sent = OSAllocatedUnfairLock(initialState: [Sent]())
+        let routes = editor(sent) { request in
+            switch sent.withLock({ $0.count }) {
+            case 1: try mockJSONResponse(status: 400, json: #"{"error":"There is already an agent named Pruner."}"#, for: request)
+            // It was made after all, the answer was lost, and somebody has changed it since.
+            case 2: try mockJSONResponse(status: 409, json: #"{"error":"Ann changed it.","code":"AGENT_VERSION_CONFLICT"}"#, for: request)
+            default: try mockJSONResponse(json: Self.made, for: request)
+            }
+        }
+        defer { routes.end() }
+        let connection = try await editorFixture().connection
+        let draft = AgentNativeEditDraft(agent: .new(), connection: connection, serverName: "Orchard")
+        #expect(!draft.canSave)
+        draft.name = " Pruner "
+        draft.instructionText = "Cut what is dead."
+        #expect(!draft.canSave)
+        draft.model = "seedling/bean"
+        #expect(draft.canSave)
+        #expect(await draft.save(apiClient: connection.apiClient) == nil)
+        #expect(draft.error == "There is already an agent named Pruner.")
+        #expect(await draft.save(apiClient: connection.apiClient) == nil)
+        #expect(draft.host?.newer == "Ann changed it.")
+        #expect(await draft.save(apiClient: connection.apiClient)?.id == "new")
+        let all = sent.withLock { $0 }
+        #expect(all.map(\.request) == ["POST /agents", "POST /agents", "POST /agents?anyway=true"])
+        #expect(Set(all.map(\.body)).count == 1, "one key for one form")
+        guard case .object(var body) = all[0].body else { return #expect(Bool(false), "an object") }
+        #expect(body.removeValue(forKey: "idempotencyKey") != nil)
+        #expect(body == [
+            "name": .string("Pruner"), "description": .string(""),
+            "instructions": .object(["mode": .string("append"), "text": .string("Cut what is dead.")]),
+            "sessionDefaults": .object(["model": .string("seedling/bean"), "thinkingLevel": .string("medium")]),
+            "capabilities": .object(["tools": .null]), "launchConstraints": .object(["allowedWorkspaceIds": .null]),
+            "chatStyle": .null, "mayStart": .array([]), "startedAs": .string("session"),
+        ])
+    }
+
+    @Test("Save sends only what was changed, and over a newer version only when it is said again")
+    func aChange() async throws {
+        let sent = OSAllocatedUnfairLock(initialState: [Sent]())
+        let words = "Ann changed this agent after you opened it. Nothing was saved."
+        let routes = editor(sent) { request in
+            request.url?.query == nil
+                ? try mockJSONResponse(json: Self.made, for: request)
+                : try mockJSONResponse(status: 409, json: #"{"error":"\#(words)","code":"AGENT_VERSION_CONFLICT"}"#, for: request)
+        }
+        defer { routes.end() }
+        let connection = try await editorFixture().connection
+        // A style and a way to start from a later server: neither fails the page.
+        let page = #"{"agent":{"id":"gardener","name":"Gardener","status":"active","version":7,"createdAt":0,"updatedAt":0,"mayEdit":true,"definition":{"name":"Gardener","chatStyle":"hologram","startedAs":"swarm","instructions":{"mode":"append","text":"You keep the beds."},"capabilities":{"tools":["read","shed"]},"sessionDefaults":{"model":"seedling/bean","thinkingLevel":"low"}}}}"#
+        let agent = try JSONDecoder().decode(AgentResponse.self, from: Data(page.utf8)).agent
+        let draft = AgentNativeEditDraft(agent: agent, connection: connection, serverName: "Orchard")
+        draft.chatStyle = .chat
+        draft.selectedTools.remove("shed")
+        #expect(await draft.save(apiClient: connection.apiClient) == nil)
+        #expect(draft.host?.newer == words)
+        #expect(draft.error == nil)
+        #expect(await draft.save(apiClient: connection.apiClient) != nil)
+        let body = JSONValue.object(["chatStyle": .string("chat"), "capabilities": .object(["tools": .array([.string("read")])])])
+        #expect(sent.withLock { $0 } == [
+            Sent(request: "PATCH /agents/gardener?expectedVersion=7", body: body), Sent(request: "PATCH /agents/gardener", body: body),
+        ])
+    }
+
+    @Test("Who may change an Agent gets Edit on its page, and a form of the server's own fields", arguments: [true, false])
+    func theEditor(mayEdit: Bool) async throws {
+        let routes = routes { request in
+            if request.url?.path == "/agents/options" {
+                return try mockJSONResponse(json: #"{"tools":[{"id":"read","name":"Read files"},{"id":"shed","name":"The shed"}]}"#, for: request)
+            }
+            return request.url?.path == "/agents/gardener"
+                ? try mockJSONResponse(json: Self.page(mayEdit ? #""mayEdit":true,"mayPutAway":true,"# : ""), for: request) : nil
+        }
+        defer { routes.end() }
+        let fixture = try await editorFixture()
+        let screen = AgentPages.page(root: fixture.root, agentId: "gardener") { _ in }
+        let window = try show(screen)
+        defer { hide(window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { button("agents.page.start", in: screen) != nil })
+        let items = screen.navigationItem.rightBarButtonItems ?? []
+        #expect(items.map(\.accessibilityIdentifier).contains("agents.page.edit") == mayEdit)
+        #expect((button("agents.page.picture", in: screen) != nil) == mayEdit)
+        guard mayEdit else { return }
+
+        let agent = try JSONDecoder().decode(AgentResponse.self, from: Data(Self.page("").utf8)).agent
+        let form = AgentNativeEditViewController(
+            agent: agent, apiClient: fixture.connection.apiClient, connection: fixture.connection, serverName: "Orchard", onSaved: { _ in }
+        )
+        window.rootViewController = UINavigationController(rootViewController: form)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { button("agent.nativeEdit.hostTools", in: form) != nil })
+        for row in ["model", "thinking", "hostPlaces", "chatStyle", "mayStart"] {
+            #expect(button("agent.nativeEdit.\(row)", in: form) != nil, "\(row)")
+        }
+        for row in ["promptMode", "useServerModel", "plugins", "mcpServers", "skills", "requiredRuntime", "addFallbackModel"] {
+            #expect(button("agent.nativeEdit.\(row)", in: form) == nil, "\(row)")
+        }
     }
 
     // MARK: - Start

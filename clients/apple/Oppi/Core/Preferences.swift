@@ -562,6 +562,11 @@ extension AgentChatStyle {
         }
     }
 
+    /// The name of an Agent's style; nil follows the app's Style setting, which it names.
+    static func label(_ style: Self?) -> String {
+        style?.label ?? "Settings (\(AppPreferences.ChatDisplay.style.label))"
+    }
+
     /// Chat folds each turn's tool calls and thinking into one pill; Full keeps
     /// every row in the transcript.
     var foldsWork: Bool { self == .chat }

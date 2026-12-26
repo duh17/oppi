@@ -1,11 +1,8 @@
 // Sessions started by name, by a person and by an agent, seen in the requests a model really got.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { person } from "@earendil-works/pi-roam/v1/testing";
 import { whereOf } from "../list.ts";
 import { webp } from "./orchard.ts";
@@ -36,10 +33,10 @@ describe("a person's start", () => {
   });
 
   it("names a lasting one after its agent alone, however it begins", async () => {
-    r.write({ foreman: { entry: { lasting: true } } });
+    await r.write({ foreman: { lasting: true } });
     const session = await r.start("foreman", desk, "", { about: "What is new?" });
     assert.equal((await r.sessions(desk)).find(({ workspace }) => workspace === session)!.name, "Foreman");
-    r.write();
+    await r.write();
   });
 
   it("is one session for one request, also twice at once, and never another one's", async () => {
@@ -73,47 +70,44 @@ describe("a person's start", () => {
     await assert.rejects(r.page((agents, ctx) => agents.start({ agent: "taster", project: orchard, request: "b" }, ctx), ben, orchard), /isn't offered any more/);
     await r.place(orchard, (place, ctx) => place.setRole({ party: { kind: "person", person: ben.person }, role: "editor" }, ctx));
     const { agents } = await r.list(ben, orchard);
-    assert.deepEqual(agents.map(({ name, projects, instructions, file }) => [name, projects.map((each) => each.name), instructions, file]), ["Foreman", "Grower", "Picker", "Taster"].map((name) => [name, ["Orchard"], null, null]));
+    assert.deepEqual(agents.map(({ name, projects, instructions, changed }) => [name, projects.map((each) => each.name), instructions, changed]), ["Foreman", "Grower", "Picker", "Taster"].map((name) => [name, ["Orchard"], null, null]));
     assert.equal((await r.sessions(orchard)).length, before);
   });
 
   it("tells somebody who may not see an agent nothing but that there is none", async () => {
     const eve = await person(r.server, { name: "Eve", in: [orchard as never], role: "editor" } as never, context);
-    r.write({ taster: { entry: { worksIn: [join(r.dir, "Desk")], picture: "taster.webp" } }, picker: { file: { capabilities: {} } } });
+    await r.write({ taster: { projects: [desk], picture: webp(8, 1) }, picker: { away: true } });
     assert.deepEqual((await r.list(eve, orchard)).agents.map(({ id }) => id), ["foreman", "grower"]);
     const words = (agent: string) => r.page((agents, ctx) => agents.start({ agent, project: orchard, request: "e" }, ctx), eve, orchard).then(() => "started", (error: Error) => error.message);
     const unknown = await words("nobody");
     assert.match(unknown, /isn't offered any more/);
     for (const unseen of ["taster", "picker", "hermit"]) assert.equal(await words(unseen), unknown);
-    r.write();
+    await r.write();
   });
 
-  it("goes only where the agent's entry lets it work, by the project's folder", async () => {
-    r.write({ taster: { entry: { worksIn: [join(r.dir, "Orchard")] } } });
+  it("goes only where the agent works", async () => {
+    await r.write({ taster: { projects: [orchard] } });
     await assert.rejects(r.start("taster", desk), /Taster doesn't work in this project/);
     await r.start("taster", orchard, "");
     const [taster] = (await r.list()).agents.filter(({ id }) => id === "taster");
     assert.deepEqual([taster!.worksIn, taster!.projects.map(({ name }) => name)], ["Orchard", ["Orchard"]]);
-    r.write();
+    await r.write();
   });
 
   it("never takes another model than the agent's, and says which one is missing", async () => {
-    r.write({ taster: { file: { sessionDefaults: { model: "orchard/plum", thinkingLevel: "low" } } } });
+    await r.write({ taster: { model: "orchard/plum", thinking: "low" } });
     const before = (await r.sessions(orchard)).length;
     await assert.rejects(r.start("taster", orchard), /Taster runs on orchard\/plum, which isn't offered there/);
     assert.equal((await r.sessions(orchard)).length, before);
-    r.write();
+    await r.write();
   });
 });
 
 describe("the list", () => {
   it("says of each agent what a person has to know, and gives its picture", async () => {
-    mkdirSync(join(r.folder, "pictures"), { recursive: true });
-    writeFileSync(join(r.folder, "pictures/grower.webp"), webp(64, 3));
-    r.write({ grower: { entry: { picture: "grower.webp" } } });
-    const { agents, problem } = await r.list();
+    await r.write({ grower: { picture: webp(64, 3) } });
+    const { agents } = await r.list();
     const grower = agents.find(({ id }) => id === "grower")!;
-    assert.equal(problem, null);
     assert.deepEqual([grower.model, grower.thinking, grower.mayStart.map(({ name }) => name), grower.worksIn, grower.cant], ["Pear", "Low thinking", ["Picker", "Taster"], "Every project outside a closed one", null]);
     assert.match(grower.instructions!, /ROLE-GROWER/);
     assert.deepEqual(agents.map(({ limits }) => limits !== null), [false, false, true, false]);
@@ -123,40 +117,22 @@ describe("the list", () => {
     await assert.rejects(r.page((held, ctx) => held.picture({ agent: "picker" }, ctx)), /no such picture/);
   });
 
-  it("says of one without a project that it works only in its folder, by the name in its file, and what helps", async () => {
-    const said = async (worksIn: string[]) => {
-      r.write({ picker: { entry: { worksIn } } });
-      const { worksIn: where, projects, cant } = (await r.list()).agents.find(({ id }) => id === "picker")!;
-      assert.deepEqual(projects, []);
-      return [where, cant];
-    };
-    const one = ["~/beds/north (none of your projects)", "It works only in ~/beds/north. None of your projects has this folder: make a project with it."];
-    assert.deepEqual(await said(["~/beds/north"]), one);
-    assert.deepEqual(await said([join(homedir(), "beds/north")]), one);
-    assert.deepEqual(await said([homedir()]), ["~ (none of your projects)", "It works only in ~. None of your projects has this folder: make a project with it."]);
-    // Beside the home folder, not in it.
-    assert.deepEqual(await said([`${homedir()}-old/beds`]), [`${homedir()}-old/beds (none of your projects)`, `It works only in ${homedir()}-old/beds. None of your projects has this folder: make a project with it.`]);
-    assert.deepEqual(await said(["~/beds/north", "/srv/beds"]), ["~/beds/north and 1 more folder (none of your projects)", "It works only in ~/beds/north and 1 more folder. None of your projects has one of them: make a project with one."]);
-    assert.deepEqual(await said(["/srv/beds", "~/beds/north", "~/beds/south"]), ["/srv/beds and 2 more folders (none of your projects)", "It works only in /srv/beds and 2 more folders. None of your projects has one of them: make a project with one."]);
-    r.write();
-  });
-
   // Pi Roam lets an Admin of Global into every project, so no real person gets here: only the words are asked.
-  it("names a project its reader sees but may not start in, and no folder to one who may not read the agent's file", () => {
-    const picker = { name: "Picker", worksIn: ["~/beds/north", "/srv/beds"] };
-    assert.deepEqual(whereOf(picker, ["Shed"], true), { worksIn: "Shed", noProject: "It works only in Shed, and you may not start sessions there: that takes the role Editor in the project." });
+  it("names the projects its reader sees but may not start in, and what helps where there is none", () => {
+    const picker = { name: "Picker", worksIn: ["a" as WorkspaceId] };
     const today = "There is no project you may start Picker in.";
-    assert.deepEqual(whereOf(picker, [], false), { worksIn: "None of your projects", noProject: today });
-    assert.deepEqual(whereOf(picker, ["Shed"], false), { worksIn: "Shed", noProject: today });
+    assert.deepEqual(whereOf(picker, ["Shed"], true), { worksIn: "Shed", noProject: "It works only in Shed, and you may not start sessions there: that takes the role Editor in the project." });
+    assert.deepEqual(whereOf(picker, [], true), { worksIn: "None of your projects", noProject: "None of the projects it works in is here. Choose others for it." });
+    assert.deepEqual([whereOf(picker, [], false).noProject, whereOf(picker, ["Shed"], false).noProject], [today, today]);
     assert.deepEqual(whereOf({ ...picker, worksIn: "everywhere" }, [], true), { worksIn: "Every project outside a closed one", noProject: today });
   });
 
-  it("tells an open page of a changed file; a session at work keeps what it began with, and the next one has the new", async () => {
+  it("tells an open page of a change; a session at work keeps what it began with, and the next one has the new", async () => {
     const session = await r.start("picker", orchard, "before-change");
     await r.first("before-change");
     const revision = () => r.page(async (agents) => agents.revision.value as string);
     const before = await revision();
-    r.write({ picker: { role: "ROLE-CHANGED", file: { sessionDefaults: { model: "orchard/pear", thinkingLevel: "low" } } } });
+    await r.write({ picker: { role: "ROLE-CHANGED", model: "orchard/pear", thinking: "low" } });
     await eventually("another revision", async () => (await revision()) !== before);
     await r.say(session, "go on");
     const old = await eventually("its next request", () => r.model.of("before-change").find(({ messages }) => messages.at(-1)!.includes("go on")));
@@ -164,9 +140,7 @@ describe("the list", () => {
     await r.start("picker", orchard, "after-change");
     const fresh = await r.first("after-change");
     assert.deepEqual([fresh.model, fresh.thinking, rolesIn(fresh)], ["pear", "low", ["ROLE-CHANGED"]]);
-    writeFileSync(join(r.folder, "agents/picker.json"), "{");
-    await assert.rejects(r.start("picker", orchard), /can't start\. Its file is no valid JSON/);
-    r.write();
+    await r.write();
   });
 });
 
@@ -214,14 +188,14 @@ describe("an agent's start", () => {
     const vault = await r.closed("Vault");
     await r.editor(vault, foreman);
     assert.match((await r.run(foreman, starting("Grower", vault, { task: "never-in" }))).refused, /One of the two projects is closed/);
-    r.write({ foreman: { entry: { worksIn: [join(r.dir, "Vault")] } }, grower: { entry: { worksIn: [join(r.dir, "Vault"), join(r.dir, "Orchard")] } } });
+    await r.write({ foreman: { projects: [vault] }, grower: { projects: [vault, orchard] } });
     const inside = await r.start("foreman", vault, "inside-begins");
     for (const project of [orchard, vault]) await r.editor(project, inside);
     assert.match((await r.run(inside, starting("Grower", orchard, { task: "never-out" }))).refused, /One of the two projects is closed/);
     // Within it, it may.
     assert.equal(typeof (await r.run(inside, starting("Grower", vault, { task: "stays-in" }))).session, "string");
     assert.deepEqual(rolesIn(await r.first("stays-in")), ["ROLE-GROWER"]);
-    r.write();
+    await r.write();
     // “everywhere” isn't there.
     await assert.rejects(r.start("grower", vault), /outside a closed one/);
     assert.equal(r.model.asked.filter(({ raw }) => /never-(in|out)/.test(raw) && /ROLE-GROWER/.test(raw)).length, 0);

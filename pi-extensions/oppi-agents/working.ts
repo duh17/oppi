@@ -4,9 +4,9 @@ import { type Ctx, callerKeyOf, type EpochMs, type PiRoamPrincipal, RequestInbox
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import type { SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
 import type { Work, WorkState } from "./contract.ts";
-import type { Read } from "./folder.ts";
 import { agentOf, inRoam, isForbidden } from "./places.ts";
 import { isBusy } from "./reports.ts";
+import type { Read } from "./saved.ts";
 import type { ReportRow, StartRow } from "./store.ts";
 
 /** One that is done or was stopped leaves the list after this. */

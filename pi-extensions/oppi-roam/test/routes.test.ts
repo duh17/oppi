@@ -127,7 +127,7 @@ it("lets nobody in without a phone's token", async () => {
 it("shows a handler nothing that leads to the phone's token", async () => {
   const { status, json, text } = await ask("POST", "/shelf/snoop", { body: "no JSON" });
   assert.equal(status, 200);
-  assert.deepEqual(json.given, ["json", "method", "params", "path", "query", "requireAllowed"]);
+  assert.deepEqual(json.given, ["bytes", "json", "method", "params", "path", "query", "requireAllowed"]);
   assert.match(json.error, /no JSON/);
   // It did look: at the request, and at who asks.
   for (const seen of ["/shelf/snoop", ann.name]) assert.ok(json.texts.includes(seen), seen);
@@ -296,16 +296,16 @@ it("tells an open app when a part comes or goes, once each, and nothing of a plu
   }
 });
 
-it("offers Agents, to show and start only, while a plugin serves them, with their pictures, and none otherwise", async () => {
+it("offers Agents, and to change them, while a plugin serves that, with their pictures, and none otherwise", async () => {
   const { plugins } = (await pi.server.host.registry(ServerRuntime, context)).value;
   const offered = async () => {
     const { capabilities } = (await get("/server/info")).json;
-    return [capabilities.readOnlyAgents, capabilities.surfaces.agents];
+    return [capabilities.readOnlyAgents, capabilities.surfaces.agents, capabilities.agentEditor];
   };
   const picture = `/icon-assets/ia_${createHash("sha256").update(Buffer.concat([Buffer.from("RIFF\x04\0\0\0WEBP", "latin1"), Buffer.from("rose")])).digest("base64url")}`;
   // The app's schedule editor asks for them wherever it is.
   const nobody = async () => {
-    assert.deepEqual(await offered(), [undefined, false]);
+    assert.deepEqual(await offered(), [undefined, false, undefined]);
     assert.deepEqual((await get("/agents")).json, { agents: [] });
     for (const path of ["/agents/gardener", picture]) assert.deepEqual([(await get(path)).status, (await get(path)).json], [404, { error: "Not found" }]);
   };
@@ -313,7 +313,11 @@ it("offers Agents, to show and start only, while a plugin serves them, with thei
   cpSync(join(import.meta.dirname, "plugins/crew"), join(pi.server.userRoot, "crew"), { recursive: true });
   await pi.server.apply(context);
   await until("the agents", async () => (await offered())[0]);
-  assert.deepEqual(await offered(), [{ version: 1 }, false]);
+  assert.deepEqual(await offered(), [{ version: 1 }, false, { version: 1 }]);
+  const conflict = await ask("PATCH", "/agents/gardener", { body: "{}" });
+  assert.deepEqual([conflict.status, conflict.json], [409, { error: "Ann changed it first.", code: "AGENT_VERSION_CONFLICT" }]);
+  assert.deepEqual((await ask("PUT", "/agents/gardener/icon", { body: "a pear" })).json, { length: 6 });
+  assert.equal((await ask("PUT", "/agents/gardener/icon", { body: "a pear too many" })).status, 400);
   assert.deepEqual((await get("/agents?draws=readOnlyAgents")).json, { agents: [{ id: "gardener" }] });
   // An app from before it knew them would start plain Pi in their place.
   for (const path of ["/agents", "/agents?includeArchived=true", "/agents?draws=icon"]) assert.deepEqual((await get(path)).json, { agents: [] });

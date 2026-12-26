@@ -9,8 +9,8 @@ import UIKit
 /// sets, in the column a session row uses (`SessionRowIdentity`), so this list
 /// shows how an Agent's icon really looks in the session list.
 ///
-/// Where the app changes no Agents (`ServerConnection.changesAgents`) the list is the saved Agents
-/// alone: no Pi, no composer, no versions.
+/// Where the server says itself what an Agent is (`ServerConnection.changesAgents` is false) the list is the
+/// saved Agents alone: no Pi, no composer, no versions, and "+" for who may make one.
 ///
 /// A `ListScreenController`: the base owns the list, the loading and failure
 /// row, and the load on appearance and pull to refresh. This page keeps its
@@ -33,7 +33,17 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         didSet { setNeedsUpdateProperties() }
     }
 
-    /// What the server says is wrong with the Agents' files.
+    private var mayMake = false {
+        didSet { setNeedsUpdateProperties() }
+    }
+    private lazy var makeItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.makeAgent() })
+        item.accessibilityLabel = String(localized: "New Agent")
+        item.accessibilityIdentifier = "agents.make"
+        return item
+    }()
+
+    /// What the server says is wrong with the Agents.
     private var problem: String? {
         didSet { setNeedsUpdateProperties() }
     }
@@ -105,6 +115,8 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     override func updateProperties() {
         super.updateProperties()
         composer.setHidden(!changesAgents)
+        let makes = mayMake && root.windowConnectionOrStandIn.hasAgentEditor
+        if (navigationItem.rightBarButtonItem === makeItem) != makes { navigationItem.rightBarButtonItem = makes ? makeItem : nil }
     }
 
     override var loadPolicy: LoadPolicy { .eachAppearance }
@@ -123,6 +135,7 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
     override func subjectDidChange() {
         agents = []
         problem = nil
+        mayMake = false
     }
 
     /// The active server's connection: the base reloads the page by itself when it
@@ -167,7 +180,9 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         changesAgents ? nil : .empty(
             title: String(localized: "No Agents Yet"),
             systemImage: IconRole.statusAgentsWorking.appleName,
-            message: problem ?? String(localized: "Agents you may start show here.")
+            message: problem ?? (mayMake
+                ? String(localized: "An Agent is a chat with a role, a model and tools of its own. Tap + to make one.")
+                : String(localized: "Agents you may start show here."))
         )
     }
 
@@ -335,6 +350,10 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         }, from: self)
     }
 
+    private func makeAgent() {
+        AgentNativeEditViewController.present(.new(), from: self, root: root) { [weak self] made in self?.openAgent(made.id) }
+    }
+
     private func agentUpdated(_ updated: StoredAgentDefinition) {
         guard let index = agents.firstIndex(where: { $0.id == updated.id }) else { return }
         agents[index] = AgentDefinitionSummary(
@@ -363,5 +382,6 @@ final class AgentListViewController: ListScreenController<AgentListViewControlle
         guard !Task.isCancelled else { return }
         agents = loaded.agents
         problem = loaded.problem
+        mayMake = loaded.mayMake == true
     }
 }

@@ -12,10 +12,10 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { ROOT_MAIN, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Role } from "./crew.ts";
-import type { Saved as SavedAgent, Thinking } from "./folder.ts";
 import { agentOf, inRoam, isForbidden, isLive, isWrittenIn, modelsAt, networkAt, type Offered, putAway, worksAt } from "./places.ts";
 import { agentsPlugin } from "./plugin.ts";
 import { isRefusal, refusal } from "./refusal.ts";
+import type { SavedAgent, Thinking } from "./saved.ts";
 import { type StartRow, Store } from "./store.ts";
 
 /** Before a start that a stop cut off is looked at again. */
@@ -86,11 +86,10 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       if (model === undefined) throw refusal(`${agent.name} runs on ${agent.model.id}, which isn't offered there. Nothing was started.`);
       return model;
     };
-    /** Refuses where its entry doesn't let it work. */
+    /** Refuses where it doesn't work. */
     const mayWork = async (agent: SavedAgent, project: WorkspaceId, ctx: Ctx) => {
-      if (agent.cant !== null) throw refusal(`${agent.name} can't start. ${agent.cant}`);
       if (!(await asServer((root) => worksAt(agent, project, root), ctx)))
-        throw refusal(agent.worksIn === "everywhere" ? `${agent.name} works in every project outside a closed one, and this one is closed. Nothing was started.` : `${agent.name} doesn't work in this project (“worksIn” in roam.json). Nothing was started.`);
+        throw refusal(agent.worksIn === "everywhere" ? `${agent.name} works in every project outside a closed one, and this one is closed. Nothing was started.` : `${agent.name} doesn't work in this project. Nothing was started.`);
     };
     /** Roam's own fence, which the server passes, so it is asked here; "": agents there reach nobody. */
     const networkOf = (place: WorkspaceId, ctx: Ctx) => asServer(async (root) => (await networkAt(place, root)) ?? "", ctx);
@@ -225,7 +224,7 @@ export function serveStarter(host: FacetHost<PiRoamPrincipal>): void {
       if (other === undefined) throw refusal(`The model ${asked.model} isn't offered here. Nothing was started.`);
       // The task's words go to whoever runs the model: its own provider, the one that has them already, or one the owner wrote down.
       if (other.provider !== own?.provider && other.provider !== runsOn && !agent.otherModels.includes(other.id))
-        throw refusal(`${agent.name} may not run on ${other.id}: its words would go to a provider nobody allowed for it. A model of its own provider or of yours may be named; for this one the owner has to add “${other.id}” to “otherModels” of “${agent.id}” in roam.json. Nothing was started.`);
+        throw refusal(`${agent.name} may not run on ${other.id}: its words would go to a provider nobody allowed for it. A model of its own provider or of yours may be named; for this one its person has to add it to ${agent.name}'s other models, on the page Agents. Nothing was started.`);
       return answer(other, asked.thinking);
     };
 

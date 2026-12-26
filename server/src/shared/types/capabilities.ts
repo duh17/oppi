@@ -173,7 +173,7 @@ export interface PlaceIconsCapability {
  * - `GET /agents` and `GET /agents/{id}` answer as an Oppi server does, with `cant` for one that can't be started: why, in
  *   whole sentences. `launchConstraints.allowedWorkspaceIds` are the places this person may start it in. `version` and the
  *   times mean nothing. The one Agent also has `facts`, the rows of its page in order (`{ title, text?, note?, agents? }`,
- *   `agents` being `{ id, name, icon? }` with pages of their own), and `file` (`{ path, note? }`), where it is changed.
+ *   `agents` being `{ id, name, icon? }` with pages of their own).
  * - `POST /agents/{id}/sessions` takes `{ target: { workspaceId }, overrides: { model?, thinkingLevel? }, about,
  *   idempotencyKey, sharing }` and makes the session without a message: the chat sends the first one. `about` is what the
  *   person wrote, only to name the session. `sharing` is checked for the model it will run on before anything is made. The
@@ -183,6 +183,27 @@ export interface PlaceIconsCapability {
  * @public
  */
 export interface ReadOnlyAgentsCapability {
+  version: 1;
+}
+
+/**
+ * Beside `readOnlyAgents`: the app may also make, change and put away saved Agents (`capabilities.agentEditor`), with the
+ * routes and shapes of an Oppi server as far as they fit. An app from before it goes on showing and starting them.
+ * - `GET /agents` has `mayMake`, and each Agent `mayEdit` and `mayPutAway`, for this person.
+ * - `GET /agents/options`: `{ tools: { id, name }[] }`, what `capabilities.tools` may name.
+ * - `POST /agents` makes one, once for each `idempotencyKey`: sent again, what is sent last counts; `PATCH /agents/{id}?expectedVersion=` changes only what it
+ *   names; both answer as `GET /agents/{id}`. A 409 `AGENT_VERSION_CONFLICT` says who changed it first: without
+ *   `expectedVersion`, or with `?anyway=true` on the POST, the same is written over that.
+ * - They take `name`, `description`, `instructions.text`, `sessionDefaults.model` and `.thinkingLevel`,
+ *   `capabilities.tools` (null: every tool), `launchConstraints.allowedWorkspaceIds` (null: everywhere), `chatStyle`,
+ *   `mayStart` (ids; only with every tool) and `startedAs` (`session` or `subagent`: what another Agent gets by starting
+ *   it). A 400 has words for the person.
+ * - `DELETE /agents/{id}` puts one away. `PUT /agents/{id}/icon` takes a still picture's PNG bytes and `DELETE` takes the
+ *   picture away; both answer `{ icon }`.
+ * Oppi servers have none.
+ * @public
+ */
+export interface AgentEditorCapability {
   version: 1;
 }
 

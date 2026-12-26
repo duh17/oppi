@@ -54,7 +54,7 @@ export type ScheduleAgent = Static<typeof ScheduleAgent>;
 /** An agent as a person picks it: `provider`, the one they were shown. */
 export const Chosen = obj({ id: str({ min: 1, max: 100 }), provider: AgentProvider });
 export type Chosen = Static<typeof Chosen>;
-/** An agent its reader may start in a project now. `model`: as its file has it, `anthropic/claude-…`. */
+/** An agent its reader may start in a project now. `model`: as it is saved, `anthropic/claude-…`. */
 export const OfferedAgent = obj({ id: str(), name: str(), model: str(), provider: AgentProvider });
 export type OfferedAgent = Static<typeof OfferedAgent>;
 /** How a schedule's agent stands now. `cant`: why none of its runs start, in words for a person; "": they do. */

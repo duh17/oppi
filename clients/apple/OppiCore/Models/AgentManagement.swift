@@ -23,6 +23,19 @@ enum AgentChatStyle: String, Codable, CaseIterable, Sendable, Equatable, Identif
     var id: String { rawValue }
 }
 
+/// What another Agent gets by starting this one, where the server says so (`capabilities.agentEditor`).
+enum AgentStartedAs: String, Codable, CaseIterable, Sendable, Equatable {
+    case session
+    case subagent
+}
+
+private extension KeyedDecodingContainer {
+    /// A choice this app doesn't know, from a later server, reads as none: it must not fail the whole list.
+    func decodeKnown<Choice: RawRepresentable>(_ type: Choice.Type, forKey key: Key) throws -> Choice? where Choice.RawValue == String {
+        try decodeIfPresent(String.self, forKey: key).flatMap(Choice.init)
+    }
+}
+
 struct AgentInstructions: Codable, Sendable, Equatable {
     var mode: AgentInstructionMode
     var text: String
@@ -183,6 +196,9 @@ struct AgentDefinition: Codable, Sendable, Equatable {
     var launchConstraints: AgentLaunchConstraints?
     /// How this Agent's chats look; nil follows the app's own Style setting.
     var chatStyle: AgentChatStyle?
+    /// Whom it may start, and what it is when another Agent starts it; only with `capabilities.agentEditor`.
+    var mayStart: [String]?
+    var startedAs: AgentStartedAs?
 
     /// `chatStyle` comes last, after the fields the editor and its callers already name.
     init(
@@ -209,6 +225,7 @@ struct AgentDefinition: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case name, icon, description, instructions, capabilities, context, sessionDefaults, chatStyle, launchConstraints
+        case mayStart, startedAs
     }
 
     init(from decoder: Decoder) throws {
@@ -220,7 +237,9 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         capabilities = try container.decodeIfPresent(AgentCapabilities.self, forKey: .capabilities)
         context = try container.decodeIfPresent(AgentContext.self, forKey: .context)
         sessionDefaults = try container.decodeIfPresent(AgentSessionDefaults.self, forKey: .sessionDefaults)
-        chatStyle = try container.decodeIfPresent(AgentChatStyle.self, forKey: .chatStyle)
+        chatStyle = try container.decodeKnown(AgentChatStyle.self, forKey: .chatStyle)
+        mayStart = try container.decodeIfPresent([String].self, forKey: .mayStart)
+        startedAs = try container.decodeKnown(AgentStartedAs.self, forKey: .startedAs)
         launchConstraints = try container.decodeIfPresent(AgentLaunchConstraints.self, forKey: .launchConstraints)
     }
 
@@ -235,6 +254,8 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         try container.encodeIfPresent(sessionDefaults, forKey: .sessionDefaults)
         try container.encodeIfPresent(chatStyle, forKey: .chatStyle)
         try container.encodeIfPresent(launchConstraints, forKey: .launchConstraints)
+        try container.encodeIfPresent(mayStart, forKey: .mayStart)
+        try container.encodeIfPresent(startedAs, forKey: .startedAs)
     }
 }
 
@@ -253,12 +274,6 @@ struct AgentFact: Codable, Sendable, Equatable {
     var agents: [Mention]?
 }
 
-/// Where such an Agent is changed instead.
-struct AgentSourceFile: Codable, Sendable, Equatable {
-    var path: String
-    var note: String?
-}
-
 struct AgentDefinitionSummary: Identifiable, Sendable, Equatable {
     let id: String
     var name: String
@@ -275,6 +290,8 @@ struct AgentDefinitionSummary: Identifiable, Sendable, Equatable {
     var archivedAt: Date?
     /// Why it can't be started, in a whole sentence.
     var cant: String? = nil
+    /// This person may change it (`capabilities.agentEditor`).
+    var mayEdit: Bool? = nil
 }
 
 struct StoredAgentDefinition: Identifiable, Sendable, Equatable {
@@ -288,15 +305,17 @@ struct StoredAgentDefinition: Identifiable, Sendable, Equatable {
     var createdAt: Date
     var updatedAt: Date
     var archivedAt: Date?
-    /// These three only from a server with `capabilities.readOnlyAgents`.
+    /// These two only from a server with `capabilities.readOnlyAgents`.
     var cant: String? = nil
     var facts: [AgentFact]? = nil
-    var file: AgentSourceFile? = nil
+    /// What this person may do with it (`capabilities.agentEditor`).
+    var mayEdit: Bool? = nil
+    var mayPutAway: Bool? = nil
 }
 
 extension AgentDefinitionSummary: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, icon, description, launchConstraints, sessionDefaults, chatStyle, status, version, createdAt, updatedAt, archivedAt, cant
+        case id, name, icon, description, launchConstraints, sessionDefaults, chatStyle, status, version, createdAt, updatedAt, archivedAt, cant, mayEdit
     }
 
     init(from decoder: Decoder) throws {
@@ -307,13 +326,14 @@ extension AgentDefinitionSummary: Codable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         launchConstraints = try c.decodeIfPresent(AgentLaunchConstraints.self, forKey: .launchConstraints)
         sessionDefaults = try c.decodeIfPresent(AgentSessionDefaults.self, forKey: .sessionDefaults)
-        chatStyle = try c.decodeIfPresent(AgentChatStyle.self, forKey: .chatStyle)
+        chatStyle = try c.decodeKnown(AgentChatStyle.self, forKey: .chatStyle)
         status = try c.decode(AgentDefinitionStatus.self, forKey: .status)
         version = try c.decode(Int.self, forKey: .version)
         createdAt = try c.decodeUnixMilliseconds(forKey: .createdAt)
         updatedAt = try c.decodeUnixMilliseconds(forKey: .updatedAt)
         archivedAt = try c.decodeUnixMillisecondsIfPresent(forKey: .archivedAt)
         cant = try c.decodeIfPresent(String.self, forKey: .cant)
+        mayEdit = try c.decodeIfPresent(Bool.self, forKey: .mayEdit)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -331,12 +351,13 @@ extension AgentDefinitionSummary: Codable {
         try c.encodeUnixMilliseconds(updatedAt, forKey: .updatedAt)
         try c.encodeUnixMillisecondsIfPresent(archivedAt, forKey: .archivedAt)
         try c.encodeIfPresent(cant, forKey: .cant)
+        try c.encodeIfPresent(mayEdit, forKey: .mayEdit)
     }
 }
 
 extension StoredAgentDefinition: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, icon, description, status, version, definition, createdAt, updatedAt, archivedAt, cant, facts, file
+        case id, name, icon, description, status, version, definition, createdAt, updatedAt, archivedAt, cant, facts, mayEdit, mayPutAway
     }
 
     init(from decoder: Decoder) throws {
@@ -353,7 +374,8 @@ extension StoredAgentDefinition: Codable {
         archivedAt = try c.decodeUnixMillisecondsIfPresent(forKey: .archivedAt)
         cant = try c.decodeIfPresent(String.self, forKey: .cant)
         facts = try c.decodeIfPresent([AgentFact].self, forKey: .facts)
-        file = try c.decodeIfPresent(AgentSourceFile.self, forKey: .file)
+        mayEdit = try c.decodeIfPresent(Bool.self, forKey: .mayEdit)
+        mayPutAway = try c.decodeIfPresent(Bool.self, forKey: .mayPutAway)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -370,14 +392,27 @@ extension StoredAgentDefinition: Codable {
         try c.encodeUnixMillisecondsIfPresent(archivedAt, forKey: .archivedAt)
         try c.encodeIfPresent(cant, forKey: .cant)
         try c.encodeIfPresent(facts, forKey: .facts)
-        try c.encodeIfPresent(file, forKey: .file)
+        try c.encodeIfPresent(mayEdit, forKey: .mayEdit)
+        try c.encodeIfPresent(mayPutAway, forKey: .mayPutAway)
     }
 }
 
 struct AgentListResponse: Decodable, Sendable, Equatable {
     let agents: [AgentDefinitionSummary]
-    /// What is wrong with the Agents' files, in the server's words; only with `capabilities.readOnlyAgents`.
+    /// What is wrong with the Agents, in the server's words; only with `capabilities.readOnlyAgents`.
     var problem: String? = nil
+    /// This person may make one (`capabilities.agentEditor`).
+    var mayMake: Bool? = nil
+}
+
+/// What `capabilities.tools` of an Agent may name on a server with `capabilities.agentEditor`.
+struct AgentEditorOptions: Decodable, Sendable, Equatable {
+    struct Tool: Decodable, Sendable, Equatable {
+        let id: String
+        let name: String
+    }
+
+    var tools: [Tool]
 }
 
 struct AgentResponse: Decodable, Sendable, Equatable {
