@@ -127,6 +127,36 @@ struct PlaceSessionListTests {
         })
     }
 
+    /// A subagent is a row of its own only on a server without places, folded under its lead there.
+    @Test("All Sessions draws no thread on a server with places, and Session Rows offers nothing for one", arguments: [true, false])
+    func threads(hasPlaces: Bool) async throws {
+        let scope = TestURLProtocol.routeScope { try mockJSONResponse(status: 404, json: "{}", for: $0) }
+        defer { scope.end() }
+        let (root, connection) = try await root()
+        if !hasPlaces { connection.serverCapabilities?.places = nil }
+        let mark = hasPlaces ? #","mark":"working""# : ""
+        for more in [mark, mark + #","parentSessionId":"Lead""#] {
+            connection.sessionStore.upsert(try Self.session(more == mark ? "Lead" : "Lead.2", at: 4000, status: "busy", more))
+        }
+        let list = SessionInboxViewController(root: root)
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        window.rootViewController = UINavigationController(rootViewController: list)
+        window.makeKeyAndVisible()
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            window.layoutIfNeeded()
+            return Self.labels(in: list.view).contains("Lead")
+        })
+        func strips(in view: UIView) -> Int {
+            (view is SessionThreadStripView && !view.isHidden ? 1 : 0) + view.subviews.map(strips).reduce(0, +)
+        }
+        #expect(strips(in: list.view) == (hasPlaces ? 0 : 1))
+        #expect(!Self.labels(in: list.view).contains("Lead.2"))
+
+        let settings = SessionRowDisplayEditorViewController(root: root)
+        #expect(settings.sections().contains { $0.id == .thread } == !hasPlaces)
+    }
+
     /// The whole way: opened before, archived in the list, found by a word said in it, tapped.
     @Test("An archived chat opened from its search hit has the name the hit gave it")
     func anArchivedChatFoundBySearchKeepsItsName() async throws {

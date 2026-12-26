@@ -363,8 +363,7 @@ final class SessionStore {
         if var projection = serverListProjectionSessions[activeServerKey],
            projection.contains(where: { $0.id == session.id }) {
             _ = merge(session, into: &projection)
-            projection.removeAll { $0.id == session.id && $0.isUnlisted }
-            serverListProjectionSessions[activeServerKey] = projection
+            setListProjection(projection)
         }
 
         return true
@@ -502,7 +501,7 @@ final class SessionStore {
             serverSessions[key] = nextBacking
         }
         if didMutateProjection {
-            serverListProjectionSessions[key] = nextProjection
+            setListProjection(nextProjection)
         }
         pruneListAttentionCounts(key: key, keepingSessionIds: Set(nextProjection.map(\.id)))
         return true
@@ -576,7 +575,7 @@ final class SessionStore {
         )
 
         if nextProjection != currentProjection {
-            serverListProjectionSessions[activeServerKey] = nextProjection
+            setListProjection(nextProjection)
         }
 
         let didPruneAttention = pruneListAttentionCounts(
@@ -758,22 +757,23 @@ final class SessionStore {
         var listChanged = false
         var added: [Session] = []
         for row in backing where changedIds.contains(row.id) {
-            // Kept for its chat and its state; the server shows it inside its parent, not as a row.
-            if row.isUnlisted {
-                let count = projection.count
-                projection.removeAll { $0.id == row.id }
-                listChanged = listChanged || projection.count != count
-            } else if let index = projection.firstIndex(where: { $0.id == row.id }) {
+            if let index = projection.firstIndex(where: { $0.id == row.id }) {
                 listChanged = listChanged || SessionSummary(from: projection[index]) != SessionSummary(from: row)
                 projection[index] = row
-            } else {
+            } else if !row.isUnlisted {
                 added.append(row)
             }
         }
         guard listChanged || !added.isEmpty else { return true }
         projection.insert(contentsOf: added, at: 0)
-        serverListProjectionSessions[key] = projection
+        setListProjection(projection)
         return true
+    }
+
+    /// The active server's rows. The one way sessions come into its lists: an unlisted one stays in the
+    /// backing store, for its chat and its state.
+    private func setListProjection(_ rows: [Session]) {
+        serverListProjectionSessions[activeServerKey] = rows.filter { !$0.isUnlisted }
     }
 
     private func merge(
@@ -851,7 +851,7 @@ final class SessionStore {
     private func replaceActiveSessions(_ list: [Session]) {
         let key = activeServerKey
         serverSessions[key] = list
-        serverListProjectionSessions[key] = list.filter { !$0.isUnlisted }
+        setListProjection(list)
         pruneListAttentionCounts(key: key, keepingSessionIds: Set(list.map(\.id)))
     }
 
@@ -931,7 +931,8 @@ final class SessionStore {
         if merged.parentSessionId == nil {
             merged.parentSessionId = existing.parentSessionId
         }
-        if existing.isUnlisted { merged.isUnlisted = true }
+        // Nor one that says no mark make a row of a subagent.
+        if existing.isUnlisted, merged.standing == nil { merged.standing = existing.standing }
         if let incomingLaunch = merged.launch {
             merged.launch = SessionLaunchMetadata(
                 agentId: incomingLaunch.agentId ?? existing.launch?.agentId,

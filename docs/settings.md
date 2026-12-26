@@ -23,7 +23,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, **Monospaced Messages** |
 | **Editor** | [Code editor](viewers.md#edit-files): keybindings (Vim), indentation, wrapping, **Auto-Save**, **Customize Keys**, **Reader Bar** |
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
-| **Session Rows** | Row details, icon size, **Agent Summary** thread strip, and **Row Detail** (what a lead's compact rows show) |
+| **Session Rows** | Row details and icon size. With an Oppi server also **Agent Summary** (the thread strip) and **Row Detail** (what a lead's compact rows show); Pi Roam's lists have no threads |
 | **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
 | **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device**, **Server**, or your own **Dictation Server**), **Words**, **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |

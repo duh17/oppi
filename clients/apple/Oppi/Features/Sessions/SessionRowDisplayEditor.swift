@@ -218,6 +218,10 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
         usesLoaded ? (loaded ?? sample) : sample
     }
 
+    /// Only a server without places (`ServerConnection.hasPlaces`) lists threads: with none paired, nothing
+    /// here says anything of them.
+    private var listsThreads: Bool { root.coordinator.connections.values.contains { !$0.hasPlaces } }
+
     init(root: AppRootEnvironment) {
         self.root = root
         super.init(
@@ -276,7 +280,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
             themeID: themeID,
             iconAssetCache: root.windowConnectionOrStandIn.iconAssetCache
         )
-        if let thread = subject.thread {
+        if listsThreads, let thread = subject.thread {
             previewSlot.isHidden = false
             previewStrip.apply(
                 SessionThreadStripView.Content(rollup: thread.rollup, askCounts: thread.askCounts),
@@ -287,7 +291,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
         } else {
             previewSlot.isHidden = true
         }
-        if usesLoaded, subject.thread == nil {
+        if usesLoaded, listsThreads, subject.thread == nil {
             previewNote.text = String(localized: "This session has no child sessions, so thread options do not show here.")
         } else if !usesLoaded {
             previewNote.text = String(localized: "Not your sessions. Nothing is fetched or opened for this preview.")
@@ -381,14 +385,14 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
                 footer: String(localized: "Details keep this order. Title, status, questions, Incognito, workspace, and search matches always show."),
                 items: [.model, .time, .context, .cost, .files, .compactions].map(Item.toggle)
             ),
+        ] + (listsThreads ? [
             ListSection(
                 .thread,
                 header: String(localized: "Thread Rows"),
                 footer: String(localized: "The Thread control, a child's question, who is working, the status dots, and the status counts always show. Cost in the Thread row follows Cost above.") + " " + (SettingsCatalog.sessionRowDetail.copy.footer ?? ""),
                 items: [.toggle(.agentSummary), .rowDetail]
             ),
-            ListSection(.restore, items: [.restore]),
-        ]
+        ] : []) + [ListSection(.restore, items: [.restore])]
     }
 
     /// Only the two groups that carry a name show a heading.

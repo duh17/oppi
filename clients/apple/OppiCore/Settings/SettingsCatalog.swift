@@ -234,7 +234,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.Appearance.sessionIconSizeDefault,
         copy: SettingCopy(
             title: String(localized: "Icon Size"),
-            footer: String(localized: "Sizes the icon in the session list and the Agents list: Small draws it on a 32 pt circle, Medium 44 pt, and Large 56 pt. A larger icon takes a wider column, so titles start further in and a thread's children indent further; an Agent's row grows only as tall as its icon needs.")
+            footer: String(localized: "Sizes the icon in the session list and the Agents list: Small draws it on a 32 pt circle, Medium 44 pt, and Large 56 pt. A larger icon takes a wider column, so titles start further in; an Agent's row grows only as tall as its icon needs.")
         )
     )
 

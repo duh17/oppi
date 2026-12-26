@@ -331,7 +331,7 @@ struct ScheduleCalendarAgenda: Sendable {
         self.schedules = schedules
         let knowsCosts = !live.values.contains { $0.standing != nil } && !response.entries.contains { entry in
             guard let session = entry.run?.session else { return false }
-            return session.cost == nil || session.standing != nil || session.descendants.contains { $0.standing != nil }
+            return session.cost == nil || session.standing != nil
         }
         self.knowsCosts = knowsCosts
         var seen = Set<String>()
@@ -348,7 +348,7 @@ struct ScheduleCalendarAgenda: Sendable {
                 runError: existing ? nil : run?.error,
                 unchangedSinceRead: loaded != nil && served.flatMap { asRead[$0.id] } == loaded
             )
-            let subagents = Subagents(sessions: (served?.descendants ?? []).map { listed in
+            let subagents = Subagents(sessions: (served?.descendants ?? []).filter { !$0.isUnlisted }.map { listed in
                 guard var row = live[listed.id] else { return listed }
                 if row.cost == 0, !knowsCosts { row.cost = listed.cost }
                 return row

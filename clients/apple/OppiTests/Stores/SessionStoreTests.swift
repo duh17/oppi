@@ -45,44 +45,52 @@ struct SessionStorePartitioningTests {
         #expect(store.session(id: "child")?.status == .busy)
     }
 
-    /// A subagent the server shows inside its session: opening its chat gives the app its record and then
-    /// its summaries. The chat has them, and the list gets no row.
-    @Test func anUnlistedSessionIsFollowedWithoutARow() throws {
-        let store = SessionStore()
-        store.switchServer(to: "srv1")
-        store.upsertManySummaries([SessionSummary(from: makeTestSession(id: "lead", workspaceId: "w1", status: .busy))])
-        let json = Data(#"{"id":"lead.2","workspaceId":"w1","parentSessionId":"lead","unlisted":true,"status":"busy","createdAt":0,"lastActivity":1000,"messageCount":1,"tokens":{"input":0,"output":0},"cost":0}"#.utf8)
-        let worker = try JSONDecoder().decode(Session.self, from: json)
-        let summary = try JSONDecoder().decode(SessionSummary.self, from: JSONEncoder().encode(SessionSummary(from: worker)))
-
-        store.upsert(worker)
-        store.applySummary(summary)
-        #expect(store.session(id: "lead.2")?.status == .busy)
-
-        // A sparse update must not make a row of it.
-        store.upsert(makeTestSession(id: "lead.2", workspaceId: "w1", status: .ready))
-        #expect(store.session(id: "lead.2")?.status == .ready)
-        #expect(store.listProjectionSessions.map(\.id) == ["lead"])
-
-        // Nor a whole new set of sessions, as a cached list gives.
-        store.sessions = store.sessions
-        #expect(store.session(id: "lead.2") != nil)
-        #expect(store.listProjectionSessions.map(\.id) == ["lead"])
-    }
-
-    /// A row from before the server said so goes as soon as it does, whichever way the record comes.
-    @Test func aRowLeavesOnceItsSessionIsUnlisted() {
-        for caches in [true, false] {
+    /// A record can come any of these ways: a chat opened, a change told, a search hit, the saved list, a refresh.
+    @Test(arguments: [true, false])
+    func aSubagentIsNoRowWhereTheServerMarksItsSessions(marks: Bool) throws {
+        func session(_ id: String, _ more: String) throws -> Session {
+            let json = #"{"id":"\#(id)","workspaceId":"w1","status":"busy"\#(marks ? #","mark":"working""# : "")\#(more),"createdAt":0,"lastActivity":1000,"messageCount":1,"tokens":{"input":0,"output":0},"cost":0}"#
+            return try JSONDecoder().decode(Session.self, from: Data(json.utf8))
+        }
+        let lead = try session("lead", "")
+        let worker = try session("lead.2", #","parentSessionId":"lead""#)
+        // As the saved list keeps it.
+        let saved = try JSONDecoder().decode([Session].self, from: JSONEncoder().encode([lead, worker]))
+        let ways: [(SessionStore) -> Void] = [
+            { $0.upsert(worker) },
+            { $0.applySummary(SessionSummary(from: worker)) },
+            { $0.applyServerSnapshot(saved) },
+            { $0.applyRecentWorkspaceSummaries(workspaceIds: ["w1"], summaries: saved.map { SessionSummary(from: $0) }) },
+            { $0.applyRecentWorkspaceSummaryProjection(workspaceIds: ["w1"], summaries: saved.map { SessionSummary(from: $0) }) },
+        ]
+        for (index, way) in ways.enumerated() {
             let store = SessionStore()
             store.switchServer(to: "srv1")
-            var worker = makeTestSession(id: "lead.2", workspaceId: "w1", status: .busy)
-            store.upsert(worker)
-            #expect(store.listProjectionSessions.count == 1)
-            worker.isUnlisted = true
-            _ = caches ? store.cacheSessionForNavigation(worker) : store.upsert(worker)
-            #expect(store.session(id: "lead.2")?.isUnlisted == true)
-            #expect(store.listProjectionSessions.isEmpty)
+            store.upsert(lead)
+            way(store)
+            #expect(store.session(id: "lead.2")?.status == .busy, "\(index): its chat and state are kept")
+            #expect(Set(store.listProjectionSessions.map(\.id)) == (marks ? ["lead"] : ["lead", "lead.2"]), "\(index)")
+            guard marks else { continue }
+
+            // Nor does one that says neither mark nor parent make a row of it, or a search hit.
+            store.upsert(makeTestSession(id: "lead.2", workspaceId: "w1", status: .ready))
+            store.cacheSessionForNavigation(worker)
+            #expect(store.listProjectionSessions.map(\.id) == ["lead"], "\(index)")
         }
+    }
+
+    /// A row from before the server marked its sessions goes with the first record that says so.
+    @Test(arguments: [true, false]) func aRowLeavesOnceTheServerMarksIt(caches: Bool) {
+        let store = SessionStore()
+        store.switchServer(to: "srv1")
+        var worker = makeTestSession(id: "lead.2", workspaceId: "w1", status: .busy)
+        store.upsert(worker)
+        #expect(store.listProjectionSessions.count == 1)
+        worker.parentSessionId = "lead"
+        worker.standing = SessionStanding(mark: nil)
+        _ = caches ? store.cacheSessionForNavigation(worker) : store.upsert(worker)
+        #expect(store.session(id: "lead.2") != nil)
+        #expect(store.listProjectionSessions.isEmpty)
     }
 
     @Test func sessionsForSpecificServer() {

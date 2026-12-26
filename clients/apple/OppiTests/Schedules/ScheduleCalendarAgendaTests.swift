@@ -261,6 +261,16 @@ struct ScheduleCalendarAgendaTests {
         #expect(strip.text == "2 stopped")
     }
 
+    @Test("a server that marks its sessions gets no strip of a run's subagents")
+    func noStripWhereSessionsAreMarked() throws {
+        var response = try Self.response()
+        let index = try #require(response.entries.firstIndex { $0.run?.id == "run-night" })
+        var children = try #require(response.entries[index].run?.session?.descendants)
+        for child in children.indices { children[child].standing = SessionStanding(mark: nil) }
+        response.entries[index].run?.session?.descendants = children
+        #expect(ScheduleCalendarAgenda(response: response).items.first { $0.runId == "run-night" }?.subagents.isEmpty == true)
+    }
+
     @Test("a night cluster adds its runs' subagents; a send into an existing session gets none")
     func clusterAndSendsCountSubagentsOnce() throws {
         var response = try Self.response()

@@ -193,7 +193,8 @@ async function readSession(id: string, { places, waiting, needing, newest, rowsI
       workspaceId: parent,
       workspaceName: places.get(parent)?.title ?? "",
       parentSessionId: target.session,
-      // Its session shows it (`oppi.subagents`), as in Pi Roam: no row in the app's lists.
+      // Its session shows it (`oppi.subagents`), as in Pi Roam: no row in the app's lists. The app goes by a `mark` beside
+      // `parentSessionId`; build 67 only by this.
       unlisted: true,
       name,
       ...subagentState(row, asking),

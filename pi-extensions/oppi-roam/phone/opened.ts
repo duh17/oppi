@@ -1,4 +1,4 @@
-// Subagents whose chat the app opened. It gives them no row in its lists (`unlisted`), but keeps each as this plugin last
+// Subagents whose chat the app opened. It gives them no row in its lists, but keeps each as this plugin last
 // told it, for its Live Activity and the screen it holds awake: so its event stream goes on telling of these.
 
 import { type Ctx, reportError, type SignInId } from "@earendil-works/pi-roam/v1";
