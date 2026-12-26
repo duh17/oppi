@@ -7,6 +7,9 @@ let reviewLineNumberAttributeKey = NSAttributedString.Key("oppiReviewLineNumber"
 /// Attribute key marking the code/text column inside a rendered diff row.
 let diffCodeColumnAttributeKey = NSAttributedString.Key("oppiDiffCodeColumn")
 
+/// Attribute key on a diff row with room below it, for the comments on it: the row's place among the diff's lines.
+let diffRoomAttributeKey = NSAttributedString.Key("oppiDiffRoom")
+
 /// Builds the attributed string for a unified diff from structured hunks.
 ///
 /// Architecture: two main phases:
@@ -568,6 +571,8 @@ enum DiffAttributedStringBuilder {
             let renderedLineCount: Int
             let widestUTF16ColumnCount: Int
             fileprivate let numberDigits: Int
+            /// Its rows' places among the diff's lines, all hunks counted through.
+            let lines: Range<Int>
         }
 
         let id: UUID
@@ -685,15 +690,19 @@ enum DiffAttributedStringBuilder {
         var currentBytes = 0
         var currentUTF16 = 0
         var currentWidest = 0
+        var firstLine = 0
 
         func flush() {
             guard !currentEntries.isEmpty else { return }
+            let lines = firstLine..<firstLine + currentEntries.count { if case .row = $0 { true } else { false } }
+            firstLine = lines.upperBound
             chunks.append(ChunkIndex.Chunk(
                 entries: currentEntries,
                 renderedUTF16Count: currentUTF16,
                 renderedLineCount: currentLines,
                 widestUTF16ColumnCount: currentWidest,
-                numberDigits: numberDigits
+                numberDigits: numberDigits,
+                lines: lines
             ))
             currentEntries.removeAll(keepingCapacity: true)
             currentLines = 0
@@ -731,10 +740,12 @@ enum DiffAttributedStringBuilder {
 
     /// Paints one indexed chunk on demand. The index already contains syntax
     /// ranges, while theme colors and word-span backgrounds are applied here.
-    static func buildChunk(_ chunk: ChunkIndex.Chunk) -> NSAttributedString {
+    /// `room`: the height to leave below a row, by its place among the diff's lines.
+    static func buildChunk(_ chunk: ChunkIndex.Chunk, room: [Int: CGFloat] = [:]) -> NSAttributedString {
         let style = StyleAttrs.current()
         let numberDigits = chunk.numberDigits
         let result = NSMutableAttributedString(string: "")
+        var line = chunk.lines.lowerBound
 
         for entry in chunk.entries {
             switch entry {
@@ -782,7 +793,13 @@ enum DiffAttributedStringBuilder {
                 ))
 
             case .row(let row):
+                let start = result.length
                 append(row: row, numberDigits: numberDigits, style: style, to: result)
+                if let height = room[line], let paragraph = style.paragraph.mutableCopy() as? NSMutableParagraphStyle {
+                    paragraph.paragraphSpacing = height
+                    result.addAttributes([.paragraphStyle: paragraph, diffRoomAttributeKey: line], range: NSRange(location: start, length: result.length - start))
+                }
+                line += 1
             }
         }
         return result

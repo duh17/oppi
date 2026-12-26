@@ -97,6 +97,24 @@ export interface SessionGitCapability {
 }
 
 /**
+ * The host keeps the comments on a chat's diffs, which its own page shows too (`capabilities.reviewComments`), so the app
+ * keeps none of them on the device. It counts beside `sessionGit`, for uncommitted changes and for one commit.
+ * - A session's stream sends `{ type: "review_comments", comments }` as it opens and at each change, always all of them,
+ *   oldest first: `{ id, thread?, path, side: "old" | "new", line, endLine, quote: string[], body, author: "person" |
+ *   "agent", name, mine, at, state: "draft" | "open" | "resolved", elsewhere? }`. `thread` is the comment a reply answers.
+ *   `quote` is the lines' text, by which a client finds them once they moved. `elsewhere`: not the chat's repository.
+ * - `POST /sessions/{id}/review` makes one change and answers `{ comments }`. `action` is `comment` (`path`, `side`,
+ *   `line`, `quote`, `body`, and `commit` when it isn't on uncommitted changes), `reply` or `edit` (`comment`, `body`),
+ *   `remove` (`comment`), `resolve` (`comment`, `resolved`), or `send` (`requestId`, `sharing`): this person's drafts go to
+ *   the agent as one message, and until then no agent gets them.
+ * Absent while the host can't serve them. Oppi servers have none.
+ * @public
+ */
+export interface ReviewCommentsCapability {
+  version: 1;
+}
+
+/**
  * The host says what a path written in a chat names (`capabilities.namedPaths`), when a person taps one:
  * `GET /workspaces/{id}/named-path?path=<as written, without its line>&sessionId=<chat>` answers
  * `{ matches: [{ origin: "session" | "workspace", path, kind: "file" | "directory" }], outside?, partial? }`: one is what

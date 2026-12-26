@@ -24,6 +24,16 @@ final class DiffReaderView: UIView {
 
     var reviewCommentSelectionContext: ReviewCommentSelectionContext?
     var sourceContext: ReviewCommentSourceContext?
+    /// Draws a thread's card: outdated, when its lines are gone, and what to call once its height changed.
+    typealias ThreadCard = (_ thread: SharedReviewThread, _ isOutdated: Bool, _ onResize: @escaping () -> Void) -> UIView
+    /// The threads of comments on this file.
+    private var threads: [SharedReviewThread] = []
+    private var makeThreadCard: ThreadCard?
+    /// The threads by the diff line they stand under, and their cards once measured.
+    private var threadsByLine: [Int: [SharedReviewThread]] = [:]
+    private var threadCards: [Int: (view: UIView, height: CGFloat)] = [:]
+    /// The outdated threads, above the first line.
+    private var outdatedCards: UIView?
     /// Viewing Options for the host's bar, offered while there is a diff to
     /// read (`offersViewingOptions`).
     private(set) lazy var viewingOptionsItem: UIBarButtonItem = {
@@ -62,6 +72,8 @@ final class DiffReaderView: UIView {
     private var preparedLRU: [Int] = []
     private var renderTasks: [Int: Task<Void, Never>] = [:]
     private var measuredHeights: [Int: CGFloat] = [:]
+    /// The room for comments in each measured chunk.
+    private var measuredRooms: [Int: [DiffReaderPreparedChunk.Room]] = [:]
     private var measuredContentWidth: CGFloat = 0
     /// Bumped whenever the diff or theme changes; stale chunk work drops itself.
     private var generation = 0
@@ -98,6 +110,70 @@ final class DiffReaderView: UIView {
         filePath = newFilePath
         emptyDescription = newEmptyDescription
         rebuildIndex()
+        placeThreads()
+    }
+
+    // MARK: - Comments
+
+    func setThreads(_ threads: [SharedReviewThread], card: @escaping ThreadCard) {
+        makeThreadCard = card
+        guard threads != self.threads else { return }
+        self.threads = threads
+        placeThreads()
+    }
+
+    /// Finds each thread's line, and lays out again the chunks where that changed; the others stay as they are.
+    private func placeThreads() {
+        let lines = hunks?.flatMap(\.lines) ?? []
+        let old = threadsByLine
+        let rows = threads.map { ($0, $0.row(in: lines)) }
+        threadsByLine = Dictionary(grouping: rows.filter { $0.1 != nil }, by: { $0.1 ?? 0 }).mapValues { $0.map(\.0) }
+        for line in Set(old.keys).union(threadsByLine.keys) where old[line] != threadsByLine[line] {
+            threadCards[line] = nil
+            layOutAgain(line)
+        }
+        outdatedCards?.removeFromSuperview()
+        let outdated = lines.isEmpty ? [] : rows.filter { $0.1 == nil }.map(\.0)
+        outdatedCards = outdated.isEmpty ? nil : cards(outdated, isOutdated: true) { [weak self] in self?.setNeedsLayout() }
+        if let outdatedCards { collectionView.addSubview(outdatedCards) }
+        setNeedsLayout()
+    }
+
+    private func cards(_ threads: [SharedReviewThread], isOutdated: Bool, onResize: @escaping () -> Void) -> UIView {
+        let stack = UIStackView(arrangedSubviews: threads.compactMap { makeThreadCard?($0, isOutdated, onResize) })
+        stack.axis = .vertical
+        return stack
+    }
+
+    private func height(of cards: UIView) -> CGFloat {
+        ceil(cards.systemLayoutSizeFitting(
+            CGSize(width: wrapWidth, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height)
+    }
+
+    private func layOutAgain(_ line: Int) {
+        guard let chunkIndex = index?.chunks.firstIndex(where: { $0.lines.contains(line) }) else { return }
+        preparedCache[chunkIndex] = nil
+        renderTasks.removeValue(forKey: chunkIndex)?.cancel()
+        setNeedsLayout()
+    }
+
+    /// The cards below the lines of `chunk`, measured at the width now.
+    private func cards(in chunk: DiffAttributedStringBuilder.ChunkIndex.Chunk) -> [Int: (view: UIView, height: CGFloat)] {
+        for (line, threads) in threadsByLine where chunk.lines.contains(line) {
+            let view = threadCards[line]?.view ?? cards(threads, isOutdated: false) { [weak self] in self?.layOutAgain(line) }
+            threadCards[line] = (view, height(of: view))
+        }
+        return threadCards.filter { chunk.lines.contains($0.key) }
+    }
+
+    private func layOutOutdated() {
+        let height = outdatedCards.map(height(of:)) ?? 0
+        outdatedCards?.frame = CGRect(x: 0, y: -height, width: wrapWidth, height: height)
+        guard collectionView.contentInset.top != 8 + height else { return }
+        let isAtTop = collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top
+        collectionView.contentInset.top = 8 + height
+        if isAtTop { collectionView.contentOffset.y = -collectionView.adjustedContentInset.top }
     }
 
     // MARK: - Setup
@@ -161,6 +237,7 @@ final class DiffReaderView: UIView {
     /// text size, and wrap width. The index and scroll position stay.
     private func restyleChunks() {
         resetChunks()
+        placeThreads()
         updateLayoutItemSizes()
         collectionView.reloadData()
         setNeedsLayout()
@@ -281,6 +358,8 @@ final class DiffReaderView: UIView {
         preparedCache.removeAll()
         preparedLRU.removeAll()
         measuredHeights.removeAll()
+        measuredRooms.removeAll()
+        threadCards.removeAll()
         if let index {
             measuredContentWidth = estimatedUnwrappedWidth(for: index)
         }
@@ -319,11 +398,12 @@ final class DiffReaderView: UIView {
     // MARK: - Layout
 
     override func layoutSubviews() {
-        if readerPreferences.wrapsText, index != nil, wrapWidth != preparedWrapWidth {
+        if readerPreferences.wrapsText || !threadsByLine.isEmpty, index != nil, wrapWidth != preparedWrapWidth {
             preparedWrapWidth = wrapWidth
             resetChunks()
             collectionView.reloadData()
         }
+        layOutOutdated()
         updateLayoutItemSizes()
         super.layoutSubviews()
         for cell in collectionView.visibleCells.compactMap({ $0 as? DiffReaderChunkCell }) {
@@ -380,9 +460,10 @@ final class DiffReaderView: UIView {
         let generation = generation
         let preferences = readerPreferences
         let wrapWidth: CGFloat? = preferences.wrapsText ? wrapWidth : nil
+        let room = cards(in: chunk).mapValues(\.height)
         renderTasks[chunkIndex] = Task { [weak self] in
             let prepared = await Task.detached(priority: .userInitiated) {
-                DiffReaderPreparedChunk.prepare(chunk, preferences: preferences, wrapWidth: wrapWidth)
+                DiffReaderPreparedChunk.prepare(chunk, preferences: preferences, wrapWidth: wrapWidth, room: room)
             }.value
             guard !Task.isCancelled, let self, generation == self.generation else { return }
             self.renderTasks[chunkIndex] = nil
@@ -390,11 +471,14 @@ final class DiffReaderView: UIView {
             // viewport, so scrolling it in costs only an addSubview.
             prepared.makeTextView().delegate = self
             self.cache(prepared, at: chunkIndex)
+            let shift = self.shiftOfText(with: prepared.rooms, at: chunkIndex)
             self.measuredHeights[chunkIndex] = prepared.size.height
+            self.measuredRooms[chunkIndex] = prepared.rooms
             if !preferences.wrapsText {
                 self.measuredContentWidth = max(self.measuredContentWidth, prepared.size.width)
             }
             self.updateLayoutItemSizes()
+            if shift != 0 { self.collectionView.contentOffset.y += shift }
             if let cell = self.collectionView.cellForItem(at: IndexPath(item: chunkIndex, section: 0))
                 as? DiffReaderChunkCell {
                 self.attach(prepared, to: cell, chunkIndex: chunkIndex)
@@ -402,9 +486,24 @@ final class DiffReaderView: UIView {
         }
     }
 
+    /// How far the first line in sight moves once chunk `chunkIndex` has `rooms` for its comments.
+    private func shiftOfText(with rooms: [DiffReaderPreparedChunk.Room], at chunkIndex: Int) -> CGFloat {
+        guard let old = measuredRooms[chunkIndex], layout.itemSizes.indices.contains(chunkIndex) else { return 0 }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+            - layout.itemSizes[..<chunkIndex].reduce(0) { $0 + $1.height }
+        let above = old.filter { $0.minY < top }.reduce(0) { $0 + min($1.height, top - $1.minY) }
+        // By the text alone: a room's place without the rooms before it.
+        var before: CGFloat = 0
+        for room in rooms where room.minY - before <= top - above { before += room.height }
+        return before - above
+    }
+
     private func attach(_ prepared: DiffReaderPreparedChunk, to cell: DiffReaderChunkCell, chunkIndex: Int) {
         guard cell.representedChunkIndex == chunkIndex else { return }
         cell.show(prepared, delegate: self, rowFillWidth: contentWidth)
+        cell.show(prepared.rooms.compactMap { room in
+            threadCards[room.line].map { ($0.view, CGRect(x: 0, y: room.minY, width: wrapWidth, height: $0.height)) }
+        })
         if openMilliseconds == nil {
             openMilliseconds = (CACurrentMediaTime() - openStartedAt) * 1_000
             spinner.stopAnimating()
@@ -541,8 +640,21 @@ extension DiffReaderView: UITextViewDelegate {
             range: range,
             suggestedActions: suggestedActions,
             router: reviewCommentSelectionContext?.dispatcher,
-            sourceContext: sourceContext
+            sourceContext: sourceContext,
+            diffLines: SharedReviewLines(rows: Self.rows(in: textView.textStorage, range: range), in: hunks ?? [])
         )
+    }
+
+    /// The rows of `text` that `range` touches: how each changed, and its shown number.
+    private static func rows(in text: NSTextStorage, range: NSRange) -> [(kind: WorkspaceReviewDiffLine.Kind, number: Int)] {
+        var rows: [(kind: WorkspaceReviewDiffLine.Kind, number: Int)] = []
+        (text.string as NSString).enumerateSubstrings(in: range, options: [.byParagraphs, .substringNotRequired]) { _, part, _, _ in
+            guard part.location < text.length,
+                  let number = text.attribute(reviewLineNumberAttributeKey, at: part.location, effectiveRange: nil) as? Int else { return }
+            let kind = text.attribute(diffLineKindAttributeKey, at: part.location, effectiveRange: nil) as? String
+            rows.append((kind.flatMap(WorkspaceReviewDiffLine.Kind.init(rawValue:)) ?? .context, number))
+        }
+        return rows
     }
 }
 
@@ -569,15 +681,25 @@ final class DiffReaderPreparedChunk: @unchecked Sendable {
 
     let size: CGSize
     let rows: [Row]
+    /// The room below a row, by the row's place among the diff's lines.
+    struct Room {
+        let line: Int
+        let minY: CGFloat
+        let height: CGFloat
+    }
+
+    /// From the top.
+    let rooms: [Room]
     private let storage: NSTextStorage
     private let container: NSTextContainer
     private var textView: UITextView?
 
-    private init(storage: NSTextStorage, container: NSTextContainer, size: CGSize, rows: [Row]) {
+    private init(storage: NSTextStorage, container: NSTextContainer, size: CGSize, rows: [Row], rooms: [Room]) {
         self.storage = storage
         self.container = container
         self.size = size
         self.rows = rows
+        self.rooms = rooms
     }
 
     /// Off the main thread: attributed text, TextKit layout, measurement, and
@@ -587,10 +709,11 @@ final class DiffReaderPreparedChunk: @unchecked Sendable {
     nonisolated static func prepare(
         _ chunk: DiffAttributedStringBuilder.ChunkIndex.Chunk,
         preferences: FullScreenReaderPreferences,
-        wrapWidth: CGFloat?
+        wrapWidth: CGFloat?,
+        room: [Int: CGFloat] = [:]
     ) -> DiffReaderPreparedChunk {
         let styled = FullScreenDiffTextStyle.styled(
-            DiffAttributedStringBuilder.buildChunk(chunk),
+            DiffAttributedStringBuilder.buildChunk(chunk, room: room),
             preferences: preferences
         )
         let storage = NSTextStorage(attributedString: styled)
@@ -606,6 +729,13 @@ final class DiffReaderPreparedChunk: @unchecked Sendable {
         storage.addLayoutManager(layoutManager)
         layoutManager.ensureLayout(for: container)
 
+        var rooms: [Room] = []
+        storage.enumerateAttribute(diffRoomAttributeKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let line = value as? Int else { return }
+            let last = layoutManager.glyphIndexForCharacter(at: NSMaxRange(range) - 1)
+            let height = room[line] ?? 0
+            rooms.append(Room(line: line, minY: layoutManager.lineFragmentRect(forGlyphAt: last, effectiveRange: nil).maxY - height, height: height))
+        }
         var rows: [Row] = []
         storage.enumerateAttribute(
             diffLineKindAttributeKey,
@@ -623,7 +753,8 @@ final class DiffReaderPreparedChunk: @unchecked Sendable {
                 rows.append(Row(
                     kind: kind,
                     minY: rect.minY,
-                    height: rect.height,
+                    // The room below a row isn't the row's.
+                    height: (rooms.first { rect.minY < $0.minY && $0.minY < rect.maxY }?.minY ?? rect.maxY) - rect.minY,
                     textMinX: usedRect.minX,
                     textMaxX: usedRect.maxX
                 ))
@@ -648,7 +779,8 @@ final class DiffReaderPreparedChunk: @unchecked Sendable {
                     textHeight
                 )
             ),
-            rows: rows
+            rows: rows,
+            rooms: rooms
         )
     }
 
@@ -674,6 +806,7 @@ private final class DiffReaderChunkCell: UICollectionViewCell {
     var representedChunkIndex: Int?
     private(set) var textView: UITextView?
     private let tintView = DiffReaderRowTintView()
+    private var cards: [UIView] = []
 
     var rowFillWidth: CGFloat = 0 {
         didSet {
@@ -706,6 +839,16 @@ private final class DiffReaderChunkCell: UICollectionViewCell {
         setNeedsLayout()
     }
 
+    /// The comments on its lines, over the room the text leaves for them.
+    func show(_ cards: [(view: UIView, frame: CGRect)]) {
+        self.cards.forEach { card in if card.superview === contentView, !cards.contains(where: { $0.view === card }) { card.removeFromSuperview() } }
+        self.cards = cards.map(\.view)
+        for card in cards {
+            contentView.addSubview(card.view)
+            card.view.frame = card.frame
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         tintView.frame = contentView.bounds
@@ -720,6 +863,7 @@ private final class DiffReaderChunkCell: UICollectionViewCell {
             textView?.removeFromSuperview()
         }
         textView = nil
+        show([])
         tintView.show([], rowFillWidth: rowFillWidth)
     }
 }

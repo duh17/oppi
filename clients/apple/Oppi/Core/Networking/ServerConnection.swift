@@ -126,6 +126,8 @@ final class ServerConnection {
     let workspaceStore = WorkspaceStore()
     let serverResourceStore = ServerResourceStore()
     let gitStatusStore = GitStatusStore(environment: .app)
+    /// By chat, made as its diffs or its stream first ask (`sharedReview`).
+    @ObservationIgnored var sharedReviews: [String: SharedReview] = [:]
     @ObservationIgnored private(set) lazy var fileIndexStore: FileIndexStore = {
         let store = FileIndexStore(
             environment: .app(serverId: { [weak self] in self?.currentServerId })

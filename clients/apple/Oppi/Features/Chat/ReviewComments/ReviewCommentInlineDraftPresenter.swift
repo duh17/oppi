@@ -54,6 +54,7 @@ enum ReviewCommentInlineDraftPresenter {
         anchorRect: CGRect? = nil,
         request: ReviewCommentSelectionRequest,
         router: ReviewCommentSelectionRouter,
+        text: String = "",
         onDismiss: (() -> Void)? = nil
     ) {
         guard router.supportsInlineCommentComposer,
@@ -77,6 +78,7 @@ enum ReviewCommentInlineDraftPresenter {
             quickComments: router.inlineQuickComments,
             sourceView: sourceView,
             anchorRect: rect,
+            text: text,
             onDismiss: onDismiss
         )
         activeView = composer
@@ -206,6 +208,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         quickComments: [QuickCommentTemplate],
         sourceView: UIView,
         anchorRect: CGRect,
+        text: String = "",
         onDismiss: (() -> Void)? = nil
     ) {
         self.request = request
@@ -216,6 +219,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         self.onDismiss = onDismiss
         super.init(frame: .zero)
         setup()
+        if !text.isEmpty { setBodyText(text) }
     }
 
     @available(*, unavailable)

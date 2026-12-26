@@ -5,8 +5,8 @@ import UIKit
 protocol ReviewCommentStashHandling: AnyObject {
     var stagedComments: [ReviewComment] { get }
     var stagedCount: Int { get }
-    func update(_ comment: ReviewComment, body: String) -> String?
-    func delete(_ comment: ReviewComment)
+    func update(_ comment: ReviewComment, body: String) async -> String?
+    func delete(_ comment: ReviewComment) async
     /// Sends what is staged to the chat it was staged from; nil where no chat takes them.
     var sendStaged: ReviewCommentStashSendAction? { get }
 }
@@ -342,6 +342,8 @@ struct ReviewCommentSelectionRequest: Equatable {
     var semanticAnchor: ReviewCommentSemanticAnchor? = nil
     /// 1-based PDF pages the selected text spans. Absent outside PDFs.
     var pageRange: ClosedRange<Int>? = nil
+    /// The lines of a diff the selection covers, by their side.
+    var diffLines: SharedReviewLines? = nil
     /// Edit-menu mic: the receiving composer starts dictation once it opens.
     var startsDictation = false
 }
@@ -386,7 +388,8 @@ enum ReviewCommentSelectionMenuBuilder {
         router: ReviewCommentSelectionRouter,
         presentingViewController: UIViewController? = nil,
         textView: UITextView? = nil,
-        selectedRange: NSRange? = nil
+        selectedRange: NSRange? = nil,
+        diffLines: SharedReviewLines? = nil
     ) -> UIMenu? {
         let normalized = ReviewCommentSelectionTextFormatter.normalizedSelectedText(selectedText)
         guard !normalized.isEmpty else { return nil }
@@ -395,6 +398,7 @@ enum ReviewCommentSelectionMenuBuilder {
             let request = ReviewCommentSelectionRequest(
                 selectedText: normalized,
                 source: sourceContext,
+                diffLines: diffLines,
                 startsDictation: startsDictation
             )
             openComment(
@@ -466,7 +470,8 @@ enum ReviewCommentSelectionEditMenuSupport {
         suggestedActions: [UIMenuElement],
         router: ReviewCommentSelectionRouter?,
         sourceContext: ReviewCommentSourceContext?,
-        presentingViewController: UIViewController? = nil
+        presentingViewController: UIViewController? = nil,
+        diffLines: SharedReviewLines? = nil
     ) -> UIMenu? {
         guard let router,
               let sourceContext,
@@ -481,7 +486,8 @@ enum ReviewCommentSelectionEditMenuSupport {
             router: router,
             presentingViewController: presentingViewController,
             textView: textView,
-            selectedRange: range
+            selectedRange: range,
+            diffLines: diffLines
         )
     }
 

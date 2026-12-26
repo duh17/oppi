@@ -52,6 +52,9 @@ extension ServerConnection {
                 worktreeId: worktreeId
             )
 
+        case .reviewComments(let comments):
+            keptReview(sessionId).take(comments)
+
         case .agentStart:
             silenceWatchdog.start()
 

@@ -361,7 +361,8 @@ final class CommitDetailViewController: UIViewController {
             sha: self.configuration.sha,
             file: file,
             gitSessionId: self.configuration.gitSessionId,
-            reviewCommentSelectionScope: self.configuration.reviewCommentSelectionScope
+            reviewCommentSelectionScope: self.configuration.reviewCommentSelectionScope,
+            sharedReview: connection.sharedReview(self.configuration.gitSessionId)
         )
         let apiClient = apiClient
         let audioPlayer = connection.audioPlayer
@@ -660,6 +661,8 @@ final class CommitFileDiffViewController: UIViewController {
         let file: GitCommitFileInfo
         var gitSessionId: String?
         var reviewCommentSelectionScope: ReviewCommentSelectionScope?
+        /// The comments this diff shares with the server's own page; nil where they are staged on this device.
+        var sharedReview: SharedReview?
     }
 
     let configuration: Configuration
@@ -763,6 +766,11 @@ final class CommitFileDiffViewController: UIViewController {
         divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.2)
         navigationItem.leftBarButtonItem?.tintColor = palette.ui.blue
         reconcileBody()
+        let chat = configuration.reviewCommentSelectionScope?.router
+        let shared = chat.flatMap { _ in diffReader.flatMap { _ in configuration.sharedReview } }
+        if let shared, let chat, let diffReader {
+            shared.show(on: file.path, in: diffReader, like: chat, on: self)
+        }
         // The diff's Viewing Options is this screen's one bar item.
         let trailing = diffReader.flatMap { $0.offersViewingOptions ? [$0.viewingOptionsItem] : nil } ?? []
         if !(navigationItem.rightBarButtonItems ?? []).elementsEqual(trailing, by: ===) {
@@ -771,7 +779,7 @@ final class CommitFileDiffViewController: UIViewController {
         stashButton.update(
             on: view,
             presenter: self,
-            stash: configuration.reviewCommentSelectionScope?.router.stash,
+            stash: shared ?? chat?.stash,
             leadingAccessoryCount: 0,
             palette: palette
         )
@@ -802,7 +810,10 @@ final class CommitFileDiffViewController: UIViewController {
             content = preview.view
         case .loaded(let diff):
             let reader = DiffReaderView()
-            let selection = configuration.reviewCommentSelectionScope?.makeContext()
+            var selection = configuration.reviewCommentSelectionScope?.makeContext()
+            if let shared = configuration.sharedReview, let chat = selection?.dispatcher {
+                selection = .init(dispatcher: shared.router(like: chat, commit: configuration.sha, on: self), sessionId: "")
+            }
             reader.reviewCommentSelectionContext = selection
             reader.sourceContext = selection?.sourceContext(surface: .fullScreenDiff, filePath: configuration.file.path)
             reader.installBackSwipe(action: nil)

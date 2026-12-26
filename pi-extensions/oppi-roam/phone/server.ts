@@ -81,6 +81,7 @@ import { Views } from "../contract.ts";
 import { skillFolders, textContent } from "./project-settings.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeSide, composeStreams, type GateNow, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities, PhoneSide } from "./phones.ts";
 import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
+import { changeReview, followReview, reviewsHere } from "./review.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
@@ -768,7 +769,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
         [`${BASE}${session}/stream`]: socket((handle, request, ctx) => {
           shares.opened(ctx, request.params.session ?? "");
-          return sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins);
+          return sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins, async (send) =>
+            reviewsHere(runtime.value.host) ? followReview(request.params.session ?? "", (comments) => send({ type: "review_comments", comments }), ctx, localMachine()) : () => {},
+          );
         }),
       },
       routes: {
@@ -922,6 +925,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               ...(signingIn.offered() ? { providerSignIn: { version: 1 } } : {}),
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
+              ...(reviewsHere(runtime.value.host) ? { reviewComments: { version: 1 } } : {}),
               askAnswers: { version: 1 },
               namedPaths: { version: 2 },
               ...(others.value.features.has("agents") ? { readOnlyAgents: { version: 1 } } : {}),
@@ -1137,6 +1141,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           knownTo(ctx).add(dialogs.map((card) => String(card.id)));
           return { dialogs, serverNow: Date.now() };
         }),
+        [at("POST", "/sessions/:session/review")]: route(async (request, ctx) =>
+          reviewsHere(runtime.value.host) ? changeReview(request, ctx, asServer(ctx), localMachine()) : failed(404, "Pi Roam's version control is off, and its review comments with it."),
+        ),
         // The share sheet's way with files, which knows no socket (`share.ts`).
         [at("POST", `${session}/resume`)]: route((request, ctx) => shares.begin(ctx, request.params.session ?? "")),
         // A command to a chat whose stream isn't open (Ask card answer, renaming from a session list, or a share with files).

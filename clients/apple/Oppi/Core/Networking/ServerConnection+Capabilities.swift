@@ -128,6 +128,19 @@ extension ServerConnection {
     func gitSession(_ sessionId: String?) -> String? {
         serverCapabilities?.sessionGit?.version ?? 0 >= 1 ? sessionId : nil
     }
+    /// The comments a chat's diffs share with the server's own page (`capabilities.reviewComments`); nil where the server
+    /// keeps none: comments are then staged on this device.
+    func sharedReview(_ sessionId: String?) -> SharedReview? {
+        guard serverCapabilities?.reviewComments?.version ?? 0 >= 1, let sessionId = gitSession(sessionId) else { return nil }
+        return keptReview(sessionId)
+    }
+    /// A stream may tell its comments before the capabilities are read.
+    func keptReview(_ sessionId: String) -> SharedReview {
+        if let kept = sharedReviews[sessionId] { return kept }
+        let review = SharedReview(sessionId: sessionId) { [weak self] in self?.apiClient }
+        sharedReviews[sessionId] = review
+        return review
+    }
     /// Whether this server says itself what `reference` names, by the path as written (`capabilities.namedPaths`):
     /// one in a code span, and any written in full, which its folder listings can't answer.
     func names(_ reference: ResourceReference) -> Bool {

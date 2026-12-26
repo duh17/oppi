@@ -301,7 +301,12 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         list.onDelete = { [weak self] comment in
             // A comment on its way can no longer be taken back.
             guard let self, !self.isSending else { return }
-            self.stash.delete(comment)
+            Task {
+                await self.stash.delete(comment)
+                guard self.stash.stagedComments.contains(where: { $0.id == comment.id }) else { return }
+                self.sendErrorLabel.text = String(localized: "The comment wasn\u{2019}t removed. Try again.")
+                self.setNeedsUpdateProperties()
+            }
         }
         scrollView.alwaysBounceVertical = false
         for label in [errorLabel, sendErrorLabel] {
@@ -488,10 +493,13 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
             endEditing()
             return
         }
-        if stash.update(comment, body: trimmedBody) == nil {
-            endEditing()
-        } else {
-            showError("Could not save the review comment.")
+        let body = trimmedBody
+        Task {
+            if await stash.update(comment, body: body) == nil {
+                endEditing()
+            } else {
+                showError("Could not save the review comment.")
+            }
         }
     }
 

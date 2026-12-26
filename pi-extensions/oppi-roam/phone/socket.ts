@@ -228,6 +228,8 @@ export async function sessionSocket(
   modelsWaitMs?: number,
   queueWaitMs = QUEUE_WAIT_MAX_MS,
   plugins?: Plugins,
+  /** Begins what else the open chat tells, and answers how that ends. */
+  more?: (send: (frame: JsonRecord) => void) => Promise<() => void>,
 ): Promise<void> {
   const sessionId = request.params.session ?? "";
   const send = (frame: JsonRecord | Frame) => sendFrame(socket, { ...frame, sessionId });
@@ -289,6 +291,10 @@ export async function sessionSocket(
   ready(chat);
   if (chat instanceof ArchivedChat) return;
   void chat.touched();
+  void more?.(send).then(
+    (stop) => (socket.readyState === socket.OPEN ? void socket.once("close", stop) : stop()),
+    (error: unknown) => void (socket.readyState === socket.OPEN && reportError("oppi.mobile: following a chat's comments", error, ctx)),
+  );
   const cards = await followCards(sessionId, send, ctx);
   chat.cards = cards;
   if (socket.readyState === socket.OPEN) socket.once("close", () => cards.stop());
@@ -755,21 +761,8 @@ export class Chat {
     return undefined;
   }
 
-  async #prompt(command: string, frame: JsonRecord, stopped?: AbortSignal): Promise<undefined> {
-    // First of all: nobody who may not send has the Pi read their text.
-    const send = allowed(withTicks(this.#open.feed, "send"), "send to it");
-    const message = typeof frame.message === "string" ? frame.message : "";
-    const attachments = (frame.attachments as AttachmentRef[] | undefined) ?? [];
-    const comments = readPromptContext(frame.context);
-    const asked = askedThings(frame.mentions, this.#things?.server());
-    if (message.trim() === "" && attachments.length === 0 && comments === undefined && asked.length === 0) throw new Error("The message is empty.");
-    const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
-    const sharing = sharingOf(frame.sharing);
-    const ack = (stage: string) => {
-      if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
-    };
-    // Its answer was lost: the chat has it. What it carried may be gone since, and its uploads are.
-    if (sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn)) return void ack("dispatched");
+  /** Refuses what the phone hasn't allowed to go to the model that answers here, and gives a chat without one the model it starts with. */
+  async allow(sharing: AiSharing, stopped?: AbortSignal): Promise<void> {
     const limit = checkLimit(stopped);
     // Roam would keep it unanswered and say why only on its own page. Before pi.agent records a model,
     // resolve the conversation's choice (or nearest default), and tell the phone when it is another than it last heard.
@@ -803,6 +796,24 @@ export class Chat {
         });
       }
     } else await this.#check(sharing, limit);
+  }
+
+  async #prompt(command: string, frame: JsonRecord, stopped?: AbortSignal): Promise<undefined> {
+    // First of all: nobody who may not send has the Pi read their text.
+    const send = allowed(withTicks(this.#open.feed, "send"), "send to it");
+    const message = typeof frame.message === "string" ? frame.message : "";
+    const attachments = (frame.attachments as AttachmentRef[] | undefined) ?? [];
+    const comments = readPromptContext(frame.context);
+    const asked = askedThings(frame.mentions, this.#things?.server());
+    if (message.trim() === "" && attachments.length === 0 && comments === undefined && asked.length === 0) throw new Error("The message is empty.");
+    const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
+    const sharing = sharingOf(frame.sharing);
+    const ack = (stage: string) => {
+      if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
+    };
+    // Its answer was lost: the chat has it. What it carried may be gone since, and its uploads are.
+    if (sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn)) return void ack("dispatched");
+    await this.allow(sharing, stopped);
     // As the person, at this moment. One that is gone refuses the message, which the app then still has.
     const things = this.#things ? await thingMentions(asked, this.#open, this.#things, this.#ctx) : [];
     const parts = await messageParts(this.#ctx, this.#open, { message, things, comments, uploads: mentionsOf(this.#open.id, attachments) }, this.#local);

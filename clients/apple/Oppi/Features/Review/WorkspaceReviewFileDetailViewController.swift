@@ -77,6 +77,8 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         let workspaceId: String
         let selectedSessionId: String?
         let file: WorkspaceReviewFile
+        /// Opened from the files the chat's own edits touched: Changes shows those edits, with comments staged here.
+        var showsSessionEdits = false
         var worktreeId: String? = nil
         var serverId: String? = nil
         var reviewCommentSelectionScope: ReviewCommentSelectionScope? = nil
@@ -137,9 +139,11 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     private var activeFile: WorkspaceReviewFile? {
         didSet { setNeedsUpdateProperties() }
     }
-    private var selectedTab: DetailTab = .diff {
+    /// Nil until the person picks one: a new file then opens on File, any other on Changes.
+    private var selectedTab: DetailTab? {
         didSet { setNeedsUpdateProperties() }
     }
+    private var shownTab: DetailTab { selectedTab ?? (isNewFile ? .current : .diff) }
     private var diff: WorkspaceReviewDiffResponse? {
         didSet { setNeedsUpdateProperties() }
     }
@@ -293,6 +297,11 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         )
     }
 
+    /// The comments this diff shares with the server's own page; nil where they are staged on this device.
+    private var sharedReview: SharedReview? {
+        configuration.reviewCommentSelectionScope == nil || configuration.showsSessionEdits ? nil : connection.sharedReview(configuration.selectedSessionId)
+    }
+
     private var currentRenderer: WorkspaceReviewFileRenderer {
         WorkspaceReviewFileRenderingPolicy.renderer(for: currentFile.path, status: currentFile.status)
     }
@@ -313,8 +322,8 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         guard let diff else { return true }
         if isDeletedFile { return diff.hunks.isEmpty }
         // The current-bytes reader owns its own back swipe.
-        if isNewFile { return false }
-        switch selectedTab {
+        if isNewFile, sharedReview == nil { return false }
+        switch shownTab {
         case .diff:
             return diff.hunks.isEmpty
         case .current:
@@ -438,7 +447,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         stashButton.update(
             on: view,
             presenter: self,
-            stash: configuration.reviewCommentSelectionScope?.router.stash,
+            stash: diffReader.flatMap { _ in sharedReview } ?? configuration.reviewCommentSelectionScope?.router.stash,
             leadingAccessoryCount: 0,
             palette: palette
         )
@@ -465,12 +474,12 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             case .loaded(let loaded):
                 if let nonText = loaded.nonText {
                     body = .nonText(NonTextDiffSides.resolve(nonText, beforeRevision: "HEAD", afterRevision: nil))
-                } else if isNewFile {
+                } else if isNewFile, sharedReview == nil {
                     body = .currentFile
                 } else if isDeletedFile {
                     body = .deletedDiff
                 } else {
-                    body = .tabs(selectedTab)
+                    body = .tabs(shownTab)
                 }
             }
         }
@@ -691,11 +700,17 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         updateSummary(themeID: themeID)
         divider?.backgroundColor = palette.ui.comment.withAlphaComponent(0.2)
         tabs?.superview?.isHidden = isEditingCurrentFile
-        if let tabs, tabs.selectedSegmentIndex != selectedTab.rawValue {
-            tabs.selectedSegmentIndex = selectedTab.rawValue
+        if let tabs, tabs.selectedSegmentIndex != shownTab.rawValue {
+            tabs.selectedSegmentIndex = shownTab.rawValue
         }
         if let diffReader, let diff {
-            let selection = reviewCommentSelectionContext ?? configuration.reviewCommentSelectionScope?.makeContext()
+            var selection = reviewCommentSelectionContext ?? configuration.reviewCommentSelectionScope?.makeContext()
+            if let sharedReview, let chat = configuration.reviewCommentSelectionScope?.router {
+                selection = ReviewCommentSelectionContext(
+                    router: sharedReview.router(like: chat, on: self), sessionId: configuration.selectedSessionId, filePath: currentFile.path
+                )
+                sharedReview.show(on: currentFile.path, in: diffReader, like: chat, on: self)
+            }
             diffReader.reviewCommentSelectionContext = selection
             diffReader.sourceContext = selection?.sourceContext(surface: .fullScreenDiff, filePath: currentFile.path)
             diffReader.installBackSwipe(action: horizontalBackSwipeAction)
@@ -818,7 +833,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             shareItemKey = nil
             return nil
         }
-        let key = ShareKey(path: currentFile.path, tab: selectedTab, diff: diff)
+        let key = ShareKey(path: currentFile.path, tab: shownTab, diff: diff)
         if let shareItem, shareItemKey == key { return shareItem }
         let item = FileSharePresenter.makeShareBarButtonItem(for: content, from: self)
         shareItem = item
@@ -836,7 +851,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     private func shareableContentForReview(
         diff: WorkspaceReviewDiffResponse
     ) -> FileShareService.ShareableContent? {
-        let showingDiff = selectedTab == .diff && !isNewFile && !isDeletedFile
+        let showingDiff = diffReader != nil && shownTab == .diff && !isDeletedFile
             || isDeletedFile  // deleted files always show diff
 
         if showingDiff, !diff.hunks.isEmpty {
@@ -975,7 +990,8 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     }
 
     private func loadBestAvailableDiff(api: APIClient, file: WorkspaceReviewFile) async throws -> WorkspaceReviewDiffResponse {
-        if let selectedSessionId = configuration.selectedSessionId {
+        // Shared comments stand on Git's diff, as on the server's page, not on the session's own edits.
+        if sharedReview == nil, let selectedSessionId = configuration.selectedSessionId {
             do {
                 let sessionDiff = try await api.getSessionDiff(
                     workspaceId: configuration.workspaceId,

@@ -217,6 +217,9 @@ enum ServerMessage: Sendable, Equatable {
     // Git status (workspace/worktree-level, pushed after file-mutating tool calls)
     case gitStatus(workspaceId: String, worktreeId: String?, status: GitStatus)
 
+    /// A session's comments on its diffs, all of them, as its stream opens and at each change.
+    case reviewComments([SharedReviewComment])
+
     // Continuous voice control
     case voiceCallState(VoiceCallStateSnapshot)
     case voiceDelegationUpdate(VoiceDelegationUpdateMessage)
@@ -428,6 +431,8 @@ extension ServerMessage: Decodable {
         case attempt, maxAttempts, delayMs, errorMessage, finalError
         // git_status
         case workspaceId, worktreeId, status
+        // review_comments
+        case comments
         // continuous voice control
         case callId, controlSessionId, lifecycle, frontend
         case controllerLeaseEpoch, controllerLeaseExpiresAt, eventSeq, startedAt, updatedAt
@@ -692,6 +697,9 @@ extension ServerMessage: Decodable {
             let status = try c.decode(GitStatus.self, forKey: .status)
             self = .gitStatus(workspaceId: workspaceId, worktreeId: worktreeId, status: status)
 
+        case "review_comments":
+            self = .reviewComments(try c.decode([SharedReviewComment].self, forKey: .comments))
+
         // ── Continuous voice control ──
         case "voice_call_state":
             self = .voiceCallState(
@@ -918,6 +926,7 @@ extension ServerMessage {
         case .extensionUINotification: "extensionUINotification"
         case .extensionUISettled: "extensionUISettled"
         case .gitStatus: "gitStatus"
+        case .reviewComments: "reviewComments"
         case .voiceCallState: "voiceCallState"
         case .voiceDelegationUpdate: "voiceDelegationUpdate"
         case .dictationReady: "dictationReady"

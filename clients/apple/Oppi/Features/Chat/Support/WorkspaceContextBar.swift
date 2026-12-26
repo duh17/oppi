@@ -1570,6 +1570,7 @@ final class WorkspaceContextBarView: UIView {
             workspaceId: workspaceId,
             selectedSessionId: context.sessionId,
             file: file.toReviewFile(),
+            showsSessionEdits: filtersToSession,
             worktreeId: context.worktreeId,
             serverId: context.serverId,
             reviewCommentSelectionScope: reviewScopeClosingTheReview(),
