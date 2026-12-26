@@ -10,7 +10,7 @@ extension QuickSessionModel {
         let chatState = selectedChatState
         let connection = selectedServerConnection()
         let apiClient = connection?.apiClient
-        let hostDisplayName = connection?.connectedServerName
+        let hostDisplayName = connection?.shownServerName
         let agentId = selectedAgentId
         let savesDefault = connection?.offersServerSettings ?? true
         return .liveController({ [weak self] in

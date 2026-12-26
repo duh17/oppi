@@ -77,6 +77,7 @@ final class SSHTerminalTextFieldCell: UICollectionViewListCell {
         }
         textField.placeholder = placeholder
         textField.accessibilityIdentifier = identifier
+        textField.accessibilityLabel = label
         textField.isSecureTextEntry = isSecure
         textField.keyboardType = keyboard
         textField.autocapitalizationType = autocapitalization
@@ -121,6 +122,7 @@ final class SSHTerminalTextFieldCell: UICollectionViewListCell {
         setReturnAction(nil)
         textField.delegate = nil
         textField.accessibilityIdentifier = nil
+        textField.accessibilityLabel = nil
     }
 
     @objc private func changed() {

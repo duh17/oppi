@@ -159,7 +159,7 @@ struct ThingLinkTests {
         let board = "oppi://thing/board?server=\(Rig.orchard)"
 
         for _ in 0..<20 { try rig.followFromOutside(board) }
-        #expect(await eventually { question.asked?.title == "Open Board on Orchard?" })
+        #expect(await eventually { question.asked?.title == "Open Board on Orchard (orchard.test)?" })
         let first = try #require(question.asked?.id)
         for _ in 0..<20 { try rig.followFromOutside(board) }
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { question.asked?.id == first })
@@ -168,7 +168,7 @@ struct ThingLinkTests {
 
         // Another link takes its place, and a late answer to the first opens nothing.
         try rig.followFromOutside("oppi://thing/note?server=\(Rig.orchard)")
-        #expect(await eventually { question.asked?.title == "Open Document on Orchard?" })
+        #expect(await eventually { question.asked?.title == "Open Document on Orchard (orchard.test)?" })
         question.answer(first, opens: true)
         question.answer(try #require(question.asked?.id), opens: false)
         await rig.settle()
@@ -189,7 +189,7 @@ struct ThingLinkTests {
         ScopedLockService.shared.lock(Home.project.scope)
         let question = rig.opener.outsideQuestion
         try rig.followFromOutside("oppi://thing/board?server=\(Rig.orchard)")
-        #expect(await eventually { question.asked?.title == "Open Item on Orchard?" })
+        #expect(await eventually { question.asked?.title == "Open Item on Orchard (orchard.test)?" })
         question.answer(try #require(question.asked?.id), opens: false)
         await rig.settle()
 
@@ -206,6 +206,24 @@ struct ThingLinkTests {
         await rig.settle()
         #expect(question.asked == nil)
         #expect(rig.opened == PaneStackEntry(serverId: Rig.orchard, route: .thing("board")))
+    }
+
+    /// Two servers may have one name, so the question also says where the server is.
+    @Test func theQuestionNamesTheHostOfAServerWithAChosenName() async throws {
+        let rig = try await Rig()
+        defer { rig.end() }
+        rig.answers["orchard GET /things/board"] = Rig.thing("board")
+        let store = rig.root.coordinator.serverStore
+        store.replaceServersForPreview(store.servers.map {
+            var server = $0
+            server.choose(name: "Greenhouse")
+            return server
+        })
+        let question = rig.opener.outsideQuestion
+        try rig.followFromOutside("oppi://thing/board?server=\(Rig.orchard)")
+        #expect(await eventually { question.asked?.title == "Open Board on Greenhouse (orchard.test)?" })
+        question.answer(try #require(question.asked?.id), opens: false)
+        await rig.settle()
     }
 
     @Test func theQuestionIsOneAlertWhoseOpenAnswersIt() async throws {

@@ -94,7 +94,7 @@ final class ServerStore {
                 replacingStoredDeviceCredential: replacingStoredDeviceCredential
             )
         } catch {
-            logger.error("Failed to save server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to save server \(server.ownName, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -170,6 +170,19 @@ final class ServerStore {
         guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
         var updated = servers[idx]
         updated.badgeIcon = icon
+        try saveServer(updated, false)
+        servers[idx] = updated
+    }
+
+    /// Names the server on this device, or gives it its own name back with an
+    /// empty one (`PairedServer.choose(name:)`). Like `setBadgeIcon`, the
+    /// Keychain write comes first.
+    func setName(id: String, to typed: String) throws {
+        try requireLoaded()
+        guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
+        var updated = servers[idx]
+        updated.choose(name: typed)
+        guard updated != servers[idx] else { return }
         try saveServer(updated, false)
         servers[idx] = updated
     }

@@ -66,7 +66,11 @@ enum ServerBadgeIcon: String, Codable, CaseIterable, Identifiable, Sendable, Has
 /// A paired Oppi server reachable over HTTPS/WSS.
 struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     let id: String
-    var name: String
+    /// The name the server gives itself, as the last pairing told it.
+    var ownName: String
+    /// The name the person gave the server, kept on this device only; nil
+    /// shows the server's own. `choose(name:)` sets it.
+    private(set) var chosenName: String?
     var host: String
     var port: Int
     var scheme: ServerScheme?
@@ -80,6 +84,43 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     /// this device only; nil connects as usual.
     var wireGuardProfileId: String?
 
+    static let maxChosenNameLength = 40
+    /// A character can carry any number of marks; this leaves room for forty joined emoji.
+    static let maxChosenNameScalars = 400
+
+    /// The server's name everywhere the app shows one.
+    var name: String { chosenName ?? ownName }
+
+    /// The name for a question that must not leave open which server it means
+    /// (a new device's pairing, a link from outside, a removal). Any server
+    /// may call itself what another one is called here, so the host always
+    /// stands beside the name, which is cleaned here because a server chooses
+    /// its own.
+    var nameWithHost: String {
+        let shown = Self.cleaned(name)
+        return shown.isEmpty ? host : "\(shown) (\(host))"
+    }
+
+    /// Names the server on this device (`cleaned(_:)`). Nothing left, or the
+    /// server's own name, goes back to the server's own.
+    mutating func choose(name typed: String) {
+        let kept = Self.cleaned(typed)
+        chosenName = kept.isEmpty || kept == ownName ? nil : kept
+    }
+
+    /// One line, trimmed, at most `maxChosenNameLength` characters, without
+    /// controls and direction marks, which could reorder the words around it.
+    private static func cleaned(_ name: String) -> String {
+        var visible = String.UnicodeScalarView()
+        visible.append(contentsOf: name.unicodeScalars.lazy.filter {
+            let properties = $0.properties
+            return properties.isWhitespace
+                || !(properties.generalCategory == .control || properties.isBidiControl || $0 == "\u{FEFF}")
+        }.prefix(maxChosenNameScalars))
+        let line = String(visible).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.prefix(maxChosenNameLength).trimmingCharacters(in: .whitespaces)
+    }
+
     var resolvedBadgeIcon: ServerBadgeIcon { badgeIcon ?? .defaultValue }
     var resolvedScheme: ServerScheme { scheme ?? .https }
 
@@ -88,7 +129,9 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, host, port, scheme, token, tlsCertFingerprint, transports
+        case id, host, port, scheme, token, tlsCertFingerprint, transports
+        case ownName = "name"
+        case chosenName
         case credentialGrant = "credentialTransports"
         case deviceCredential, addedAt, sortOrder, badgeIcon, wireGuardProfileId
     }
@@ -105,7 +148,8 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
             )
         }
         self.id = try container.decode(String.self, forKey: .id)
-        self.name = try container.decode(String.self, forKey: .name)
+        self.ownName = try container.decode(String.self, forKey: .ownName)
+        self.chosenName = try container.decodeIfPresent(String.self, forKey: .chosenName)
         self.host = host
         self.port = port
         self.scheme = try container.decodeIfPresent(ServerScheme.self, forKey: .scheme)
@@ -121,7 +165,8 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
-        try container.encode(name, forKey: .name)
+        try container.encode(ownName, forKey: .ownName)
+        try container.encodeIfPresent(chosenName, forKey: .chosenName)
         try container.encode(host, forKey: .host)
         try container.encode(port, forKey: .port)
         try container.encodeIfPresent(scheme, forKey: .scheme)

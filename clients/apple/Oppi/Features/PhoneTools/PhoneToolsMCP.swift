@@ -23,7 +23,8 @@ nonisolated final class PhoneToolsMCPSession: Sendable {
     private let server: Server
     private let run: Task<Void, Never>
 
-    init(peer: Peer, service: PhoneToolsService, send: @escaping Send) {
+    /// `peer` is read at each call, so a sheet names the server as it is called now.
+    init(peer: @autoclosure @escaping @MainActor @Sendable () -> Peer, service: PhoneToolsService, send: @escaping Send) {
         let transport = PhoneToolsMCPTransport(send: send)
         let server = Server(name: Self.serverName, version: "1", instructions: Self.instructions)
         self.transport = transport
@@ -31,7 +32,7 @@ nonisolated final class PhoneToolsMCPSession: Sendable {
         run = Task { @MainActor in
             for tool in PhoneTool.allCases {
                 await server.addTool(Self.mcpTool(tool)) { arguments, context in
-                    let caller = PhoneToolsMCPCaller.read(context.meta, peer: peer)
+                    let caller = PhoneToolsMCPCaller.read(context.meta, peer: await peer())
                     let result = await service.call(tool.name, arguments: Self.json(.object(arguments)), caller: caller)
                     return CallTool.Result(
                         content: [.text(result.text)],

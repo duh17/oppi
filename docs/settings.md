@@ -90,7 +90,8 @@ While a paired server with dictionary phrases is connected, **Copy from** *its n
 | **Dictation Dictionary** | Server-wide names and terms for dictation (saves immediately) |
 | **Prompt Texts** | Read, edit, or reset the three optional prompt texts ([What an agent sees](agents.md#what-an-agent-sees)) |
 | **Paired Devices** | List and **Revoke** paired devices |
-| **About This Server** | Connection, uptime, versions, [voice backend](server-admin.md#voice) status, and [updates](server-admin.md#update) |
+| **About This Server** | Connection, uptime, versions, address and fingerprint, [voice backend](server-admin.md#voice) status, and [updates](server-admin.md#update) |
+| **Name** | What this device calls the server, wherever the app names it. Leave it empty for the server's own name. The server's address and fingerprint stay in **About This Server** *(this device)* |
 | **Badge Icon** | Server badge in the switcher *(this device)* |
 | **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional prompt additions (all off on a new server) |
 | **Server Metrics** | Samples CPU, memory, disk, and GPU every 30 s (kept 30 days in `diagnostics/telemetry/`; override with `OPPI_SERVER_METRICS_RETENTION_DAYS`). Off by default. |

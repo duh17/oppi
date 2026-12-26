@@ -39,7 +39,7 @@ struct ChatUnreachedNoticeTests {
     private func restore(named name: String = "Studio") throws -> Restored {
         let credentials = makeTestCredentials(host: "studio.tail1234.ts.net", name: "studio-host", fingerprint: "sha256:unreached")
         var server = try #require(PairedServer(from: credentials, sortOrder: 0))
-        server.name = name
+        server.ownName = name
         let store = ServerStore()
         store.replaceServersForPreview([server])
         let coordinator = ConnectionCoordinator(serverStore: store)

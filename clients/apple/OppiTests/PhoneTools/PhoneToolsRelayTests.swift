@@ -58,8 +58,11 @@ struct PhoneToolsRelayTests {
         let harness = PhoneToolsServiceTests.Harness()
         let relay = PhoneToolsRelay(service: harness.service)
         let server = Server()
-        relay.attach(servers: { ["s1": server] }, name: { _ in "studio" })
+        var name = "pi"
+        relay.attach(servers: { ["s1": server] }, name: { _ in name })
         relay.streamConnected(serverId: "s1")
+        // Renamed while its session is open.
+        name = "studio"
         relay.received(serverId: "s1", message: [
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": ["protocolVersion": "2025-11-25", "capabilities": [:], "clientInfo": ["name": "oppi", "version": "1"]],

@@ -418,6 +418,37 @@ struct InviteBootstrapServiceTests {
         #expect(coordinator.serverStore.server(for: id)?.deviceCredential?.accessToken == "at_saved")
     }
 
+    /// The name is this device's: a new pairing changes the server's own under it.
+    @Test func aNewPairingKeepsTheNameChosenHere() async throws {
+        let id = "sha256:invite-chosen-name"
+        let invite = credentials(serverFingerprint: id)
+        let coordinator = makeCoordinator(clearing: [invite])
+        let store = coordinator.serverStore
+        defer { store.remove(id: id) }
+        coordinator._serverInfoBootstrapForTesting = { _, _ in throw URLError(.networkConnectionLost) }
+        store.addOrUpdate(try #require(PairedServer(from: ServerCredentials(
+            host: host, port: 443, token: "", name: "Before", scheme: .https, serverFingerprint: id
+        ), sortOrder: 0)))
+        try store.setName(id: id, to: "Attic")
+
+        let enrollment = try await InviteBootstrapService.enroll(
+            credentials: invite,
+            serverStore: store,
+            coordinator: coordinator,
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in RecordingInviteBootstrapAPI(log: InviteBootstrapCallLog(), accessToken: "at_again") },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+
+        #expect(enrollment.name == "Attic")
+        let relaunched = ServerStore()
+        relaunched.load()
+        let saved = try #require(relaunched.server(for: id))
+        #expect(saved.name == "Attic")
+        #expect(saved.ownName == invite.name && saved.ownName != "Before")
+        #expect(saved.deviceCredential?.accessToken == "at_again")
+    }
+
     /// Pairing a known server again while the Keychain takes nothing: the old pairing stays, and the
     /// person reads that the new one failed.
     @Test func aPairingTheDeviceCannotSaveFailsInWords() async throws {

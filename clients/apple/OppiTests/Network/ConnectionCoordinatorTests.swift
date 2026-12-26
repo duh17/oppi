@@ -845,7 +845,7 @@ struct ConnectionCoordinatorTests {
         let streamGeneration = first.route.persistentStreamGeneration
 
         var renamed = try #require(store.server(for: server.id))
-        renamed.name = "Studio Renamed"
+        renamed.ownName = "Studio Renamed"
         store.addOrUpdate(renamed)
 
         let after = await coordinator.ensureConnectionReady(

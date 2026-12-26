@@ -786,7 +786,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     }
 
     var hostLabel: String {
-        loadConnection()?.connectedServerName ?? String(localized: "This server")
+        loadConnection()?.shownServerName ?? String(localized: "This server")
     }
 
     // MARK: - Credential changes

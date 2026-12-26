@@ -119,6 +119,7 @@ struct ServerAboutPageTests {
         defer { window.isHidden = true; window.rootViewController = nil }
 
         #expect(page.items(in: .status) == [.connection, .uptime, .piSDK, .piTUI, .oppiServer])
+        #expect(page.items(in: .identity) == [.address, .fingerprint])
         #expect(page.items(in: .update) == [.updateAvailable, .updateButton])
         #expect(page.items(in: .voice) == [.voice("dictation"), .voice("readAloud"), .voice("liveVoice")])
         #expect(page.title == "About This Server")
@@ -126,6 +127,26 @@ struct ServerAboutPageTests {
         // The "Server" row is "Oppi Server".
         #expect(Self.texts(in: page.view).contains("Oppi Server"))
         #expect(Self.texts(in: page.view).contains("Update available: 1.5.0"))
+    }
+
+    @Test("Under a chosen name the page still says the server's own name, address and fingerprint")
+    func chosenNameHidesNoIdentity() async throws {
+        var server = try makeServer()
+        server.choose(name: "Attic")
+        let serverStore = ServerStore()
+        serverStore.replaceServersForPreview([server])
+        let coordinator = ConnectionCoordinator(serverStore: serverStore)
+        let model = ServerSettingsModel.screenshotFixture(coordinator: coordinator, serverId: server.id, currentDeviceId: "dev", updateAvailable: false)
+        let page = About(model: model, server: server, root: makeTestAppRoot(coordinator: coordinator))
+        let window = try present(page)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        #expect(page.items(in: .identity) == [.ownName, .address, .fingerprint])
+        #expect(page.copyText(of: .ownName) == "about")
+        #expect(page.copyText(of: .address) == "https://about.test:7749")
+        #expect(page.copyText(of: .fingerprint) == "about-server")
+        #expect(Self.texts(in: page.view).contains("https://about.test:7749"))
+        #expect(Self.texts(in: page.view).contains("about-server"))
     }
 
     @Test("An update the server refuses to start says so in its own row, not the load's")
@@ -218,6 +239,8 @@ struct ServerAboutPageTests {
         await model.load()
 
         let settingsPage = ServerSettingsViewController(server: server, root: root, model: model)
+        // One layout pass must show the rows, and the keyboard's guide has no place yet in it.
+        settingsPage.endsAtKeyboard = false
         let settingsWindow = try present(settingsPage)
         defer { settingsWindow.isHidden = true; settingsWindow.rootViewController = nil }
 

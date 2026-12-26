@@ -338,7 +338,7 @@ enum IntentPairedServerCatalog {
                         return Entry(server: server, value: value)
                     } catch {
                         intentCatalogLogger.error(
-                            "Skipping unreachable server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                            "Skipping unreachable server \(server.ownName, privacy: .public): \(error.localizedDescription, privacy: .public)"
                         )
                         return nil
                     }

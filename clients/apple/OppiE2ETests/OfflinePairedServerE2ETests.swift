@@ -79,15 +79,17 @@ final class OfflinePairedServerE2ETests: E2ETestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let remove = app.buttons["server.remove"]
         XCTAssertTrue(scrollToElement(remove, in: list), "Remove Server did not scroll into view")
+        // The question also names the host, which is the lab's.
+        let confirmation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove Offline E2E (")).firstMatch
         tap(remove, named: "Remove Server")
-        XCTAssertTrue(app.staticTexts["Remove Offline E2E?"].waitForExistence(timeout: 5), "Removal confirmation missing")
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "Removal confirmation missing")
         // The action sheet dismisses on an outside tap (iPad: a popover) as it does on Cancel.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
-        XCTAssertFalse(app.staticTexts["Remove Offline E2E?"].exists, "Cancellation did not dismiss confirmation")
+        XCTAssertFalse(confirmation.exists, "Cancellation did not dismiss confirmation")
         XCTAssertTrue(app.navigationBars["Server Settings"].exists, "Cancellation unexpectedly left settings")
         XCTAssertTrue(remove.exists, "Cancellation removed the pairing")
         tap(remove, named: "Remove Server again")
-        XCTAssertTrue(app.staticTexts["Remove Offline E2E?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         tap(app.buttons.matching(identifier: "server.remove.confirm").firstMatch, named: "confirm local removal")
         XCTAssertTrue(first.waitForExistence(timeout: 15), "Removal did not return to the remaining connected server")
         tap(first, named: "remaining server picker")

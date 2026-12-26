@@ -244,6 +244,10 @@ extension ServerConnection {
     /// the committed route's, or the one the attempt in flight is for.
     var unpairedServerName: String { listedServerName() ?? credentials?.name ?? pairingServerName ?? "" }
 
+    /// The server's name as the app shows it. `connectedServerName` is the name the server gives
+    /// itself, for words about its software; it stands in only while the app lists no such server.
+    var shownServerName: String? { listedServerName() ?? connectedServerName }
+
     /// The server the unpaired state's Pair Again opens: the committed route's, or,
     /// when a refusal came before any route committed (a cold launch), the server
     /// whose stores the coordinator bound this connection to.

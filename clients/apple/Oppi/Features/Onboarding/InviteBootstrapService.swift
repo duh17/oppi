@@ -491,7 +491,9 @@ enum InviteBootstrapService {
                 message: "This device could not save the pairing. Get a new code and try again.", recovery: .newCode
             )
         case .selected, .pairedWithoutSelection:
-            return InviteEnrollment(serverId: pairedServer.id, name: pairedServer.name, selected: outcome == .selected)
+            // The saved record: a new pairing keeps the name this device gave the server.
+            let name = serverStore.server(for: pairedServer.id)?.name ?? pairedServer.name
+            return InviteEnrollment(serverId: pairedServer.id, name: name, selected: outcome == .selected)
         }
     }
 }

@@ -109,7 +109,8 @@ extension AppOpener {
         if open.isFromOutside {
             // Asked before any lock is, and it says no more than the lock allows.
             let kind = scopedLock.isLocked(lock) ? nil : found.thing.kind
-            let title = String(localized: "Open \(kind ?? ServerPlaceWords.thing) on \(resourceReferenceServerName(serverId))?")
+            let server = serverStore.server(for: serverId)?.nameWithHost ?? resourceReferenceServerName(serverId)
+            let title = String(localized: "Open \(kind ?? ServerPlaceWords.thing) on \(server)?")
             guard await outsideQuestion.ask(title), isCurrent(generation) else { return .finished }
         }
         // Behind a lock the thing's own screen asks, when tapped, and the window's server stays. One that

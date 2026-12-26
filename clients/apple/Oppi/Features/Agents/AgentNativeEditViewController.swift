@@ -610,7 +610,7 @@ final class AgentNativeEditViewController: ListScreenController<
             currentModel: nil,
             chatState: draft.connection.chatState,
             apiClient: apiClient,
-            hostDisplayName: draft.connection.connectedServerName,
+            hostDisplayName: draft.connection.shownServerName,
             onSelect: { selected in
                 let model = ModelSwitchPolicy.fullModelID(for: selected)
                 if !draft.fallbackModels.contains(model) { draft.fallbackModels.append(model) }
@@ -626,7 +626,7 @@ final class AgentNativeEditViewController: ListScreenController<
             currentModel: draft.model.managementNilIfBlank,
             chatState: draft.connection.chatState,
             apiClient: apiClient,
-            hostDisplayName: draft.connection.connectedServerName,
+            hostDisplayName: draft.connection.shownServerName,
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)
                 AppPreferences.RecentModels.record(draft.model)

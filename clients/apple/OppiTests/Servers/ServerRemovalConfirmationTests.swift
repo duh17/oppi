@@ -110,7 +110,7 @@ struct ServerRemovalConfirmationTests {
         let sheet = try await askToRemove(h)
 
         #expect(sheet.preferredStyle == .actionSheet)
-        #expect(sheet.title == "Remove Mini?")
+        #expect(sheet.title == "Remove Mini (server-b.remove.test)?")
         #expect(sheet.message == "This removes the server and its cached sessions and files from this device. It does not delete anything on the server. To reconnect, this device will need a new pairing code or link.")
         #expect(sheet.actions.map(\.title) == ["Remove Server", "Cancel"])
         #expect(sheet.actions.map(\.style) == [.destructive, .cancel])
@@ -155,7 +155,7 @@ struct ServerRemovalConfirmationTests {
         })
         #expect(h.store.servers.map(\.id) == ["server-a"])
         let alert = try #require(h.page.presentedViewController as? UIAlertController)
-        #expect(alert.message == "This device may still be signed in to Mini: end that in Paired Devices on another device, or with “oppi devices” on the server.")
+        #expect(alert.message == "This device may still be signed in to Mini (server-b.remove.test): end that in Paired Devices on another device, or with “oppi devices” on the server.")
         try await tap("OK", on: alert)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !navigation.viewControllers.contains(h.page) })
         await hide(h)

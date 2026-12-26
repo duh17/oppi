@@ -1,7 +1,7 @@
 import UIKit
 
 /// Server Settings for one server: a summary of it, one index row per focused
-/// page, its badge, the Mobile Output Guide, prompt hint, Server Metrics, Durable
+/// page, its name and badge, the Mobile Output Guide, prompt hint, Server Metrics, Durable
 /// Sessions and feature switches (Schedules, MCP Servers, Live Streams), this device's
 /// Notifications for it, its lock, and Remove Server.
 ///
@@ -12,7 +12,7 @@ import UIKit
 /// replaces it when the visible server changes; a page never follows a switch.
 ///
 /// The page scope is the server (every device on it). Five sections are not:
-/// Notifications (this device's, kept for this server), Badge Icon, Start Sessions
+/// Notifications (this device's, kept for this server), Name and Badge Icon, Start Sessions
 /// as Durable, Lock, and Remove Server (this device only). Each says so in its footer.
 @MainActor
 final class ServerSettingsViewController: ListScreenController<ServerSettingsViewController.Section, ServerSettingsViewController.Item> {
@@ -34,7 +34,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case feature(ServerFeature)
         case pushSwitch, pushWorking, pushError
         case liveActivitySwitch, liveActivityWorking, liveActivityError, liveActivitySystemOff
-        case badge, wireGuard, lock, remove
+        case name, badge, wireGuard, lock, remove
     }
 
     /// The server this page is pinned to, as it was when the page was made.
@@ -52,6 +52,10 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// Counts the redraws a switch needs when its state did not change (a cancelled
     /// save, a refused unlock), so the switch returns to what the state says.
     private var toggleRevision = 0
+    /// What the person typed in the Name row and has not saved; nil shows the saved name.
+    private var nameText: String?
+    /// Counts the saves of the Name row, which then shows what was kept of the typed text.
+    private var nameRevision = 0
 
     /// `model` is for the screenshot harness and tests: a model that is already
     /// loaded (or never loads). The app makes the server's own.
@@ -66,7 +70,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             scope: .server(server.name),
             settings: root.coordinator.settings(for: server.id),
             headers: true,
-            footers: true
+            footers: true,
+            endsAtKeyboard: true,
+            dismissesKeyboardOnDrag: true
         )
         traitOverrides.appRootEnvironment = root
     }
@@ -130,6 +136,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             coordinator.wireGuardProfiles.load()
         }
         super.viewWillAppear(animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // An alert of this page's would go with it: the window says it.
+        commitName(errorsOn: view.window?.rootViewController)
     }
 
     override func updateProperties() {
@@ -263,9 +275,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 + [.about]),
             ListSection(
                 .badge,
-                footer: String(localized: "The badge color shows the connection: green connected, blue connecting, orange recovering, red offline."),
+                footer: badgeFooter,
                 scope: .device,
-                items: [.badge]
+                items: [.name, .badge]
             ),
         ] + wireGuardSection + serverConfigSections
         // A server without push, with the Live Activity experiment off, has nothing to notify with.
@@ -297,6 +309,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         ]
         // The feature switches follow Durable Sessions and the device row it shows.
         return serverSections + startDurableSection + featureSections + deviceSections
+    }
+
+    /// What the badge's color says and, under a name chosen here, which server it is.
+    private var badgeFooter: String {
+        guard current.chosenName != nil else { return ServerBadgeViewController.footer }
+        return String(localized: "This server calls itself \(current.ownName), at \(current.host).") + " " + ServerBadgeViewController.footer
     }
 
     /// This device's way to the server through a WireGuard configuration.
@@ -423,6 +441,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable(settingsEntries.first { $0.id == id })
         case .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
             return AnyHashable(0)
+        case .name:
+            return AnyHashable([current.name, current.ownName, String(nameRevision)])
         case .wireGuard:
             return AnyHashable(wireGuardSummary)
         case .mobileOutputGuide:
@@ -467,7 +487,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 AnyHashable(toggleRevision),
             ])
         case .remove:
-            return AnyHashable([current.name, String(removingLastServer)])
+            return AnyHashable([current.nameWithHost, String(removingLastServer)])
         }
     }
 
@@ -521,14 +541,39 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         )
     }
 
+    private lazy var nameRow = UICollectionView.CellRegistration<SSHTerminalTextFieldCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        let color = SettingsStyle.current.title
+        cell.configure(
+            text: nameText ?? current.chosenName ?? "",
+            placeholder: current.ownName,
+            identifier: "server.name",
+            label: String(localized: "Name"),
+            autocapitalization: .words,
+            textColor: color,
+            labelColor: color,
+            returnKey: .done,
+            onReturn: { [weak self] in self?.commitName() },
+            onChange: { [weak self, weak cell] typed in
+                // An unfinished composition (marked text) is cut once it is done.
+                if typed.count > PairedServer.maxChosenNameLength, let field = cell?.textField, field.markedTextRange == nil {
+                    field.text = String(typed.prefix(PairedServer.maxChosenNameLength))
+                }
+                self?.nameText = cell?.textField.text ?? typed
+            }
+        )
+    }
+
     override func prepareRegistrations() {
-        _ = (indexRow, noticeRow, actionRow, summaryRow)
+        _ = (indexRow, noticeRow, actionRow, summaryRow, nameRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
+        case .name:
+            collectionView.dequeueConfiguredReusableCell(using: nameRow, for: indexPath, item: item)
         case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
@@ -708,7 +753,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             systemImage: "trash",
             tint: .destructive,
             identifier: "server.remove",
-            confirmation: Self.removal(serverName: current.name, isLastServer: removingLastServer)
+            confirmation: Self.removal(serverName: current.nameWithHost, isLastServer: removingLastServer)
         ) { [weak self] in self?.removeServer() }
     }
 
@@ -784,6 +829,28 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// where the finger put it; drawing the rows again puts it back.
     private func redrawToggles() {
         toggleRevision += 1
+        setNeedsUpdateProperties()
+    }
+
+    // MARK: - Name
+
+    /// Saves what was typed: Done, or leaving the page. An empty name gives the server its own back.
+    /// `errorsOn` says a failure instead of this page.
+    private func commitName(errorsOn screen: UIViewController? = nil) {
+        guard let typed = nameText else { return }
+        nameText = nil
+        nameRevision += 1
+        let before = current.name
+        do {
+            try coordinator.serverStore.setName(id: server.id, to: typed)
+        } catch {
+            (screen ?? self).errorAlerts.show(
+                title: String(localized: "Couldn\u{2019}t Rename Server"),
+                message: String(localized: "The previous name stays. \(error.localizedDescription)")
+            )
+        }
+        // Siri and Shortcuts keep the names they last read.
+        if current.name != before { AgentShortcutPhrases.shared.refresh() }
         setNeedsUpdateProperties()
     }
 
@@ -893,12 +960,12 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         Task { @MainActor [self] in
             defer { isRemoving = false }
             guard await AppLockService.shared.authorizeProtectedAction(
-                reason: String(localized: "Remove \(server.name) from this device")
+                reason: String(localized: "Remove \(server.nameWithHost) from this device")
             ) else { return }
             route?.willFinish()
             // Read before the server is gone.
             let mayRemain = Self.signInMayRemain(
-                serverName: server.name, hasPlaces: serverHasPlaces,
+                serverName: server.nameWithHost, hasPlaces: serverHasPlaces,
                 software: model.info?.name ?? model.connection()?.connectedServerName
             )
             let leave = { [self] in

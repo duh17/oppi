@@ -1,6 +1,6 @@
 import UIKit
 
-/// About This Server: connection and version facts, the voice backends the
+/// About This Server: connection and version facts, what identifies the server, the voice backends the
 /// server reports, and the update flow.
 ///
 /// The page is pinned to the server and `ServerSettingsModel` it was made with
@@ -9,11 +9,12 @@ import UIKit
 /// scope is the server: every row is a fact about it, or an action on it.
 @MainActor
 final class ServerAboutViewController: ListScreenController<ServerAboutViewController.Section, ServerAboutViewController.Item> {
-    enum Section: Hashable, Sendable { case warnings, status, voice, update }
+    enum Section: Hashable, Sendable { case warnings, status, identity, voice, update }
 
     enum Item: Hashable, Sendable {
         case warning(Int)
         case connection, uptime, piSDK, piTUI, oppiServer
+        case ownName, address, fingerprint
         case voice(String)
         case updateStartError, updateDidNotReturn, updateProgress, updateRestartNeeded, updateError
         case minimumVersion, updateAvailable, updateButton, manualCommand, manualCopy
@@ -129,6 +130,13 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
                 failure: failureReport(reason: model.loadError)
             )
         ))
+        // Known from the pairing, so they show while the server is away too.
+        sections.append(ListSection(
+            .identity,
+            header: String(localized: "Identity"),
+            footer: String(localized: "What this device knows the server by. A name you give it changes none of this."),
+            items: (current.chosenName == nil ? [] : [.ownName]) + [.address, .fingerprint]
+        ))
         if let backends = model.info?.voiceBackends, !backends.isEmpty {
             sections.append(ListSection(
                 .voice,
@@ -162,6 +170,8 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         model.info?.capabilities?.hasPlaces == true ? model.info?.name : nil
     }
 
+    private var address: String { current.baseURL?.absoluteString ?? current.host }
+
     private func backend(_ feature: String) -> ServerInfo.VoiceBackend? {
         model.info?.voiceBackends?.first { $0.feature == feature }
     }
@@ -186,6 +196,9 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             return AnyHashable(model.warnings.indices.contains(index) ? model.warnings[index].message : "")
         case .connection:
             return AnyHashable(ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator))
+        case .ownName: return AnyHashable(current.ownName)
+        case .address: return AnyHashable(address)
+        case .fingerprint: return AnyHashable(current.id)
         case .uptime: return AnyHashable(info?.uptimeLabel ?? "")
         case .piSDK: return AnyHashable([info?.piVersion, placesName])
         case .piTUI: return AnyHashable(info?.piCliVersion ?? "")
@@ -241,7 +254,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             collectionView.dequeueConfiguredReusableCell(using: noticeRow, for: indexPath, item: item)
         case .updateButton, .manualCopy:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
-        case .warning, .connection, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
+        case .warning, .connection, .ownName, .address, .fingerprint, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
             super.dequeue(item, at: indexPath)
         }
     }
@@ -260,6 +273,23 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             config.text = String(localized: "Connection")
             config.secondaryText = ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator)
             cell.accessibilityIdentifier = "server.about.connection"
+        case .ownName:
+            config.text = String(localized: "Server\u{2019}s Own Name")
+            config.secondaryText = current.ownName
+            cell.accessibilityIdentifier = "server.about.ownName"
+        case .address:
+            config = content(.subtitle)
+            config.text = String(localized: "Address")
+            config.secondaryText = address
+            config.secondaryTextProperties.numberOfLines = 0
+            cell.accessibilityIdentifier = "server.about.address"
+        case .fingerprint:
+            config = content(.subtitle)
+            config.text = String(localized: "Fingerprint")
+            config.secondaryText = current.id
+            config.secondaryTextProperties.font = .scaledMonospaced(.footnote)
+            config.secondaryTextProperties.numberOfLines = 0
+            cell.accessibilityIdentifier = "server.about.fingerprint"
         case .uptime:
             config.text = String(localized: "Uptime")
             config.secondaryText = info?.uptimeLabel
@@ -379,6 +409,9 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         case .warning(let index):
             model.warnings.indices.contains(index) ? model.warnings[index].message : nil
         case .connection: ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator)
+        case .ownName: current.ownName
+        case .address: address
+        case .fingerprint: current.id
         case .uptime: model.info?.uptimeLabel
         case .piSDK: model.info?.piVersion
         case .piTUI: model.info?.piCliVersion

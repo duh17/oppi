@@ -4,7 +4,7 @@ import Foundation
 /// `OppiCore/Client/PairedServer.swift`. The Share extension only reads.
 extension PairedServer {
     var credentials: ServerCredentials {
-        ServerCredentials(host: host, port: port, token: token, name: name, scheme: scheme,
+        ServerCredentials(host: host, port: port, token: token, name: ownName, scheme: scheme,
                           serverFingerprint: id, tlsCertFingerprint: tlsCertFingerprint,
                           deviceCredential: deviceCredential)
     }
@@ -12,7 +12,7 @@ extension PairedServer {
     init?(from credentials: ServerCredentials, sortOrder: Int = 0) {
         guard let fingerprint = credentials.normalizedServerFingerprint, !fingerprint.isEmpty else { return nil }
         self.id = fingerprint
-        self.name = credentials.name
+        self.ownName = credentials.name
         self.host = credentials.host
         self.port = credentials.port
         self.scheme = credentials.scheme
@@ -26,12 +26,12 @@ extension PairedServer {
     }
 
     /// A re-pair updates the credentials and keeps this device's own choices
-    /// (badge, WireGuard profile), which are not the server's.
+    /// (name, badge, WireGuard profile), which are not the server's.
     mutating func updateCredentials(
         from credentials: ServerCredentials,
         replacingStoredDeviceCredential: Bool = false
     ) {
-        self.name = credentials.name
+        self.ownName = credentials.name
         self.host = credentials.host
         self.port = credentials.port
         self.scheme = credentials.scheme

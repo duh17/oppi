@@ -583,7 +583,7 @@ final class ConnectionCoordinator {
             credentials: server.credentials,
             preparationID: preparationID
         ) else {
-            logger.error("Failed to configure connection for \(server.name, privacy: .public)")
+            logger.error("Failed to configure connection for \(server.ownName, privacy: .public)")
             noteInitialSetupFailure(connection, serverId: serverId, preparationID: preparationID)
             return nil
         }
@@ -605,7 +605,7 @@ final class ConnectionCoordinator {
             syncActiveUploadClient()
         }
         endInitialSetupRetry(serverId)
-        logger.warning("Created ready connection for \(server.name, privacy: .public) (\(serverId.prefix(16), privacy: .public))")
+        logger.warning("Created ready connection for \(server.ownName, privacy: .public) (\(serverId.prefix(16), privacy: .public))")
         return connection
     }
 
@@ -1187,7 +1187,7 @@ final class ConnectionCoordinator {
         activeServerId = server.id
         selectionRevision += 1
         syncActiveUploadClient()
-        logger.warning("Switched to server \(server.name, privacy: .public) (\(server.id.prefix(16), privacy: .public))")
+        logger.warning("Switched to server \(server.ownName, privacy: .public) (\(server.id.prefix(16), privacy: .public))")
     }
 
     // MARK: - API Clients
@@ -1241,7 +1241,7 @@ final class ConnectionCoordinator {
                 replacingStoredDeviceCredential: server.deviceCredential == nil && !server.token.isEmpty
             )
         } catch {
-            logger.error("Failed to save the pairing with \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to save the pairing with \(server.ownName, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return .notSaved
         }
         // Re-pair preserves local badge via ServerStore. Configure from

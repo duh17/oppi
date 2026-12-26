@@ -23,7 +23,7 @@ final class ServerRemovalUITests: XCTestCase, PreviewUITestCase {
         let kept = app.buttons["settings.server.sha256:rail-inbox-preview"]
         let serverSettings = app.navigationBars["Server Settings"]
         let remove = app.buttons["server.remove"]
-        let title = app.staticTexts["Remove mac-mini?"]
+        let title = app.staticTexts["Remove mac-mini (mac-mini.invalid)?"]
         let explanation = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "To reconnect, this device will need a new pairing code")
         ).firstMatch

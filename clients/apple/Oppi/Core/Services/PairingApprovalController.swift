@@ -93,7 +93,7 @@ final class PairingApprovalController {
         let nowMs = Int64((now.timeIntervalSince1970 * 1_000).rounded())
         var pending: [(serverId: String, serverName: String, approval: PendingPairingApproval)] = []
         for (serverId, connection) in coordinator.connections {
-            let serverName = coordinator.serverStore.server(for: serverId)?.name
+            let serverName = coordinator.serverStore.server(for: serverId)?.nameWithHost
                 ?? connection.credentials?.name
                 ?? "Server"
             for approval in connection.pairingApprovals.pending where approval.expiresAt > nowMs {
