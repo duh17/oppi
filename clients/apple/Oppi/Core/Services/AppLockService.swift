@@ -454,6 +454,15 @@ final class AppLockService {
         }
     }
 
+    /// Asks for the device's owner with `context`, which releases a key for this one time (`ApprovalKeyStore`). It asks with App Lock
+    /// off too, and never behind its cover.
+    func confirmOwner(reason: String, context: LAContext) async -> DeviceOwnerAuthentication.Outcome {
+        guard !requiresUnlock() else { return .cancelled }
+        protectedAuthenticationsInFlight += 1
+        defer { protectedAuthenticationsInFlight -= 1 }
+        return await authenticator(reason, context)
+    }
+
     /// Scoped (server, workspace, session) unlock. Unlike protected actions it
     /// asks even with App Lock off, because scoped locks work without it.
     /// Never prompts behind the App Lock cover. With App Lock on it refuses

@@ -120,6 +120,7 @@ export function buildScreensFixture() {
     runningWork: runningWorkPage(),
     cards: cardsPage(),
     cardQuestion: cardQuestionPage(),
+    cardApproval: cardApprovalPage(),
     pageNote: pageNote(),
     project: projectPage(),
     projectMore: projectMorePage(),
@@ -662,6 +663,42 @@ function cardsPage(): ScreenPage {
               { file: "beds/plan.png", session: "8a7f2c31", name: "plan.png", kind: "picture" },
               { file: "/srv/greenhouse/beds.pdf", name: "beds.pdf", size: 48_213, rev: "2" },
             ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** A request that takes a yes signed on the device; any other app draws the words. */
+function cardApprovalPage(): ScreenPage {
+  return {
+    title: "Inbox",
+    sections: [
+      {
+        id: "hay",
+        header: "Barn work · Barn",
+        card: true,
+        rows: [
+          {
+            kind: "item",
+            id: "hay.words",
+            title: "Make: document “Hay”",
+            symbol: "shield",
+            state: "waiting",
+            from: { title: "Barn work", symbol: "bubble.left", place: "Barn" },
+            at: JOBS_SINCE,
+            actions: [
+              { id: "decline", title: "Decline", role: "destructive", as: "careful", undo: true },
+            ],
+          },
+          {
+            kind: "text",
+            id: "hay.elsewhere",
+            text: "Answer it on your computer.",
+            style: "footnote",
+            tone: "secondary",
+            approval: "req-hay",
           },
         ],
       },

@@ -153,6 +153,8 @@ extension ServerConnection {
     /// Whether this host takes a remark beside an `ask`'s picks and answers the answer
     /// (`capabilities.askAnswers`).
     var offersAskAnswers: Bool { serverCapabilities?.offersAskAnswers ?? false }
+    /// Whether this host takes a yes signed on this device (`capabilities.requestApprovals`).
+    var takesRequestApprovals: Bool { serverCapabilities?.requestApprovals?.version ?? 0 >= 1 }
     /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
     /// load, as a feature is, and on every server that does not say.
     var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }

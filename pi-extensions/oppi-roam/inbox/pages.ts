@@ -15,6 +15,7 @@ import { requireReplyAllowed } from "../phone/sharing.ts";
 import type { Alerts } from "./alerts.ts";
 import { SessionFailed } from "./failed-request.ts";
 import { markSeen } from "./failures.ts";
+import { headlineOf, isGrant } from "./grants.ts";
 import { answer, type Asked, askedIn, onPhone, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
@@ -92,11 +93,12 @@ function waitingCard(view: RequestView, source: Source, icons: ChosenIcons): Jso
   const asked = questionOf(view);
   const ask = askOf(view);
   const page = `answer:${idOf(view)}`;
-  const { title, rest, untitled } = asked ? leadOf(view, asked.question) : { title: view.description, rest: undefined, untitled: undefined };
+  const { title, rest, untitled } = asked ? leadOf(view, asked.question) : { title: headlineOf(view, true), rest: undefined, untitled: undefined };
   const head = { ...headOf(view, source, icons, untitled ? startOf(view, asked!.question) : title, source.plugin?.state ?? "waiting"), ...(view.why ? { subtitle: view.why } : {}), actions: [declineCard] };
   const card = (...rows: JsonRecord[]) => ({ id: view.request, header: headerOf(source), card: true, rows: [head, ...rows] });
   if (ask) return card(...listRows(ask, (what) => idOf(view, what), page, true));
-  if (!asked) return card({ kind: "text", id: idOf(view, "elsewhere"), text: ELSEWHERE, style: "footnote", tone: "secondary" });
+  // An app that takes approvals opens the request's there (`phone/approvals.ts`); one that doesn't shows the words.
+  if (!asked) return card({ kind: "text", id: idOf(view, "elsewhere"), text: ELSEWHERE, style: "footnote", tone: "secondary", ...(isGrant(view) ? { approval: view.request } : {}) });
   const choices = asked.choices ?? [];
   const opens = (title: string): JsonRecord => ({ kind: "item", id: idOf(view, "more"), title, push: page });
   const fits = !untitled && fitsCard(rest);
@@ -111,7 +113,7 @@ const titled = (view: RequestView, { question }: Asked): { readonly title: strin
 function waiting(view: RequestView, source: Source): JsonRecord {
   const asked = questionOf(view);
   const ask = askOf(view);
-  const { title, rest } = asked ? titled(view, asked) : { title: view.description };
+  const { title, rest } = asked ? titled(view, asked) : { title: headlineOf(view) };
   const words = {
     kind: "item",
     id: idOf(view),
@@ -180,7 +182,7 @@ function past(view: RequestView, source: Source): JsonRecord {
   return {
     kind: "item",
     id: `past:${view.request}`,
-    title: asked ? titled(view, asked).title : view.description,
+    title: asked ? titled(view, asked).title : headlineOf(view),
     // Several answers each stand after their question.
     subtitle: [...(why ? [why] : []), ...(typeof answered === "string" ? [ask && ask.questions.length > 1 ? answered : `Your answer: ${answered}`] : []), headerOf(source)].join("\n"),
     status: outcomeOf(view),

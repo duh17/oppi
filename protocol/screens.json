@@ -1866,6 +1866,48 @@
         "decline"
       ]
     },
+    "cardApproval": {
+      "title": "Inbox",
+      "sections": [
+        {
+          "id": "hay",
+          "header": "Barn work · Barn",
+          "card": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "hay.words",
+              "title": "Make: document “Hay”",
+              "symbol": "shield",
+              "state": "waiting",
+              "from": {
+                "title": "Barn work",
+                "symbol": "bubble.left",
+                "place": "Barn"
+              },
+              "at": 1764316800000,
+              "actions": [
+                {
+                  "id": "decline",
+                  "title": "Decline",
+                  "role": "destructive",
+                  "as": "careful",
+                  "undo": true
+                }
+              ]
+            },
+            {
+              "kind": "text",
+              "id": "hay.elsewhere",
+              "text": "Answer it on your computer.",
+              "style": "footnote",
+              "tone": "secondary",
+              "approval": "req-hay"
+            }
+          ]
+        }
+      ]
+    },
     "pageNote": {
       "title": "Note",
       "note": "This test-only note is deliberately long so the caption wraps onto more than one line on a phone, above the first section and its rows.",

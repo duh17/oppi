@@ -238,7 +238,13 @@ export interface ScreenValueRow extends ScreenRowBase {
   mono?: boolean;
 }
 
-/** Text on its own: a URL, a command, a note, an error. */
+/**
+ * Text on its own: a URL, a command, a note, an error.
+ *
+ * `approval`: the id of a request that takes a yes signed on the device (`RequestApprovalsCapability`). Where
+ * the server says it takes such a yes, the app draws a button in place of the text, which opens the request; any
+ * other app draws the text. A pointer only: the app reads all it shows and signs from the server's own answer for that id.
+ */
 export interface ScreenTextRow extends ScreenRowBase {
   kind: "text";
   text: string;
@@ -246,6 +252,7 @@ export interface ScreenTextRow extends ScreenRowBase {
   mono?: boolean;
   tone?: ScreenTone;
   selectable?: boolean;
+  approval?: string;
 }
 
 /**

@@ -389,7 +389,8 @@ const ROW_KINDS: RowKinds = {
       optional("style", (style) => style === "body" || style === "footnote") ??
       optional("mono", isBool) ??
       optional("tone", isTone) ??
-      optional("selectable", isBool),
+      optional("selectable", isBool) ??
+      optional("approval", isText),
     floor: (row) => row.text,
   },
   toggle: {

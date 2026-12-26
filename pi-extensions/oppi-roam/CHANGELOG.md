@@ -11,6 +11,7 @@ The first release on npm.
 - Each further device shows a code to compare and waits for your yes, on a paired phone or in Pi Roam.
 - Alerts on your phone when a request waits for you, a chat answers or a session fails. Each is off until you turn it on.
 - Agents can ask you questions with formatted answers, pictures and files to choose from. Off until you turn it on in Settings, Oppi.
+- Approve an agent's request to make a thing, or to be Admin for an hour, on your phone: the Inbox shows all that a yes does, and Face ID or your passcode signs it. What the phone can't show whole waits for you on the computer.
 - Before your words go to an AI provider you have not allowed on that phone, the app asks.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
 - A chat you pin in the app is pinned in Pi Roam too, and the other way round.

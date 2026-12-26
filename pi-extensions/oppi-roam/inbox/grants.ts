@@ -44,6 +44,16 @@ function placeOf(rows: Rows, id: string) {
 type Where = NonNullable<ReturnType<typeof placeOf>>;
 const reachOf = ({ path, names, session }: Where) => (session ? `Only in the session ${path}` : names.length ? `${path}, and everything inside it` : "Global: everywhere in this Pi");
 
+const wordOf = (kind: string) => kind.slice(kind.lastIndexOf(".") + 1).replaceAll(/[-_]/g, " ");
+/** Our words, and the name after them where both fit. */
+const headed = (words: string, name: string) => {
+  const titled = `${words} ${quoted(name)}`;
+  return name !== "" && titled.length <= HEADLINE_MAX ? titled : words.slice(0, HEADLINE_MAX);
+};
+const makeHeadline = ({ kind, prefill }: Static<typeof MakeInput>) => headed(`Make: ${wordOf(kind)}`, prefill?.name?.trim() ?? "");
+const ADMIN = "Make an agent Admin";
+const ADMIN_HOUR = `${ADMIN} for 1 hour`;
+
 const hidden = (names: readonly string[]) => names.map(unseenInName).find(Boolean);
 
 /** What a thing starts with, a field after the other. Each line of a longer text stands behind a bar, so none passes for a field. */
@@ -64,7 +74,7 @@ function make(input: Static<typeof MakeInput>, where: Where | undefined, { kinds
   // The bars of `written` would hide a gap from the check.
   const unseen = [text, ...Object.values(values).filter((value) => typeof value === "string")].map(unseenIn).find(Boolean);
   const effect = kind && effectOf(kind, values);
-  const word = id.slice(id.lastIndexOf(".") + 1).replaceAll(/[-_]/g, " ");
+  const word = wordOf(id);
   const blocked =
     category === "interface"
       ? "Which kind to make is yours to choose."
@@ -79,11 +89,10 @@ function make(input: Static<typeof MakeInput>, where: Where | undefined, { kinds
               : text.length > TEXT_MAX
                 ? "It is too long to show whole here."
                 : (hidden([name, ...where.names]) ?? unseen ?? (effect ? undefined : "The phone can't say what one of these does."));
-  const titled = `Make: ${word} ${quoted(name)}`;
   const lines = text === "" ? 0 : text.split("\n").length;
   const whole = text.length <= TEXT_MAX && unseen === undefined;
   return {
-    headline: name !== "" && titled.length <= HEADLINE_MAX ? titled : `Make: ${word}`.slice(0, HEADLINE_MAX),
+    headline: makeHeadline(input),
     facts: [
       ...(name ? [fact("Name", quoted(name))] : []),
       fact("Kind", `${word} (${id})`),
@@ -106,9 +115,8 @@ function make(input: Static<typeof MakeInput>, where: Where | undefined, { kinds
 
 function elevation({ renewal }: Static<typeof ElevationInput>, asked: string, where: Where | undefined, session: Where | undefined): Shown & { act: Json; answer: () => JsonValue } {
   const blocked = session === undefined || where === undefined ? "Pi Roam doesn't tell you which session asks." : hidden([...session.names, ...where.names]);
-  const titled = `Make an agent Admin for 1 hour: ${quoted(session?.name ?? "")}`;
   return {
-    headline: session && titled.length <= HEADLINE_MAX ? titled : "Make an agent Admin for 1 hour",
+    headline: headed(`${ADMIN_HOUR}:`, session?.name ?? "").replace(/:$/, ""),
     facts: [
       ...(session ? [fact("Who", `The agent of the session ${session.path}, and its subagents`)] : []),
       ...(where ? [fact("Where", reachOf(where))] : []),
@@ -133,11 +141,22 @@ const sourceNamed = (session: Where | undefined, subagent: string | undefined, w
   place: session ? pathOf(session.names.slice(0, -1)) : (where?.path ?? ""),
 });
 
+const makesThing = ({ type, input }: RequestView) => type === MAKE && checkValue(MakeInput, input) === undefined;
+/** Whether `view` is one of the two, so that it has a card (`grantOf`). */
+export const isGrant = (view: RequestView): boolean => makesThing(view) || (view.type === ELEVATION && checkValue(ElevationInput, view.input) === undefined);
+
+/**
+ * What heads `view` in the Inbox: its card's headline, but for Admin without the session's name, which stands over it there.
+ * The hour only where the yes is given here (`here`): on the computer a person can give more, and may have.
+ */
+export const headlineOf = (view: RequestView, here = false): string =>
+  makesThing(view) ? makeHeadline(view.input as Static<typeof MakeInput>) : isGrant(view) ? (here ? ADMIN_HOUR : ADMIN) : view.description;
+
 /** `view` as such a card, read as `ctx`'s person; undefined for any other request. */
 export async function grantOf(view: RequestView, kinds: Pick<Kinds, "kinds">, ctx: Ctx): Promise<Grant | undefined> {
   const { type, input, workspace, why } = view;
-  const makes = type === MAKE && checkValue(MakeInput, input) === undefined;
-  if (!makes && !(type === ELEVATION && checkValue(ElevationInput, input) === undefined)) return undefined;
+  if (!isGrant(view)) return undefined;
+  const makes = makesThing(view);
   const [{ rows }, subagent] = await Promise.all([openPlaces(ctx).then((list) => until(list, () => true, ctx)), view.conversation && subagentOf(view.conversation, ctx)]);
   const where = placeOf(rows, workspace);
   const id = askedIn(view);

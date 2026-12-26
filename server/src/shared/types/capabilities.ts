@@ -159,3 +159,26 @@ export interface PlaceIconsCapability {
 export interface ReadOnlyAgentsCapability {
   version: 1;
 }
+
+/**
+ * The host takes a yes to a request signed by a key the app made for this alone, which the device releases only for a face,
+ * a fingerprint or the passcode (`capabilities.requestApprovals` in `GET /server/info`). A page names such a request by a
+ * text row's `approval` (`ScreenTextRow`). The host then serves:
+ * - `GET /requests/{id}/approval`: `{ card, print, approvalKey }`. `card` is all a person decides by: `{ request, version,
+ *   type, headline, source: { who, place, session?, at }, facts: { label, value }[], context?, verbatim?: { title, text },
+ *   approve, blocked?, expiresAt }`; `context` and `verbatim` are the asker's own words. `blocked` says why it can't be
+ *   approved here. `approvalKey`: the thumbprint of the key this device enrolled, or null.
+ * - `POST /requests/{id}/approval/challenge` `{ print }`: `{ nonce, person, expiresAt }`.
+ * - `POST /requests/{id}/approval` `{ nonce, signature }`: the yes. `signature` is over these lines, joined by `\n`:
+ *   `oppi-request-approval-v1`, `yes`, request, version, print, person, device, the server's fingerprint, nonce.
+ * - `POST /auth/approval-key/challenge`: `{ nonce, person, expiresAt, current }`, and `PUT /auth/approval-key`
+ *   `{ publicKey, nonce, signature, proof }`: enrols the device's key. Both are over `oppi-approval-key-v1`, device, person,
+ *   the server's fingerprint, the new key's thumbprint, the current one's or `none`, nonce: `signature` by the key the
+ *   device paired with, `proof` by the new one.
+ * A 409 to either of the first two POSTs brings the request as it is now (`card`, `print`). Every other refusal is
+ * `{ error }`, in words for the person. Oppi servers have none.
+ * @public
+ */
+export interface RequestApprovalsCapability {
+  version: 1;
+}

@@ -321,8 +321,23 @@ it("settles once when two say yes, and declines as before", async () => {
   const rows = (await list.until(({ sections }) => sections?.some(({ id }: JsonRecord) => id === no.request))).sections.find(({ id }: JsonRecord) => id === no.request).rows;
   // An app from before this part finds what it always did.
   assert.equal(rows[1].text, "Answer it in Pi Roam on your computer.");
+  assert.equal(rows[1].approval, undefined);
+  assert.equal(rows[0].title, "Make an agent Admin");
+  const past = async (name: string) => {
+    const { sections } = await list.until((value) => JSON.stringify(value.sections?.find(({ id }: JsonRecord) => id === "history") ?? "").includes(name));
+    return sections.find(({ id }: JsonRecord) => id === "history").rows.map(({ title }: JsonRecord) => title);
+  };
+  assert.ok((await past("Twice")).includes("Make: document “Twice”"));
+  // One that draws cards finds the same words, and by whose id it opens the request.
+  const cards = (await (await pi.phone(ann)).watch("oppi.inbox", "list", ["cards"]).until(({ sections }) => sections?.some(({ id }: JsonRecord) => id === no.request))).sections;
+  const [head, { text, approval }] = cards.find(({ id }: JsonRecord) => id === no.request).rows;
+  assert.deepEqual([head.title, text, approval], ["Make an agent Admin for 1 hour", rows[1].text, no.request]);
+  const nobodys = await phone.call("GET", "/requests/nobodys/approval");
+  assert.deepEqual([nobodys.status, nobodys.json.error, nobodys.json.card], [400, "This request is gone.", undefined]);
   assert.equal((await list.act("decline", rows[0].id)).ok, true);
   assert.equal(await adminOf(no.session), undefined);
+  // On the computer it can have been for longer.
+  assert.ok((await past("Make an agent Admin")).every((title: string) => !title.includes("hour")));
   assert.equal((await phone.call("GET", `/requests/${no.request}/approval`)).json.error, "This is already answered.");
 });
 

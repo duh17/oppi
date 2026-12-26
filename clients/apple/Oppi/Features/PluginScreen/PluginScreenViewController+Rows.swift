@@ -181,7 +181,6 @@ extension PluginScreenViewController {
     func itemSwipeActions(for item: String) -> [ListRowAction] {
         guard !isScopedChatLocked else { return [] }
         guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id), heldAnswer(in: section) == nil else { return [] }
-        let id = identifier(row.id, in: section)
         let style = SettingsStyle.current
         return (row.itemActions ?? []).filter { $0.disabled != true }.map { action in
             let destructive = action.role == "destructive"
@@ -191,14 +190,19 @@ extension PluginScreenViewController {
                 tint: destructive ? style.destructive : style.accent, performsWithFullSwipe: action.confirm == nil && action.fullSwipe != false
             ) { [weak self] done in
                 done(false)
-                guard let self else { return }
-                ask(
-                    question(before: action, on: item), destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
-                    anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
-                ) { [weak self] in
-                    self?.answer(action.id, title: action.title, undo: action.undo == true, row: row.id, section: section)
-                }
+                self?.run(action, on: item, in: section)
             }
+        }
+    }
+
+    /// One of an item's own actions: asks first when it has a confirmation, then answers.
+    func run(_ action: PluginScreenRow.ItemAction, on item: String, in section: String) {
+        ask(
+            question(before: action, on: item), destructive: action.role == "destructive",
+            identifier: "\(identifier(item, in: section)).actions.\(action.id).confirm",
+            anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
+        ) { [weak self] in
+            self?.answer(action.id, title: action.title, undo: action.undo == true, row: item, section: section)
         }
     }
 

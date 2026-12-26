@@ -162,7 +162,7 @@ enum DeviceKeyStore {
 }
 
 /// A `DeviceKey` backed by a CryptoKit `P256.Signing.PrivateKey`.
-private struct FallbackP256DeviceKey: DeviceKey {
+struct FallbackP256DeviceKey: DeviceKey {
     private let privateKey: P256.Signing.PrivateKey
     let publicKey: DevicePublicKey
 
@@ -180,7 +180,7 @@ private struct FallbackP256DeviceKey: DeviceKey {
 }
 
 /// A `DeviceKey` backed by a CryptoKit Secure Enclave `P256.Signing.PrivateKey`.
-private struct EnclaveP256DeviceKey: DeviceKey {
+struct EnclaveP256DeviceKey: DeviceKey {
     private let privateKey: SecureEnclave.P256.Signing.PrivateKey
     let publicKey: DevicePublicKey
 

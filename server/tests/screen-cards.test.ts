@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { screenPageToSend } from "../src/plugin-screens.js";
 import { buildScreensFixture } from "./screens-fixtures.js";
 
-const { cards, cardQuestion } = buildScreensFixture().pages;
+const { cards, cardQuestion, cardApproval } = buildScreensFixture().pages;
 type Row = Record<string, unknown>;
 /** `page` with `change` made to a copy of it, and why it is refused. */
 const problemOf = (page: unknown, change: (page: any) => void): string | undefined => {
@@ -65,6 +65,13 @@ describe("cards, their buttons and previews", () => {
       expect(itemWith({ home })).toBeUndefined();
     for (const home of ["w1", { workspace: "" }, { session: 1 }])
       expect(itemWith({ home })).toMatch(/home/);
+  });
+
+  it("points at a request to approve by its id, on a text any other app draws", () => {
+    const approval = (id: unknown) =>
+      problemOf(cardApproval, (page) => (page.sections[0].rows[1].approval = id));
+    expect(approval("req-1")).toBeUndefined();
+    for (const id of ["", 1, {}]) expect(approval(id)).toMatch(/approval/);
   });
 
   it("names a file by the host's own path, or by one that stays in a chat's folder", () => {

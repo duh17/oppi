@@ -466,6 +466,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var style: String?
     var tone: String?
     var selectable: Bool?
+    /// On a text: the request that takes a yes signed on this device, by its id, which a card opens in place of
+    /// the text where the server takes such a yes. One this app cannot read leaves the text.
+    var approval: String?
     var action: String?
     var disabled: Bool?
     var options: [Option]?
@@ -488,7 +491,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     private enum Keys: String, CodingKey {
         case kind, id, fallback, title, mark, reason, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, place, placeItem, at, since, progress, actions, menu, detail, tallies, counts, closed
         case label, value, mono, text, style, tone
-        case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
+        case selectable, approval, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
         case state, from, home, artifacts, meaning = "as", undo, open, several
     }
 
@@ -547,6 +550,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         style = read(.style)
         tone = read(.tone)
         selectable = read(.selectable)
+        approval = (try? container.decodeIfPresent(String.self, forKey: .approval)) ?? nil
         // An item's button is an object; every other kind names its action.
         if kind == "item" {
             itemAction = read(.action)
@@ -624,6 +628,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         itemActions = nil
         menu = nil
         text = nil
+        approval = nil
         value = nil
         markdown = nil
         fallback = nil

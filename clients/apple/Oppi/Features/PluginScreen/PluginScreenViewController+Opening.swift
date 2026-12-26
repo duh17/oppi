@@ -21,6 +21,33 @@ extension PluginScreenViewController {
         Router.present(screen, presentation: .sheet.inNavigation(), from: self)
     }
 
+    /// The request a card's text names. What the card itself offers (Decline) stands on its page too, and is done here,
+    /// where Undo has its place.
+    func open(approval request: String, from row: String, in section: String) {
+        whenUnlocked(row, in: section) { [weak self] in
+            guard let self, let connection else { return }
+            let head = content?.sections.first { $0.id == section }?.head
+            let about = lockTarget(ofRow: row, in: section)
+            let others = (head?.itemActions ?? []).filter { $0.disabled != true }.map { action in
+                PageButton(
+                    title: action.title, meaning: PageButtonMeaning(word: action.meaning, isDestructive: action.role == "destructive"),
+                    identifier: "requestApproval.\(action.id)"
+                ) { [weak self] in
+                    guard let self, let head else { return }
+                    if locate(head.id) != nil { return run(action, on: head.id, in: section) }
+                    // Its card went while the request was read.
+                    PluginScreenRefusals.tell(.init(
+                        answer: action.title, headline: head.title,
+                        reason: String(localized: "It changed or was answered meanwhile. Look at it again."), lock: about, locks: scopedLocks
+                    ), in: view.window)
+                }
+            }
+            Router.push(RequestApprovalViewController(
+                request: request, connection: connection, about: about, locks: scopedLocks, others: others
+            ), from: self)
+        }
+    }
+
     func openFile(_ path: String, about: ScopedLockTarget?) {
         guard let connection else { return }
         let root = root

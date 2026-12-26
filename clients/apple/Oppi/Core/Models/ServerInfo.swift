@@ -241,6 +241,10 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Whether the host takes a remark beside picks and says how an answer went.
         var offersAskAnswers: Bool { askAnswers?.version ?? 0 >= 1 }
 
+        /// The host takes a yes signed on this device to a request that gives more than an answer (`RequestApprovalsCapability` in
+        /// `server/src/shared/types/capabilities.ts`). Nil from Oppi servers.
+        var requestApprovals: CapabilityVersion? = nil
+
         /// The host's sessions live in a tree of places (`PlacesCapability` in
         /// `server/src/shared/types/capabilities.ts`), read through `ServerConnection.offersPlaces`.
         var places: CapabilityVersion? = nil

@@ -87,7 +87,8 @@ final class ScopedLockCoverViewController: UIViewController {
         locked: Bool,
         over host: UIViewController,
         target: @autoclosure () -> ScopedLockTarget,
-        title: @autoclosure () -> String
+        title: @autoclosure () -> String,
+        locks: ScopedLockService = .shared
     ) -> ScopedLockCoverViewController? {
         guard locked else {
             if let current {
@@ -101,7 +102,7 @@ final class ScopedLockCoverViewController: UIViewController {
             host.view.bringSubviewToFront(current.view)
             return current
         }
-        let cover = ScopedLockCoverViewController(target: target(), title: title())
+        let cover = ScopedLockCoverViewController(target: target(), title: title(), locks: locks)
         host.addChild(cover)
         cover.view.translatesAutoresizingMaskIntoConstraints = false
         host.view.addSubview(cover.view)

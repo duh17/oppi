@@ -74,7 +74,7 @@ extension PluginScreenViewController {
             AnyHashable(locate(item)?.row.artifacts?.map(isLocked)),
             // A project's picture that arrived, and a connection its files are read over.
             AnyHashable(locate(item)?.row.from?.placeIcon.map { ServerPlaceRows.image($0, symbol: nil, assets: connection?.iconAssetCache).hash }),
-            AnyHashable(connection?.apiClient != nil),
+            AnyHashable(connection?.apiClient != nil), AnyHashable(connection?.takesRequestApprovals),
             AnyHashable(section(of: item).flatMap { wordsFollowHead($0.section) }),
         ])
     }
@@ -141,7 +141,7 @@ extension PluginScreenViewController {
         var buttons: [PluginScreenRow] = []
         var reasons: [String: String] = [:]
         for line in rest {
-            if line.kind == "button" {
+            if line.kind == "button" || opensApproval(line) {
                 buttons.append(line)
             } else if let last = buttons.last, reasons[last.id] == nil, line.style == "footnote" {
                 reasons[last.id] = line.text
@@ -200,8 +200,19 @@ extension PluginScreenViewController {
         return view
     }
 
+    /// Whether the text `row` names a request this device can approve on this server: a button then stands in its place.
+    private func opensApproval(_ row: PluginScreenRow) -> Bool {
+        drawnKind(row) == "text" && row.approval != nil && connection?.takesRequestApprovals == true
+    }
+
     func pageButton(_ row: PluginScreenRow, section: String, reason: String? = nil) -> PageButton {
-        PageButton(
+        if opensApproval(row), let request = row.approval {
+            return PageButton(
+                title: String(localized: "Review Request"), meaning: .normal, isEnabled: heldAnswer(in: section) == nil,
+                identifier: identifier(row.id, in: section)
+            ) { [weak self] in self?.open(approval: request, from: row.id, in: section) }
+        }
+        return PageButton(
             title: row.title ?? "", image: row.symbol.flatMap { UIImage(systemName: $0) },
             meaning: PageButtonMeaning(word: row.meaning, isDestructive: row.role == "destructive"),
             isEnabled: row.disabled != true && heldAnswer(in: section) == nil, isPending: pending.contains(row.id),
