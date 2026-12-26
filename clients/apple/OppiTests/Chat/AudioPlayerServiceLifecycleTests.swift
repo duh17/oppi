@@ -78,9 +78,9 @@ struct AudioPlayerServiceLifecycleTests {
         }
         switch path {
         case "data":
-            player.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "silent-data")
+            player.toggleDataPlayback(data: makeSilentWAV(), itemID: "silent-data")
         case "file":
-            try Self.makeSilentWAV().write(to: fileURL)
+            try makeSilentWAV().write(to: fileURL)
             player.toggleFilePlayback(fileURL: fileURL, itemID: "silent-file")
         case "pcm":
             player._startPCMStreamForTesting(id: "silent-pcm")
@@ -230,7 +230,7 @@ struct AudioPlayerServiceLifecycleTests {
             player.stop()
         }
 
-        player.toggleVoiceClip(.base64(Self.makeSilentWAV(frames: 240_000).base64EncodedString()), itemID: "inline")
+        player.toggleVoiceClip(.base64(makeSilentWAV(frames: 240_000).base64EncodedString()), itemID: "inline")
 
         #expect(await waitForMainActorCondition { player.playingItemID == "inline" })
         #expect(player.isPlaybackActiveForCapture)
@@ -304,9 +304,9 @@ struct AudioPlayerServiceLifecycleTests {
         }
         switch path {
         case "data":
-            playerA.toggleDataPlayback(data: Self.makeSilentWAV(frames: 240_000), itemID: "server-a-data")
+            playerA.toggleDataPlayback(data: makeSilentWAV(frames: 240_000), itemID: "server-a-data")
         case "file":
-            try Self.makeSilentWAV(frames: 240_000).write(to: fileURL)
+            try makeSilentWAV(frames: 240_000).write(to: fileURL)
             playerA.toggleFilePlayback(fileURL: fileURL, itemID: "server-a-file")
         default:
             playerA._startPCMStreamForTesting(id: "server-a-pcm")
@@ -381,7 +381,7 @@ struct AudioPlayerServiceLifecycleTests {
             playerA?.stop()
             try? audioSession.setCategory(previousCategory, mode: previousMode, options: previousOptions)
         }
-        playerA?.toggleDataPlayback(data: Self.makeSilentWAV(frames: 240_000), itemID: "departing-server")
+        playerA?.toggleDataPlayback(data: makeSilentWAV(frames: 240_000), itemID: "departing-server")
         #expect(playerA?.isPlaybackActiveForCapture == true)
 
         let access = MockVoiceInputSystemAccess()
@@ -399,7 +399,7 @@ struct AudioPlayerServiceLifecycleTests {
 
         var playerB: AudioPlayerService? = AudioPlayerService()
         weak var departedPlayerB = playerB
-        playerB?.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "blocked-start")
+        playerB?.toggleDataPlayback(data: makeSilentWAV(), itemID: "blocked-start")
         #expect(playerB?.hasActivePlayback == false)
         manager.setPlaybackInterrupter(playerB)
         playerB = nil
@@ -500,35 +500,5 @@ struct AudioPlayerServiceLifecycleTests {
             contentTypeHint: "audio/wav",
             sourceFileExtension: "wav"
         )
-    }
-
-    private static func makeSilentWAV(sampleRate: Int = 24_000, frames: Int = 2_400) -> Data {
-        var data = Data()
-        let pcmBytes = frames * 2
-        func appendString(_ value: String) { data.append(contentsOf: value.utf8) }
-        func appendUInt16(_ value: UInt16) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendUInt32(_ value: UInt32) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-
-        appendString("RIFF")
-        appendUInt32(UInt32(36 + pcmBytes))
-        appendString("WAVE")
-        appendString("fmt ")
-        appendUInt32(16)
-        appendUInt16(1)
-        appendUInt16(1)
-        appendUInt32(UInt32(sampleRate))
-        appendUInt32(UInt32(sampleRate * 2))
-        appendUInt16(2)
-        appendUInt16(16)
-        appendString("data")
-        appendUInt32(UInt32(pcmBytes))
-        data.append(Data(repeating: 0, count: pcmBytes))
-        return data
     }
 }

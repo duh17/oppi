@@ -534,7 +534,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeStopRequestedCarriesNoStatusButShowsTimelineFeedback() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .givenStoredSession(status: .busy)
@@ -550,7 +550,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeStopFailedCarriesNoStatusButEmitsError() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .givenStoredSession(status: .stopping)
@@ -564,7 +564,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeStopConfirmedCarriesNoStatus() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .givenStoredSession(status: .stopping)
@@ -653,7 +653,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeAgentStartAndTextAndEnd() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .whenHandle(.agentStart)
@@ -687,7 +687,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeThinkingDelta() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .whenHandle(.agentStart)
@@ -699,7 +699,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeToolStartOutputEnd() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .whenHandle(.agentStart)
@@ -726,7 +726,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeSessionEnded() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .givenStoredSession(status: .busy)
@@ -738,7 +738,7 @@ struct ServerConnectionRoutingTests {
     }
 
     @Test func routeError() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .whenHandle(.error(message: "Something failed", code: nil, fatal: false), flushAfter: true)
@@ -809,95 +809,6 @@ struct ServerConnectionRoutingTests {
 }
 
 // MARK: - Shared scenario helpers
-
-@MainActor
-final class EventFlowServerConnectionScenario {
-    let connection: ServerConnection
-    let activeSessionId: String
-    private let pipe: TestEventPipeline
-
-    var reducer: TimelineReducer { pipe.reducer }
-
-    init(sessionId: String = "s1") async {
-        let testConnection = await makeTestConnection(sessionId: sessionId)
-        self.connection = testConnection.conn
-        self.pipe = testConnection.pipe
-        self.activeSessionId = sessionId
-    }
-
-    @discardableResult
-    func givenStoredSession(
-        id: String? = nil,
-        status: SessionStatus,
-        workspaceId: String? = nil,
-        thinkingLevel: String? = nil
-    ) -> Self {
-        connection.sessionStore.upsert(
-            makeTestSession(
-                id: id ?? activeSessionId,
-                workspaceId: workspaceId,
-                status: status,
-                thinkingLevel: thinkingLevel
-            )
-        )
-        return self
-    }
-
-    @discardableResult
-    func whenHandle(
-        _ message: ServerMessage,
-        sessionId: String? = nil,
-        flushAfter: Bool = false
-    ) -> Self {
-        let sid = sessionId ?? activeSessionId
-        if sid == activeSessionId {
-            pipe.handle(message, sessionId: sid)
-        } else {
-            _ = connection.applySharedStoreUpdate(for: message, sessionId: sid)
-        }
-        if flushAfter {
-            pipe.flushNow()
-        }
-        return self
-    }
-
-    @discardableResult
-    func whenFlush() -> Self {
-        pipe.flushNow()
-        return self
-    }
-
-    func firstSessionStatus() -> SessionStatus? {
-        connection.sessionStore.sessions.first?.status
-    }
-
-    func timelineItemCount(of kind: EventFlowTimelineItemKind) -> Int {
-        reducer.items.filter { item in
-            switch kind {
-            case .assistantMessage:
-                if case .assistantMessage = item { return true }
-            case .systemEvent:
-                if case .systemEvent = item { return true }
-            case .error:
-                if case .error = item { return true }
-            case .thinking:
-                if case .thinking = item { return true }
-            case .toolCall:
-                if case .toolCall = item { return true }
-            }
-            return false
-        }.count
-    }
-
-}
-
-enum EventFlowTimelineItemKind {
-    case assistantMessage
-    case systemEvent
-    case error
-    case thinking
-    case toolCall
-}
 
 @MainActor
 struct EventFlowAckRequest {

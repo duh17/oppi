@@ -657,20 +657,6 @@ struct VoiceLocaleStabilityTests {
     }
 }
 
-private final class StubTextInputMode: UITextInputMode {
-    private let language: String?
-
-    init(language: String?) {
-        self.language = language
-        super.init()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var primaryLanguage: String? { language }
-}
-
 private final class StubKeyboardTextView: UITextView {
     var stubbedMode: UITextInputMode?
 

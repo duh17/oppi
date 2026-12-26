@@ -315,15 +315,6 @@ struct OppiDictationProviderTests {
 @MainActor
 struct DictationCrashRegressionTests {
 
-    /// Regression: provider(for:) used fatalError on missing provider,
-    /// crashing the app when server returned 404 for /dictation.
-    /// Now throws VoiceInputError instead.
-    @Test func providerLookupDoesNotCrashOnMissingEngine() {
-        let registry = VoiceProviderRegistry(providers: [])
-        let provider = registry.provider(for: .serverDictation)
-        #expect(provider == nil, "Missing provider should return nil, not crash")
-    }
-
     /// Regression: VoiceInputManager.provider(for:) used fatalError.
     /// Verify it throws a recoverable error instead.
     @Test func managerHandlesMissingProviderGracefully() async throws {
@@ -384,45 +375,6 @@ struct OppiDictationProviderLifecycleTests {
         provider.bindServerContext(credentials: credentials, connection: connection)
         let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
         return (provider, request, connection)
-    }
-
-    // MARK: - prewarm
-
-    @Test func prewarmIsNoOp() async throws {
-        let provider = OppiDictationProvider()
-        let request = DictationTakeRequest(locale: Locale(identifier: "en-US"))
-        // Should complete without throwing — it's a no-op for server dictation
-        try await provider.prewarm(request)
-    }
-
-    // MARK: - invalidateCache
-
-    @Test func invalidateCacheDoesNotCrashWhenClean() {
-        let provider = OppiDictationProvider()
-        // Should not crash when called with no active state
-        provider.invalidateCache()
-    }
-
-    // MARK: - cancelPreparation
-
-    @Test func cancelPreparationDoesNotCrashWhenClean() {
-        let provider = OppiDictationProvider()
-        // Should not crash when called with no active preparation
-        provider.cancelPreparation()
-    }
-
-    @Test func cancelPreparationIsIdempotent() {
-        let provider = OppiDictationProvider()
-        provider.cancelPreparation()
-        provider.cancelPreparation()
-        // No crash, no assertion failure — idempotent cleanup
-    }
-
-    @Test func invalidateCacheIsIdempotent() {
-        let provider = OppiDictationProvider()
-        provider.invalidateCache()
-        provider.invalidateCache()
-        // No crash, no assertion failure — idempotent cleanup
     }
 
     // MARK: - prepare + makeSession happy path

@@ -442,7 +442,7 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let url = request.url else { return }
         let method = request.httpMethod ?? "GET"
-        let requestBody = Self.bodyData(request)
+        let requestBody = request.sentBody
         Self.lock.withLock {
             Self.recorded.append(Request(method: method, host: url.host ?? "", path: url.path, body: requestBody))
         }
@@ -505,21 +505,5 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static func isHome(_ body: Data) -> Bool {
         (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["name"] as? String == "Home"
-    }
-
-    /// URLSession hands a protocol a request body as a stream.
-    private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

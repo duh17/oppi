@@ -465,7 +465,7 @@ struct InviteBootstrapServiceTests {
         )
         store.load()
         let coordinator = ConnectionCoordinator(serverStore: store)
-        coordinator._serverInfoBootstrapForTesting = { _, _ in pairingTestServerInfo() }
+        coordinator._serverInfoBootstrapForTesting = { _, _ in makeTestServerInfo(uploads: false) }
 
         await #expect(throws: InviteBootstrapError(
             message: "This device could not save the pairing. Get a new code and try again.", recovery: .newCode
@@ -670,7 +670,7 @@ struct InviteBootstrapServiceTests {
         let coordinator = ConnectionCoordinator(serverStore: store)
         coordinator.networkPathType = { "wifi" }
         coordinator._initialLANEndpointForTesting = { _ in nil }
-        coordinator._serverInfoBootstrapForTesting = { _, _ in pairingTestServerInfo() }
+        coordinator._serverInfoBootstrapForTesting = { _, _ in makeTestServerInfo(uploads: false) }
         return coordinator
     }
 }
@@ -778,7 +778,7 @@ struct PairingCodeEntryTests {
         let invite = try Self.signedInvite(host: "review.example.test", pairingToken: "pt_from_code")
         let sent = OSAllocatedUnfairLock<(request: URLRequest, body: Data)?>(initialState: nil)
         let scope = TestURLProtocol.routeScope { request in
-            let body = Self.bodyData(request)
+            let body = request.sentBody
             sent.withLock { $0 = (request, body) }
             return Self.respond(to: request, status: 200, json: #"{"invite":"\#(invite.envelope)"}"#)
         }
@@ -847,22 +847,6 @@ struct PairingCodeEntryTests {
         return (Data(json.utf8), response)
     }
 
-    /// URLSession hands a protocol a request body as a stream.
-    private nonisolated static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
-
     /// A v3 invite envelope signed the way the server signs one, base64url-encoded:
     /// the `invite` of an `oppi://connect?v=3&invite=…` link.
     static func signedInvite(host: String, port: Int = 443, pairingToken: String) throws -> (envelope: String, fingerprint: String) {
@@ -911,35 +895,6 @@ struct WhatsNewManagerTests {
         #expect(WhatsNewManager.caption(marketingVersion: "  ") == "What’s new in this version")
         #expect(!WhatsNewManager.caption(marketingVersion: "1.1.0").contains("Build 45"))
     }
-}
-
-private func pairingTestServerInfo() -> ServerInfo {
-    ServerInfo(
-        name: "Test",
-        version: "1.0.0",
-        uptime: 1,
-        os: "darwin",
-        arch: "arm64",
-        hostname: "test.local",
-        nodeVersion: "22",
-        piVersion: "1",
-        configVersion: 1,
-        identity: nil,
-        uploadProtocol: nil,
-        images: nil,
-        capabilities: .init(
-            sessionStream: .init(version: 1),
-            dictationStream: nil,
-            appEventStream: nil
-        ),
-        stats: .init(
-            workspaceCount: 0,
-            activeSessionCount: 0,
-            totalSessionCount: 0,
-            skillCount: 0,
-            modelCount: 0
-        )
-    )
 }
 
 /// Holds an approval poll until the test releases it.

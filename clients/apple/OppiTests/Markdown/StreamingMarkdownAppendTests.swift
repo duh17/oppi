@@ -89,7 +89,7 @@ struct StreamingMarkdownAppendTests {
             var parser = CommonMarkStreamingParser()
             var lastUTF8Count = 0
 
-            for prefix in Self.prefixes(of: fixture.source, chunkSize: chunkSize) {
+            for prefix in streamedPrefixes(of: fixture.source, chunkSize: chunkSize) {
                 let parsed = parser.parse(prefix)
                 #expect(
                     parsed.blocks == parseCommonMark(prefix),
@@ -257,7 +257,7 @@ struct StreamingMarkdownAppendTests {
         for fixture in Self.fixtures + Self.fenceFixtures {
             var parser = CommonMarkStreamingParser()
 
-            for prefix in Self.prefixes(of: fixture.source, chunkSize: 17) {
+            for prefix in streamedPrefixes(of: fixture.source, chunkSize: 17) {
                 let parsed = parser.parse(prefix)
                 #expect(
                     parsed.endsInOpenBlock == Self.cmarkEndsInsideAFence(prefix),
@@ -353,7 +353,7 @@ struct StreamingMarkdownAppendTests {
         """
         var parser = CommonMarkStreamingParser()
         var blocks: [MarkdownBlock] = []
-        for prefix in Self.prefixes(of: source, chunkSize: 5) {
+        for prefix in streamedPrefixes(of: source, chunkSize: 5) {
             let parsed = parser.parse(prefix)
             blocks = parsed.blocks
             #expect(parsed.blocks == parseCommonMark(prefix), "diverged at \(prefix.utf8.count) bytes")
@@ -379,7 +379,7 @@ struct StreamingMarkdownAppendTests {
         let source = AssistantMarkdownSegmentSource()
         var previousCode: String?
 
-        for prefix in Self.prefixes(of: document, chunkSize: 3) {
+        for prefix in streamedPrefixes(of: document, chunkSize: 3) {
             let segments = source.buildSegments(.make(content: prefix, isStreaming: true, themeID: .dark))
             let open = Self.cmarkEndsInsideAFence(prefix)
             #expect(
@@ -402,20 +402,6 @@ struct StreamingMarkdownAppendTests {
     }
 
     // MARK: - Helpers
-
-    private static func prefixes(of source: String, chunkSize: Int) -> [String] {
-        let characters = Array(source)
-        var result: [String] = []
-        var content = ""
-        var offset = 0
-        while offset < characters.count {
-            let end = min(offset + chunkSize, characters.count)
-            content.append(contentsOf: characters[offset..<end])
-            offset = end
-            result.append(content)
-        }
-        return result
-    }
 
     private static func paddedToSameLength(
         _ alpha: String,

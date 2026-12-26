@@ -23,7 +23,7 @@ struct LiveStreamViewerTests {
     ) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         let method = request.httpMethod ?? "GET"
-        let body = method == "POST" && url.path == "/pins" ? " " + String(decoding: Self.body(request), as: UTF8.self) : ""
+        let body = method == "POST" && url.path == "/pins" ? " " + String(decoding: request.sentBody, as: UTF8.self) : ""
         requests.withLock { $0.append("\(method) \(url.path)\(body)") }
         switch (method, url.path) {
         case ("POST", "/media/v1/streams/sim/pause"):
@@ -39,21 +39,6 @@ struct LiveStreamViewerTests {
         default:
             return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
         }
-    }
-
-    private nonisolated static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 
     @MainActor

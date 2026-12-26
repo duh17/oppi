@@ -28,12 +28,6 @@ struct ChatActionHandlerTests {
         #expect(handler.sendProgressText == nil)
     }
 
-    @Test func cleanupDoesNotCrash() {
-        let handler = ChatActionHandler()
-        handler.cleanup()
-        handler.cleanup() // idempotent
-    }
-
     @Test func stopTurnSendsStopCommand() async {
         let handler = ChatActionHandler()
         let reducer = TimelineReducer()

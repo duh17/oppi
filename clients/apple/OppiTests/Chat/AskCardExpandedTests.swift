@@ -50,7 +50,7 @@ struct AskCardExpandedTests {
     func themeChangeRecolorsQuestion() throws {
         let original = ThemeRuntimeState.currentThemeID()
         defer { ThemeRuntimeState.setThemeID(original) }
-        let request = Self.singleSelectRequest()
+        let request = singleSelectAskRequest()
 
         ThemeRuntimeState.setThemeID(.dark)
         let (sheet, window) = Self.host(request)
@@ -75,7 +75,7 @@ struct AskCardExpandedTests {
     @Test("The answer field's 32 pt mic takes touches across a 44 pt band")
     func answerMicHasFullTouchTarget() throws {
         let (sheet, window) = Self.host(
-            Self.singleSelectRequest(),
+            singleSelectAskRequest(),
             voiceInputManager: VoiceInputManager(systemAccess: MockVoiceInputSystemAccess())
         )
         defer { window.rootViewController = nil; window.isHidden = true }
@@ -118,7 +118,7 @@ struct AskCardExpandedTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        let (sheet, window) = Self.host(Self.singleSelectRequest(), voiceInputManager: manager)
+        let (sheet, window) = Self.host(singleSelectAskRequest(), voiceInputManager: manager)
         defer { window.rootViewController = nil; window.isHidden = true }
         var reported: [String: AskAnswer]?
         sheet.onAnswersChange = { reported = $0 }
@@ -172,7 +172,7 @@ struct AskCardExpandedTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: MockVoiceInputSystemAccess()
         )
-        let (sheet, window) = Self.host(Self.singleSelectRequest(), voiceInputManager: manager)
+        let (sheet, window) = Self.host(singleSelectAskRequest(), voiceInputManager: manager)
         defer { window.rootViewController = nil; window.isHidden = true }
         var reported: [String: AskAnswer]?
         sheet.onAnswersChange = { reported = $0 }
@@ -193,7 +193,7 @@ struct AskCardExpandedTests {
 
         let sheet = AskCardExpandedViewController()
         sheet.apply(
-            request: Self.singleSelectRequest(), currentPage: 0, answers: [:],
+            request: singleSelectAskRequest(), currentPage: 0, answers: [:],
             colors: .placeholder, reduceMotion: true
         )
         var reported: [String: AskAnswer]?
@@ -254,27 +254,6 @@ struct AskCardExpandedTests {
     }
 
     // MARK: - Fixtures
-
-    private static func singleSelectRequest() -> AskRequest {
-        AskRequest(
-            id: "ask-1",
-            sessionId: "session-1",
-            questions: [
-                AskQuestion(
-                    id: "approach",
-                    question: "What testing approach?",
-                    options: [
-                        AskOption(value: "unit", label: "Unit tests", description: "Fast, isolated"),
-                        AskOption(value: "integration", label: "Integration", description: "End-to-end"),
-                        AskOption(value: "both", label: "Both", description: nil),
-                    ],
-                    multiSelect: false
-                ),
-            ],
-            allowCustom: true,
-            timeout: nil
-        )
-    }
 
     private static func multiQuestionRequest() -> AskRequest {
         AskRequest(
@@ -364,12 +343,12 @@ struct AskCardExpandedTests {
 
     @Test("Ordinary single-select asks keep options with their question")
     func ordinaryAskDoesNotUsePinnedConfirmationActions() {
-        #expect(AskCardExpanded.usesPinnedConfirmationActions(Self.singleSelectRequest()) == false)
+        #expect(AskCardExpanded.usesPinnedConfirmationActions(singleSelectAskRequest()) == false)
     }
 
     @Test("Custom answers pin into the keyboard-safe footer instead of the option list")
     func customAnswersPinIntoBottomChrome() {
-        #expect(AskCardExpanded.pinsCustomAnswerInBottomChrome(Self.singleSelectRequest()))
+        #expect(AskCardExpanded.pinsCustomAnswerInBottomChrome(singleSelectAskRequest()))
         #expect(AskCardExpanded.pinsCustomAnswerInBottomChrome(Self.multiQuestionRequest()))
     }
 
@@ -407,13 +386,13 @@ struct AskCardExpandedTests {
     func customAnswerFocusLiftsSheetToLarge() {
         #expect(
             AskCardExpanded.sheetDetentForCustomAnswerFocus(
-                request: Self.singleSelectRequest(),
+                request: singleSelectAskRequest(),
                 isCustomAnswerFocused: true
             ) == UISheetPresentationController.Detent.Identifier.large
         )
         #expect(
             AskCardExpanded.sheetDetentForCustomAnswerFocus(
-                request: Self.singleSelectRequest(),
+                request: singleSelectAskRequest(),
                 isCustomAnswerFocused: false
             ) == nil
         )
@@ -429,7 +408,7 @@ struct AskCardExpandedTests {
 
     @Test("Single-select single question: 1 page, no submit page")
     func singleSelectSingleQuestionPageCount() {
-        let request = Self.singleSelectRequest()
+        let request = singleSelectAskRequest()
         #expect(AskCard.pageCount(for: request) == 1)
     }
 
@@ -449,7 +428,7 @@ struct AskCardExpandedTests {
 
     @Test("In the sheet too, a pick beside typed words waits for Send and keeps them")
     func pickBesideTypedWordsWaits() throws {
-        let (sheet, window) = Self.host(Self.singleSelectRequest())
+        let (sheet, window) = Self.host(singleSelectAskRequest())
         defer { window.rootViewController = nil; window.isHidden = true }
         var reported: [String: AskAnswer]?
         var submitted: [String: AskAnswer]?
@@ -495,7 +474,7 @@ struct AskCardExpandedTests {
 
     @Test("Single question: no back navigation needed (only 1 page)")
     func singleQuestionNoBackNavigation() {
-        let request = Self.singleSelectRequest()
+        let request = singleSelectAskRequest()
         #expect(AskCard.pageCount(for: request) == 1)
         // currentPage stays at 0 — no forward/back
     }

@@ -48,9 +48,9 @@ struct MarkdownInlineUSDZTests {
     @Test("markdown bang USDZ embeds the same native node as wiki bang")
     func markdownBangUSDZEmbedsLikeWikiBang() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let wiki = build("![[scene.usdz]]", baseURL: baseURL)
-        let markdown = build("![x](scene.usdz)", baseURL: baseURL)
-        let hostMarkdown = build("![x](/tmp/scene.usdz)", baseURL: baseURL)
+        let wiki = buildLocatedSegments("![[scene.usdz]]", baseURL: baseURL)
+        let markdown = buildLocatedSegments("![x](scene.usdz)", baseURL: baseURL)
+        let hostMarkdown = buildLocatedSegments("![x](/tmp/scene.usdz)", baseURL: baseURL)
 
         let wikiModels = usdzEmbeds(in: wiki.segments)
         let markdownModels = usdzEmbeds(in: markdown.segments)
@@ -298,7 +298,7 @@ struct MarkdownInlineUSDZTests {
     func parked3DCardLoadsWhenItReturns() async throws {
         let provider = GatedUSDZProvider()
         let segment = try #require(
-            build("![[models/scene.usdz]]", baseURL: testUnwrap(URL(string: "https://server.example.com")))
+            buildLocatedSegments("![[models/scene.usdz]]", baseURL: testUnwrap(URL(string: "https://server.example.com")))
                 .segments
                 .first { if case .usdz = $0 { return true } else { return false } }
         )
@@ -454,19 +454,7 @@ struct MarkdownInlineUSDZTests {
 
     private func makeEmbed(_ markdown: String) throws -> MarkdownUSDZEmbed {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let embed = usdzEmbeds(in: build(markdown, baseURL: baseURL).segments).first
+        let embed = usdzEmbeds(in: buildLocatedSegments(markdown, baseURL: baseURL).segments).first
         return try #require(embed)
-    }
-
-    private func build(_ markdown: String, baseURL: URL) -> FlatSegment.BuildResult {
-        FlatSegment.buildWithSourceLineRanges(
-            from: parseCommonMarkLocated(markdown),
-            themeID: .dark,
-            serverID: "server-a",
-            workspaceID: "workspace-a",
-            sessionID: "session-a",
-            serverBaseURL: baseURL,
-            mergeAdjacentTextSegments: false
-        )
     }
 }

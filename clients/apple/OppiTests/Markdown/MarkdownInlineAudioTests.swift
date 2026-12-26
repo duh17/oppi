@@ -42,9 +42,9 @@ struct MarkdownInlineAudioTests {
     @Test("markdown bang audio embeds the same native strip as wiki bang")
     func markdownBangAudioEmbedsLikeWikiBang() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let wiki = audioEmbeds(in: build("![[clip.m4a]]", baseURL: baseURL).segments)
-        let markdown = audioEmbeds(in: build("![x](clip.m4a)", baseURL: baseURL).segments)
-        let host = audioEmbeds(in: build("![x](/tmp/clip.m4a)", baseURL: baseURL).segments)
+        let wiki = audioEmbeds(in: buildLocatedSegments("![[clip.m4a]]", baseURL: baseURL).segments)
+        let markdown = audioEmbeds(in: buildLocatedSegments("![x](clip.m4a)", baseURL: baseURL).segments)
+        let host = audioEmbeds(in: buildLocatedSegments("![x](/tmp/clip.m4a)", baseURL: baseURL).segments)
         #expect(wiki.count == 1)
         #expect(markdown.count == 1)
         #expect(host.count == 1)
@@ -141,8 +141,8 @@ struct MarkdownInlineAudioTests {
     @Test("audio segments receive stable occurrence identities")
     func segmentIdentityIsStable() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let initial = build("![[one.m4a]] ![[two.wav]]", baseURL: baseURL)
-        let appended = build("![[one.m4a]] ![[two.wav]]\n\nTrailing text.", baseURL: baseURL)
+        let initial = buildLocatedSegments("![[one.m4a]] ![[two.wav]]", baseURL: baseURL)
+        let appended = buildLocatedSegments("![[one.m4a]] ![[two.wav]]\n\nTrailing text.", baseURL: baseURL)
         let audioIDs = zip(initial.segments, initial.identities).compactMap { segment, id in
             if case .audio = segment { return id }
             return nil
@@ -167,8 +167,8 @@ struct MarkdownInlineAudioTests {
     @Test("eligible audio references select the same authenticated routes as video")
     func authenticatedMediaRouteSelection() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let workspaceEmbed = try #require(audioEmbeds(in: build("![[media/demo.m4a]]", baseURL: baseURL).segments).first)
-        let hostEmbed = try #require(audioEmbeds(in: build("![[/tmp/demo.wav]]", baseURL: baseURL).segments).first)
+        let workspaceEmbed = try #require(audioEmbeds(in: buildLocatedSegments("![[media/demo.m4a]]", baseURL: baseURL).segments).first)
+        let hostEmbed = try #require(audioEmbeds(in: buildLocatedSegments("![[/tmp/demo.wav]]", baseURL: baseURL).segments).first)
 
         #expect(MarkdownVideoMediaSourceRoute.resolve(
             embed: workspaceEmbed,
@@ -356,7 +356,7 @@ struct MarkdownInlineAudioTests {
         let server = try AuthenticatedRangeHTTPServer(body: fileBytes, token: "Bearer audio-share", filename: "clip.m4a")
         defer { server.stop() }
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let embed = try #require(audioEmbeds(in: build("![[clip.m4a]]", baseURL: baseURL).segments).first)
+        let embed = try #require(audioEmbeds(in: buildLocatedSegments("![[clip.m4a]]", baseURL: baseURL).segments).first)
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -403,7 +403,7 @@ struct MarkdownInlineAudioTests {
     @Test("markdown audio view reserves compact height and does not autoplay")
     func markdownAudioViewDoesNotAutoplay() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let embed = try #require(audioEmbeds(in: build(
+        let embed = try #require(audioEmbeds(in: buildLocatedSegments(
             "![[clip.m4a]]",
             baseURL: baseURL
         ).segments).first)
@@ -426,7 +426,7 @@ struct MarkdownInlineAudioTests {
     @Test("markdown sidecar follows active audio into shared Now Playing")
     func markdownSidecarFollowsActivePlayback() async throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let embed = try #require(audioEmbeds(in: build(
+        let embed = try #require(audioEmbeds(in: buildLocatedSegments(
             "![[clip.m4a]]",
             baseURL: baseURL
         ).segments).first)
@@ -543,7 +543,7 @@ struct MarkdownInlineAudioTests {
     @Test("visible Markdown loading strip shows and performs cancel")
     func visibleMarkdownLoadingStripCancels() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let embed = try #require(audioEmbeds(in: build(
+        let embed = try #require(audioEmbeds(in: buildLocatedSegments(
             "![[clip.m4a]]",
             baseURL: baseURL
         ).segments).first)
@@ -904,18 +904,6 @@ struct MarkdownInlineAudioTests {
             guard case .video(let embed) = segment else { return nil }
             return embed
         }
-    }
-
-    private func build(_ markdown: String, baseURL: URL) -> FlatSegment.BuildResult {
-        FlatSegment.buildWithSourceLineRanges(
-            from: parseCommonMarkLocated(markdown),
-            themeID: .dark,
-            serverID: "server-a",
-            workspaceID: "workspace-a",
-            sessionID: "session-a",
-            serverBaseURL: baseURL,
-            mergeAdjacentTextSegments: false
-        )
     }
 }
 

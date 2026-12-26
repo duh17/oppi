@@ -10,37 +10,6 @@ import UIKit
 struct SessionThreadStripViewTests {
     private let style = SessionRowStyle.for(.dark)
 
-    /// A member whose own status, resolved without this device's seen state, is `kind`.
-    private func session(_ id: String, parent: String?, _ kind: SessionStatusKind) -> Session {
-        var session = Session(
-            id: id,
-            workspaceId: "ws",
-            name: id,
-            status: .ready,
-            createdAt: Date(timeIntervalSince1970: 1_000),
-            lastActivity: Date(timeIntervalSince1970: 1_000),
-            messageCount: 3,
-            tokens: TokenUsage(input: 0, output: 0),
-            cost: 0,
-            parentSessionId: parent
-        )
-        let since = Date(timeIntervalSince1970: 2_000)
-        switch kind {
-        case .working:
-            session.status = .busy
-            session.currentTurnStartedAt = since
-            session.programStatus = ProgramStatus(state: .working, since: since)
-        case .needsApproval: session.programStatus = ProgramStatus(state: .blocked, kind: .permission, since: since)
-        case .question: session.programStatus = ProgramStatus(state: .blocked, kind: .question, since: since)
-        case .signIn: session.programStatus = ProgramStatus(state: .blocked, kind: .auth, since: since)
-        case .error: session.programStatus = ProgramStatus(state: .error, since: since)
-        case .done: session.programStatus = ProgramStatus(state: .done, since: since)
-        case .idle: session.programStatus = ProgramStatus(state: .idle, since: since)
-        case .stopped: session.status = .stopped
-        }
-        return session
-    }
-
     /// A root and one child per state. `agents` gives the children those saved Agents in turn, each child
     /// costs `cost`, and the children run in `workspaces` in turn.
     private func members(
@@ -49,9 +18,9 @@ struct SessionThreadStripViewTests {
         cost: Double = 0,
         workspaces: [String] = ["ws"]
     ) -> SessionThreadRollup {
-        var all = [session("root", parent: nil, .idle)]
+        var all = [threadStripSession("root", parent: nil, .idle)]
         for (index, kind) in children.enumerated() {
-            var child = session("child-\(index)", parent: "root", kind)
+            var child = threadStripSession("child-\(index)", parent: "root", kind)
             child.cost = cost
             child.workspaceId = workspaces[index % workspaces.count]
             if !agents.isEmpty {
@@ -283,9 +252,9 @@ struct SessionThreadStripViewTests {
     /// blocked and not Your Turn, the strip names no child to answer, and the child counts stopped: the
     /// fold's own test wins over a lingering ask.
     @Test func aPendingAskOnAStoppedChildDoesNotBlockTheThread() {
-        let root = session("root", parent: nil, .working)
+        let root = threadStripSession("root", parent: nil, .working)
         // No program status, so the ask alone resolves the child's status.
-        let child = session("child", parent: "root", .stopped)
+        let child = threadStripSession("child", parent: "root", .stopped)
         let rollup = SessionThreadGrouping.rollups(from: [root, child])[0]
         let attention = { (session: Session) in
             SessionListAttentionCounts(askCount: session.id == "child" ? 1 : 0)
@@ -304,14 +273,14 @@ struct SessionThreadStripViewTests {
     @Test func aSubagentsFailureLeavesTheStripOnceItIsOver() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func child(_ id: String, _ state: ProgramStatusState, minutesAgo: Double) -> Session {
-            var child = session(id, parent: "root", state == .working ? .working : .stopped)
+            var child = threadStripSession(id, parent: "root", state == .working ? .working : .stopped)
             child.programStatus = ProgramStatus(
                 state: state, message: state == .error ? "429 quota" : nil, since: now.addingTimeInterval(-minutesAgo * 60)
             )
             return child
         }
         func dots(_ children: [Session], opened: Date = .distantPast) -> [SessionThreadStripSummary.Bucket] {
-            let rollup = SessionThreadGrouping.rollups(from: [session("root", parent: nil, .idle)] + children)[0]
+            let rollup = SessionThreadGrouping.rollups(from: [threadStripSession("root", parent: nil, .idle)] + children)[0]
             let content = SessionThreadStripView.Content(
                 rollup: rollup, expiredFailures: rollup.expiredFailures(now: now) { _ in opened }
             )

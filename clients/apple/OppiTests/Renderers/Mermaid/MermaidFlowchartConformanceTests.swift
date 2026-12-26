@@ -1087,17 +1087,6 @@ struct MermaidFlowchartConformanceTests {
         }
     }
 
-    private func edgeEntersOrLeaves(
-        _ path: GraphLayoutEdgePath,
-        subgraph: CGRect,
-        positions: [String: CGRect]
-    ) -> Bool {
-        guard let from = positions[path.from], let to = positions[path.to] else { return false }
-        let fromInside = subgraph.insetBy(dx: 1, dy: 1).contains(CGPoint(x: from.midX, y: from.midY))
-        let toInside = subgraph.insetBy(dx: 1, dy: 1).contains(CGPoint(x: to.midX, y: to.midY))
-        return fromInside != toInside
-    }
-
     private func isOrthogonalStairFromBottomTip(_ path: GraphLayoutEdgePath, diamond: CGRect) -> Bool {
         // A curve's points are control points, not a stair.
         guard path.points.count >= 3, !path.isCubic else { return false }

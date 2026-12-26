@@ -302,7 +302,7 @@ struct PushSendPermissionTests {
                 lock.withLock { _deletedRegistrations.append(String(parts[2])) }
                 status = 204
             } else if request.httpMethod == "PUT", path.hasSuffix("/me/push-registration") {
-                let sent = Self.body(of: request)
+                let sent = request.sentBody
                 let json = try JSONSerialization.jsonObject(with: sent) as? [String: Any]
                 let token = json?["sendToken"] as? String ?? ""
                 let events = json?["events"] as? [String] ?? []
@@ -330,21 +330,6 @@ struct PushSendPermissionTests {
             }
             let response = testUnwrap(HTTPURLResponse(url: testUnwrap(request.url), statusCode: status, httpVersion: nil, headerFields: nil))
             return (try JSONSerialization.data(withJSONObject: body), response)
-        }
-
-        private static func body(of request: URLRequest) -> Data {
-            if let body = request.httpBody { return body }
-            guard let stream = request.httpBodyStream else { return Data() }
-            stream.open()
-            defer { stream.close() }
-            var data = Data()
-            var buffer = [UInt8](repeating: 0, count: 1024)
-            while stream.hasBytesAvailable {
-                let read = stream.read(&buffer, maxLength: buffer.count)
-                if read <= 0 { break }
-                data.append(contentsOf: buffer.prefix(read))
-            }
-            return data
         }
     }
 

@@ -382,7 +382,7 @@ struct ExtensionNotifyChipStoreTests {
     /// title, the text in the drawer a tap opens, and the notice timer removes it on its own.
     @Test func launchWarningRidesTheNoticePillInAWindow() async throws {
         let sessionId = "launch-warning-\(UUID().uuidString)"
-        let clock = ControlledNoticeTimer()
+        let clock = ManualSleep()
         defer { clock.cancelAll() }
         let (connection, _) = await makeTestConnection(
             sessionId: sessionId,
@@ -446,7 +446,7 @@ struct ExtensionNotifyChipStoreTests {
         }
         #expect(rearmed, "collapsing the drawer resumes the notice timer")
 
-        clock.fireAll()
+        clock.releaseAll()
         let dismissed = await waitForMainActorCondition(timeout: .seconds(2)) {
             connection.extensionNotifyChipStore.state(for: sessionId) == nil
         }
@@ -531,61 +531,6 @@ private func notifyNotification(
     )
 }
 
-/// Controllable sleep seam for `NoticeDismissTimer` window tests: records requested
-/// durations, responds to pause cancellations, and fires on demand without wall-clock waits.
-@MainActor
-private final class ControlledNoticeTimer {
-    private let origin = ContinuousClock.now
-    private(set) var durations: [Duration] = []
-    private var pending: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
-
-    var hasPendingSleep: Bool { !pending.isEmpty }
-
-    var environment: NoticeTimerEnvironment {
-        NoticeTimerEnvironment(
-            now: { [self] in self.origin },
-            sleep: { [self] duration in try await self.sleep(duration) }
-        )
-    }
-
-    func fireAll() {
-        let ready = pending
-        pending.removeAll()
-        for entry in ready {
-            entry.continuation.resume()
-        }
-    }
-
-    func cancelAll() {
-        let ready = pending
-        pending.removeAll()
-        for entry in ready {
-            entry.continuation.resume(throwing: CancellationError())
-        }
-    }
-
-    private func sleep(_ duration: Duration) async throws {
-        durations.append(duration)
-        try Task.checkCancellation()
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                pending.append((id, continuation))
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard let self, let index = self.pending.firstIndex(where: { $0.id == id }) else { return }
-                let entry = self.pending.remove(at: index)
-                entry.continuation.resume(throwing: CancellationError())
-            }
-        }
-    }
-}
-
 @MainActor
 private func hangingClock() -> NoticeTimerEnvironment {
     NoticeTimerEnvironment(
@@ -603,4 +548,15 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     }
     Issue.record("Condition was not met")
     throw CancellationError()
+}
+
+private extension ManualSleep {
+    /// A notice's clock that stands still; its pauses end when the test says so.
+    var environment: NoticeTimerEnvironment {
+        let origin = ContinuousClock.now
+        return NoticeTimerEnvironment(
+            now: { origin },
+            sleep: { [self] duration in try await sleep(duration) }
+        )
+    }
 }

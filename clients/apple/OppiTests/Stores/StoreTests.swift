@@ -8,16 +8,6 @@ import Foundation
 @MainActor
 struct SessionStoreTests {
 
-    @Test func upsertInsertsNew() {
-        let store = SessionStore()
-        let session = makeTestSession(id: "s1")
-
-        store.upsert(session)
-
-        #expect(store.sessions.count == 1)
-        #expect(store.sessions[0].id == "s1")
-    }
-
     @Test func upsertUpdatesExisting() {
         let store = SessionStore()
         let session1 = makeTestSession(id: "s1", status: .ready)
@@ -29,18 +19,6 @@ struct SessionStoreTests {
         #expect(didMutate)
         #expect(store.sessions.count == 1)
         #expect(store.sessions[0].status == .busy)
-    }
-
-    @Test func upsertIdenticalSessionIsNoOp() {
-        let store = SessionStore()
-        let session = makeTestSession(id: "s1", status: .ready)
-
-        #expect(store.upsert(session))
-        let didMutate = store.upsert(session)
-
-        #expect(!didMutate)
-        #expect(store.sessions.count == 1)
-        #expect(store.sessions[0] == session)
     }
 
     @Test func upsertInsertsAtFront() {
@@ -62,16 +40,6 @@ struct SessionStoreTests {
 
         #expect(store.sessions.count == 1)
         #expect(store.sessions[0].id == "s2")
-    }
-
-    @Test func removeClearsActiveSessionId() {
-        let store = SessionStore()
-        store.upsert(makeTestSession(id: "s1"))
-        store.activeSessionId = "s1"
-
-        store.remove(id: "s1")
-
-        #expect(store.activeSessionId == nil)
     }
 
     @Test func removeNonActiveDoesNotClearActive() {

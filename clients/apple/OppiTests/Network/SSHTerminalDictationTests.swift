@@ -1214,25 +1214,11 @@ struct SSHTerminalDictationTests {
     }
 }
 
-private final class StubTerminalInputMode: UITextInputMode {
-    private let language: String?
-
-    init(language: String?) {
-        self.language = language
-        super.init()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var primaryLanguage: String? { language }
-}
-
 private final class StubTerminalKeyboardField: UITextView {
     private let stubbedMode: UITextInputMode?
 
     init(language: String?) {
-        self.stubbedMode = language.map { StubTerminalInputMode(language: $0) }
+        self.stubbedMode = language.map { StubTextInputMode(language: $0) }
         super.init(frame: .zero, textContainer: nil)
     }
 

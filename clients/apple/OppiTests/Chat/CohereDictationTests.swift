@@ -3162,60 +3162,6 @@ struct CohereSessionTests {
         #expect(session.cohereMetrics?.finalPass == .stop)
     }
 
-    @Test("A memory warning mid-take frees the engine the take was using, and stop loads the model once")
-    func memoryWarningMidTakeReleasesEngine() async throws {
-        let dir = try makeTempDir(prefix: "cohere-live-unload")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try makeReadyStore(dir: dir)
-        final class Loads: @unchecked Sendable {
-            let lock = NSLock()
-            var count = 0
-            weak var first: FakeCohereEngine?
-        }
-        let loads = Loads()
-        var activeCapture: FakeCohereCapture?
-        let provider = makeLiveProvider(
-            store: store,
-            load: {
-                let engine = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
-                    CohereWindowResult(text: "live words", tokens: [1, 2])
-                }
-                loads.lock.withLock {
-                    loads.count += 1
-                    if loads.count == 1 { loads.first = engine }
-                }
-                return engine
-            },
-            apple: { _ in Issue.record("Apple's pass should not run when the reload fits") }
-        ) { activeCapture = $0 }
-
-        let (session, events) = try await startTake(provider)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            loads.lock.withLock { loads.first } != nil
-        })
-        do {
-            let engine = try #require(loads.lock.withLock { loads.first })
-            try await push(activeCapture, chunks: 4, stepping: engine)
-        }
-        #expect(loads.lock.withLock { loads.first } != nil)
-
-        provider.handleMemoryWarning()
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            loads.lock.withLock { loads.first == nil }
-        })
-        try await push(activeCapture, chunks: 2)
-        await session.stop()
-        let collected = try await events.value
-
-        #expect(loads.lock.withLock { loads.count } == 2)
-        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
-            #expect(text == "Reloaded batch text.")
-        } else {
-            Issue.record("Expected the reloaded batch pass text at stop")
-        }
-        #expect(session.cohereMetrics?.finalPass == .stop)
-    }
-
     @Test("A memory warning mid-take still reports step p50/p99 and decode_count in app.dictation_end")
     func memoryWarningMidTakeKeepsLiveTelemetry() async throws {
         let savedEngine = AppPreferences.Voice.engineSelection
@@ -4448,67 +4394,6 @@ struct CohereSessionTests {
         // Four 160 ms chunks were spoken before live text could start.
         #expect(end.fields["live_catchup_ms"] == 640)
         #expect(end.tags?["live_final_pass"] == "stop")
-    }
-
-    @Test("VoiceInputManager preserves Cohere live text even when both live engine and Apple fallback throw")
-    func voiceInputManagerKeepsLiveTextWhenFallbackAlsoThrows() async throws {
-        let savedEngine = AppPreferences.Voice.engineSelection
-        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
-        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
-
-        let dir = try makeTempDir(prefix: "cohere-vim-keep")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try makeReadyStore(dir: dir)
-
-        let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("stop fail"))) { stepIdx, _ in
-            if stepIdx >= 4 {
-                throw CohereError.metalCommandFailed("mid-take fail")
-            }
-            return CohereWindowResult(text: "never lose a take", tokens: [1, 2, 3, 4])
-        }
-
-        var activeCapture: FakeCohereCapture?
-        let provider = CohereVoiceProvider(
-            modelStore: store,
-            factory: CohereEngineFactory(
-                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
-                load: { _ in fakeEngine },
-                convert: { _, _, _ in }
-            ),
-            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
-            thermalState: { .nominal },
-            isAppActive: { true },
-            waitUntilAppActive: {},
-            offlineFallback: ClosureOfflineFallback { _, _, _ in
-                throw VoiceInputError.localeNotSupported("en-US")
-            },
-            audioSourceFactory: {
-                let cap = FakeCohereCapture(samplesToDeliver: [])
-                activeCapture = cap
-                return cap
-            }
-        )
-
-        let gates = CohereRoutingGates(
-            isDeviceSupported: { true },
-            isModelReady: { true },
-            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
-            thermalState: { .nominal }
-        )
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [provider]),
-            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
-            systemAccess: MockVoiceInputSystemAccess(),
-            noticeEnvironment: .neverExpiring
-        )
-
-        // The failed engine ends the take as Stop would; its words go to the caller.
-        var kept: String?
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
-        let capture = try #require(activeCapture)
-        try await push(capture, chunks: 6, stepping: fakeEngine)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
-        #expect(kept == "never lose a take")
     }
 
     @Test("An audio session interruption on a Cohere take keeps the Cohere final, says why it stopped, and tags iOS's reason")

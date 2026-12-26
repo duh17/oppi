@@ -1212,15 +1212,6 @@ struct SandboxWebCDNIntegrationTests {
         }
         return false
     }
-
-    private func tapAlertAction(_ identifier: String, on alert: UIAlertController) async throws {
-        let action = try #require(alert.actions.first { $0.accessibilityIdentifier == identifier })
-        typealias Handler = @convention(block) (UIAlertAction) -> Void
-        let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
-        alert.dismiss(animated: false)
-        block(action)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
-    }
 }
 
 // MARK: - Test doubles

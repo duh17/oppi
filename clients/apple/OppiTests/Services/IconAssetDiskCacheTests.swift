@@ -362,31 +362,6 @@ struct IconAssetDiskCacheTests {
             && abs(average.g - green) < 0.12
             && abs(average.b - blue) < 0.12
     }
-
-    private func averageColour(_ image: UIImage) -> AverageColour? {
-        var pixels = [UInt8](repeating: 0, count: 4)
-        let drawn = pixels.withUnsafeMutableBytes { storage -> Bool in
-            guard let context = CGContext(
-                data: storage.baseAddress,
-                width: 1,
-                height: 1,
-                bitsPerComponent: 8,
-                bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ), let cgImage = image.cgImage else { return false }
-            context.interpolationQuality = .high
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard drawn else { return nil }
-        return AverageColour(
-            r: CGFloat(pixels[0]) / 255,
-            g: CGFloat(pixels[1]) / 255,
-            b: CGFloat(pixels[2]) / 255,
-            a: CGFloat(pixels[3]) / 255
-        )
-    }
 }
 
 /// The hosts a test's icon requests reached, counted where URLSession runs them.

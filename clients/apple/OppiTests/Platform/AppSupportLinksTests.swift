@@ -22,16 +22,4 @@ struct AppSupportLinksTests {
         #expect(setup.path == "/duh17/oppi/blob/main/docs/onboarding.md")
     }
 
-    @Test func bothPagesAreRepositoryBackedAndDistinct() {
-        let privacy = AppSupportLinks.privacyPolicyURL
-        let support = AppSupportLinks.supportURL
-        let setup = AppSupportLinks.setupURL
-
-        #expect(privacy != support)
-        #expect(privacy != setup)
-        #expect(support != setup)
-        #expect(privacy.path.hasPrefix("/duh17/oppi/blob/main/docs/"))
-        #expect(support.path.hasPrefix("/duh17/oppi/blob/main/docs/"))
-        #expect(setup.path.hasPrefix("/duh17/oppi/blob/main/docs/"))
-    }
 }

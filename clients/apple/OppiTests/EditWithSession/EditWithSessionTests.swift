@@ -259,7 +259,7 @@ final class EditSessionServer: Sendable {
         guard let url = request.url else { return nil }
         let method = request.httpMethod ?? "GET"
         let current = state.withLock { state in
-            state.requests.append(Request(method: method, path: url.path, body: bodyData(request)))
+            state.requests.append(Request(method: method, path: url.path, body: request.sentBody))
             return state
         }
         let session = #"{"id":"s1","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":0,"#
@@ -286,21 +286,5 @@ final class EditSessionServer: Sendable {
         default:
             return nil
         }
-    }
-
-    /// URLSession hands a protocol a request body as a stream.
-    private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

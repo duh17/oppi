@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import NIOCore
 import NIOPosix
 import Synchronization
@@ -18,15 +17,6 @@ struct RexTailnetTests {
 
     static func store() -> RexDirectStore {
         RexDirectStore(defaults: testDefaults(suite: "rex-tailnet-tests-\(UUID().uuidString)"))
-    }
-
-    private final class MemoryKeychain: SSHCredentialStoring {
-        private let items = Mutex<[String: Data]>([:])
-        func load(account: String, requirePresence: Bool, authenticationContext: LAContext?) throws -> Data? {
-            items.withLock { $0[account] }
-        }
-        func save(_ data: Data, account: String, requirePresence: Bool) throws { items.withLock { $0[account] = data } }
-        func delete(account: String) throws { items.withLock { $0[account] = nil } }
     }
 
     /// The SSH host list of one test.

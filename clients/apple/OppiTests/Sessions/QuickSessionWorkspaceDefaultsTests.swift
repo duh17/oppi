@@ -52,7 +52,7 @@ struct QuickSessionWorkspaceDefaultsTests {
                 )
             }
             if request.httpMethod == "POST", url.path == "/workspaces/w1/sessions" {
-                creates.withLock { $0.append(Self.bodyData(request)) }
+                creates.withLock { $0.append(request.sentBody) }
                 if createSucceeds { return try mockJSONResponse(encoding: created, for: request) }
                 // The request is what this test reads; failing it ends the launch with nothing opened.
                 return try mockJSONResponse(status: 500, json: #"{"error":"answered by this test"}"#, for: request)
@@ -181,21 +181,5 @@ struct QuickSessionWorkspaceDefaultsTests {
         #expect(launch.create["thinking"] as? String == launch.last.rawValue)
         #expect(launch.create["model"] == nil)
         #expect(launch.model.displayedModelId == "gardener/pea")
-    }
-
-    /// URLProtocol hands over a body as a stream.
-    private nonisolated static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

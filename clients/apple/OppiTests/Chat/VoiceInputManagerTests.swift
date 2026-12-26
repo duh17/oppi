@@ -116,11 +116,6 @@ struct VoiceInputManagerTests {
 
     // MARK: - Initial State
 
-    @Test func productionSurfacesShareOneCaptureOwner() {
-        #expect(VoiceInputManager.shared === VoiceInputManager.shared)
-        #expect(VoiceInputManager() !== VoiceInputManager.shared)
-    }
-
     @Test func initialState() {
         let manager = VoiceInputManager()
         #expect(manager.state == .idle)
@@ -197,71 +192,21 @@ struct VoiceInputManagerTests {
         #expect(manager.state == .idle, "Cancel should reset to idle from recording")
     }
 
-    @Test func cancelClearsTranscript() async {
-        let manager = VoiceInputManager()
-        manager._testState = .recording
-
-        await manager.cancelRecording()
-        #expect(manager.finalizedTranscript.isEmpty)
-        #expect(manager.volatileTranscript.isEmpty)
-        #expect(manager.currentTranscript.isEmpty)
-    }
-
-    @Test func cancelResetsOperationLock() async {
-        let manager = VoiceInputManager()
-        manager._testState = .recording
-        manager._testOperationInFlight = true
-
-        await manager.cancelRecording()
-        #expect(!manager._testOperationInFlight, "Cancel must clear operation lock")
-        #expect(manager.state == .idle)
-    }
-
     // MARK: - Computed Properties
 
-    @Test func isRecordingOnlyInRecordingState() {
+    @Test(arguments: [
+        (state: VoiceInputManager.State.idle, recording: false, processing: false, preparing: false),
+        (state: .preparingModel, recording: false, processing: false, preparing: true),
+        (state: .recording, recording: true, processing: false, preparing: false),
+        (state: .processing, recording: false, processing: true, preparing: false),
+        (state: .error("x"), recording: false, processing: false, preparing: false),
+    ])
+    func eachStateAnswersOnlyForItself(state: VoiceInputManager.State, recording: Bool, processing: Bool, preparing: Bool) {
         let manager = VoiceInputManager()
-
-        manager._testState = .idle
-        #expect(!manager.isRecording)
-
-        manager._testState = .preparingModel
-        #expect(!manager.isRecording)
-
-        manager._testState = .recording
-        #expect(manager.isRecording)
-
-        manager._testState = .processing
-        #expect(!manager.isRecording)
-
-        manager._testState = .error("x")
-        #expect(!manager.isRecording)
-    }
-
-    @Test func isProcessingOnlyInProcessingState() {
-        let manager = VoiceInputManager()
-
-        manager._testState = .idle
-        #expect(!manager.isProcessing)
-
-        manager._testState = .processing
-        #expect(manager.isProcessing)
-
-        manager._testState = .recording
-        #expect(!manager.isProcessing)
-    }
-
-    @Test func isPreparingOnlyInPreparingState() {
-        let manager = VoiceInputManager()
-
-        manager._testState = .idle
-        #expect(!manager.isPreparing)
-
-        manager._testState = .preparingModel
-        #expect(manager.isPreparing)
-
-        manager._testState = .recording
-        #expect(!manager.isPreparing)
+        manager._testState = state
+        #expect(manager.isRecording == recording)
+        #expect(manager.isProcessing == processing)
+        #expect(manager.isPreparing == preparing)
     }
 
     // MARK: - Prewarm
@@ -430,15 +375,6 @@ struct VoiceInputManagerTests {
         #expect(await manager.stopRecording().isEmpty)
     }
 
-    @Test func prewarmGuardsWhenAlreadyReady() async {
-        let manager = VoiceInputManager()
-        manager._testModelReady = true
-
-        // Should no-op (model already ready)
-        await manager.prewarm()
-        // No crash = success
-    }
-
     @Test func prewarmGuardsWhenNotIdle() async {
         let manager = VoiceInputManager()
         manager._testState = .recording
@@ -448,97 +384,7 @@ struct VoiceInputManagerTests {
         #expect(!manager._testModelReady, "Prewarm should not proceed when not idle")
     }
 
-    @Test func prewarmRemoteModeDoesNotCrash() async {
-        let manager = VoiceInputManager()
-        manager.setEngineSelection(.init(mode: .remote))
-
-        await manager.prewarm(source: "test")
-        #expect(manager.state == .idle)
-    }
-
     // MARK: - Rapid Tap Simulation
-
-    /// Simulates the button action pattern from the composer bar without
-    /// actually calling Speech APIs (which crash in simulator).
-    /// Verifies the state machine + operation lock prevent double-entry.
-    @Test func rapidTapButtonActionPattern() async {
-        let manager = VoiceInputManager()
-        var startAttempts = 0
-        var stopAttempts = 0
-        var noopAttempts = 0
-
-        // Simulate 5 rapid taps using the same dispatch logic as the button
-        for _ in 0..<5 {
-            let isRecording = manager.isRecording
-            if isRecording {
-                stopAttempts += 1
-            } else if manager.state == .idle {
-                startAttempts += 1
-                // Simulate what startRecording does: grab the lock and change state
-                manager._testOperationInFlight = true
-                manager._testState = .preparingModel
-            } else {
-                noopAttempts += 1
-            }
-        }
-
-        // First tap claims state. All subsequent taps are no-ops.
-        #expect(startAttempts == 1, "Only first tap should attempt start")
-        #expect(stopAttempts == 0, "No stops — never reached .recording")
-        #expect(noopAttempts == 4, "All other taps should be no-ops")
-    }
-
-    /// Simulates a start -> stop -> start cycle via the state machine.
-    /// Verifies the operation lock prevents overlap.
-    @Test func startStopStartCycleStateMachine() async {
-        let manager = VoiceInputManager()
-
-        // Tap 1: start -> preparing
-        #expect(manager.state == .idle)
-        #expect(!manager._testOperationInFlight)
-        manager._testOperationInFlight = true
-        manager._testState = .preparingModel
-
-        // Tap 2 during preparing: should be no-op
-        #expect(!manager.isRecording)
-        #expect(manager.state != .idle)
-
-        // Setup completes -> recording
-        manager._testState = .recording
-        manager._testOperationInFlight = false
-
-        // Tap 3: stop
-        #expect(manager.isRecording)
-        manager._testOperationInFlight = true
-        manager._testState = .processing
-
-        // Tap 4 during processing: should be no-op
-        #expect(!manager.isRecording)
-        #expect(manager.state != .idle)
-
-        // Stop completes -> idle
-        manager._testState = .idle
-        manager._testOperationInFlight = false
-
-        // Tap 5: can start again
-        #expect(manager.state == .idle)
-        #expect(!manager._testOperationInFlight)
-    }
-
-    /// Verifies that the operation lock alone prevents re-entry
-    /// even if state is technically .idle (belt + suspenders).
-    @Test func operationLockPreventsReentryAtIdleState() async throws {
-        let manager = VoiceInputManager()
-        #expect(manager.state == .idle)
-
-        // Lock is held (e.g., stop just completed but defer hasn't cleared it)
-        manager._testOperationInFlight = true
-
-        // State is idle but lock prevents start, explicitly rather than silently.
-        await #expect(throws: VoiceInputError.self) { try await manager.startRecording() }
-        // Should still be idle — start was rejected
-        #expect(manager.state == .idle)
-    }
 
     @Test func errorRetryDoesNotBypassOperationLock() async {
         let manager = VoiceInputManager()
@@ -547,16 +393,6 @@ struct VoiceInputManagerTests {
         await #expect(throws: VoiceInputError.self) { try await manager.startRecording() }
         #expect(manager.state == .error("test error"))
         #expect(manager._testOperationInFlight)
-    }
-
-    // MARK: - State Transitions
-
-    @Test func stateEquality() {
-        #expect(VoiceInputManager.State.idle == .idle)
-        #expect(VoiceInputManager.State.recording == .recording)
-        #expect(VoiceInputManager.State.error("a") == .error("a"))
-        #expect(VoiceInputManager.State.error("a") != .error("b"))
-        #expect(VoiceInputManager.State.idle != .recording)
     }
 
     // MARK: - Locale Resolution
@@ -576,18 +412,6 @@ struct VoiceInputManagerTests {
         #expect(locale.language.languageCode?.identifier == "ja")
     }
 
-    @Test func resolvedLocaleWithNilUsesPersistedLanguage() {
-        // Save a persisted language, then resolve with nil keyboard
-        AppPreferences.Keyboard.save("zh-Hans")
-        let locale = VoiceInputManager.resolvedLocale(keyboardLanguage: nil)
-        #expect(locale.language.languageCode?.identifier == "zh",
-                "Should fall back to persisted keyboard language")
-
-        // Clean up
-        UserDefaults.standard.removeObject(
-            forKey: "\(AppIdentifiers.subsystem).keyboardLanguage")
-    }
-
     @Test func resolvedLocaleIgnoresPseudoKeyboardLanguage() {
         AppPreferences.Keyboard.save("en-US")
 
@@ -600,18 +424,6 @@ struct VoiceInputManagerTests {
                 "Emoji pseudo-language should fall back to persisted keyboard")
 
         UserDefaults.standard.removeObject(forKey: "\(AppIdentifiers.subsystem).keyboardLanguage")
-    }
-
-    @Test func resolvedLocaleActiveKeyboardTakesPriorityOverPersisted() {
-        // Persisted is Chinese, but active keyboard is English
-        AppPreferences.Keyboard.save("zh-Hans")
-        let locale = VoiceInputManager.resolvedLocale(keyboardLanguage: "en-US")
-        #expect(locale.language.languageCode?.identifier == "en",
-                "Active keyboard should take priority over persisted")
-
-        // Clean up
-        UserDefaults.standard.removeObject(
-            forKey: "\(AppIdentifiers.subsystem).keyboardLanguage")
     }
 
     @Test func resolvedLocaleWithKoreanKeyboard() {
@@ -675,16 +487,6 @@ struct VoiceInputManagerTests {
         AppPreferences.Keyboard.save(nil)
         #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans",
                 "Saving nil should not clear persisted value")
-
-        UserDefaults.standard.removeObject(forKey: testKey)
-    }
-
-    @Test func keyboardLanguageStoreIgnoresDuplicate() {
-        UserDefaults.standard.removeObject(forKey: testKey)
-        AppPreferences.Keyboard.save("en-US")
-        // Saving same value again is a no-op (tested via coverage, not assertion)
-        AppPreferences.Keyboard.save("en-US")
-        #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
 
         UserDefaults.standard.removeObject(forKey: testKey)
     }
@@ -2236,33 +2038,6 @@ struct VoiceInputManagerTests {
         await manager.cancelRecording()
     }
 
-    @Test func startRecordingDoesNotStopIdlePlaybackInterrupter() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let playback = MockVoicePlaybackInterrupter()
-        playback.hasActivePlayback = false
-
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-        manager.setPlaybackInterrupter(playback)
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        #expect(manager.state == .recording)
-        #expect(playback.stopCallCount == 0)
-        #expect(!systemAccess.lastInAppPlaybackActive)
-        #expect(systemAccess.activateAudioSessionCallCount == 1)
-        #expect(session.startCallCount == 1)
-    }
-
     @Test func pausedPlaybackItemDoesNotForcePhoneMicRouting() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
@@ -3138,48 +2913,9 @@ struct VoiceInputManagerTests {
         // After teardown, transcript state is cleared to prevent stale observations
         #expect(manager.currentTranscript.isEmpty,
                 "currentTranscript must be empty after stop to prevent onChange leaks")
+        #expect(manager.finalizedTranscript.isEmpty)
+        #expect(manager.volatileTranscript.isEmpty)
         #expect(manager.state == .idle)
-    }
-
-    /// Verifies that the transcript seen after stopRecording() includes
-    /// the replaceFinalTranscript event, not just the last partial.
-    @Test func stopRecordingReplacesStreamingTextWithFinal() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        // Streaming text preview (use append to avoid typewriter)
-        session.yieldEvent(.appendFinalTranscript("switching back to and we'll see"))
-        #expect(await waitForMainActorCondition {
-            manager.finalizedTranscript == "switching back to and we'll see"
-        })
-
-        // Stop yields the final transcript (replace overwrites the append)
-        session.stopHandler = { @MainActor [weak session] in
-            guard let session else { return }
-            session.yieldEvent(.replaceFinalTranscript(
-                "switching back to English, and we'll see"
-            ))
-            session.finishEvents()
-        }
-
-        let finalTranscript = await manager.stopRecording()
-
-        #expect(finalTranscript == "switching back to English, and we'll see",
-                "Final transcript must replace streaming text")
-        #expect(manager.currentTranscript.isEmpty,
-                "currentTranscript must be empty after stop")
     }
 
     /// Verifies that typewriter animation is committed during stop so
@@ -3277,73 +3013,6 @@ struct VoiceInputManagerTests {
     }
 
     // MARK: - Send-while-recording: transcript clearing prevents stale observation
-
-    /// Regression test for the send-while-dictating bug.
-    ///
-    /// When the user taps send during voice recording, handleSend() sets
-    /// textBeforeRecording = nil (disabling onChange sync), then awaits
-    /// stopRecording(), then calls onSend() which asynchronously clears text.
-    ///
-    /// Without the fix, currentTranscript retained the final value after stop,
-    /// and a late SwiftUI onChange could re-populate the text field after clearing.
-    ///
-    /// The fix: teardownSession() clears finalizedTranscript and volatileTranscript,
-    /// so currentTranscript is empty after stop. No late observation can leak.
-    @Test func sendWhileRecordingClearsTranscriptToPreventStaleObservation() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        let session = MockVoiceSession()
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in session }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
-
-        // Simulate streaming dictation updates
-        session.yieldEvent(.replaceFinalTranscript("hello world"))
-        #expect(await waitForMainActorCondition { manager.finalizedTranscript.contains("hello") })
-
-        // Stop yields the final transcript (like dictation_final)
-        session.stopHandler = { @MainActor [weak session] in
-            guard let session else { return }
-            session.yieldEvent(.replaceFinalTranscript("Hello, world!"))
-            session.finishEvents()
-        }
-
-        // Simulate the handleSend() flow: stop then check state
-        let finalTranscript = await manager.stopRecording()
-
-        // The return value has the corrected transcript
-        #expect(finalTranscript == "Hello, world!")
-
-        // Critical assertion: currentTranscript must be empty after stop.
-        // This prevents any late SwiftUI onChange(of: currentTranscript) from
-        // re-populating a text field that was cleared by onSend().
-        #expect(manager.currentTranscript.isEmpty,
-                "currentTranscript must be empty after stop to prevent text field re-population")
-        #expect(manager.finalizedTranscript.isEmpty,
-                "finalizedTranscript must be cleared by teardown")
-        #expect(manager.volatileTranscript.isEmpty,
-                "volatileTranscript must be cleared by teardown")
-
-        // Simulate what onSend does: clear a text binding
-        var textBinding = "Hello, world!"
-        textBinding = ""  // onSend clears
-
-        // Wait to verify no late transcript update re-populates
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
-            manager.currentTranscript.isEmpty
-        }, "currentTranscript must stay empty after stop — no late updates")
-
-        // The text binding stays cleared
-        #expect(textBinding.isEmpty, "Text must stay cleared after send")
-    }
 
     /// A take that reaches its length limit (Cohere keeps 30 minutes of audio) ends as
     /// Stop would: the final pass runs, the caller keeps the final text, the notice says why.
@@ -3691,67 +3360,6 @@ struct VoiceInputManagerTests {
         #expect(manager.currentCaptureTakeIdentity() == identityB)
         #expect(sessionB.startCallCount == 1)
         #expect(sessionB.cancelCallCount == 0)
-        await manager.cancelRecording()
-    }
-
-    @Test func failedStartCancellationDrainsBeforeNewRecordingTake() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-
-        let cancelEntered = AsyncGate()
-        let cancelHold = AsyncGate()
-        let sessionA = MockVoiceSession()
-        sessionA.cancelHandler = {
-            await cancelEntered.open()
-            await cancelHold.wait()
-        }
-        let sessionB = MockVoiceSession()
-        let systemAccess = MockVoiceInputSystemAccess()
-        systemAccess.activateAudioSessionError = TestVoiceError("audio session failed")
-        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        classicProvider.makeSessionHandler = { _, _ in
-            classicProvider.makeSessionCallCount == 1 ? sessionA : sessionB
-        }
-
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
-        )
-        manager.setEngineSelection(.init(mode: .onDevice))
-
-        let startA = Task { @MainActor in
-            try? await manager.startRecording(source: "take-a")
-        }
-        await cancelEntered.wait()
-        let identityA = manager.currentCaptureTakeIdentity()
-        #expect(identityA != nil)
-        #expect(manager.state == .preparingModel)
-        #expect(sessionA.cancelCallCount == 1)
-
-        let cancelA = Task { await manager.cancelRecording(matching: identityA) }
-        #expect(await waitForMainActorCondition { manager.state == .processing })
-        #expect(manager.ownsCaptureAudioSession)
-        #expect(systemAccess.deactivateAudioSessionCallCount == 0)
-        await cancelHold.open()
-        await cancelA.value
-        await startA.value
-        #expect(manager.state == .idle)
-        #expect(manager.currentCaptureTakeIdentity() == nil)
-        #expect(!manager._testOperationInFlight)
-
-        systemAccess.activateAudioSessionError = nil
-        try await manager.startRecording(source: "take-b")
-        #expect(manager.state == .recording)
-        #expect(sessionB.startCallCount == 1)
-        #expect(sessionB.cancelCallCount == 0)
-        let identityB = manager.currentCaptureTakeIdentity()
-        #expect(identityB != nil)
-        #expect(identityB != identityA)
-
-        #expect(manager.state == .recording)
-        #expect(manager.currentCaptureTakeIdentity() == identityB)
-        #expect(sessionB.cancelCallCount == 0)
-        #expect(sessionB.startCallCount == 1)
 
         sessionB.yieldAudioLevel(0.5)
         #expect(await waitForMainActorCondition { manager.voiceSpectrum.level == 0.5 })

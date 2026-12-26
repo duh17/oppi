@@ -998,14 +998,14 @@ struct FileBrowserReviewCommentSelectionTests {
             ComposerCanvasDestination(sessionId: "later-session") { _, _ in true }
         )
 
-        FullScreenImageViewController.present(image: try makePNG().0, from: presenter)
+        FullScreenImageViewController.present(image: try makeRedPNG().0, from: presenter)
 
         let navigation = try #require(presenter.presentedViewController as? UINavigationController)
         let viewer = try #require(navigation.viewControllers.first as? FullScreenImageViewController)
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "session-origin")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1066,7 +1066,7 @@ struct FileBrowserReviewCommentSelectionTests {
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "session-origin")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1105,7 +1105,7 @@ struct FileBrowserReviewCommentSelectionTests {
             destination: destination
         )
         let host = controller.makeAnnotateHostForTesting()
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1127,7 +1127,7 @@ struct FileBrowserReviewCommentSelectionTests {
         )
         let controller = try documentReader(.html(content: "<p>hello</p>", filePath: "note.html"))
         let host = controller.makeAnnotateHostForTesting()
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1221,18 +1221,6 @@ struct FileBrowserReviewCommentSelectionTests {
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
         defaults.removePersistentDomain(forName: suiteName)
         return ReviewCommentStore(defaults: defaults, keyPrefix: suiteName)
-    }
-
-    private func makePNG() throws -> (UIImage, Data) {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-            UIColor.systemRed.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-        let data = try #require(image.pngData())
-        return (image, data)
     }
 }
 

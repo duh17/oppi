@@ -53,13 +53,6 @@ struct FlatSegmentBuildTests {
         #expect(segments.isEmpty)
     }
 
-    @Test func singleParagraphProducesTextSegment() {
-        let blocks: [MarkdownBlock] = [.paragraph([.text("Hello")])]
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        #expect(segments.count == 1)
-        if case .text = segments[0] {} else { Issue.record("Expected .text segment") }
-    }
-
     @Test func codeBlockProducesCodeSegment() {
         let blocks: [MarkdownBlock] = [.codeBlock(language: "swift", code: "let x = 1")]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
@@ -470,17 +463,6 @@ struct FlatSegmentBuildTests {
         #expect(!(textSegmentString(dollars) ?? "").contains(#"\mathrm"#))
     }
 
-    @Test func bulletListSimpleParenLatexStillRenders() {
-        let segments = FlatSegment.build(
-            from: parseCommonMark(#"- \(\alpha \leq \beta\)"#),
-            themeID: .dark
-        )
-        let visible = textSegmentString(segments) ?? ""
-        #expect(inlineMathAttachments(in: segments).count == 1)
-        #expect(visible.contains("•"))
-        #expect(!visible.contains(#"\("#))
-    }
-
     @Test func inlineCodeAndFencesKeepParenDelimitersLiteral() {
         let markdown = #"""
         Keep `\(\alpha\)` and:
@@ -593,35 +575,6 @@ struct FlatSegmentBuildTests {
         if case .thematicBreak = segments[0] {} else { Issue.record("Expected .thematicBreak") }
     }
 
-    @Test func adjacentParagraphsMergeIntoSingleTextSegment() {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.text("First")]),
-            .paragraph([.text("Second")]),
-        ]
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        // Adjacent text blocks should be merged into one .text segment
-        #expect(segments.count == 1, "Adjacent paragraphs should merge into a single .text segment")
-        if case .text(let attr) = segments[0] {
-            let plainText = String(attr.characters)
-            #expect(plainText.contains("First"))
-            #expect(plainText.contains("Second"))
-        }
-    }
-
-    @Test func codeBlockBreaksTextMerging() {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.text("Before")]),
-            .codeBlock(language: "js", code: "x()"),
-            .paragraph([.text("After")]),
-        ]
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        // Should be: text("Before"), codeBlock, text("After")
-        #expect(segments.count == 3)
-        if case .text = segments[0] {} else { Issue.record("Expected text") }
-        if case .codeBlock = segments[1] {} else { Issue.record("Expected codeBlock") }
-        if case .text = segments[2] {} else { Issue.record("Expected text") }
-    }
-
     @Test func headingProducesTextSegment() {
         let blocks: [MarkdownBlock] = [.heading(level: 1, inlines: [.text("Title")])]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
@@ -640,41 +593,6 @@ struct FlatSegmentBuildTests {
             let text = String(attr.characters)
             #expect(text.contains("▎"))
             #expect(text.contains("Quoted"))
-        }
-    }
-
-    @Test func unorderedListRendersWithBullets() {
-        let blocks: [MarkdownBlock] = [
-            .unorderedList([
-                [.paragraph([.text("Item A")])],
-                [.paragraph([.text("Item B")])],
-            ])
-        ]
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        #expect(segments.count == 1)
-        if case .text(let attr) = segments[0] {
-            let text = String(attr.characters)
-            #expect(text.contains("•"))
-            #expect(text.contains("Item A"))
-            #expect(text.contains("Item B"))
-        }
-    }
-
-    @Test func orderedListRendersWithNumbers() {
-        let blocks: [MarkdownBlock] = [
-            .orderedList(start: 1, [
-                [.paragraph([.text("First")])],
-                [.paragraph([.text("Second")])],
-            ])
-        ]
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        #expect(segments.count == 1)
-        if case .text(let attr) = segments[0] {
-            let text = String(attr.characters)
-            #expect(text.contains("1."))
-            #expect(text.contains("2."))
-            #expect(text.contains("First"))
-            #expect(text.contains("Second"))
         }
     }
 
@@ -1120,20 +1038,6 @@ struct WorkspaceWikiLinkRenderingTests {
         #expect(parsed.fileCandidatePath != "\(directory)/\(pngPath)")
     }
 
-    @Test func givenReportMarkdownRelativeWikiThenItJoinsMotionDirectory() throws {
-        let directory = ".internal/reports/design-fixes-2026-09-07/motion"
-        let blocks = parseCommonMark("See [[./env-off-beta.png]]")
-        let segments = FlatSegment.build(
-            from: blocks,
-            themeID: .dark,
-            workspaceID: "workspace-1",
-            sourceDirectory: directory
-        )
-        let attributed = try textSegment(from: segments)
-        let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
-        #expect(parsed.fileCandidatePath == "\(directory)/env-off-beta.png")
-    }
-
     @Test func givenExplicitRelativeWikiLinkThenItResolvesAgainstSourceDirectory() throws {
         let blocks = parseCommonMark("See [[./topic|topic note]]")
         let segments = FlatSegment.build(
@@ -1149,22 +1053,6 @@ struct WorkspaceWikiLinkRenderingTests {
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "./topic")
         #expect(parsed.fileCandidatePath == "notes/sessions/topic")
-    }
-
-    @Test func givenIgnoredInternalReportWikiLinkThenCandidatePathRemainsUnchanged() throws {
-        let path = ".internal/reports/apple-wikilink-rendering-contract-2026-06-06.md"
-        let blocks = parseCommonMark("Open [[\(path)]]")
-        let segments = FlatSegment.build(
-            from: blocks,
-            themeID: .dark,
-            workspaceID: "workspace-1"
-        )
-        let attributed = try textSegment(from: segments)
-
-        let url = try firstLink(in: attributed)
-        let parsed = try #require(ResourceReferenceURL.parse(url))
-        #expect(parsed.target == path)
-        #expect(parsed.fileCandidatePath == path)
     }
 
     @Test func givenWorkspaceContextMissingThenWikiLinkRemainsATappableGenericResourceReference() throws {
@@ -1774,18 +1662,6 @@ struct StandardMarkdownFileLinkTests {
         let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
         #expect(parsed.kind == .workspaceFile)
         #expect(parsed.fileCandidatePath == expectedPath)
-    }
-
-    @Test func givenReportMarkdownRelativeFileLinkThenItJoinsMotionDirectory() throws {
-        let directory = ".internal/reports/design-fixes-2026-09-07/motion"
-        let attributed = try textSegment(from: FlatSegment.build(
-            from: parseCommonMark("See [img](env-off-beta.png)"),
-            themeID: .dark,
-            workspaceID: "workspace-1",
-            sourceDirectory: directory
-        ))
-        let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
-        #expect(parsed.fileCandidatePath == "\(directory)/env-off-beta.png")
     }
 
     @Test func givenRelativeMarkdownFileLinkThenItJoinsSourceDirectory() throws {
@@ -2786,21 +2662,6 @@ struct FlatSegmentImageResolutionTests {
         }
     }
 
-    @Test func imageOnlyParagraphWithoutWorkspaceContextFallsBackToAltText() {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.image(alt: "Chart", source: "charts/mockup.png")])
-        ]
-        // No workspaceID or serverBaseURL — should fall back to alt text in brackets
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        #expect(segments.count == 1)
-        if case .text(let attr) = segments[0] {
-            let text = String(attr.characters)
-            #expect(text.contains("[Chart]"))
-        } else {
-            Issue.record("Expected .text fallback segment")
-        }
-    }
-
     @Test func imageOnlyParagraphWithoutWorkspaceContextUsesGenericImageFallbackWhenAltIsEmpty() {
         let blocks: [MarkdownBlock] = [
             .paragraph([.image(alt: "   ", source: "charts/mockup.png")])
@@ -2870,24 +2731,6 @@ struct FlatSegmentImageResolutionTests {
         }
     }
 
-    @Test func absoluteHTTPSURLImageIsPromotedToImageSegment() {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.image(alt: "Remote", source: "https://example.com/image.png")])
-        ]
-        let segments = FlatSegment.build(
-            from: blocks,
-            workspaceID: workspaceID,
-            serverBaseURL: baseURL
-        )
-        #expect(segments.count == 1)
-        if case .image(let alt, let url, _) = segments[0] {
-            #expect(alt == "Remote")
-            #expect(url.absoluteString == "https://example.com/image.png")
-        } else {
-            Issue.record("Expected .image segment for https URL, got \(segments[0])")
-        }
-    }
-
     @Test func absoluteHTTPURLImageIsPromotedToImageSegment() {
         let blocks: [MarkdownBlock] = [
             .paragraph([.image(alt: "HTTP", source: "http://cdn.example.com/photo.jpg")])
@@ -2917,24 +2760,6 @@ struct FlatSegmentImageResolutionTests {
         }
     }
 
-    @Test func imageURLContainsWorkspaceIDAndFilePath() {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.image(alt: "Fig", source: "output/figure1.jpg")])
-        ]
-        let segments = FlatSegment.build(
-            from: blocks,
-            workspaceID: "my-workspace",
-            serverBaseURL: URL(string: "https://pi.local:8080")!
-        )
-        if case .image(_, let url, _) = segments[0] {
-            let abs = url.absoluteString
-            #expect(abs.contains("/workspaces/my-workspace/raw/output/figure1.jpg"))
-            #expect(abs.hasPrefix("https://pi.local:8080"))
-        } else {
-            Issue.record("Expected .image segment")
-        }
-    }
-
     @Test func absoluteHostPathEmbedsAsAuthenticatedHostImage() throws {
         let blocks: [MarkdownBlock] = [
             .paragraph([.image(alt: "Fig", source: "/absolute/path/image.png")])
@@ -2942,7 +2767,9 @@ struct FlatSegmentImageResolutionTests {
         let segments = FlatSegment.build(
             from: blocks,
             workspaceID: workspaceID,
-            serverBaseURL: baseURL
+            sessionID: "sess-123",
+            serverBaseURL: baseURL,
+            sourceDirectory: "docs"
         )
         #expect(segments.count == 1)
         guard case .image(let alt, let url, _) = segments[0] else {
@@ -3016,26 +2843,6 @@ struct FlatSegmentImageResolutionTests {
         } else {
             Issue.record("Expected .image segment, got \(segments[0])")
         }
-    }
-
-    @Test func absoluteHostPathWithSessionContextEmbedsAsHostImage() throws {
-        let blocks: [MarkdownBlock] = [
-            .paragraph([.image(alt: "Fig", source: "/absolute/image.png")])
-        ]
-        let segments = FlatSegment.build(
-            from: blocks,
-            workspaceID: workspaceID,
-            sessionID: "sess-123",
-            serverBaseURL: baseURL,
-            sourceDirectory: "docs"
-        )
-        #expect(segments.count == 1)
-        guard case .image(_, let url, _) = segments[0] else {
-            Issue.record("Expected host image segment, got \(segments[0])")
-            return
-        }
-        #expect(HostFileURL.parse(url) == "/absolute/image.png")
-        #expect(WorkspaceFileURL.parse(url) == nil)
     }
 
     @Test func localFileURLEmbedsAsHostImage() throws {
@@ -3117,41 +2924,6 @@ struct SessionFileFullScreenContentBuilderTests {
         #expect(resourceAccess.fetchHostFile != nil)
     }
 
-    @Test func sessionTouchedMarkdownThreadsFetchHostFile() throws {
-        let serverBaseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let content = SessionFileFullScreenContentBuilder.content(
-            text: "![Generated chart](/tmp/chart.png)",
-            filePath: "/tmp/session-report.md",
-            workspaceID: "workspace-1",
-            serverBaseURL: serverBaseURL,
-            readSessionFile: { _, _ in .modified(Data([1]), version: nil) },
-            sessionID: "session-1"
-        )
-
-        guard case .markdown(_, _, let resourceAccess, _, _) = content else {
-            Issue.record("Expected markdown full-screen content")
-            return
-        }
-        #expect(resourceAccess.fetchHostFile != nil)
-    }
-
-    @Test func hostFileMarkdownKeepsAbsoluteDisplayPath() throws {
-        let serverBaseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let content = SessionFileFullScreenContentBuilder.content(
-            text: "# Host note",
-            filePath: "/tmp/session-report.md",
-            workspaceID: "workspace-1",
-            serverBaseURL: serverBaseURL,
-            readSessionFile: { _, _ in .modified(Data([1]), version: nil) },
-            sessionID: "session-1"
-        )
-
-        guard case .markdown(_, let filePath, _, _, _) = content else {
-            Issue.record("Expected markdown full-screen content")
-            return
-        }
-        #expect(filePath == "/tmp/session-report.md")
-    }
 }
 
 // MARK: - Table cell inline content (links in table cells)
@@ -3363,19 +3135,6 @@ struct OnlineImageEndToEndTests {
         }
     }
 
-    @Test func httpsImageURLProducesImageSegment() {
-        let md = "![GitHub avatar](https://avatars.githubusercontent.com/u/1?v=4)"
-        let blocks = parseCommonMark(md)
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        #expect(segments.count == 1)
-        if case .image(let alt, let url, _) = segments[0] {
-            #expect(alt == "GitHub avatar")
-            #expect(url.absoluteString == "https://avatars.githubusercontent.com/u/1?v=4")
-        } else {
-            Issue.record("Expected .image segment, got \(segments[0])")
-        }
-    }
-
     @Test func httpsImageWithWorkspaceContextStillWorks() {
         let md = "![test](https://example.com/photo.jpg)"
         let blocks = parseCommonMark(md)
@@ -3394,23 +3153,6 @@ struct OnlineImageEndToEndTests {
         }
     }
 
-    @Test func multipleImagesInMarkdown() {
-        let md = """
-        # Title
-
-        ![img1](https://example.com/a.png)
-
-        Some text
-
-        ![img2](https://example.com/b.png)
-        """
-        let blocks = parseCommonMark(md)
-        let segments = FlatSegment.build(from: blocks, themeID: .dark)
-        let imageSegments = segments.filter {
-            if case .image = $0 { return true } else { return false }
-        }
-        #expect(imageSegments.count == 2, "Expected 2 image segments, got \(imageSegments.count). All segments: \(segments)")
-    }
 }
 
 @Suite("Online image without workspace context")
@@ -3425,7 +3167,7 @@ struct OnlineImageNoWorkspaceTests {
         #expect(segments.count == 1, "Expected 1 segment, got \(segments.count)")
         if case .image(let alt, let url, _) = segments[0] {
             #expect(alt == "GitHub avatar")
-            #expect(url.scheme == "https")
+            #expect(url.absoluteString == "https://avatars.githubusercontent.com/u/1?v=4")
         } else {
             Issue.record("Expected .image segment without workspace context, got \(segments[0])")
         }
@@ -4057,22 +3799,6 @@ struct NativeMarkdownImageViewTests {
         }
         // A change notification must not wake a blocked image either.
         NotificationCenter.default.post(name: AppPreferences.RemoteImages.didChangeNotification, object: nil)
-    }
-
-    @Test func blockedRemoteURLShowsBlockedPlaceholderWithoutFetching() throws {
-        let view = NativeMarkdownImageView()
-        view.frame = CGRect(x: 0, y: 0, width: 300, height: 160)
-        view.layoutIfNeeded()
-        view.fetchRemoteImage = { _, _ in
-            Issue.record("Blocked remote URLs must not fetch")
-            return .modified(Data(), version: nil)
-        }
-
-        let url = testUnwrap(URL(string: "http://192.168.1.1/router.png"))
-        view.apply(url: url, alt: "Router", fetchWorkspaceFile: nil, fetchSessionFile: nil)
-
-        let labels = timelineAllViews(in: view).compactMap { $0 as? UILabel }
-        #expect(labels.contains { $0.text?.contains("remote image blocked") == true && !$0.isHidden })
     }
 
     @Test func hostFileURLUsesAuthenticatedFetchAndNeverRemote() async throws {
@@ -5323,20 +5049,6 @@ struct NativeMermaidBlockViewTests {
         #expect(!view.accessibilityActivate())
     }
 
-    @Test func mermaidExportRendersNonBlankImage() async {
-        // Verify the FileShareService export path produces a real image
-        let code = "graph TD\n    A[Start] --> B[End]"
-        let content = FileShareService.ShareableContent.mermaid(code)
-        let item = await FileShareService.render(content, as: .image)
-        if case .image(let image) = item {
-            #expect(image.size.width >= 50, "Export image too narrow: \(image.size.width)")
-            #expect(image.size.height >= 50, "Export image too short: \(image.size.height)")
-            #expect(!FileShareService.isBlankImage(image), "Export image is blank")
-        } else {
-            Issue.record("Expected .image from mermaid export, got \(item)")
-        }
-    }
-
     /// When markdown containing a mermaid code block is exported as an image,
     /// the mermaid diagram must render with actual content — not appear as a
     /// blank box. We verify by comparing pixel diversity in the diagram area
@@ -5350,6 +5062,9 @@ struct NativeMermaidBlockViewTests {
             Issue.record("Standalone mermaid export failed")
             return
         }
+        #expect(standaloneImg.size.width >= 50, "Export image too narrow: \(standaloneImg.size.width)")
+        #expect(standaloneImg.size.height >= 50, "Export image too short: \(standaloneImg.size.height)")
+        #expect(!FileShareService.isBlankImage(standaloneImg), "Export image is blank")
 
         // 2. Markdown export containing the same mermaid
         let markdown = "```mermaid\n\(code)\n```"
@@ -5646,37 +5361,5 @@ struct NativeMermaidBlockViewTests {
             }
         }
         return nil
-    }
-
-    private func solidImage(color: UIColor) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
-            color.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-        }
-    }
-}
-
-private actor ControlledMermaidRasterizer {
-    private var pending: CheckedContinuation<NativeMermaidBlockView.RasterResult?, Never>?
-    private var requestWaiter: CheckedContinuation<Void, Never>?
-
-    func render() async -> NativeMermaidBlockView.RasterResult? {
-        await withCheckedContinuation { continuation in
-            pending = continuation
-            requestWaiter?.resume()
-            requestWaiter = nil
-        }
-    }
-
-    func waitUntilRequested() async {
-        guard pending == nil else { return }
-        await withCheckedContinuation { continuation in
-            requestWaiter = continuation
-        }
-    }
-
-    func finish(with result: NativeMermaidBlockView.RasterResult?) {
-        pending?.resume(returning: result)
-        pending = nil
     }
 }

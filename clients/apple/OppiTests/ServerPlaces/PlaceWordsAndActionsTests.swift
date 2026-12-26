@@ -75,21 +75,6 @@ struct PlaceWordsAndActionsTests {
         return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
     }
 
-    nonisolated private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
-
     // MARK: Quick Session
 
     @Test(arguments: [true, false])
@@ -235,7 +220,7 @@ struct PlaceWordsAndActionsTests {
         let sent = OSAllocatedUnfairLock(initialState: [String]())
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard request.url?.path == "/workspaces/w/sessions/s/command" else { return nil }
-            let body = try JSONSerialization.jsonObject(with: Self.bodyData(request)) as? [String: Any]
+            let body = try JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             // No closure here: the URL protocol calls this off the main actor.
             let command = "\(body?["type"] as? String ?? "") \(body?["name"] as? String ?? "")"
             sent.withLock { $0.append(command) }

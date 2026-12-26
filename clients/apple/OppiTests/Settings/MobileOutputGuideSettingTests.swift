@@ -207,7 +207,7 @@ private final class GuideURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     func answer() {
-        let (status, json) = Self.server?.respond(method: request.httpMethod, body: Self.bodyData(request)) ?? (500, [:])
+        let (status, json) = Self.server?.respond(method: request.httpMethod, body: request.sentBody) ?? (500, [:])
         let response = HTTPURLResponse(
             url: request.url ?? URL(fileURLWithPath: "/"), statusCode: status,
             httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
@@ -215,20 +215,5 @@ private final class GuideURLProtocol: URLProtocol, @unchecked Sendable {
         if let response { client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed) }
         client?.urlProtocol(self, didLoad: (try? JSONSerialization.data(withJSONObject: json)) ?? Data())
         client?.urlProtocolDidFinishLoading(self)
-    }
-
-    private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

@@ -1054,33 +1054,6 @@ struct CommonMarkTests {
 
 @Suite("Flat Segment Text")
 struct FlatSegmentTextTests {
-    @Test func todoIDsRemainPlainTextInFlatSegments() {
-        let blocks = parseCommonMark("Track this: TODO-65cabfd5\n")
-        let segments = FlatSegment.build(from: blocks)
-
-        guard let first = segments.first,
-              case .text(let attributed) = first else {
-            Issue.record("Expected first segment to be .text")
-            return
-        }
-
-        let links = attributed.runs.compactMap(\.link)
-        #expect(links.isEmpty)
-    }
-
-    @Test func plainParagraphHasNoLinks() {
-        let blocks = parseCommonMark("No task IDs in this paragraph.\n")
-        let segments = FlatSegment.build(from: blocks)
-
-        guard let first = segments.first,
-              case .text(let attributed) = first else {
-            Issue.record("Expected first segment to be .text")
-            return
-        }
-
-        let links = attributed.runs.compactMap(\.link)
-        #expect(links.isEmpty)
-    }
 
     @Test func deepLinkMarkdownPreservesTapTarget() {
         let markdown = "Migrate via [invite](oppi://connect?v=3&invite=test-payload).\n"

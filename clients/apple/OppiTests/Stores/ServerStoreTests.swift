@@ -349,19 +349,6 @@ struct ServerStoreTests {
 
     // MARK: - Helpers
 
-    /// Sets both paired-server indexes; the returned closure restores them.
-    private func replacePairedServerIndex(with ids: [String]) -> () -> Void {
-        let key = SharedConstants.pairedServerIdsKey
-        let shared = SharedConstants.sharedDefaults.stringArray(forKey: key)
-        let standard = UserDefaults.standard.stringArray(forKey: key)
-        SharedConstants.sharedDefaults.set(ids, forKey: key)
-        UserDefaults.standard.set(ids, forKey: key)
-        return {
-            SharedConstants.sharedDefaults.set(shared, forKey: key)
-            UserDefaults.standard.set(standard, forKey: key)
-        }
-    }
-
     private func makeCleanStore() -> ServerStore {
         // Clear any leftover state from previous test runs.
         UserDefaults.standard.removeObject(forKey: "pairedServerIds")

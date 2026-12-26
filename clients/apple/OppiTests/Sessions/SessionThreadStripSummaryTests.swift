@@ -4,46 +4,15 @@ import Testing
 
 @Suite("SessionThreadStripSummary")
 struct SessionThreadStripSummaryTests {
-    /// A session whose own status, resolved without this device's seen state, is `kind`. The strip reads
-    /// the record, so every fixture has to carry the record that resolves to the state it stands for.
-    private func session(_ id: String, parent: String? = "root", _ kind: SessionStatusKind) -> Session {
-        var session = Session(
-            id: id,
-            workspaceId: "ws",
-            name: id,
-            status: .ready,
-            createdAt: Date(timeIntervalSince1970: 1_000),
-            lastActivity: Date(timeIntervalSince1970: 1_000),
-            messageCount: 3,
-            tokens: TokenUsage(input: 0, output: 0),
-            cost: 0,
-            parentSessionId: parent
-        )
-        let since = Date(timeIntervalSince1970: 2_000)
-        switch kind {
-        case .working:
-            session.status = .busy
-            session.currentTurnStartedAt = since
-            session.programStatus = ProgramStatus(state: .working, since: since)
-        case .needsApproval: session.programStatus = ProgramStatus(state: .blocked, kind: .permission, since: since)
-        case .question: session.programStatus = ProgramStatus(state: .blocked, kind: .question, since: since)
-        case .signIn: session.programStatus = ProgramStatus(state: .blocked, kind: .auth, since: since)
-        case .error: session.programStatus = ProgramStatus(state: .error, since: since)
-        case .done: session.programStatus = ProgramStatus(state: .done, since: since)
-        case .idle: session.programStatus = ProgramStatus(state: .idle, since: since)
-        case .stopped: session.status = .stopped
-        }
-        return session
-    }
 
     private func summary(root: SessionStatusKind = .idle, children: [Session]) -> SessionThreadStripSummary {
-        let rollup = SessionThreadGrouping.rollups(from: [session("root", parent: nil, root)] + children)[0]
+        let rollup = SessionThreadGrouping.rollups(from: [threadStripSession("root", parent: nil, root)] + children)[0]
         return SessionThreadStripSummary(rollup: rollup) { SessionListPresentation.classify($0) }
     }
 
     /// A thread of `root` plus one child per kind.
     private func summary(root: SessionStatusKind = .idle, _ kinds: [SessionStatusKind]) -> SessionThreadStripSummary {
-        summary(root: root, children: kinds.enumerated().map { session("child-\($0.offset)", $0.element) })
+        summary(root: root, children: kinds.enumerated().map { threadStripSession("child-\($0.offset)", $0.element) })
     }
 
     private func repeated(_ kind: SessionStatusKind, _ count: Int) -> [SessionStatusKind] {
@@ -54,12 +23,12 @@ struct SessionThreadStripSummaryTests {
     /// person looked at it". The fixture is a device screenshot: stopped members whose result this device has
     /// not opened read Done on their own rows, and the fold holds every one of them.
     @Test func theStoppedCountIsTheFoldsOwnCount() {
-        var unseenResult = session("unseen-result", .stopped)
+        var unseenResult = threadStripSession("unseen-result", .stopped)
         unseenResult.programStatus = ProgramStatus(state: .done, since: Date(timeIntervalSince1970: 2_000))
-        let liveResult = session("live-result", .done)
+        let liveResult = threadStripSession("live-result", .done)
         let thread = [
-            session("root", parent: nil, .idle), unseenResult, session("plain-stopped", .stopped),
-            session("worker", .working), liveResult,
+            threadStripSession("root", parent: nil, .idle), unseenResult, threadStripSession("plain-stopped", .stopped),
+            threadStripSession("worker", .working), liveResult,
         ]
         let rollup = SessionThreadGrouping.rollups(from: thread)[0]
         let result = SessionThreadStripSummary(rollup: rollup) { SessionListPresentation.classify($0) }
@@ -88,13 +57,13 @@ struct SessionThreadStripSummaryTests {
     /// Opening a member is not news: a stopped member stays stopped whether its result is unseen (Done on its
     /// row) or seen, and a live one keeps its bucket, so the strip never changes under the person's thumb.
     @Test func aMemberBeingSeenNeverChangesTheStrip() {
-        var unseen = session("a", .stopped)
+        var unseen = threadStripSession("a", .stopped)
         unseen.programStatus = ProgramStatus(state: .done, since: Date(timeIntervalSince1970: 2_000))
-        let seen = session("a", .stopped)
+        let seen = threadStripSession("a", .stopped)
 
         #expect(summary(children: [unseen]) == summary(children: [seen]))
         // A live member's unseen result and its settled rest are the same quiet state here.
-        #expect(summary(children: [session("b", .done)]) == summary(children: [session("b", .idle)]))
+        #expect(summary(children: [threadStripSession("b", .done)]) == summary(children: [threadStripSession("b", .idle)]))
     }
 
     /// The drawn counts line repeats nothing the dots already draw: an active thread counts only its idle and
@@ -117,9 +86,9 @@ struct SessionThreadStripSummaryTests {
     /// A member that stopped on an error is an error on the strip, with a dot, not one of the stopped: it is
     /// not folded away until someone dismisses it.
     @Test func aMemberStoppedOnAnErrorCountsAsAnError() {
-        var failed = session("failed", .stopped)
+        var failed = threadStripSession("failed", .stopped)
         failed.programStatus = ProgramStatus(state: .error, message: "429 quota", since: Date(timeIntervalSince1970: 2_000))
-        let result = summary(children: [failed, session("plain-stopped", .stopped)])
+        let result = summary(children: [failed, threadStripSession("plain-stopped", .stopped)])
 
         #expect(result.text == "1 error · 1 stopped")
         #expect(result.dots == [.error])
@@ -128,9 +97,9 @@ struct SessionThreadStripSummaryTests {
     /// A stopped error with no message is what servers before Dismiss sent for every old error: nothing can
     /// dismiss it, so it is one of the stopped, never a red count that would not clear.
     @Test func aMemberStoppedOnAnErrorWithNoMessageCountsAsStopped() {
-        var older = session("older", .stopped)
+        var older = threadStripSession("older", .stopped)
         older.programStatus = ProgramStatus(state: .error, since: Date(timeIntervalSince1970: 2_000))
-        let result = summary(children: [older, session("plain-stopped", .stopped)])
+        let result = summary(children: [older, threadStripSession("plain-stopped", .stopped)])
 
         #expect(result.text == "2 stopped")
         #expect(result.dots.isEmpty)

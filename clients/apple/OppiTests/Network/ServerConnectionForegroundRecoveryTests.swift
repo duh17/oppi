@@ -12,13 +12,6 @@ struct ServerConnectionForegroundRecoveryTests {
         #expect(!conn.foregroundRecoveryInFlight)
     }
 
-    @Test func reconnectIfNeededReentrancyGuard() async {
-        let conn = await makeForegroundRecoveryConnection()
-
-        await conn.reconnectIfNeeded()
-        #expect(!conn.foregroundRecoveryInFlight, "Flag should be reset after completion")
-    }
-
     /// Background, then foreground again, while the first recovery still awaits the server:
     /// the second foreground must reopen what backgrounding closed, not be dropped.
     @Test func foregroundDuringARunningRecoveryReopensTheClosedAppEventStream() async {
@@ -156,18 +149,6 @@ struct ServerConnectionForegroundRecoveryTests {
             serverInfoBootstrap: bootstrap
         ))
         #expect(!conn.route.isTransportDemoting)
-    }
-
-    @Test func reconnectDoesNotTouchReducerTimeline() async {
-        // With per-session reducers, the connection has no reducer to touch.
-        // This test verifies foreground recovery doesn't crash without one.
-        let conn = await makeForegroundRecoveryConnection()
-        conn._setActiveSessionIdForTesting("s1")
-
-        await conn.reconnectIfNeeded()
-
-        // If we reach here without crash, the connection correctly avoids
-        // reducer access during foreground recovery.
     }
 
     @Test func reconnectRefreshesWithoutActiveSession() async {

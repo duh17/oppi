@@ -575,21 +575,6 @@ struct GuidedControlComposerConnectionWordsTests {    private func placeholder(c
     }
 }
 
-/// A rebuild's bootstrap, held open until the test lets it answer.
-@MainActor
-private final class RebuildGate {
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    func wait() async {
-        await withCheckedContinuation { continuation = $0 }
-    }
-
-    func open() {
-        continuation?.resume()
-        continuation = nil
-    }
-}
-
 /// A guided composer's server: it holds the setup's `/models` read until the test opens
 /// it, then answers the launch of `guided-send-ws`, recorded so a repeated Send can be seen.
 private final class GuidedLaunchServer: @unchecked Sendable {

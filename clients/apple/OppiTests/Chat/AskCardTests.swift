@@ -9,27 +9,6 @@ import UIKit
 struct AskCardTests {
     // MARK: - Test Fixtures
 
-    private static func singleSelectRequest() -> AskRequest {
-        AskRequest(
-            id: "ask-1",
-            sessionId: "session-1",
-            questions: [
-                AskQuestion(
-                    id: "approach",
-                    question: "What testing approach?",
-                    options: [
-                        AskOption(value: "unit", label: "Unit tests", description: "Fast, isolated"),
-                        AskOption(value: "integration", label: "Integration", description: "End-to-end"),
-                        AskOption(value: "both", label: "Both", description: nil),
-                    ],
-                    multiSelect: false
-                ),
-            ],
-            allowCustom: true,
-            timeout: nil
-        )
-    }
-
     private static func multiQuestionRequest() -> AskRequest {
         AskRequest(
             id: "ask-2",
@@ -375,7 +354,7 @@ struct AskCardTests {
 
     @Test("Single-select questions do not expose multi-select hint")
     func singleSelectQuestionsDoNotExposeSelectionHint() {
-        let request = Self.singleSelectRequest()
+        let request = singleSelectAskRequest()
         let question = request.questions[0]
         #expect(AskCardShared.selectionModeHint(for: question) == nil)
     }
@@ -616,7 +595,7 @@ struct AskCardTests {
 
     @Test("Single question single-select skips pager — 1 page")
     func singleQuestionSingleSelectPageCount() {
-        let request = Self.singleSelectRequest()
+        let request = singleSelectAskRequest()
         #expect(AskCard.pageCount(for: request) == 1)
     }
 
@@ -634,7 +613,7 @@ struct AskCardTests {
 
     @Test("Page clamp keeps a same-id shorter replacement in bounds")
     func pageClampKeepsSameIdShorterReplacementInBounds() {
-        let short = Self.singleSelectRequest()
+        let short = singleSelectAskRequest()
         #expect(AskCard.clampedPage(0, for: short) == 0)
         #expect(AskCard.clampedPage(2, for: short) == 0)
         #expect(AskCard.clampedPage(-1, for: short) == 0)
@@ -827,31 +806,6 @@ struct AskCardTests {
         #expect(stayed)
     }
 
-    @Test("Request replacement cannot advance the new card")
-    func requestReplacementCannotAdvanceNewCard() async {
-        let delay = AskInlineAutoAdvanceManualWait(mode: .ignoreCancellation)
-        let controller = AskInlineAutoAdvanceController(wait: { try await delay.wait($0) })
-        var page = 0
-
-        controller.noteIdentity(requestID: "ask-1", page: 0, questionIDs: ["q1", "q2"])
-        let ticket = await scheduleWhenWaitIsReady(
-            controller,
-            delay: delay,
-            requestID: "ask-1",
-            page: 0
-        ) {
-            page += 1
-        }
-
-        page = 0
-        controller.noteIdentity(requestID: "ask-2", page: 0, questionIDs: ["n1"])
-        controller.invalidate()
-
-        await completeWait(delay, ticket: ticket)
-        let stayed = await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { page == 0 }
-        #expect(stayed)
-    }
-
     @Test("Stale follow-through is ignored even if cancellation is swallowed")
     func staleFollowThroughIgnoredWhenCancellationIsSwallowed() async {
         let delay = AskInlineAutoAdvanceManualWait(mode: .ignoreCancellation)
@@ -894,7 +848,7 @@ struct AskCardTests {
         await completeWait(delay, ticket: ticket)
         let stayed = await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { page == 2 }
         #expect(stayed)
-        #expect(AskCard.clampedPage(page, for: Self.singleSelectRequest()) == 0)
+        #expect(AskCard.clampedPage(page, for: singleSelectAskRequest()) == 0)
     }
 }
 

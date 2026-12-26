@@ -48,7 +48,7 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aPublishThatEndsAfterItsPicturesShowedFreezesTheLastUntilTheNext() async throws {
         let sockets = ScriptedStreamSockets()
-        let sleeper = ControlledReconnectSleep()
+        let sleeper = ManualSleep()
         defer { sleeper.cancelAll() }
         let player = makePlayer(sockets, sleep: sleeper.sleep)
         // The player holds its picture weakly, as a view's: the test owns it.
@@ -155,7 +155,7 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aDroppedSocketReconnectsAndARefusedOneDoesNot() async throws {
         let sockets = ScriptedStreamSockets()
-        let sleeper = ControlledReconnectSleep()
+        let sleeper = ManualSleep()
         defer { sleeper.cancelAll() }
         let player = makePlayer(sockets, sleep: sleeper.sleep)
         player.setActive(true)
@@ -202,7 +202,7 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aStreamThatNeverDecodesBacksOffThenStopsUntilRetry() async throws {
         let sockets = ScriptedStreamSockets()
-        let sleeper = ControlledReconnectSleep()
+        let sleeper = ManualSleep()
         defer { sleeper.cancelAll() }
         let player = makePlayer(
             sockets,
@@ -250,7 +250,7 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aSecondOfPlaybackBetweenDecodeFailuresStartsTheirCountOver() async throws {
         let sockets = ScriptedStreamSockets()
-        let sleeper = ControlledReconnectSleep()
+        let sleeper = ManualSleep()
         defer { sleeper.cancelAll() }
         let origin = ContinuousClock.now
         var offset: Duration = .zero
@@ -814,48 +814,5 @@ struct LiveStreamPlayerTests {
             (layer as? AVSampleBufferDisplayLayer) ?? layer.sublayers?.lazy.compactMap(displayLayer(in:)).first
         }
         return displayLayer(in: picture.layer)?.sampleBufferRenderer
-    }
-}
-
-@MainActor
-private final class ControlledReconnectSleep {
-    private(set) var durations: [Duration] = []
-    private var pending: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
-
-    func sleep(_ duration: Duration) async throws {
-        durations.append(duration)
-        try Task.checkCancellation()
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                pending.append((id, continuation))
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard let self, let index = self.pending.firstIndex(where: { $0.id == id }) else { return }
-                let entry = self.pending.remove(at: index)
-                entry.continuation.resume(throwing: CancellationError())
-            }
-        }
-    }
-
-    func releaseAll() {
-        let ready = pending
-        pending.removeAll()
-        for entry in ready {
-            entry.continuation.resume()
-        }
-    }
-
-    func cancelAll() {
-        let ready = pending
-        pending.removeAll()
-        for entry in ready {
-            entry.continuation.resume(throwing: CancellationError())
-        }
     }
 }

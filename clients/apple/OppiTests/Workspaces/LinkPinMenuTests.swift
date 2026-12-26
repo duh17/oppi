@@ -431,7 +431,7 @@ struct LinkPinMenuTests {
             )))
         }
         if url.path == "/pins", method != "GET" {
-            let body = Self.body(request)
+            let body = request.sentBody
             writes.withLock { $0.append(Write(method: method, body: body)) }
             // A Pin answers the list with the route it saved; an Unpin the list
             // it kept.
@@ -457,21 +457,5 @@ struct LinkPinMenuTests {
         default: nil
         }
         return try response(body ?? #"{"error":"Not found"}"#, status: body == nil ? 404 : 200)
-    }
-
-    /// A request's body: URLSession hands it over as a stream.
-    private nonisolated static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

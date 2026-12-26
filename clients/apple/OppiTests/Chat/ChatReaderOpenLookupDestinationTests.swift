@@ -7,7 +7,7 @@ import UIKit
 struct ChatReaderOpenLookupDestinationTests {
     @Test("open(.image) from a chat-anchored view does not capture a destination")
     func openImageFromChatAnchoredViewCapturesDestination() throws {
-        let opened = try openFromChatAnchoredView(.image(try makePNG().0))
+        let opened = try openFromChatAnchoredView(.image(try makeRedPNG().0))
 
         #expect(addToChatSessionId(from: opened) == nil)
     }
@@ -27,7 +27,7 @@ struct ChatReaderOpenLookupDestinationTests {
 
     @Test("open(.imageData) from a chat-anchored view does not capture a destination")
     func openImageDataFromChatAnchoredViewCapturesDestination() throws {
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let opened = try openFromChatAnchoredView(
             .imageData(png.1, mimeType: "image/png")
         )
@@ -192,7 +192,7 @@ struct ChatReaderOpenLookupDestinationTests {
         let host = controller.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "chat-a")
 
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: png.1,
@@ -221,7 +221,7 @@ struct ChatReaderOpenLookupDestinationTests {
         )
         let controller = try #require(reader.page as? FullScreenCodeViewController)
         let host = controller.makeAnnotateHostForTesting()
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: png.1,
@@ -262,7 +262,7 @@ struct ChatReaderOpenLookupDestinationTests {
         ))
         #expect(addToChatSessionId(from: try #require(opened)) == nil)
 
-        #expect(ChatReaderOpenLookup.open(.image(try makePNG().0), from: sourceView))
+        #expect(ChatReaderOpenLookup.open(.image(try makeRedPNG().0), from: sourceView))
         #expect(addToChatSessionId(from: try #require(opened)) == nil)
     }
 
@@ -282,7 +282,7 @@ struct ChatReaderOpenLookupDestinationTests {
         defer { harness.window.isHidden = true }
         harness.host.composerCanvasDestination = destination
 
-        let image = try makePNG().0
+        let image = try makeRedPNG().0
         var opened: ChatReaderPayload?
         var configuration = makeTimelineToolConfiguration(
             collapsedImageBase64: image.pngData()?.base64EncodedString(),
@@ -315,7 +315,7 @@ struct ChatReaderOpenLookupDestinationTests {
             acceptedCount += 1
             return true
         }
-        let opened = try openFromChatAnchoredView(.image(try makePNG().0))
+        let opened = try openFromChatAnchoredView(.image(try makeRedPNG().0))
         guard case .image(let image) = opened.kind else {
             Issue.record("Expected image reader payload")
             return
@@ -360,7 +360,7 @@ struct ChatReaderOpenLookupDestinationTests {
         var opened: ChatReaderPayload?
         ChatReaderOpenLookup.install({ opened = $0 }, on: presenter.view)
 
-        #expect(ChatReaderOpenLookup.open(.image(try makePNG().0), from: sourceView))
+        #expect(ChatReaderOpenLookup.open(.image(try makeRedPNG().0), from: sourceView))
         let payload = try #require(opened)
         #expect(addToChatSessionId(from: payload) == nil)
 
@@ -372,7 +372,7 @@ struct ChatReaderOpenLookupDestinationTests {
             image: image,
             addToChatDestination: payload.destination
         ).makeAnnotateHostForTesting()
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: png.1,
@@ -426,7 +426,7 @@ struct ChatReaderOpenLookupDestinationTests {
 
     private func expectAddToChatAccepted(on host: PaperMarkupCanvasHostController) throws {
         #expect(host.destinationSessionIdForTesting == "chat-origin")
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: png.1,
@@ -443,7 +443,7 @@ struct ChatReaderOpenLookupDestinationTests {
     }
 
     private func payloadsOfEveryKind() throws -> [ChatReaderPayload] {
-        let png = try makePNG()
+        let png = try makeRedPNG()
         let payloads: [ChatReaderPayload] = [
             .document(content: .mermaid(content: "graph TD; A-->B", filePath: "diagram.mmd")),
             .image(png.0),
@@ -498,18 +498,6 @@ struct ChatReaderOpenLookupDestinationTests {
             }
         }
         return payloads
-    }
-
-    private func makePNG() throws -> (UIImage, Data) {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-            UIColor.systemRed.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-        let data = try #require(image.pngData())
-        return (image, data)
     }
 
     private struct HostHarness {

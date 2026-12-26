@@ -77,7 +77,7 @@ struct PinnedScreenTests {
     ) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         if url.path == "/pins", request.httpMethod != "GET" {
-            let body = String(decoding: Self.body(request), as: UTF8.self)
+            let body = String(decoding: request.sentBody, as: UTF8.self)
             requests.withLock { $0.append("\(request.httpMethod ?? "") \(body)") }
         }
         var body: String? = url.path == "/pins" ? pins : nil
@@ -89,21 +89,6 @@ struct PinnedScreenTests {
             headerFields: ["Content-Type": "application/json"]
         ))
         return (Data((body ?? #"{"error":"Not found"}"#).utf8), response)
-    }
-
-    private nonisolated static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 
     // MARK: The sidebar's Pinned row

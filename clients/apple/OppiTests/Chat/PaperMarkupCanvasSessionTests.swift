@@ -21,7 +21,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("Add to Chat yields a PNG pending image and leaves composer text unchanged")
     func addToChatYieldsPNGPendingImageAndLeavesComposerTextUnchanged() throws {
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         var composerText = "existing prompt"
         var pendingAttachments: [PendingAttachment] = []
 
@@ -70,7 +70,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("Add to Chat leaves composer text unchanged when recognized text is empty")
     func addToChatLeavesComposerTextUnchangedWhenRecognizedTextIsEmpty() throws {
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         var composerText = "keep me"
         var pendingAttachments: [PendingAttachment] = []
 
@@ -108,7 +108,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("markup host presents full screen and never writes the source image back")
     func markupHostPresentsFullScreenAndNeverWritesSourceImageBack() throws {
-        let original = try makePNG().0
+        let original = try makeRedPNG().0
         let copied = PaperMarkupCanvasSession.copiedImage(from: original)
         let controller = PaperMarkupCanvasHostController.makeFullScreenController(
             image: copied
@@ -124,7 +124,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("fullscreen image viewer exposes Annotate next to Share and Save")
     func fullscreenImageViewerExposesAnnotateNextToShareAndSave() throws {
-        let viewController = FullScreenImageViewController(image: try makePNG().0)
+        let viewController = FullScreenImageViewController(image: try makeRedPNG().0)
         viewController.loadViewIfNeeded()
         viewController.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         viewController.view.layoutIfNeeded()
@@ -143,7 +143,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("image annotate opens the shared markup host with a copy of the current image")
     func imageAnnotateOpensSharedMarkupHostWithCopiedImage() throws {
-        let original = try makePNG().0
+        let original = try makeRedPNG().0
         let viewController = FullScreenImageViewController(image: original)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = viewController
@@ -255,7 +255,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("Add to Chat delivers only to the origin destination")
     func addToChatDeliversOnlyToOriginDestination() throws {
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(pngData: pngData, image: image)
 
         var originCount = 0
@@ -290,7 +290,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("Add to Chat without a destination keeps the canvas and shows a failure")
     func addToChatWithoutDestinationKeepsCanvasAndShowsFailure() throws {
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(pngData: pngData, image: image)
         let host = PaperMarkupCanvasHostController(image: makeImage(width: 8, height: 8))
 
@@ -307,7 +307,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("Add to Chat stays open when the destination rejects the attachment")
     func addToChatStaysOpenWhenDestinationRejects() throws {
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(pngData: pngData, image: image)
         let destination = ComposerCanvasDestination(sessionId: "session-origin") { _, _ in false }
         let host = PaperMarkupCanvasHostController(
@@ -327,7 +327,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("image annotate carries an origin-owned destination into the markup host")
     func imageAnnotateCarriesOriginOwnedDestination() throws {
-        let original = try makePNG().0
+        let original = try makeRedPNG().0
         let destination = ComposerCanvasDestination(sessionId: "chat-origin") { _, _ in true }
         let viewController = FullScreenImageViewController(
             image: original,
@@ -435,7 +435,7 @@ struct PaperMarkupCanvasSessionTests {
     @Test("ask or review mode rejects Add to Chat and keeps the canvas")
     func askOrReviewModeRejectsAddToChatAndKeepsCanvas() throws {
         for mode: ChatComposerDraftController.Mode in [.ask, .reviewComment] {
-            let (image, pngData) = try makePNG()
+            let (image, pngData) = try makeRedPNG()
             let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
                 image: image
@@ -540,7 +540,7 @@ struct PaperMarkupCanvasSessionTests {
         defer { window.isHidden = true }
         presenter.loadViewIfNeeded()
 
-        FullScreenImageViewController.present(image: try makePNG().0, from: presenter)
+        FullScreenImageViewController.present(image: try makeRedPNG().0, from: presenter)
 
         // Later rediscovery from the sheet must not be required.
         presenter.composerCanvasDestination = nil
@@ -550,7 +550,7 @@ struct PaperMarkupCanvasSessionTests {
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "chat-origin")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(
             pngData: pngData,
             image: image
@@ -577,7 +577,7 @@ struct PaperMarkupCanvasSessionTests {
         defer { window.isHidden = true }
         presenter.loadViewIfNeeded()
 
-        FullScreenImageViewController.present(image: try makePNG().0, from: presenter)
+        FullScreenImageViewController.present(image: try makeRedPNG().0, from: presenter)
 
         // A destination that appears after presentation must not be rediscovered.
         presenter.composerCanvasDestination = ComposerCanvasDestination(sessionId: "late-chat") { _, _ in
@@ -587,7 +587,7 @@ struct PaperMarkupCanvasSessionTests {
         let navigation = try #require(presenter.presentedViewController as? UINavigationController)
         let viewer = try #require(navigation.viewControllers.first as? FullScreenImageViewController)
         let host = viewer.makeAnnotateHostForTesting()
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(
             pngData: pngData,
             image: image
@@ -635,7 +635,7 @@ struct PaperMarkupCanvasSessionTests {
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "chat-origin")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -674,7 +674,7 @@ struct PaperMarkupCanvasSessionTests {
         let navigation = try #require(presenter.presentedViewController as? UINavigationController)
         let viewer = try #require(navigation.viewControllers.first as? FullScreenImageDataPreviewViewController)
         let host = viewer.makeAnnotateHostForTesting()
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -719,7 +719,7 @@ struct PaperMarkupCanvasSessionTests {
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "chat-origin")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -746,7 +746,7 @@ struct PaperMarkupCanvasSessionTests {
         )
 
         let host = controller.makeAnnotateHostForTesting()
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -762,7 +762,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("pending composer annotate uses full image bytes not the strip thumbnail")
     func pendingComposerAnnotateUsesFullImageBytesNotStripThumbnail() throws {
-        let full = try makePNG()
+        let full = try makeRedPNG()
         let thumb = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
             UIColor.blue.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
@@ -788,8 +788,8 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("annotating a pending composer photo replaces that attachment")
     func annotatingPendingComposerPhotoReplacesThatAttachment() throws {
-        let original = try makePNG()
-        let replacement = try makePNG()
+        let original = try makeRedPNG()
+        let replacement = try makeRedPNG()
         let existing = PaperMarkupCanvasSession.makePendingImageAttachment(
             pngData: original.1,
             image: original.0
@@ -962,14 +962,14 @@ struct PaperMarkupCanvasSessionTests {
         defer { window.isHidden = true }
         presenter.loadViewIfNeeded()
 
-        ToolTimelineRowPresentationHelpers.presentFullScreenImage(try makePNG().0, from: sourceView)
+        ToolTimelineRowPresentationHelpers.presentFullScreenImage(try makeRedPNG().0, from: sourceView)
 
         let navigation = try #require(presenter.presentedViewController as? UINavigationController)
         let viewer = try #require(navigation.viewControllers.first as? FullScreenImageViewController)
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "timeline-chat")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1016,7 +1016,7 @@ struct PaperMarkupCanvasSessionTests {
         let host = viewer.makeAnnotateHostForTesting()
         #expect(host.destinationSessionIdForTesting == "timeline-chat")
 
-        let (image, pngData) = try makePNG()
+        let (image, pngData) = try makeRedPNG()
         let outcome = host.completeAddToChatForTesting(
             attachment: PaperMarkupCanvasSession.makePendingImageAttachment(
                 pngData: pngData,
@@ -1213,18 +1213,6 @@ struct PaperMarkupCanvasSessionTests {
         #expect(host.isShowingExportProgressForTesting == false)
         #expect(host.lastFailureMessageForTesting == PaperMarkupCanvasSession.AddToChatFailure.exportMessage)
         #expect(PaperMarkupCanvasSession.ExportProgress.title == "Adding to Chat…")
-    }
-
-    private func makePNG() throws -> (UIImage, Data) {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-            UIColor.systemRed.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-        let data = try #require(image.pngData())
-        return (image, data)
     }
 
     private func makeImage(width: CGFloat, height: CGFloat) -> UIImage {

@@ -46,11 +46,11 @@ struct MermaidThemeContractTests {
 
     @Test @MainActor func rapidThemeReversalCannotCommitTheCancelledRaster() async throws {
         let initial = NativeMermaidBlockView.RasterResult(
-            image: Self.solidImage(color: .red),
+            image: solidImage(color: .red),
             size: CGSize(width: 120, height: 80)
         )
         let stale = NativeMermaidBlockView.RasterResult(
-            image: Self.solidImage(color: .green),
+            image: solidImage(color: .green),
             size: CGSize(width: 120, height: 80)
         )
         let controlled = ControlledMermaidRasterizer()
@@ -74,37 +74,5 @@ struct MermaidThemeContractTests {
             view.debugRenderedImageForTesting?.pngData() == expected,
             "Completing a cancelled light render must not replace the desired dark raster"
         )
-    }
-
-    private static func solidImage(color: UIColor) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
-            color.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-        }
-    }
-}
-
-private actor ControlledMermaidRasterizer {
-    private var pending: CheckedContinuation<NativeMermaidBlockView.RasterResult?, Never>?
-    private var requestWaiter: CheckedContinuation<Void, Never>?
-
-    func render() async -> NativeMermaidBlockView.RasterResult? {
-        await withCheckedContinuation { continuation in
-            pending = continuation
-            requestWaiter?.resume()
-            requestWaiter = nil
-        }
-    }
-
-    func waitUntilRequested() async {
-        guard pending == nil else { return }
-        await withCheckedContinuation { continuation in
-            requestWaiter = continuation
-        }
-    }
-
-    func finish(with result: NativeMermaidBlockView.RasterResult?) {
-        pending?.resume(returning: result)
-        pending = nil
     }
 }

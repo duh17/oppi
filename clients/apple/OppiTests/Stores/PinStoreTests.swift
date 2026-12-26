@@ -30,21 +30,6 @@ struct PinStoreTests {
         return (Data(json.utf8), response)
     }
 
-    private nonisolated static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
-
     private struct SentBody: Decodable {
         struct Entry: Decodable { let id: String }
         let baseRevision: Int
@@ -73,7 +58,7 @@ struct PinStoreTests {
             case ("GET", "/pins"):
                 return try Self.respond(first, to: request)
             case ("PUT", "/pins"):
-                let body = Self.body(request)
+                let body = request.sentBody
                 let count = puts.withLock { $0.append(body); return $0.count }
                 return count == 1 ? try Self.respond(stale, status: 409, to: request) : try Self.respond(saved, to: request)
             default:
@@ -108,7 +93,7 @@ struct PinStoreTests {
             case ("GET", "/pins"):
                 return try Self.respond(first, to: request)
             case ("PUT", "/pins"):
-                let body = Self.body(request)
+                let body = request.sentBody
                 puts.withLock { $0.append(body) }
                 return try Self.respond(first, to: request)
             default:
@@ -139,7 +124,7 @@ struct PinStoreTests {
             case ("GET", "/pins"):
                 return try Self.respond(first, to: request)
             case ("PUT", "/pins"):
-                puts.withLock { $0.append(Self.body(request)) }
+                puts.withLock { $0.append(request.sentBody) }
                 return try Self.respond(first, to: request)
             default:
                 throw Self.unplanned(request)

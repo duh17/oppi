@@ -471,21 +471,6 @@ struct MarkdownStressCrashRegressionTests {
         )
     }
 
-    @MainActor
-    private func expectPlayerScrollsWithHost(
-        _ video: NativeMarkdownVideoView,
-        screenParent: UIViewController
-    ) throws {
-        let player = try #require(video.debugPlayerControllerForTesting)
-        let slot = try #require(video.debugPlayerSlotForTesting)
-        #expect(player.view.isDescendant(of: video))
-        #expect(slot.view.isDescendant(of: video))
-        #expect(player.parent === slot)
-        #expect(slot !== screenParent)
-        #expect(screenParent.children.contains { $0 === slot })
-        #expect(slot.children.contains { $0 === player })
-    }
-
     private func dummyMediaSource() -> AuthenticatedMediaSource {
         AuthenticatedMediaSource(
             url: URL(fileURLWithPath: "/tmp/oppi-missing-inline-video.mp4"),
@@ -494,13 +479,6 @@ struct MarkdownStressCrashRegressionTests {
             contentTypeHint: "video/mp4",
             sourceFileExtension: "mp4"
         )
-    }
-
-    private func solidImage(color: UIColor) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
-            color.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-        }
     }
 }
 

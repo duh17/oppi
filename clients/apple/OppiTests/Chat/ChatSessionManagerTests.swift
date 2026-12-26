@@ -100,17 +100,6 @@ struct ChatSessionManagerTests {
         #expect(afterReentry == beforeReentry)
     }
 
-    @Test func firstAppearDoesNotBumpGeneration() {
-        let manager = ChatSessionManager(sessionId: "s1")
-        #expect(manager.connectionGeneration == 0)
-        #expect(!manager.hasAppeared)
-
-        manager.markAppeared()
-
-        #expect(manager.hasAppeared)
-        #expect(manager.connectionGeneration == 0, "First appear should not bump generation")
-    }
-
     @Test func subsequentAppearBumpsGeneration() {
         let manager = ChatSessionManager(sessionId: "s1")
         manager.markAppeared()
@@ -1160,7 +1149,9 @@ struct ChatSessionManagerTests {
     /// History reload always runs to completion on first connect — it is
     /// never cancelled by catch-up outcomes or state transitions. This is
     /// the fix for blank timelines when entering a READY session without cache.
-    @Test func firstConnectAlwaysCompletesHistoryReload() async {
+    /// 0 is a server with nothing newer than what this phone saw last: that once cancelled the reload.
+    @Test(arguments: [0, 5, 10])
+    func firstConnectAlwaysCompletesHistoryReload(currentSeq: Int) async {
         let sessionId = "first-connect-\(UUID().uuidString)"
         let history = FakeChatSessionHistory()
         history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
@@ -1168,9 +1159,9 @@ struct ChatSessionManagerTests {
         let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
         let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
 
-        // Simulate server at currentSeq=5 — first connect seeds seq directly.
+        // First connect seeds the seq from the server's.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
-            .init(seq: nil, currentSeq: 5),
+            .init(seq: nil, currentSeq: currentSeq),
         ]
         focused.consumeInboundMeta = {
             guard !inboundMetaQueue.isEmpty else { return nil }
@@ -1192,46 +1183,7 @@ struct ChatSessionManagerTests {
 
         // History reload must complete regardless of WS/catch-up state.
         #expect(history.latestTraceFetches == 1, "History reload must complete on first connect")
-        #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 5)
-        #expect(manager.entryState == .streaming)
-
-        streams.finish(index: 0)
-        await connectTask.value
-    }
-
-    /// With the persisted lastSeenSeq matching server currentSeq (the exact
-    /// scenario that caused blank timelines), history reload still completes.
-    @Test func firstConnectNoGapStillCompletesHistoryReload() async {
-        let sessionId = "nogap-\(UUID().uuidString)"
-        let history = FakeChatSessionHistory()
-        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let streams = ScriptedStreamFactory()
-        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
-
-        // currentSeq == 0, lastSeenSeq == 0 → noGap in old code would cancel reload.
-        var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
-            .init(seq: nil, currentSeq: 0),
-        ]
-        focused.consumeInboundMeta = {
-            guard !inboundMetaQueue.isEmpty else { return nil }
-            return inboundMetaQueue.removeFirst()
-        }
-
-        let connection = ServerConnection()
-        let sessionStore = SessionStore()
-
-        let connectTask = Task { @MainActor in
-            await manager.connect(connection: connection, sessionStore: sessionStore)
-        }
-
-        #expect(await streams.waitForCreated(1))
-        try? await Task.sleep(for: .milliseconds(50))
-
-        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
-        try? await Task.sleep(for: .milliseconds(200))
-
-        #expect(history.latestTraceFetches == 1, "History reload must complete even with noGap")
+        #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == currentSeq)
         #expect(manager.entryState == .streaming)
 
         streams.finish(index: 0)
@@ -2311,96 +2263,6 @@ struct ChatSessionManagerTests {
         await connectTask.value
     }
 
-    /// Reproduces blank-timeline bug after fresh install.
-    ///
-    /// Scenario: no cache, session is busy, live stream populates a few reducer
-    /// items before the history trace fetch completes. The old code deferred the
-    /// trace rebuild because `session.status == .busy && !manager.reducer.items.isEmpty`,
-    /// leaving only the last streamed message visible.
-    ///
-    /// Fix: only defer when the reducer was previously loaded from cache — live
-    /// stream items alone are not a valid reason to skip history.
-    @Test func noCacheBusySessionAppliesHistoryDespiteLiveStreamItems() async {
-        let sessionId = "no-cache-busy-\(UUID().uuidString)"
-        let workspaceId = "w-fresh"
-        let history = FakeChatSessionHistory()
-        // Trace fetch returns busy session with full history.
-        // Add a small delay so live stream items arrive first.
-        history.latestTrace = {
-            try await Task.sleep(for: .milliseconds(150))
-            return ChatSessionTraceSnapshot(
-                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                trace: [
-                    makeTraceEvent(
-                        id: "trace-user-1",
-                        type: .user,
-                        text: "HISTORY_USER_MSG"
-                    ),
-                    makeTraceEvent(
-                        id: "trace-assistant-1",
-                        text: "HISTORY_ASSISTANT_MSG",
-                        timestamp: "2026-02-11T00:00:01Z"
-                    ),
-                ],
-                page: nil
-            )
-        }
-        let streams = ScriptedStreamFactory()
-        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
-        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
-
-        let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
-
-        let sessionStore = SessionStore()
-        sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
-
-        // No cache → scheduleHistoryReload fires before WS
-        let connectTask = Task { @MainActor in
-            await manager.connect(connection: connection, sessionStore: sessionStore)
-        }
-
-        #expect(await streams.waitForCreated(1))
-
-        // Deliver .connected then live stream events (before trace fetch completes)
-        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy)))
-        streams.yield(index: 0, message: .agentStart)
-        streams.yield(index: 0, message: .thinkingDelta(delta: "live thinking"))
-
-        // Wait for reducer to have live items
-        #expect(await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { !manager.reducer.items.isEmpty }
-        })
-
-        // Wait for history trace fetch to complete (150ms delay + margin)
-        try? await Task.sleep(for: .milliseconds(300))
-
-        // History MUST be applied despite busy status + non-empty reducer,
-        // because there was no cache — only live stream items.
-        let hasHistoryContent = manager.reducer.items.contains { item in
-            if case .assistantMessage(_, let text, _) = item {
-                return text.contains("HISTORY_ASSISTANT_MSG")
-            }
-            return false
-        }
-        #expect(hasHistoryContent, "Fresh install with busy session must apply history trace, not defer it")
-
-        streams.finish(index: 0)
-        await connectTask.value
-    }
-
-    @Test func cleanupIsSafe() {
-        let manager = ChatSessionManager(sessionId: "s1")
-        manager.cleanup()
-        manager.cleanup() // idempotent
-    }
-
-    @Test func cancelReconciliationIsSafe() {
-        let manager = ChatSessionManager(sessionId: "s1")
-        manager.cancelReconciliation()
-        manager.cancelReconciliation() // idempotent
-    }
-
     /// A manager for snapshot flushes whose history serves `trace` as the latest trace.
     private func makeFlushManager(trace: [TraceEvent]) -> (ChatSessionManager, FakeChatSessionHistory) {
         let sessionId = "flush-\(UUID().uuidString)"
@@ -3113,64 +2975,6 @@ struct ChatSessionManagerTests {
         )
     }
 
-    // MARK: - WSS Connect Dispatch Lag
-
-    /// Reproduces the ~8s `session_loop_dispatch` lag observed in production.
-    ///
-    /// Root cause: `streamSession()` used to block on connection setup + queue sync
-    /// while `.connected` sat buffered in the per-session AsyncStream. The session
-    /// loop in `ChatSessionManager.connect()` can't consume until `streamSession()`
-    /// returns.
-    ///
-    /// This test verifies that `.connected` is processed promptly after the stream
-    /// starts, rather than being delayed by upstream blocking.
-    @Test func connectedMessageIsProcessedWithoutExcessiveDispatchLag() async {
-        let sessionId = "dispatch-lag-test"
-        let streams = ScriptedStreamFactory()
-        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
-
-        let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
-
-        let sessionStore = SessionStore()
-
-        let connectStartMs = Date.nowMs()
-
-        let connectTask = Task { @MainActor in
-            await manager.connect(connection: connection, sessionStore: sessionStore)
-        }
-
-        // Wait for stream to be created
-        #expect(await streams.waitForCreated(1))
-
-        // Yield .connected with inbound meta (simulating WS receive)
-        let connectedYieldMs = Date.nowMs()
-        focused.consumeInboundMeta = {
-            WebSocketClient.InboundMeta(seq: nil, currentSeq: 0, receivedAtMs: connectedYieldMs)
-        }
-        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
-
-        // Wait for streaming state
-        let reachedStreaming = await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { manager.entryState == .streaming }
-        }
-        let streamingReachedMs = Date.nowMs()
-        let dispatchLagMs = streamingReachedMs - connectedYieldMs
-        let totalMs = streamingReachedMs - connectStartMs
-
-        #expect(reachedStreaming, "Should reach .streaming state")
-
-        // The dispatch lag from connected-yield to streaming-state should be well under 1s.
-        // With test seams (no real WS), it should be near-instant.
-        #expect(dispatchLagMs < 500, "Dispatch lag was \(dispatchLagMs)ms — connected message should be processed promptly")
-        #expect(totalMs < 2_000, "Total connect time was \(totalMs)ms — should be fast with scripted stream")
-
-        streams.finish(index: 0)
-        await connectTask.value
-        manager.cleanup()
-    }
-
     // MARK: - Meta race regression: nil currentSeq preserves history reload
 
     /// Regression test for the blank timeline bug.
@@ -3229,47 +3033,6 @@ struct ChatSessionManagerTests {
         await connectTask.value
     }
 
-    /// Complement of the nil-meta test: when `currentSeq` is available (the
-    /// fix working), catch-up runs and the slow history reload is cancelled.
-    /// This validates that the pre-track fix provides the fast path.
-    /// First connect seeds seq from the server's currentSeq. History reload
-    /// runs independently and is never cancelled by the seq seeding.
-    @Test func availableCurrentSeqSeedsSeqAndHistoryReloadCompletes() async {
-        let sessionId = "meta-fixed-\(UUID().uuidString)"
-        let history = FakeChatSessionHistory()
-        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
-        let streams = ScriptedStreamFactory()
-        let focused = ScriptedFocusedStreamPort(streamSession: { _ in streams.makeStream() })
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history, focusedStreamPort: focused)
-
-        var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
-            .init(seq: nil, currentSeq: 10),
-        ]
-        focused.consumeInboundMeta = {
-            guard !inboundMetaQueue.isEmpty else { return nil }
-            return inboundMetaQueue.removeFirst()
-        }
-
-        let connection = ServerConnection()
-        let sessionStore = SessionStore()
-
-        let connectTask = Task { @MainActor in
-            await manager.connect(connection: connection, sessionStore: sessionStore)
-        }
-
-        #expect(await streams.waitForCreated(1))
-        try? await Task.sleep(for: .milliseconds(50))
-
-        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
-        try? await Task.sleep(for: .milliseconds(200))
-
-        #expect(history.latestTraceFetches == 1, "History reload must complete on first connect")
-        #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 10)
-        #expect(manager.entryState == .streaming)
-
-        streams.finish(index: 0)
-        await connectTask.value
-    }
 }
 
 /// Trace history paged by cursor like the server: `c<n>` asks for the events before

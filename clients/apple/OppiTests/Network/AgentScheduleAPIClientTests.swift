@@ -36,21 +36,6 @@ struct AgentScheduleAPIClientTests {
         return (data, response)
     }
 
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 { break }
-            data.append(contentsOf: buffer.prefix(read))
-        }
-        return data
-    }
-
     @Test func defaultModelWriteUsesPiSettingsRoute() async throws {
         let client = makeClient()
         defer { cleanup() }
@@ -58,7 +43,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.httpMethod == "PUT")
             #expect(request.url?.path == "/server/resources/pi/default-model")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: String]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: String]
             )
             #expect(json == ["model": "xai/grok-4.6"])
             return mockResponse(json: #"{"model":"xai/grok-4.6"}"#)
@@ -74,7 +59,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.url?.path == "/agents/agent-1")
             #expect(request.url?.query == "expectedVersion=3")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(Set(json.keys) == ["sessionDefaults"])
             #expect(json["sessionDefaults"] as? [String: String] == ["model": "xai/grok-4.6"])
@@ -160,7 +145,7 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "PATCH")
             #expect(request.url?.path == "/agents/agent-1")
-            let data = requestBodyData(request)
+            let data = request.sentBody
             let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(Set(json.keys) == ["name", "description", "instructions", "capabilities", "context", "sessionDefaults"])
             let definition = try JSONDecoder().decode(AgentDefinition.self, from: data)
@@ -200,7 +185,7 @@ struct AgentScheduleAPIClientTests {
         var sent: [[String: Any]] = []
         TestURLProtocol.handler = { request in
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             sent.append(try #require(json["sessionDefaults"] as? [String: Any]))
             return mockResponse(json: """
@@ -233,7 +218,7 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             requestCount += 1
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             let capabilities = try #require(json["capabilities"] as? [String: Any])
             let context = try #require(json["context"] as? [String: Any])
@@ -305,7 +290,7 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             requestCount += 1
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             if requestCount == 1 {
                 let constraints = try #require(json["launchConstraints"] as? [String: Any])
@@ -425,7 +410,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/agents/agent-1/sessions")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(json["prompt"] == nil)
             #expect(json["idempotencyKey"] as? String == "stable-launch-key")
@@ -455,7 +440,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/agents/agent-1/sessions")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             let target = try #require(json["target"] as? [String: Any])
             #expect(target["workspaceId"] as? String == "ws-1")
@@ -488,7 +473,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.httpMethod == "PATCH")
             #expect(request.url?.path == "/agents/agent-1")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(Set(json.keys) == ["icon"])
             let icon = try #require(json["icon"] as? [String: Any])
@@ -519,7 +504,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.url?.path == "/icon-assets")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk_test")
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "image/heic")
-            #expect(requestBodyData(request) == body)
+            #expect(request.sentBody == body)
             return mockResponse(status: 201, json: """
             {"asset":{"assetId":"\(assetId)","sha256":"abc","sizeBytes":4,"contentType":"image/heic","createdAt":1000}}
             """)
@@ -597,7 +582,7 @@ struct AgentScheduleAPIClientTests {
             #expect(request.httpMethod == "PATCH")
             #expect(request.url?.path == "/schedules/sch-1")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             let action = try #require(json["action"] as? [String: Any])
             #expect(action["thinkingLevel"] as? String == "max")
@@ -673,7 +658,7 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/schedules/sch:1/runs/sch:1:cron:1000/open")
-            #expect(String(decoding: requestBodyData(request), as: UTF8.self) == "{}")
+            #expect(String(decoding: request.sentBody, as: UTF8.self) == "{}")
             return mockResponse(json: """
             {"run":{"id":"sch:1:cron:1000","scheduleId":"sch:1","kind":"due","slotKey":"cron:1000","idempotencyKey":"sch:1:cron:1000","status":"completed","action":{"type":"new_session","workspaceId":"ws-1","promptChars":6},"createdAt":1000,"updatedAt":2000,"sessionId":"sess-1"}}
             """)
@@ -706,7 +691,7 @@ struct AgentScheduleAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/schedules/sch-1/run")
-            let body = try #require(JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any])
+            let body = try #require(JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any])
             #expect((body["requestId"] as? String)?.hasPrefix("ios-manual-") == true)
             #expect(body["sharing"] != nil, "the server checks this device's permissions first")
             return mockResponse(status: 201, json: """
@@ -1075,31 +1060,6 @@ struct IconAssetCacheTests {
             && abs(average.r - red) < 0.12
             && abs(average.g - green) < 0.12
             && abs(average.b - blue) < 0.12
-    }
-
-    private func averageColour(_ image: UIImage) -> AverageColour? {
-        var pixels = [UInt8](repeating: 0, count: 4)
-        let drawn = pixels.withUnsafeMutableBytes { storage -> Bool in
-            guard let context = CGContext(
-                data: storage.baseAddress,
-                width: 1,
-                height: 1,
-                bitsPerComponent: 8,
-                bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ), let cgImage = image.cgImage else { return false }
-            context.interpolationQuality = .high
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard drawn else { return nil }
-        return AverageColour(
-            r: CGFloat(pixels[0]) / 255,
-            g: CGFloat(pixels[1]) / 255,
-            b: CGFloat(pixels[2]) / 255,
-            a: CGFloat(pixels[3]) / 255
-        )
     }
 
     /// Lets the icon's load task and any stale one run to completion.

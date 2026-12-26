@@ -197,13 +197,6 @@ private final class Harness {
 }
 
 private extension UIView {
-    func firstSubview<T: UIView>(of type: T.Type) -> T? {
-        if let match = self as? T { return match }
-        for subview in subviews {
-            if let found = subview.firstSubview(of: type) { return found }
-        }
-        return nil
-    }
 
     func allButtons() -> [UIButton] {
         var found = (self as? UIButton).map { [$0] } ?? []

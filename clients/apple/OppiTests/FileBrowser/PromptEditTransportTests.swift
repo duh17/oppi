@@ -23,7 +23,7 @@ private final class PromptEditURLProtocol: URLProtocol, @unchecked Sendable {
         let record = Recorded(
             method: request.httpMethod ?? "",
             url: request.url!,
-            body: request.httpBody ?? Self.readStream(request.httpBodyStream)
+            body: request.sentBody
         )
         Self.lock.lock()
         Self.recorded.append(record)
@@ -50,20 +50,6 @@ private final class PromptEditURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
-
-    private static func readStream(_ stream: InputStream?) -> Data {
-        guard let stream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
 
     static func reset() {
         lock.lock()

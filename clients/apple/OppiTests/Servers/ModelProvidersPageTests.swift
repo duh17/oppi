@@ -998,8 +998,7 @@ private final class ProviderHostAnswers: @unchecked Sendable {
                     if now { resume() }
                 }
             }
-            if let body = Self.bodyData(from: request),
-               let decoded = try? JSONDecoder().decode(SetAPIKeyBody.self, from: body),
+            if let decoded = try? JSONDecoder().decode(SetAPIKeyBody.self, from: request.sentBody),
                let providerId = decoded.providerId {
                 lock.withLock {
                     providers = providers.map { existing in
@@ -1044,20 +1043,5 @@ private final class ProviderHostAnswers: @unchecked Sendable {
         default:
             return nil
         }
-    }
-
-    private static func bodyData(from request: URLRequest) -> Data? {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return nil }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

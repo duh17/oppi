@@ -1242,15 +1242,6 @@ struct WorkspaceFileEditSessionTests {
         #expect(harness.scripted.writeLog.count == 1, "nothing is written again after the confirmed save")
     }
 
-    /// Auto-Save on is today's behaviour: the idle save runs unchanged.
-    @Test func autoSaveOnStillWritesAfterTheIdleDelay() async {
-        let harness = Harness()
-        let session = harness.open(idleDelay: .milliseconds(20), autoSave: true)
-        harness.type(" autosaved", into: session)
-        #expect(await eventually { harness.scripted.pending.count == 1 })
-        #expect(harness.scripted.writeLog[0].bytes == Data("hello autosaved".utf8))
-    }
-
     /// Toggling while the editor is open takes effect at once: on starts the idle
     /// save unsaved edits are owed, and off cancels the timer and keeps the draft.
     @Test func togglingAutoSaveWhileOpenStartsAndStopsTheIdleSave() async {

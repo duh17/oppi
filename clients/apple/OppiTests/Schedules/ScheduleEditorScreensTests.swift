@@ -1053,19 +1053,3 @@ private final class ScheduleScreen {
         try KitMenuRow.choose(title, in: button)
     }
 }
-
-private extension UIView {
-    func firstSubview<T: UIView>(of type: T.Type) -> T? {
-        if let match = self as? T { return match }
-        for subview in subviews {
-            if let found = subview.firstSubview(of: type) { return found }
-        }
-        return nil
-    }
-
-    func allSubviews<T: UIView>(of type: T.Type) -> [T] {
-        var found = (self as? T).map { [$0] } ?? []
-        for subview in subviews { found += subview.allSubviews(of: type) }
-        return found
-    }
-}

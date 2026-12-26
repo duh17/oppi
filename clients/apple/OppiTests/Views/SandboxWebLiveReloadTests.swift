@@ -93,7 +93,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         </body></html>
         """
         let context = try #require(SandboxWebPageContext(
-            pageSource: MemoryPageSourceForLiveTests(files: ["index.html": (Data(v1.utf8), "text/html")]),
+            pageSource: MemoryPageSource(files: ["index.html": (Data(v1.utf8), "text/html")]),
             entryRelativePath: "index.html"
         ))
         let renderView = HTMLRenderView(
@@ -138,7 +138,7 @@ struct SandboxWebLiveReloadIntegrationTests {
     func linkConfirmUnableToPresentResetsAskingState() async throws {
         let html = "<!doctype html><html><body><p>Confirm test</p></body></html>"
         let context = try #require(SandboxWebPageContext(
-            pageSource: MemoryPageSourceForLiveTests(files: ["index.html": (Data(html.utf8), "text/html")]),
+            pageSource: MemoryPageSource(files: ["index.html": (Data(html.utf8), "text/html")]),
             entryRelativePath: "index.html"
         ))
         let renderView = HTMLRenderView(
@@ -208,7 +208,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         </body></html>
         """
         let context = try #require(SandboxWebPageContext(
-            pageSource: MemoryPageSourceForLiveTests(files: ["index.html": (Data(oldHTML.utf8), "text/html")]),
+            pageSource: MemoryPageSource(files: ["index.html": (Data(oldHTML.utf8), "text/html")]),
             entryRelativePath: "index.html"
         ))
         let renderView = HTMLRenderView(
@@ -247,7 +247,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         #expect(host.presentedViewController === oldConfirm)
 
         // Cancel the old confirm: must NOT mark the new load as refused.
-        try await tap("sandbox-web.open-link-cancel", on: oldConfirm)
+        try await tapAlertAction("sandbox-web.open-link-cancel", on: oldConfirm)
 
         // New page's link still gets a confirm — and only one at a time.
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
@@ -260,7 +260,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         })
 
         // Cancelling the new load's own confirm suppresses further confirms on this load.
-        try await tap("sandbox-web.open-link-cancel", on: newConfirm)
+        try await tapAlertAction("sandbox-web.open-link-cancel", on: newConfirm)
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(600)) {
             host.presentedViewController == nil
         })
@@ -282,7 +282,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         </body></html>
         """
         let context = try #require(SandboxWebPageContext(
-            pageSource: MemoryPageSourceForLiveTests(files: ["index.html": (Data(oldHTML.utf8), "text/html")]),
+            pageSource: MemoryPageSource(files: ["index.html": (Data(oldHTML.utf8), "text/html")]),
             entryRelativePath: "index.html"
         ))
         let renderView = HTMLRenderView(
@@ -310,7 +310,7 @@ struct SandboxWebLiveReloadIntegrationTests {
         // Reload while old confirm is up, then tap Open on the stale confirm.
         renderView.load(newHTML)
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { renderView.isRenderReady })
-        try await tap("sandbox-web.open-link", on: oldConfirm)
+        try await tapAlertAction("sandbox-web.open-link", on: oldConfirm)
 
         // Stale Open must not open the old URL, and the new page gets its own confirm.
         #expect(recorder.requests.isEmpty)
@@ -497,15 +497,6 @@ struct SandboxWebLiveReloadIntegrationTests {
         }
         return false
     }
-
-    private func tap(_ identifier: String, on alert: UIAlertController) async throws {
-        let action = try #require(alert.actions.first { $0.accessibilityIdentifier == identifier })
-        typealias Handler = @convention(block) (UIAlertAction) -> Void
-        let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
-        alert.dismiss(animated: false)
-        block(action)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { alert.presentingViewController == nil })
-    }
 }
 
 @MainActor
@@ -521,18 +512,6 @@ private final class LiveReloadNavigationAction: WKNavigationAction {
 
     override var request: URLRequest { URLRequest(url: requestedURL) }
     override var navigationType: WKNavigationType { type }
-}
-
-private struct MemoryPageSourceForLiveTests: PageSource {
-    let files: [String: (Data, String)]
-
-    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
-        let normalized = try SandboxWebPathConfinement.normalizeRelativePath(relativePath)
-        guard let entry = files[normalized] else {
-            throw PageSourceError.notFound
-        }
-        return entry
-    }
 }
 
 private final class LockedString: @unchecked Sendable {

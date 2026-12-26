@@ -76,21 +76,6 @@ struct ReadOnlyAgentsTests {
         views(in: screen.view).compactMap { ($0 as? UILabel)?.text ?? ($0 as? UITextView)?.text }
     }
 
-    nonisolated private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
-
     // MARK: - Capability
 
     @Test("The capability offers Agents where an older app is told there are none, and changes nothing elsewhere")
@@ -215,7 +200,7 @@ struct ReadOnlyAgentsTests {
                 return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
             }
             let count = bodies.withLock { all -> Int in
-                all.append(Self.bodyData(request))
+                all.append(request.sentBody)
                 return all.count
             }
             return count == 1

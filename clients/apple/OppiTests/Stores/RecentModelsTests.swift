@@ -79,24 +79,6 @@ struct RecentModelsTests {
     }
 
     // Regression: naive "provider/id" concat double-prefixes server-format IDs.
-    @Test func naiveConcatWouldDoublePrefix() {
-        let model = ModelInfo(
-            id: "anthropic/claude-opus-4-6",
-            name: "claude-opus-4-6",
-            provider: "anthropic",
-            contextWindow: 200_000
-        )
-
-        // This is what the old broken code did:
-        let naiveId = "\(model.provider)/\(model.id)"
-        #expect(naiveId == "anthropic/anthropic/claude-opus-4-6", "naive concat double-prefixes")
-
-        // This is what fullModelID correctly produces:
-        let correctId = ModelSwitchPolicy.fullModelID(for: model)
-        #expect(correctId == "anthropic/claude-opus-4-6")
-
-        #expect(naiveId != correctId, "mismatch proves the bug")
-    }
 
     @Test func providerOrderingUsesRecentProviderFrequencyBeforeAlphabetical() {
         let providers = ["google", "anthropic", "openai-codex", "mistral"]

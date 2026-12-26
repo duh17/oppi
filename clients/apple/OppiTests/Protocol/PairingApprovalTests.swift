@@ -291,28 +291,13 @@ struct PairingApprovalAPIClientTests {
         return (data, response)
     }
 
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 { break }
-            data.append(buffer, count: read)
-        }
-        return data
-    }
-
     @Test func startPairDeviceDecodesApprovalRequired() async throws {
         let client = makeClient()
         defer { cleanup() }
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/pair")
-            let body = try JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+            let body = try JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             #expect(body?["showsApprovalCode"] as? Bool == true)
             return try self.mockResponse(status: 202, json: """
             {
@@ -411,7 +396,7 @@ struct PairingApprovalAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/auth/pairing-approvals/pa_1/approve")
-            let body = try JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: String]
+            let body = try JSONSerialization.jsonObject(with: request.sentBody) as? [String: String]
             #expect(body == ["signature": signature])
             return try self.mockResponse(status: 200, json: #"{"ok":true}"#)
         }

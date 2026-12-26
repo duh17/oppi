@@ -111,7 +111,7 @@ struct MermaidSankeyConformanceTests {
         let layout = layoutSankey(diagram, maxWidth: 360)
         #expect(layout.isPlaceholder == false)
         #expect(layout.graphResult.nodePositions["node-A"] != nil)
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func leftoverAlignmentFailsVisibly() {
@@ -140,7 +140,7 @@ struct MermaidSankeyConformanceTests {
             }
             #expect(size.width <= 360)
             #expect(size.height > 0)
-            #expect(draw(layout) != nil)
+            #expect(drawMermaid(layout) != nil)
         }
     }
 
@@ -204,7 +204,7 @@ struct MermaidSankeyConformanceTests {
             #expect(rect.maxX <= size.width + 0.5, "\(key) overflows width")
             #expect(rect.minX >= -0.5, "\(key) clips left")
         }
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func galleryIncludesEverySinkInsideCanvas() {
@@ -255,7 +255,7 @@ struct MermaidSankeyConformanceTests {
         #expect(kanban.maxY <= size.height - inset + 0.5)
         #expect(kanban.maxX <= size.width + 0.5)
         #expect(size.height > 280, "gallery sinks need height from actual bounds, not a 280pt cap")
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func mermaidLinkColorDoesNotPaintPage() {
@@ -325,7 +325,7 @@ struct MermaidSankeyConformanceTests {
             #expect(corner + 0.01 < frame.height / 2, "node-\(name) is a vertical stadium")
             #expect(corner + 0.01 < frame.width / 2, "node-\(name) is a horizontal stadium")
         }
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func galleryRibbonsAreThinStackedAndQuiet() {
@@ -379,7 +379,7 @@ struct MermaidSankeyConformanceTests {
             }
         }
         #expect(positions["node-Kanban"] != nil)
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func emptySankeyIsPlaceholder() {
@@ -399,27 +399,4 @@ private func layoutSankey(
     maxWidth: CGFloat
 ) -> MermaidFlowchartRenderer.FlowchartLayout {
     MermaidSankeyRenderer.layout(diagram, configuration: .default(maxWidth: maxWidth))
-}
-
-private func draw(_ layout: MermaidFlowchartRenderer.FlowchartLayout) -> Bool? {
-    guard let size = layout.customSize, let draw = layout.customDraw else { return nil }
-    let width = max(Int(ceil(size.width)), 1)
-    let height = max(Int(ceil(size.height)), 1)
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
-        guard let ctx = CGContext(
-            data: raw.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: 1, y: -1)
-        draw(ctx, .zero)
-        return true
-    }
-    return ok ? true : nil
 }

@@ -271,17 +271,3 @@ private final class BookReaderFixture {
         return (["dump: nav bar \(bar.convert(bar.bounds, to: window))"] + lines).joined(separator: "\n")
     }
 }
-
-private extension UIView {
-    /// Visible the way the person sees it: on screen, with no hidden or
-    /// transparent ancestor.
-    func isShown(in window: UIWindow) -> Bool {
-        guard self.window === window else { return false }
-        var view: UIView? = self
-        while let current = view {
-            if current.isHidden || current.alpha < 0.01 { return false }
-            view = current.superview
-        }
-        return true
-    }
-}

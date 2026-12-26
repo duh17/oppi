@@ -71,7 +71,7 @@ struct MermaidJourneyConformanceTests {
         #expect(layout.nodeLabels["$title"] == "My working day")
         #expect(layout.graphResult.nodePositions["section-0"] != nil)
         #expect(layout.graphResult.nodePositions["task-0-0"] != nil)
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func dispatcherRendersJourneyWithoutPlaceholder() {
@@ -128,27 +128,4 @@ private func layoutJourney(
     maxWidth: CGFloat
 ) -> MermaidFlowchartRenderer.FlowchartLayout {
     MermaidJourneyRenderer.layout(diagram, configuration: .default(maxWidth: maxWidth))
-}
-
-private func draw(_ layout: MermaidFlowchartRenderer.FlowchartLayout) -> Bool? {
-    guard let size = layout.customSize, let draw = layout.customDraw else { return nil }
-    let width = max(Int(ceil(size.width)), 1)
-    let height = max(Int(ceil(size.height)), 1)
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
-        guard let ctx = CGContext(
-            data: raw.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: 1, y: -1)
-        draw(ctx, .zero)
-        return true
-    }
-    return ok ? true : nil
 }

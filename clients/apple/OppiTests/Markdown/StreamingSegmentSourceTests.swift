@@ -151,7 +151,7 @@ struct StreamingSegmentSourceTests {
             let source = AssistantMarkdownSegmentSource()
             var content = ""
 
-            for (tick, prefix) in Self.prefixes(of: fixture.source, chunkSize: chunkSize).enumerated() {
+            for (tick, prefix) in streamedPrefixes(of: fixture.source, chunkSize: chunkSize).enumerated() {
                 content = prefix
                 let streamed = source.buildSegments(.make(
                     content: content,
@@ -168,7 +168,7 @@ struct StreamingSegmentSourceTests {
                 )
 
                 #expect(
-                    Self.segmentsEqual(streamed, canonical),
+                    segmentsEqual(streamed, canonical),
                     "\(fixture.name) diverged at tick \(tick) (\(content.utf8.count) UTF-8 bytes, chunk \(chunkSize))"
                 )
             }
@@ -184,7 +184,7 @@ struct StreamingSegmentSourceTests {
         let source = AssistantMarkdownSegmentSource()
 
         var streamed = ""
-        for chunk in Self.prefixes(of: content, chunkSize: 32) {
+        for chunk in streamedPrefixes(of: content, chunkSize: 32) {
             streamed = chunk
             _ = source.buildSegments(.make(content: streamed, isStreaming: true, themeID: .dark))
         }
@@ -204,7 +204,7 @@ struct StreamingSegmentSourceTests {
         let source = AssistantMarkdownSegmentSource()
         var content = ""
 
-        for prefix in Self.prefixes(of: Self.contextFixture, chunkSize: 12) {
+        for prefix in streamedPrefixes(of: Self.contextFixture, chunkSize: 12) {
             content = prefix
             _ = source.buildSegments(.make(
                 content: content,
@@ -235,7 +235,7 @@ struct StreamingSegmentSourceTests {
             sessionID: "session-a",
             serverBaseURL: baseURL
         )
-        #expect(Self.segmentsEqual(streamed, canonical))
+        #expect(segmentsEqual(streamed, canonical))
     }
 
     private static let contextFixture = """
@@ -247,43 +247,4 @@ struct StreamingSegmentSourceTests {
         """
 
     // MARK: - Helpers
-
-    private static func prefixes(of source: String, chunkSize: Int) -> [String] {
-        let characters = Array(source)
-        var result: [String] = []
-        var content = ""
-        var offset = 0
-        while offset < characters.count {
-            let end = min(offset + chunkSize, characters.count)
-            content.append(contentsOf: characters[offset..<end])
-            offset = end
-            result.append(content)
-        }
-        return result
-    }
-
-    private static func segmentsEqual(_ lhs: [FlatSegment], _ rhs: [FlatSegment]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-
-        return zip(lhs, rhs).allSatisfy { left, right in
-            switch (left, right) {
-            case (.text(let leftText), .text(let rightText)):
-                return NSAttributedString(leftText).isEqual(to: NSAttributedString(rightText))
-            case let (.codeBlock(leftLanguage, leftCode), .codeBlock(rightLanguage, rightCode)):
-                return leftLanguage == rightLanguage && leftCode == rightCode
-            case let (.table(leftHeaders, leftRows, _), .table(rightHeaders, rightRows, _)):
-                return leftHeaders == rightHeaders && leftRows == rightRows
-            case (.thematicBreak, .thematicBreak):
-                return true
-            case let (.image(leftAlt, leftURL, leftSize), .image(rightAlt, rightURL, rightSize)):
-                return leftAlt == rightAlt && leftURL == rightURL && leftSize == rightSize
-            case let (.mermaidDiagram(leftCode), .mermaidDiagram(rightCode)):
-                return leftCode == rightCode
-            case let (.latexBlock(leftCode), .latexBlock(rightCode)):
-                return leftCode == rightCode
-            default:
-                return false
-            }
-        }
-    }
 }

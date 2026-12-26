@@ -329,9 +329,3 @@ struct MarkdownLiveStreamEmbedTests {
         view.removeFromSuperview()
     }
 }
-
-private extension UIView {
-    func allSubviews<T: UIView>(of type: T.Type) -> [T] {
-        subviews.flatMap { subview in [subview as? T].compactMap { $0 } + subview.allSubviews(of: type) }
-    }
-}

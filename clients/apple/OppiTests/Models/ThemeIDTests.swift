@@ -171,45 +171,6 @@ struct ThemeIDTests {
         #expect(id.preferredColorScheme == .dark)
     }
 
-    // MARK: - palette
-
-    @Test func darkPaletteIsNotNil() {
-        let palette = ThemeID.dark.palette
-        // The dark palette should have non-default colors for at least the base 13
-        // We can't compare Color values directly, so just verify the palette exists
-        _ = palette.bg
-        _ = palette.fg
-        _ = palette.blue
-    }
-
-    @Test func oledPaletteIsNotNil() {
-        let palette = ThemeID.oled.palette
-        _ = palette.bg
-        _ = palette.fg
-        _ = palette.blue
-    }
-
-    @Test func lightPaletteIsNotNil() {
-        let palette = ThemeID.light.palette
-        _ = palette.bg
-        _ = palette.fg
-        _ = palette.blue
-    }
-
-    @Test func nightPaletteIsNotNil() {
-        let palette = ThemeID.night.palette
-        _ = palette.bg
-        _ = palette.fg
-        _ = palette.blue
-        _ = palette.orange  // hero accent
-    }
-
-    @Test func customPaletteWithoutSavedDataFallsToDark() {
-        let palette = ThemeID.custom("nonexistent-\(UUID().uuidString)").palette
-        // Should fall back to dark palette
-        _ = palette.bg
-    }
-
     // MARK: - builtins
 
     @Test func builtinsContainsShippedThemes() {

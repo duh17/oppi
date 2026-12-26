@@ -4,14 +4,6 @@ import Testing
 
 @Suite("SpinnerStyle")
 struct SpinnerStyleTests {
-    @Test func displayNameMapping() {
-        #expect(SpinnerStyle.working.displayName == "Orbiting")
-        #expect(SpinnerStyle.searching.displayName == "Searching")
-        #expect(SpinnerStyle.solving.displayName == "Solving")
-        #expect(SpinnerStyle.brailleDots.displayName == "Pi")
-        #expect(SpinnerStyle.gameOfLife.displayName == "GoL")
-    }
-
     @Test func rawValueRoundTrip() {
         for style in SpinnerStyle.allCases {
             let recovered = SpinnerStyle(rawValue: style.rawValue)
@@ -22,12 +14,6 @@ struct SpinnerStyleTests {
 
 @Suite("DictationIndicatorStyle")
 struct DictationIndicatorStyleTests {
-    @Test func displayNameMapping() {
-        #expect(DictationIndicatorStyle.composing.displayName == "Composing")
-        #expect(DictationIndicatorStyle.breathing.displayName == "Breathing")
-        #expect(DictationIndicatorStyle.ring.displayName == "Ring")
-    }
-
     @Test func allCasesKeepsLegacyRingAndAddsVoiceOrbs() {
         #expect(DictationIndicatorStyle.allCases == [
             .ring,

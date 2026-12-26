@@ -64,7 +64,7 @@ struct StreamingTextAppendDifferentialTests {
             let view = AssistantMarkdownContentView()
             var scaled = false
 
-            for prefix in Self.prefixes(of: fixture.source, chunkSize: chunkSize) {
+            for prefix in streamedPrefixes(of: fixture.source, chunkSize: chunkSize) {
                 if let threshold = fixture.scaleFromUTF8Count, !scaled, prefix.utf8.count >= threshold {
                     // Same content, old preferences first, then only the scale changes.
                     stream(prefix, preferences: nil, into: view, fixture: fixture.name, chunkSize: chunkSize)
@@ -86,7 +86,7 @@ struct StreamingTextAppendDifferentialTests {
     @Test func plainProseStreamNeverReplacesTheTail() {
         let paragraphs = (0..<6).map { "Paragraph \($0) streams plain prose with no markup in it at all." }
         let view = AssistantMarkdownContentView()
-        let ticks = Self.prefixes(of: paragraphs.joined(separator: "\n\n"), chunkSize: 8)
+        let ticks = streamedPrefixes(of: paragraphs.joined(separator: "\n\n"), chunkSize: 8)
 
         for prefix in ticks {
             view.apply(configuration: .make(content: prefix, isStreaming: true, themeID: .dark))
@@ -103,7 +103,7 @@ struct StreamingTextAppendDifferentialTests {
         let lead = (0..<4).map { "Paragraph \($0) streams plain prose first." }.joined(separator: "\n\n")
         let view = AssistantMarkdownContentView()
 
-        for prefix in Self.prefixes(of: lead + "\n\nThen `inline code` and **bold** close mid-stream.", chunkSize: 3) {
+        for prefix in streamedPrefixes(of: lead + "\n\nThen `inline code` and **bold** close mid-stream.", chunkSize: 3) {
             view.apply(configuration: .make(content: prefix, isStreaming: true, themeID: .dark))
         }
 
@@ -164,20 +164,6 @@ struct StreamingTextAppendDifferentialTests {
         (stack?.arrangedSubviews ?? []).compactMap { view in
             (view as? UITextView).map { $0.attributedText ?? NSAttributedString() }
         }
-    }
-
-    private static func prefixes(of source: String, chunkSize: Int) -> [String] {
-        let characters = Array(source)
-        var result: [String] = []
-        var content = ""
-        var offset = 0
-        while offset < characters.count {
-            let end = min(offset + chunkSize, characters.count)
-            content.append(contentsOf: characters[offset..<end])
-            offset = end
-            result.append(content)
-        }
-        return result
     }
 }
 

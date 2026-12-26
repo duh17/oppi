@@ -42,22 +42,6 @@ struct MermaidGanttConformanceTests {
         #expect(d.sections.first?.tasks.count == 1)
     }
 
-    /// tickInterval with week unit
-    @Test func tickIntervalWeek() {
-        let result = parser.parse("""
-        gantt
-            dateFormat YYYY-MM-DD
-            tickInterval 1week
-            section Tasks
-                Task A :2024-01-01, 7d
-        """)
-        guard case .gantt(let d) = result else {
-            Issue.record("Expected gantt")
-            return
-        }
-        #expect(d.tickInterval == "1week")
-    }
-
     // MARK: - Weekend
 
     /// SPEC: #### Weekend — `weekend friday` with `excludes weekends`

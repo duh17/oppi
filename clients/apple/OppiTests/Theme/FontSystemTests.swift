@@ -3,7 +3,7 @@ import UIKit
 import Testing
 @testable import Oppi
 
-/// Tests for CodeFontFamily enum — raw values, display names, PostScript name generation, and font creation.
+/// Tests for CodeFontFamily enum — raw values, PostScript name generation, and font creation.
 @Suite("CodeFontFamily")
 @MainActor
 struct CodeFontFamilyTests {
@@ -36,10 +36,6 @@ struct CodeFontFamilyTests {
 
     // MARK: - CaseIterable
 
-    @Test func allCasesCountIs6() {
-        #expect(FontPreferences.CodeFontFamily.allCases.count == 6)
-    }
-
     @Test func allCasesContainsEveryFamily() {
         let all = FontPreferences.CodeFontFamily.allCases
         #expect(all.contains(.system))
@@ -48,17 +44,6 @@ struct CodeFontFamilyTests {
         #expect(all.contains(.cascadiaCode))
         #expect(all.contains(.sourceCodePro))
         #expect(all.contains(.monaspaceNeon))
-    }
-
-    // MARK: - Display names
-
-    @Test func displayNames() {
-        #expect(FontPreferences.CodeFontFamily.system.displayName == "SF Mono")
-        #expect(FontPreferences.CodeFontFamily.firaCode.displayName == "Fira Code")
-        #expect(FontPreferences.CodeFontFamily.jetBrainsMono.displayName == "JetBrains Mono")
-        #expect(FontPreferences.CodeFontFamily.cascadiaCode.displayName == "Cascadia Code")
-        #expect(FontPreferences.CodeFontFamily.sourceCodePro.displayName == "Source Code Pro")
-        #expect(FontPreferences.CodeFontFamily.monaspaceNeon.displayName == "Monaspace Neon")
     }
 
     // MARK: - fontNamePrefix

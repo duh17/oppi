@@ -624,18 +624,6 @@ struct SandboxWebHostSchemeUnitTests {
     }
 }
 
-private struct MemoryPageSource: PageSource {
-    let files: [String: (Data, String)]
-
-    func read(relativePath: String) async throws -> (data: Data, mimeType: String) {
-        let normalized = try SandboxWebPathConfinement.normalizeRelativePath(relativePath)
-        guard let entry = files[normalized] else {
-            throw PageSourceError.notFound
-        }
-        return entry
-    }
-}
-
 // MARK: - Scheme handler (real handler, recorded tasks)
 
 @MainActor

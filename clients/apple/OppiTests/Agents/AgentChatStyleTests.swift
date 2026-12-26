@@ -28,21 +28,6 @@ struct AgentChatStyleTests {
         return (Data(json.utf8), response)
     }
 
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 { break }
-            data.append(contentsOf: buffer.prefix(read))
-        }
-        return data
-    }
-
     private func definitionResponse(chatStyle: String) -> String {
         """
         {"agent":{"id":"agent-1","name":"Reviewer","status":"active","version":2,\
@@ -94,7 +79,7 @@ struct AgentChatStyleTests {
             #expect(request.httpMethod == "PATCH")
             #expect(request.url?.path == "/agents/agent-1")
             bodies.append(try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             ))
             return mockResponse(json: """
             {"agent":{"id":"agent-1","name":"Reviewer","status":"active","version":2,\
@@ -131,7 +116,7 @@ struct AgentChatStyleTests {
             #expect(request.url?.path == "/agents/agent-1")
             #expect(request.url?.query == "expectedVersion=4")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(Set(json.keys) == ["chatStyle"])
             #expect(json["chatStyle"] as? String == "full")
@@ -224,7 +209,7 @@ struct AgentChatStyleTests {
             // The version the list showed, so a style set since then is not overwritten.
             #expect(request.url?.query == "expectedVersion=1")
             let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(Set(json.keys) == ["chatStyle"])
             if path == "/agents/agent-3" {

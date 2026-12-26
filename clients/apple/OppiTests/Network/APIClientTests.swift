@@ -151,32 +151,6 @@ struct APIClientTests {
         let purpose: String
     }
 
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody {
-            return body
-        }
-
-        guard let stream = request.httpBodyStream else {
-            return Data()
-        }
-
-        stream.open()
-        defer { stream.close() }
-
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 {
-                break
-            }
-            data.append(contentsOf: buffer.prefix(read))
-        }
-
-        return data
-    }
-
     // MARK: - Health
 
     @Test func serverInfoBootstrapUsesAuthenticatedRequestAndDecodesResponse() async throws {
@@ -384,7 +358,7 @@ struct APIClientTests {
 
         MockURLProtocol.handler = { request in
             let body = try #require(
-                JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             let key = body["devicePublicKey"] as? [String: Any]
             #expect(key?["kty"] as? String == "EC")
@@ -648,7 +622,7 @@ struct APIClientTests {
         MockURLProtocol.handler = { request in
             switch (request.httpMethod, request.url?.path) {
             case ("POST", "/workspaces/w1/sessions/s1/attachments"):
-                let body = try JSONDecoder().decode(UploadCreateRequestBody.self, from: self.requestBodyData(request))
+                let body = try JSONDecoder().decode(UploadCreateRequestBody.self, from: request.sentBody)
                 #expect(body.name == "note.txt")
                 #expect(body.mimeType == "text/plain")
                 #expect(body.sizeBytes == 5)
@@ -658,7 +632,7 @@ struct APIClientTests {
 
             case ("PUT", "/workspaces/w1/sessions/s1/attachments/upl_123/content"):
                 #expect(request.value(forHTTPHeaderField: "Content-Type") == "text/plain")
-                #expect(self.requestBodyData(request) == Data("hello".utf8))
+                #expect(request.sentBody == Data("hello".utf8))
                 return self.mockResponse(json: """
                 {"attachment":{"type":"attachment","id":"upl_123","source":"upload","name":"note.txt","mimeType":"text/plain","sizeBytes":5,"sha256":"abc","kind":"text"}}
                 """)
@@ -733,7 +707,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/sessions")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                 #expect(json["ephemeral"] as? Bool == true)
             } else {
@@ -759,7 +733,7 @@ struct APIClientTests {
 
         MockURLProtocol.handler = { request in
             let body = try #require(
-                JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(body.keys.contains("engine") == (engine != nil))
             #expect(body["engine"] as? String == engine?.rawValue)
@@ -784,7 +758,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/sessions")
             let body = try #require(
-                JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(body.keys.contains("model") == (selectedModelId != nil))
             #expect(body["model"] as? String == selectedModelId)
@@ -807,7 +781,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/sessions")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                 #expect(json["worktreeId"] as? String == "wt_feature")
             } else {
@@ -835,7 +809,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/sessions")
             let body = try #require(
-                JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+                JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             )
             #expect(body["prompt"] as? String == "Ship it")
             #expect(body["launchIdempotencyKey"] as? String == "ios-siri-start-1")
@@ -861,7 +835,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/sessions/s1/fork")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                 #expect(json["entryId"] as? String == "entry-123")
                 #expect(json["name"] as? String == "Fork: feature branch")
@@ -1226,7 +1200,7 @@ struct APIClientTests {
         MockURLProtocol.handler = { request in
             #expect(request.httpMethod == "PUT")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                 #expect(json["name"] as? String == "Updated")
             } else {
@@ -1250,7 +1224,7 @@ struct APIClientTests {
             #expect(request.httpMethod == "PUT")
             #expect(request.url?.path == "/workspaces/w1")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
                 Issue.record("Expected JSON body")
                 return self.mockResponse(status: 400, json: "{\"error\":\"bad request\"}")
@@ -1339,7 +1313,7 @@ struct APIClientTests {
         defer { cleanup() }
 
         MockURLProtocol.handler = { request in
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
             #expect(json?["workspaceId"] as? String == "sandbox-workspace")
             #expect(json?["cwd"] == nil)
@@ -1437,7 +1411,7 @@ struct APIClientTests {
         MockURLProtocol.handler = { request in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/host/path/create")
-            let body = try JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+            let body = try JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             #expect(body?["path"] as? String == "~/workspace/new-project")
             #expect(body?["confirmed"] as? Bool == true)
             return self.mockResponse(json: """
@@ -2632,7 +2606,7 @@ struct APIClientTests {
         MockURLProtocol.handler = { request in
             #expect(request.httpMethod == "PUT")
             #expect(request.url?.path.hasSuffix("/me/push-registration") == true)
-            let json = try? JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+            let json = try? JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]
             #expect(json?["keyId"] as? String == "kid")
             #expect(json?["pqKeyId"] as? String == "pqkid")
             #expect(json?["pqPublicKey"] as? String == "pqpk")
@@ -2704,7 +2678,7 @@ struct APIClientTests {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk_test")
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             let bodyText = String(data: body, encoding: .utf8) ?? ""
             #expect(bodyText.contains(#""metadata":{"a":"first","z":"last"}"#))
 

@@ -48,7 +48,7 @@ struct ProviderSignInSigningTests {
         let asked = OSAllocatedUnfairLock(initialState: Asked())
         let flow = #"{"flow":{"flowId":"pa_1","providerId":"pear","flowType":"oauth","launchMode":"phone_browser","status":"awaiting_prompt","prompt":{"id":"q-1","message":"Enter Pear key","secret":true},"createdAt":1,"updatedAt":2,"expiresAt":3}}"#
         let scope = TestURLProtocol.routeScope { request in
-            let data = request.httpBody ?? request.httpBodyStream.map(Self.read) ?? Data()
+            let data = request.sentBody
             asked.withLock {
                 $0.paths.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
                 $0.bodies.append(String(decoding: data, as: UTF8.self))
@@ -351,14 +351,6 @@ struct ProviderSignInSigningTests {
 
     private static func button(_ id: String, in root: UIView) -> UIButton? {
         views(in: root).first { $0.accessibilityIdentifier == id } as? UIButton
-    }
-
-    nonisolated private static func read(_ stream: InputStream) -> Data {
-        stream.open()
-        defer { stream.close() }
-        var data = Data(), buffer = [UInt8](repeating: 0, count: 1024)
-        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
-        return data
     }
 
     /// Whether `signature` (base64url, raw) is by `key` over `data`, as the server checks it.

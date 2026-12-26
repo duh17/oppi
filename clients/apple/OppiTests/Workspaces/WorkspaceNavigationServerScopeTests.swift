@@ -90,35 +90,6 @@ struct WorkspaceNavigationServerScopeTests {
         #expect(await routes.settle(), "a request outlived the test that answered it")
     }
 
-    private static func bootstrapServerInfo() -> ServerInfo {
-        ServerInfo(
-            name: "Test",
-            version: "1.0.0",
-            uptime: 1,
-            os: "darwin",
-            arch: "arm64",
-            hostname: "test.local",
-            nodeVersion: "22",
-            piVersion: "1",
-            configVersion: 1,
-            identity: nil,
-            uploadProtocol: nil,
-            images: nil,
-            capabilities: .init(
-                sessionStream: .init(version: 1),
-                dictationStream: nil,
-                appEventStream: nil
-            ),
-            stats: .init(
-                workspaceCount: 0,
-                activeSessionCount: 0,
-                totalSessionCount: 0,
-                skillCount: 0,
-                modelCount: 0
-            )
-        )
-    }
-
     private static func makeAPIClient(host: String) throws -> APIClient {
         let config = URLSessionConfiguration.ephemeral
         TestURLProtocol.install(in: config)

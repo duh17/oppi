@@ -149,7 +149,7 @@ private final class MetricsURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let (status, json) = Self.server?.answer(method: request.httpMethod, path: request.url?.path ?? "", body: Self.bodyData(request)) ?? (500, [:])
+        let (status, json) = Self.server?.answer(method: request.httpMethod, path: request.url?.path ?? "", body: request.sentBody) ?? (500, [:])
         let response = HTTPURLResponse(
             url: request.url ?? URL(fileURLWithPath: "/"), statusCode: status,
             httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
@@ -160,20 +160,4 @@ private final class MetricsURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
-
-    /// URLSession hands a protocol a request body as a stream.
-    private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
 }

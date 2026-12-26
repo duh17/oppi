@@ -23,7 +23,7 @@ private final class EditURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let body = request.httpBody ?? Self.readStream(request.httpBodyStream)
+        let body = request.sentBody
         let record = Recorded(
             method: request.httpMethod ?? "",
             url: request.url!,
@@ -52,20 +52,6 @@ private final class EditURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
-
-    private static func readStream(_ stream: InputStream?) -> Data {
-        guard let stream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
 
     static func reset() {
         lock.lock()

@@ -203,31 +203,6 @@ struct AppRootModalsTests {
         return makeTestAppRoot(coordinator: coordinator)
     }
 
-    /// The owner a real root is: `AppRootModals` driven from `updateProperties()`.
-    private final class Host: UIViewController {
-        private let root: AppRootEnvironment
-        private lazy var modals = AppRootModals(root: root, anchor: self)
-
-        init(root: AppRootEnvironment) {
-            self.root = root
-            super.init(nibName: nil, bundle: nil)
-            traitOverrides.appRootEnvironment = root
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            modals.anchorDidAppear()
-        }
-
-        override func updateProperties() {
-            super.updateProperties()
-            modals.update()
-        }
-    }
-
     private final class AnswerRecorder {
         private(set) var cancelledIds: [String] = []
         /// Submitted values by request id, in the order they were sent.
@@ -240,12 +215,12 @@ struct AppRootModalsTests {
         }
     }
 
-    private func show(_ root: AppRootEnvironment) throws -> (Host, UIWindow) {
+    private func show(_ root: AppRootEnvironment) throws -> (AppRootModalsHost, UIWindow) {
         let scene = try #require(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
             "the modal tests need the test host's window scene"
         )
-        let host = Host(root: root)
+        let host = AppRootModalsHost(root: root)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         window.rootViewController = host

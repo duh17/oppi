@@ -281,18 +281,6 @@ struct ServerConnectionLANTransportTests {
     }
 }
 
-/// True once `condition` holds; false after five seconds, so a regression
-/// fails the test instead of hanging the run.
-@MainActor
-private func waitUntilOnMain(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !condition() {
-        guard ContinuousClock.now < deadline else { return false }
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    return true
-}
-
 /// What the fake server answers `/server/info` with: nil is up.
 @MainActor
 final class TestServerAnswer {

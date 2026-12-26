@@ -5,36 +5,12 @@ import UIKit
 @Suite("Application notices", .serialized)
 @MainActor
 struct ContentViewNoticeTests {
-    /// The root's owner of the notice: `AppRootModals`, driven from `updateProperties()`.
-    private final class RootHost: UIViewController {
-        private let root: AppRootEnvironment
-        private lazy var modals = AppRootModals(root: root, anchor: self)
-
-        init(root: AppRootEnvironment) {
-            self.root = root
-            super.init(nibName: nil, bundle: nil)
-            traitOverrides.appRootEnvironment = root
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            modals.anchorDidAppear()
-        }
-
-        override func updateProperties() {
-            super.updateProperties()
-            modals.update()
-        }
-    }
 
     @Test("file resolution notices have a neutral title")
     func fileResolutionNoticeUsesNeutralTitle() async throws {
         let root = makeTestAppRoot()
         let connection = root.coordinator.activeConnection
-        let host = RootHost(root: root)
+        let host = AppRootModalsHost(root: root)
         // A window on the test host's scene: a scene-less window never runs `updateProperties`.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

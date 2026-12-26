@@ -139,7 +139,7 @@ struct WorkspaceReviewAPITests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/quick-actions/selection")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
             #expect(json?["selectedSessionId"] as? String == nil)
             #expect(json?["worktreeId"] as? String == "wt_feature")
@@ -176,7 +176,7 @@ struct WorkspaceReviewAPITests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/quick-actions/session")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
             #expect(json?["action"] == nil)
             #expect(json?["selectedSessionId"] as? String == "s1")
@@ -229,7 +229,7 @@ struct WorkspaceReviewAPITests {
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/workspaces/w1/quick-actions/session")
 
-            let body = self.requestBodyData(request)
+            let body = request.sentBody
             let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
             #expect(json?["commitSha"] as? String == "9b82f812")
             #expect(json?["promptTemplateName"] as? String == "review")
@@ -268,32 +268,6 @@ struct WorkspaceReviewAPITests {
         #expect(response.session.id == "s-new")
         #expect(response.visiblePrompt == "Review this commit.")
         #expect(response.filePaths == ["server/src/routes/workspaces.ts"])
-    }
-
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody {
-            return body
-        }
-
-        guard let stream = request.httpBodyStream else {
-            return Data()
-        }
-
-        stream.open()
-        defer { stream.close() }
-
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 {
-                break
-            }
-            data.append(contentsOf: buffer.prefix(read))
-        }
-
-        return data
     }
 
     private func makeClient() -> APIClient {

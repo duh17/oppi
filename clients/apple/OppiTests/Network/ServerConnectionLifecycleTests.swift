@@ -619,7 +619,7 @@ struct ServerConnectionLifecycleTests {
     }
 
     @Test func disconnectSessionClearsActiveId() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
         let conn = scenario.connection
 
         conn.disconnectSession()
@@ -630,7 +630,7 @@ struct ServerConnectionLifecycleTests {
     }
 
     @Test func flushAndSuspendDelivers() async {
-        let scenario = await EventFlowServerConnectionScenario()
+        let scenario = await ServerConnectionScenario()
 
         scenario
             .whenHandle(.agentStart)

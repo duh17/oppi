@@ -216,7 +216,7 @@ struct DurableSessionsServerShapeTests {
         let creates = OSAllocatedUnfairLock<[Data]>(initialState: [])
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard request.httpMethod == "POST", request.url?.path == "/workspaces/w1/sessions" else { return nil }
-            creates.withLock { $0.append(Self.bodyData(request)) }
+            creates.withLock { $0.append(request.sentBody) }
             // The request is what this test reads; failing it ends the launch with nothing opened.
             return try mockJSONResponse(status: 500, json: #"{"error":"answered by this test"}"#, for: request)
         })
@@ -445,21 +445,5 @@ struct DurableSessionsServerShapeTests {
         let renderedDual = renderRow(dualDurableRow, in: window)
         #expect(renderedDual.markerHidden == false)
         #expect(renderedDual.label.contains("Durable session"))
-    }
-
-    /// URLSession hands a protocol a request body as a stream.
-    nonisolated private static func bodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

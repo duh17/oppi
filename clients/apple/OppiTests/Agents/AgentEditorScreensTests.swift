@@ -802,22 +802,6 @@ private final class Screen {
     }
 }
 
-private extension UIView {
-    func firstSubview<T: UIView>(of type: T.Type) -> T? {
-        if let match = self as? T { return match }
-        for subview in subviews {
-            if let found = subview.firstSubview(of: type) { return found }
-        }
-        return nil
-    }
-
-    func allSubviews<T: UIView>(of type: T.Type) -> [T] {
-        var found = (self as? T).map { [$0] } ?? []
-        for subview in subviews { found += subview.allSubviews(of: type) }
-        return found
-    }
-}
-
 /// Serves the Agent the editor opened, the three catalogs it reads (plugins, Skills,
 /// MCP servers), and answers a save with the definition its body describes, so an
 /// editor test runs the real draft, store, and encoder.
@@ -915,7 +899,7 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
                 activeSignIn: nil
             ))
         case ("PATCH", let path) where path.hasPrefix("/agents/"):
-            body = Self.answerSave(requestBody(request))
+            body = Self.answerSave(request.sentBody)
         case ("GET", let path) where path.hasPrefix("/agents/"):
             guard let agent = Self.agent else { return fail() }
             body = Self.json(["agent": agent])
@@ -947,22 +931,6 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
 
     static func jsonObject(_ value: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: value)) ?? Data()
-    }
-
-    /// URLSession hands a protocol its body as a stream.
-    private func requestBody(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4_096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(contentsOf: buffer.prefix(count))
-        }
-        return data
     }
 
     /// The stored Agent a save produces: the body with its nulls dropped, as the

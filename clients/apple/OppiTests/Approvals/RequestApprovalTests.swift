@@ -54,7 +54,7 @@ final class ApprovalServer: Sendable {
 
     func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let call = "\(request.httpMethod ?? "") \(request.url?.path ?? "")"
-        let sent = request.httpBody ?? request.httpBodyStream.map(Self.read) ?? Data()
+        let sent = request.sentBody
         let body = (try? JSONSerialization.jsonObject(with: sent) as? [String: Any]) ?? [:]
         let text = { (name: String) in body[name] as? String ?? "" }
         let (status, json) = try state.withLockUnchecked { state -> (Int, String) in
@@ -99,15 +99,6 @@ final class ApprovalServer: Sendable {
         }
         if self[\.lost].contains(call) { throw URLError(.networkConnectionLost) }
         return try mockJSONResponse(status: status, json: json, for: request)
-    }
-
-    private static func read(_ stream: InputStream) -> Data {
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
-        return data
     }
 }
 

@@ -1,20 +1,8 @@
 import Foundation
 import GhosttyVt
-import LocalAuthentication
-import Synchronization
 import Testing
 import UIKit
 @testable import Oppi
-
-private final class QuietConnection: SSHTerminalConnection {
-    func close() {}
-    func send(_ bytes: Data) async throws {}
-    func resize(columns: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async throws {}
-    func openStream(command: String, sink: @escaping SSHPTYByteSink) async throws -> SSHExecStream { throw SSHConnectionError.notConnected }
-    func run(_ command: String, input: Data) async throws -> SSHExecResult { throw SSHConnectionError.commandRequestRejected }
-    func checkAlive() async throws {}
-    func cancel() async {}
-}
 
 /// A host that answers the Ghostty reads with one theme, or fails them all.
 private final class ThemedConnection: SSHTerminalConnection {
@@ -44,16 +32,6 @@ private final class ThemedConnection: SSHTerminalConnection {
 /// Saved hosts and passwords for a test: its own defaults suite and an
 /// in-memory keychain, so nothing reaches the app's real store.
 private struct IsolatedProfiles {
-    private final class MemoryKeychain: SSHCredentialStoring {
-        private let items = Mutex<[String: Data]>([:])
-        func load(account: String, requirePresence: Bool, authenticationContext: LAContext?) throws -> Data? {
-            items.withLock { $0[account] }
-        }
-        func save(_ data: Data, account: String, requirePresence: Bool) throws {
-            items.withLock { $0[account] = data }
-        }
-        func delete(account: String) throws { items.withLock { $0[account] = nil } }
-    }
 
     /// UserDefaults is not Sendable, so the closure reopens the same named suite.
     private let suite = "SSHTerminalSwitcherTests.profiles.\(UUID().uuidString)"

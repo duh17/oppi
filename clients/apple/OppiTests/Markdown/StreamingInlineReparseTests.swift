@@ -505,31 +505,6 @@ struct StreamingMarkdownDifferentialTests {
             sourceDirectory: sourceDirectory
         )
     }
-
-    private func segmentsEqual(_ lhs: [FlatSegment], _ rhs: [FlatSegment]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-
-        return zip(lhs, rhs).allSatisfy { left, right in
-            switch (left, right) {
-            case (.text(let leftText), .text(let rightText)):
-                return NSAttributedString(leftText).isEqual(to: NSAttributedString(rightText))
-            case let (.codeBlock(leftLanguage, leftCode), .codeBlock(rightLanguage, rightCode)):
-                return leftLanguage == rightLanguage && leftCode == rightCode
-            case let (.table(leftHeaders, leftRows, _), .table(rightHeaders, rightRows, _)):
-                return leftHeaders == rightHeaders && leftRows == rightRows
-            case (.thematicBreak, .thematicBreak):
-                return true
-            case let (.image(leftAlt, leftURL, leftSize), .image(rightAlt, rightURL, rightSize)):
-                return leftAlt == rightAlt && leftURL == rightURL && leftSize == rightSize
-            case let (.mermaidDiagram(leftCode), .mermaidDiagram(rightCode)):
-                return leftCode == rightCode
-            case let (.latexBlock(leftCode), .latexBlock(rightCode)):
-                return leftCode == rightCode
-            default:
-                return false
-            }
-        }
-    }
 }
 
 private final class NoOpDelegate: NSObject, UITextViewDelegate {}

@@ -91,3 +91,9 @@ func waitForMainActorConditionToStayTrue(
 
     return predicate()
 }
+
+/// The wait above at five seconds, asked often: for what another task does at once.
+@MainActor
+func waitUntilOnMain(_ predicate: () -> Bool) async -> Bool {
+    await waitForMainActorCondition(timeout: .seconds(5), poll: .milliseconds(2), predicate)
+}

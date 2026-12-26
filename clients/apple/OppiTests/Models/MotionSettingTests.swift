@@ -5,12 +5,6 @@ import UIKit
 
 @Suite("MotionSetting")
 struct MotionSettingTests {
-    @Test func displayNameMapping() {
-        #expect(MotionSetting.full.displayName == "On")
-        #expect(MotionSetting.moments.displayName == "Short")
-        #expect(MotionSetting.off.displayName == "Off")
-    }
-
     /// On is every animation, Short drops the decorative loops, Off drops the
     /// moments too.
     @Test func capabilitiesNarrowFromFullToOff() {

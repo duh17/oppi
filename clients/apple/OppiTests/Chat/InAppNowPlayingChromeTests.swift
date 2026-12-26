@@ -322,33 +322,3 @@ private func firstSubview(withAccessibilityIdentifier identifier: String, in roo
     }
     return nil
 }
-
-private func makeSilentWAV(sampleRate: Int = 24_000, frames: Int = 2_400) -> Data {
-    var data = Data()
-    let pcmBytes = frames * 2
-    func appendString(_ value: String) { data.append(contentsOf: value.utf8) }
-    func appendUInt16(_ value: UInt16) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-    }
-    func appendUInt32(_ value: UInt32) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-    }
-
-    appendString("RIFF")
-    appendUInt32(UInt32(36 + pcmBytes))
-    appendString("WAVE")
-    appendString("fmt ")
-    appendUInt32(16)
-    appendUInt16(1)
-    appendUInt16(1)
-    appendUInt32(UInt32(sampleRate))
-    appendUInt32(UInt32(sampleRate * 2))
-    appendUInt16(2)
-    appendUInt16(16)
-    appendString("data")
-    appendUInt32(UInt32(pcmBytes))
-    data.append(Data(repeating: 0, count: pcmBytes))
-    return data
-}

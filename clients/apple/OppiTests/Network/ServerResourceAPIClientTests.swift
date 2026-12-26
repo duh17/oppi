@@ -86,7 +86,7 @@ struct ServerResourceAPIClientTests {
         TestURLProtocol.handler = { request in
             #expect(request.url?.path == "/server/metrics/settings")
             if request.httpMethod == "PUT" {
-                let object = try JSONSerialization.jsonObject(with: requestBodyData(request))
+                let object = try JSONSerialization.jsonObject(with: request.sentBody)
                 bodies.append(try #require(object as? [String: Any]))
                 return mockResponse(json: #"{"enabled":true,"revision":2}"#)
             }
@@ -128,7 +128,7 @@ struct ServerResourceAPIClientTests {
         TestURLProtocol.handler = { request in
             requestCount += 1
             #expect(request.httpMethod == "PUT")
-            let body = try JSONDecoder().decode(EnabledRequest.self, from: requestBodyData(request))
+            let body = try JSONDecoder().decode(EnabledRequest.self, from: request.sentBody)
             #expect(body.enabled)
 
             if requestCount == 1 {
@@ -203,7 +203,7 @@ struct ServerResourceAPIClientTests {
             }
 
             #expect(request.httpMethod == "PUT")
-            let body = try JSONDecoder().decode(MobileOutputGuideRequest.self, from: requestBodyData(request))
+            let body = try JSONDecoder().decode(MobileOutputGuideRequest.self, from: request.sentBody)
             #expect(body.enabled)
             #expect(body.baseRevision == 7)
             return mockResponse(json: #"{"enabled":true,"revision":8}"#)
@@ -243,15 +243,15 @@ struct ServerResourceAPIClientTests {
             if requestCount == 3 {
                 #expect(request.httpMethod == "PUT")
                 #expect(request.url?.path == "/server/resources/pi/default-tools")
-                let body = try JSONDecoder().decode(PiDefaultToolsRequest.self, from: requestBodyData(request))
+                let body = try JSONDecoder().decode(PiDefaultToolsRequest.self, from: request.sentBody)
                 #expect(body.defaultTools == ["read", "grep"])
                 return mockResponse(json: #"{"defaultTools":["read","grep"]}"#)
             }
 
             #expect(request.httpMethod == "PUT")
-            let body = try JSONDecoder().decode(PiDefaultToolsRequest.self, from: requestBodyData(request))
+            let body = try JSONDecoder().decode(PiDefaultToolsRequest.self, from: request.sentBody)
             #expect(body.defaultTools == nil)
-            let object = try JSONSerialization.jsonObject(with: requestBodyData(request))
+            let object = try JSONSerialization.jsonObject(with: request.sentBody)
             let json = try #require(object as? [String: Any])
             #expect(json["defaultTools"] is NSNull)
             return mockResponse(json: #"{"defaultTools":null}"#)
@@ -326,28 +326,5 @@ struct ServerResourceAPIClientTests {
             fatalError("Could not construct HTTP response")
         }
         return (Data(json.utf8), response)
-    }
-
-    private func requestBodyData(_ request: URLRequest) -> Data {
-        if let body = request.httpBody {
-            return body
-        }
-
-        guard let stream = request.httpBodyStream else {
-            return Data()
-        }
-        stream.open()
-        defer { stream.close() }
-
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1_024)
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 {
-                break
-            }
-            data.append(contentsOf: buffer.prefix(read))
-        }
-        return data
     }
 }

@@ -58,7 +58,7 @@ struct IntentLANDiscoveryTests {
 
         let first = Task { await shared.endpoint(where: select) }
         let second = Task { await shared.endpoint(where: select) }
-        #expect(await waitUntil { browses.all.count == 1 && looks.value == 2 })
+        #expect(await waitUntilOnMain { browses.all.count == 1 && looks.value == 2 })
         browses.all[0].publishForTesting([endpoint])
         #expect(await first.value == endpoint)
         #expect(await second.value == endpoint)
@@ -67,7 +67,7 @@ struct IntentLANDiscoveryTests {
         // Only the last read to end starts the 5 s linger; its end stops the browse.
         #expect(await clock.waitForSleepers(1))
         await clock.fire()
-        #expect(await waitUntil { browses.all[0].endpoints.isEmpty })
+        #expect(await waitUntilOnMain { browses.all[0].endpoints.isEmpty })
         #expect(await clock.delays == [IntentLANDiscovery.linger])
     }
 
@@ -86,7 +86,7 @@ struct IntentLANDiscoveryTests {
         #expect(await clock.waitForSleepers(1))
         #expect(browses.all[0].endpoints == [endpoint])
         await clock.fire()
-        #expect(await waitUntil { browses.all[0].endpoints.isEmpty })
+        #expect(await waitUntilOnMain { browses.all[0].endpoints.isEmpty })
     }
 
     @Test func afterTheLingerTheNextReadBrowsesAgain() async {
@@ -97,7 +97,7 @@ struct IntentLANDiscoveryTests {
         #expect(await shared.endpoint(where: server) == endpoint)
         #expect(await clock.waitForSleepers(1))
         await clock.fire()
-        #expect(await waitUntil { browses.all[0].endpoints.isEmpty })
+        #expect(await waitUntilOnMain { browses.all[0].endpoints.isEmpty })
 
         #expect(await shared.endpoint(where: server) == endpoint)
         #expect(browses.all.count == 2)
@@ -111,19 +111,9 @@ struct IntentLANDiscoveryTests {
         let shared = makeShared(holding: [], browses: browses, clock: clock, window: .seconds(3600))
 
         let read = Task { await shared.endpoint(where: server) }
-        #expect(await waitUntil { browses.all.count == 1 })
+        #expect(await waitUntilOnMain { browses.all.count == 1 })
         read.cancel()
         #expect(await read.value == nil)
         #expect(await clock.waitForSleepers(1))
-    }
-
-    /// True once `condition` holds; false after five seconds.
-    private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while !condition() {
-            guard ContinuousClock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
     }
 }

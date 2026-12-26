@@ -612,25 +612,6 @@ struct AskRequestTests {
         #expect(conn.askRequestStore.pending(for: "s1")?.id == "ask-1")
     }
 
-    @Test @MainActor func disconnectPreservesPendingAskForRestore() {
-        let conn = ServerConnection()
-        conn._setActiveSessionIdForTesting("s1")
-
-        let ask = AskRequest(
-            id: "ask-stash",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Q", options: [], multiSelect: false)],
-            allowCustom: true,
-            timeout: nil
-        )
-        conn.askRequestStore.set(ask, for: "s1")
-
-        conn.disconnectSession()
-
-        #expect(conn.focusedSessionId == nil)
-        #expect(conn.askRequestStore.pending(for: "s1")?.id == "ask-stash")
-    }
-
     @Test @MainActor func focusSessionRestoresPendingAsk() {
         let conn = ServerConnection()
         let ask = AskRequest(

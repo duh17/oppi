@@ -271,7 +271,7 @@ private final class Rig {
             if path.hasPrefix("/things/") { state.asked.append("\(method) \(path)") }
             return state.answers["\(method) \(path)"]
         }
-        let sent = body(request)
+        let sent = request.sentBody
         state.asked.append("\(method) \(path)?\(request.url?.query() ?? "") \(String(decoding: sent, as: UTF8.self))")
         let json = (try? JSONSerialization.jsonObject(with: sent)) as? [String: Any]
         var added = ""
@@ -285,21 +285,6 @@ private final class Rig {
             state.revision += 1
         }
         return #"{"revision":\#(state.revision),"pins":[\#(state.pins.joined(separator: ","))]\#(added)}"#
-    }
-
-    nonisolated private static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 
     @discardableResult

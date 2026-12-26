@@ -34,21 +34,6 @@ struct FileBrowserPinsTests {
         return #"{"path":"/","entries":[\#(entries.joined(separator: ","))],"truncated":false}"#
     }
 
-    private nonisolated static func body(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
-
     /// A paired server whose pins and home folder answer; everything else is a 404.
     /// `puts` collects the body of every `PUT /pins`.
     private static func makeServer(
@@ -56,7 +41,7 @@ struct FileBrowserPinsTests {
     ) async throws -> (root: AppRootEnvironment, serverId: String, scope: TestURLProtocol.RouteScope) {
         let scope = TestURLProtocol.routeScope { request in
             if request.httpMethod == "PUT" {
-                let sent = Self.body(request)
+                let sent = request.sentBody
                 puts.withLock { $0.append(sent) }
             }
             let body: String? = switch request.url?.path ?? "" {

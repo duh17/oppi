@@ -170,17 +170,6 @@ struct ProjectIconsTests {
         let body: String
     }
 
-    nonisolated private static func body(of request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var body = Data()
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[0..<count]) }
-        return body
-    }
-
     @Test func choosingAsksTheServerInOneRequestEach() async throws {
         let fixture = try await open()
         let icons = ProjectIcons()
@@ -190,7 +179,7 @@ struct ProjectIconsTests {
         let assetId = Self.assetId
         let scope = TestURLProtocol.routeScope { request in
             let type = request.value(forHTTPHeaderField: "Content-Type")
-            let body = Self.body(of: request)
+            let body = request.sentBody
             sent.append(.init(
                 method: request.httpMethod ?? "", path: request.url?.path ?? "", type: type,
                 body: type == "image/png" ? "\(body.count) bytes" : String(decoding: body, as: UTF8.self)

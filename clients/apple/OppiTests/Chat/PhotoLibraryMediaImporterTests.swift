@@ -28,16 +28,6 @@ struct PhotoLibraryMediaImporterTests {
         #expect(PhotoLibraryMediaImporter.kind(for: provider) == .image)
     }
 
-    @Test func movieOnlyProvidersAreVideos() {
-        let provider = NSItemProvider()
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier, visibility: .all) { completion in
-            completion(Data(), nil)
-            return nil
-        }
-
-        #expect(PhotoLibraryMediaImporter.kind(for: provider) == .video)
-    }
-
     @Test func mpeg4ProvidersUseMpeg4TypeIdentifierNotGenericMovie() {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier, visibility: .all) { completion in

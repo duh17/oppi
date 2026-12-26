@@ -873,7 +873,23 @@ targets:
     sources:
       - path: OppiPerfTests
         type: group
+      - path: OppiTests/Renderers/RendererTestSupport.swift
+        type: file
+      - path: OppiTests/Support/FakeChatSessionHistory.swift
+        type: file
       - path: OppiTests/Support/ScriptedFocusedStreamPort.swift
+        type: file
+      - path: OppiTests/Support/TestDoubles.swift
+        type: file
+      - path: OppiTests/Support/TestEventPipeline.swift
+        type: file
+      - path: OppiTests/Support/TestFactories.swift
+        type: file
+      - path: OppiTests/Support/TestTags.swift
+        type: file
+      - path: OppiTests/Support/TestWaiters.swift
+        type: file
+      - path: OppiTests/Support/VoiceTestDoubles.swift
         type: file
     dependencies:
       - target: Oppi

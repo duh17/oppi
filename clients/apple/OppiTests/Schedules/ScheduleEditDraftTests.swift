@@ -198,18 +198,7 @@ struct ScheduleEditDraftTests {
         let request = try #require(await sent.requests.first)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path == "/schedules")
-        let body = try #require(request.httpBody ?? request.httpBodyStream.map { stream -> Data in
-            stream.open()
-            defer { stream.close() }
-            var data = Data()
-            var buffer = [UInt8](repeating: 0, count: 4_096)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                guard count > 0 else { break }
-                data.append(buffer, count: count)
-            }
-            return data
-        })
+        let body = request.sentBody
         let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         let trigger = try #require(json["trigger"] as? [String: Any])
         #expect(trigger["type"] as? String == "at")

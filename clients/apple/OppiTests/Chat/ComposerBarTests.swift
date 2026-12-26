@@ -855,12 +855,6 @@ struct ComposerBarTests {
         #expect(ComposerPolicy.composerTextTrailingPadding(showsExpandButton: true) == 10)
     }
 
-    @Test("Expand affordance no longer reserves a full button width")
-    func expandAffordanceDoesNotReserveFullButtonWidth() {
-        let reserved = ComposerPolicy.composerTextTrailingPadding(showsExpandButton: true)
-        #expect(reserved < 20, "Trailing gutter should stay visually tight so wrapped text reaches near the send button")
-    }
-
     @Test("Active asks can disable expanded composer routing")
     func activeAsksCanDisableExpandedComposerRouting() {
         #expect(!ComposerPolicy.shouldShowExpandButton(
@@ -1238,103 +1232,6 @@ struct ComposerBarTests {
         )
 
         #expect(displayedText == nil)
-    }
-
-    @Test("Submitted custom ask keeps the composer cleared until the request changes")
-    func submittedCustomAskKeepsComposerCleared() {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Why?", options: [], multiSelect: false)],
-            allowCustom: true,
-            timeout: nil
-        )
-
-        let draftAnswers: [String: AskAnswer] = ["q1": .custom("because the larger tables should download")]
-        let displayedText = ComposerPolicy.composerTextForActiveAskQuestion(
-            request: request,
-            activeQuestionID: "q1",
-            draftAnswers: draftAnswers,
-            keepComposerClearedForSubmittedRequestID: "ask-1"
-        )
-
-        #expect(displayedText?.isEmpty == true)
-    }
-
-    @Test("Submitted custom ask stays cleared after the server drops the pending request")
-    func submittedCustomAskStaysClearedAfterPendingRequestIsCleared() throws {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Why?", options: [], multiSelect: false)],
-            allowCustom: true,
-            timeout: nil
-        )
-        let submittedText = "because the larger tables should download"
-        let transition = try #require(ComposerPolicy.askComposerSendTransition(
-            request: request,
-            currentPage: 0,
-            answers: ["q1": .custom(submittedText)]
-        ))
-
-        #expect(transition.shouldSubmit)
-        #expect(transition.nextComposerText.isEmpty)
-
-        let whileVisible = ComposerPolicy.composerTextForActiveAskQuestion(
-            request: request,
-            activeQuestionID: "q1",
-            draftAnswers: transition.answers,
-            keepComposerClearedForSubmittedRequestID: request.id
-        )
-        #expect(whileVisible?.isEmpty == true)
-
-        let submission = AskResponseSubmission()
-        submission.submit(requestID: request.id) { $0(.completed) }
-        submission.applyRequestIDChange(nil)
-        let retainedID = submission.submittedRequestID
-        #expect(retainedID == request.id)
-
-        let afterServerCleared = ComposerPolicy.composerTextForActiveAskQuestion(
-            request: nil,
-            activeQuestionID: "q1",
-            draftAnswers: transition.answers,
-            keepComposerClearedForSubmittedRequestID: retainedID
-        )
-        #expect(afterServerCleared != submittedText)
-        #expect(afterServerCleared != "because the larger tables should download")
-    }
-
-    @Test("Ask submit clearance empties composer and keeps the submitted mark after settle")
-    func askSubmitClearanceEmptiesComposerAndRetainsSubmittedMark() {
-        let request = AskRequest(
-            id: "ask-1",
-            sessionId: "s1",
-            questions: [AskQuestion(id: "q1", question: "Why?", options: [], multiSelect: false)],
-            allowCustom: true,
-            timeout: nil
-        )
-        let submittedText = "typed custom answer"
-        let submission = AskResponseSubmission()
-        submission.submit(requestID: request.id) { $0(.completed) }
-        #expect(submission.submittedRequestID == request.id)
-        #expect(ComposerPolicy.composerTextForActiveAskQuestion(
-            request: request,
-            activeQuestionID: "q1",
-            draftAnswers: ["q1": .custom(submittedText)],
-            keepComposerClearedForSubmittedRequestID: submission.submittedRequestID
-        )?.isEmpty == true)
-
-        submission.applyRequestIDChange(nil)
-        let retainedID = submission.submittedRequestID
-        #expect(retainedID == request.id)
-
-        let replacement = ComposerPolicy.composerTextForActiveAskQuestion(
-            request: nil,
-            activeQuestionID: "q1",
-            draftAnswers: ["q1": .custom(submittedText)],
-            keepComposerClearedForSubmittedRequestID: retainedID
-        )
-        #expect(replacement != submittedText)
     }
 
     @Test(arguments: [

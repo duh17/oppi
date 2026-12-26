@@ -144,9 +144,7 @@ struct ServerConnectionModelCommandsTests {
         let request = try #require(requests.all.first)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path == "/workspaces/w1/sessions/s1/command")
-        let payload = try #require(request.bodyData.flatMap {
-            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-        })
+        let payload = try #require(try JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any])
         #expect(payload["type"] as? String == "set_model")
         #expect(payload["provider"] as? String == "openai")
         #expect(payload["modelId"] as? String == "gpt-6.1-sol")
@@ -292,9 +290,7 @@ struct ServerConnectionModelCommandsTests {
         #expect(await streamSink.messages.isEmpty)
         let request = try #require(requests.all.first)
         #expect(request.url?.path == "/workspaces/w1/sessions/s1/command")
-        let payload = try #require(request.bodyData.flatMap {
-            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-        })
+        let payload = try #require(try JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any])
         #expect(payload["type"] as? String == "set_session_name")
         #expect(payload["name"] as? String == "Review Gliff Architecture")
     }
@@ -431,7 +427,7 @@ struct ServerConnectionModelCommandsTests {
         let (connection, _) = await makeTestConnection()
         let session = makeTestSession(id: "s1", workspaceId: "w1")
         connection.chatState.slashCommands = [
-            Self.slashCommand(name: "compact", description: nil, source: .prompt)
+            makeTestSlashCommand(name: "compact", description: nil, source: .prompt)
         ]
         connection.chatState.slashCommandsCacheKey = connection.slashCommandCacheKey(for: session)
 
@@ -486,7 +482,7 @@ struct ServerConnectionModelCommandsTests {
         connection.sessionStore.upsert(session)
         connection.chatState.slashCommandsRequestId = "expected"
         connection.chatState.slashCommands = [
-            Self.slashCommand(name: "existing", description: nil, source: .prompt)
+            makeTestSlashCommand(name: "existing", description: nil, source: .prompt)
         ]
 
         connection.handleSlashCommandsResult(
@@ -523,7 +519,7 @@ struct ServerConnectionModelCommandsTests {
     @Test func handleSlashCommandsFailureClearsOnlyRequestTracking() async {
         let (connection, _) = await makeTestConnection()
         connection.chatState.slashCommandsRequestId = "expected"
-        connection.chatState.slashCommands = [Self.slashCommand(name: "existing", description: nil, source: .prompt)]
+        connection.chatState.slashCommands = [makeTestSlashCommand(name: "existing", description: nil, source: .prompt)]
 
         connection.handleSlashCommandsResult(
             requestId: "expected",
@@ -540,7 +536,7 @@ struct ServerConnectionModelCommandsTests {
     @Test func refocusingTheFocusedSessionKeepsItsSlashCommandsButAnotherSessionDropsThem() async {
         let (connection, _) = await makeTestConnection()
         let session = makeTestSession(id: "s1", workspaceId: "w1")
-        connection.chatState.slashCommands = [Self.slashCommand(name: "existing", description: nil, source: .prompt)]
+        connection.chatState.slashCommands = [makeTestSlashCommand(name: "existing", description: nil, source: .prompt)]
         connection.chatState.slashCommandsCacheKey = connection.slashCommandCacheKey(for: session)
 
         connection.focusSession("s1")
@@ -552,7 +548,7 @@ struct ServerConnectionModelCommandsTests {
 
     @Test func handleSlashCommandsResultIgnoresAnotherSessionsAnswer() async {
         let (connection, _) = await makeTestConnection()
-        connection.chatState.slashCommands = [Self.slashCommand(name: "existing", description: nil, source: .prompt)]
+        connection.chatState.slashCommands = [makeTestSlashCommand(name: "existing", description: nil, source: .prompt)]
 
         connection.handleSlashCommandsResult(
             requestId: nil,
@@ -579,21 +575,6 @@ struct ServerConnectionModelCommandsTests {
         #expect(commands.map(\.name) == ["compact", "explain", "Skill:Lint"])
         #expect(commands.last?.source == .skill)
         #expect(commands.last?.description == "later duplicate")
-    }
-
-    private static func slashCommand(
-        name: String,
-        description: String?,
-        source: SlashCommand.Source
-    ) -> SlashCommand {
-        guard let command = SlashCommand(.object([
-            "name": .string(name),
-            "description": description.map(JSONValue.string) ?? .null,
-            "source": .string(source.rawValue),
-        ])) else {
-            fatalError("Invalid test slash command")
-        }
-        return command
     }
 
     @Test func parseSharedSessionLinkParsesPayload() {
@@ -966,24 +947,6 @@ private final class ModelSwitchURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
-}
-
-private extension URLRequest {
-    /// URLProtocol receives POST bodies as a stream, not `httpBody`.
-    var bodyData: Data? {
-        if let httpBody { return httpBody }
-        guard let stream = httpBodyStream else { return nil }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
-    }
 }
 
 private actor CapturedClientMessages {

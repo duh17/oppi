@@ -99,19 +99,6 @@ struct MermaidRendererTests {
         #expect(!a.intersects(b)) // No overlap
     }
 
-    @Test func threeNodeChainLayering() throws {
-        let diagram = parser.parse("flowchart TD\n    A --> B\n    B --> C")
-        let layout = renderer.layout(diagram, configuration: config)
-        let positions = layout.graphResult.nodePositions
-        #expect(positions.count == 3)
-
-        let a = (try #require(positions["A"]))
-        let b = (try #require(positions["B"]))
-        let c = (try #require(positions["C"]))
-        #expect(a.midY < b.midY)
-        #expect(b.midY < c.midY)
-    }
-
     @Test func diamondPatternLayers() throws {
         let source = """
             flowchart TD
@@ -152,12 +139,6 @@ struct MermaidRendererTests {
         #expect(layout.graphResult.edgePaths[0].from == "A")
         #expect(layout.graphResult.edgePaths[0].to == "B")
         #expect(layout.graphResult.edgePaths[0].points.count >= 2)
-    }
-
-    @Test func cycleDoesNotCrash() {
-        let diagram = parser.parse("flowchart TD\n    A --> B\n    B --> A")
-        let layout = renderer.layout(diagram, configuration: config)
-        #expect(layout.graphResult.nodePositions.count == 2)
     }
 
     @Test func emptyFlowchart() {
@@ -1077,33 +1058,6 @@ struct MermaidRendererTests {
         #expect(result.boundingBox.height > 0)
     }
 
-    @Test func drawDoesNotCrash() throws {
-        let diagram = parser.parse("""
-            flowchart TD
-                A[Rectangle] --> B(Rounded)
-                B --> C([Stadium])
-                C --> D{Diamond}
-                D --> E{{Hexagon}}
-                E --> F((Circle))
-            """)
-        let layout = renderer.layout(diagram, configuration: config)
-        let box = renderer.boundingBox(layout)
-
-        // Create a bitmap context and draw into it.
-        let ctx = (try #require(CGContext(
-            data: nil,
-            width: Int(box.width),
-            height: Int(box.height),
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )))
-
-        // Should not crash.
-        renderer.draw(layout, in: ctx, at: .zero)
-    }
-
     // MARK: - All node shapes
 
     @Test func allShapesRender() {
@@ -1790,16 +1744,5 @@ struct MermaidRendererTests {
             }
         }
         return false
-    }
-
-    private func edgeEntersOrLeaves(
-        _ path: GraphLayoutEdgePath,
-        subgraph: CGRect,
-        positions: [String: CGRect]
-    ) -> Bool {
-        guard let from = positions[path.from], let to = positions[path.to] else { return false }
-        let fromInside = subgraph.insetBy(dx: 1, dy: 1).contains(CGPoint(x: from.midX, y: from.midY))
-        let toInside = subgraph.insetBy(dx: 1, dy: 1).contains(CGPoint(x: to.midX, y: to.midY))
-        return fromInside != toInside
     }
 }

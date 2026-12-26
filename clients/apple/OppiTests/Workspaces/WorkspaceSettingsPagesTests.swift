@@ -58,18 +58,7 @@ struct WorkspaceSettingsPagesTests {
     }
 
     private func body(of request: URLRequest) -> [String: Any] {
-        var data = request.httpBody ?? Data()
-        if data.isEmpty, let stream = request.httpBodyStream {
-            stream.open()
-            defer { stream.close() }
-            var buffer = [UInt8](repeating: 0, count: 1024)
-            while stream.hasBytesAvailable {
-                let read = stream.read(&buffer, maxLength: buffer.count)
-                if read <= 0 { break }
-                data.append(contentsOf: buffer.prefix(read))
-            }
-        }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        (try? JSONSerialization.jsonObject(with: request.sentBody) as? [String: Any]) ?? [:]
     }
 
     private func workspaceJSON(_ workspace: Workspace, name: String? = nil, updatedAt: Int64 = 1_800_000_000_000) -> String {

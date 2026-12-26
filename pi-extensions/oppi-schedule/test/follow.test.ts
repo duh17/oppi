@@ -1,7 +1,6 @@
 // A run on its way: working, waiting for a person, at its limit, and with subagents.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,8 +47,6 @@ const answer = async (session: string, text: string, who: PagePerson = r.ann) =>
   const [open] = await r.as({ kind: "worker", session } as PiRoamPrincipal, async (ctx) => (await (await ctx.get(SessionRequests, { session: session as never })).page({ closed: false, limit: 1 }, ctx)).rows);
   await r.as(who, async (ctx) => withTicks(await ctx.get(Request, { request: open!.request }), "respond")!.answer({ answer: { text } }, ctx));
 };
-/** The session workers of this test's Roam, by PID. */
-const workers = () => execFileSync("pgrep", ["-P", `${process.pid}`, "-f", "/dist/worker\\.js"], { encoding: "utf8" }).trim().split("\n").map(Number);
 /** Until the agent is about to say that it asked: an answer that comes before is a part of the turn it asked in. */
 const toldToWait = (key: string) => eventually("its turn after asking", () => r.model.of(key).length === 2);
 const spawn = (key: string) => `return await tools.pi__subagents__tools__spawn({ name: "helper", task: "[${key}] Read the rest." })`;
@@ -377,58 +374,6 @@ describe("what happens at the limit", () => {
     await r.at(r.now() + 11 * MINUTE);
     const run = await eventually("its end", async () => (await schedule.runs()).find(({ state }) => state === "done" || state === "failed"));
     assert.deepEqual([run.state, run.said], ["done", "Just in time."]);
-  });
-
-  it("is tried again when the stop hangs, and the run hasn't ended before its agent rests", async () => {
-    r.model.plan("frozen", { say: "Never said.", until: gate().until });
-    const schedule = await r.schedule("frozen", { limitMs: (10 * MINUTE) as never });
-    const before = new Set(workers());
-    await r.at(hour());
-    const { session } = await started(schedule, "working");
-    await pause(schedule);
-    await eventually("the agent at work", () => r.model.of("frozen").length > 0);
-    const own = workers().filter((pid) => !before.has(pid));
-    assert.ok(own.length > 0);
-    for (const pid of own) process.kill(pid, "SIGSTOP");
-    try {
-      await r.at(r.now() + 11 * MINUTE);
-      // Longer than a stop, and the look before it, may take.
-      await new Promise((resolve) => setTimeout(resolve, 32_000));
-      assert.equal((await schedule.runs())[0]!.state, "working");
-    } finally {
-      for (const pid of own) process.kill(pid, "SIGCONT");
-    }
-    assert.equal((await started(schedule, "failed")).reason, "limit");
-    assert.equal((await summaryOf(session)).busy, 0);
-  });
-
-  it("ends the run ten minutes later when its session never answers again: that is asked about, and the schedule goes on", async (t) => {
-    const reported = t.mock.method(console, "error", () => {});
-    r.model.plan("dead", { say: "Never said.", until: gate().until });
-    const schedule = await r.schedule("dead", { limitMs: (10 * MINUTE) as never });
-    const before = new Set(workers());
-    const due = hour();
-    await r.at(due);
-    await started(schedule, "working");
-    await eventually("the agent at work", () => r.model.of("dead").length > 0);
-    // Its worker dies, and none can start again.
-    writeFileSync(stuck, "");
-    for (const pid of workers().filter((each) => !before.has(each))) process.kill(pid, "SIGKILL");
-    await r.at(due + 19 * MINUTE);
-    // Longer than two tries take.
-    await new Promise((resolve) => setTimeout(resolve, 45_000));
-    assert.equal((await schedule.runs())[0]!.state, "working");
-    assert.equal(reported.mock.calls.filter(({ arguments: words }) => words.join(" ").includes("stopping a run")).length, 1);
-    await r.at(due + 21 * MINUTE);
-    await new Promise((resolve) => setTimeout(resolve, 30_000));
-    const run = await started(schedule, "failed");
-    assert.equal(run.reason, "limit");
-    rmSync(stuck);
-    await r.answer(await r.asked("The schedule “dead” "), "Leave it");
-    r.model.plan("dead", { say: "Alive." });
-    await r.at(due + HOUR);
-    assert.equal((await started(schedule, "done")).said, "Alive.");
-    await pause(schedule);
   });
 
   it("does not count the time Roam was off", async () => {

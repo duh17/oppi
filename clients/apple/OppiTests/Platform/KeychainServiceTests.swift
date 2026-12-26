@@ -26,19 +26,6 @@ struct KeychainServiceTests {
         SecItemDelete(query as CFDictionary)
     }
 
-    /// Sets both paired-server indexes; the returned closure restores them.
-    private func replacePairedServerIndex(with ids: [String]) -> () -> Void {
-        let key = SharedConstants.pairedServerIdsKey
-        let shared = SharedConstants.sharedDefaults.stringArray(forKey: key)
-        let standard = UserDefaults.standard.stringArray(forKey: key)
-        SharedConstants.sharedDefaults.set(ids, forKey: key)
-        UserDefaults.standard.set(ids, forKey: key)
-        return {
-            SharedConstants.sharedDefaults.set(shared, forKey: key)
-            UserDefaults.standard.set(standard, forKey: key)
-        }
-    }
-
     // MARK: - Multi-Server CRUD
 
     @Test func saveAndLoadServer() throws {

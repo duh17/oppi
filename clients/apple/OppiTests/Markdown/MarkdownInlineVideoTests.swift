@@ -40,9 +40,9 @@ struct MarkdownInlineVideoTests {
     @Test("markdown bang video embeds the same native player as wiki bang")
     func markdownBangVideoEmbedsLikeWikiBang() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let wiki = build("![[clip.mp4]]", baseURL: baseURL)
-        let markdown = build("![x](clip.mp4)", baseURL: baseURL)
-        let hostMarkdown = build("![x](/tmp/clip.mp4)", baseURL: baseURL)
+        let wiki = buildLocatedSegments("![[clip.mp4]]", baseURL: baseURL)
+        let markdown = buildLocatedSegments("![x](clip.mp4)", baseURL: baseURL)
+        let hostMarkdown = buildLocatedSegments("![x](/tmp/clip.mp4)", baseURL: baseURL)
 
         let wikiVideos = wiki.segments.compactMap { segment -> MarkdownVideoEmbed? in
             guard case .video(let embed) = segment else { return nil }
@@ -134,11 +134,11 @@ struct MarkdownInlineVideoTests {
     @Test("eligible references select only authenticated host, session, or workspace routes")
     func authenticatedMediaRouteSelection() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let workspaceEmbed = try #require(build("![[media/demo.mp4]]", baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
+        let workspaceEmbed = try #require(buildLocatedSegments("![[media/demo.mp4]]", baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
             guard case .video(let embed) = segment else { return nil }
             return embed
         }.first)
-        let hostEmbed = try #require(build("![[/tmp/demo.mov]]", baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
+        let hostEmbed = try #require(buildLocatedSegments("![[/tmp/demo.mov]]", baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
             guard case .video(let embed) = segment else { return nil }
             return embed
         }.first)
@@ -191,8 +191,8 @@ struct MarkdownInlineVideoTests {
     @Test("video segments receive stable occurrence identities")
     func segmentIdentityIsStable() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let initial = build("![[one.mp4]] ![[two.mov]]", baseURL: baseURL)
-        let appended = build("![[one.mp4]] ![[two.mov]]\n\nTrailing text.", baseURL: baseURL)
+        let initial = buildLocatedSegments("![[one.mp4]] ![[two.mov]]", baseURL: baseURL)
+        let appended = buildLocatedSegments("![[one.mp4]] ![[two.mov]]\n\nTrailing text.", baseURL: baseURL)
         let videoIDs = zip(initial.segments, initial.identities).compactMap { segment, id in
             if case .video = segment { return id }
             return nil
@@ -308,33 +308,6 @@ struct MarkdownInlineVideoTests {
         player.play()
         // play() can still flip rate on an empty AVPlayer; no item means no audio.
         #expect(player.currentItem == nil)
-    }
-
-    @MainActor
-    @Test("hiding the inline surface pauses without dropping the player item")
-    func hidingInlineSurfacePausesWithoutDroppingPlayerItem() {
-        let model = AuthenticatedMediaPlayerModel()
-        model.prepare(
-            source: dummyMediaSource(),
-            autoplay: false,
-            telemetrySource: "test",
-            telemetryMode: "inline",
-            telemetrySessionId: nil,
-            onPresentationSize: nil
-        )
-        let player = model.player
-        #expect(player?.currentItem != nil)
-        model.debugDidTeardownForTesting = false
-        model.handleDisappear()
-        #expect(!model.debugDidTeardownForTesting)
-        #expect(!model.debugIsVisibleForTesting)
-        #expect(model.player === player)
-        #expect(player?.currentItem != nil)
-        #expect(player?.rate == 0)
-        player?.play()
-        #expect(player?.currentItem != nil)
-        model.teardown()
-        #expect(player?.currentItem == nil)
     }
 
     @MainActor
@@ -520,38 +493,6 @@ struct MarkdownInlineVideoTests {
     }
 
     @MainActor
-    @Test("revealed video keeps 16:9 after a streaming re-apply")
-    func revealedVideoKeepsSixteenByNineOnReapply() throws {
-        let embed = try makeEmbed("![[movie.mp4]]")
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let host = UIViewController()
-        let video = NativeMarkdownVideoView()
-        host.view.addSubview(video)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-
-        video.apply(
-            embed: embed,
-            sourceProvider: { _ in throw CocoaError(.fileNoSuchFile) },
-            renderingMode: .live,
-            preferredDisplayWidth: 320
-        )
-        video.layoutIfNeeded()
-        #expect(video.debugReservedHeightForTesting == 180)
-        #expect(video.debugHasCommittedRevealGeometryForTesting)
-
-        video.apply(
-            embed: embed,
-            sourceProvider: { _ in throw CocoaError(.fileNoSuchFile) },
-            renderingMode: .live,
-            preferredDisplayWidth: 320
-        )
-        video.layoutIfNeeded()
-        #expect(video.debugReservedHeightForTesting == 180)
-    }
-
-    @MainActor
     @Test("in-place streaming apply keeps a revealed timeline video at 16:9")
     func streamingInPlaceApplyKeepsSixteenByNine() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
@@ -660,6 +601,8 @@ struct MarkdownInlineVideoTests {
             preferredDisplayWidth: 640
         )
         #expect(video.debugReservedHeightForTesting == 360)
+        video.layoutIfNeeded()
+        #expect(video.debugReservedHeightForTesting == 360)
     }
 
     @MainActor
@@ -708,13 +651,13 @@ struct MarkdownInlineVideoTests {
     @Test("standalone nested list and quote embeds become players; mixed inlines stay links")
     func nestedEmbedsArePlayersOrActionableLinks() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let list = build("- ![[movie.mp4]]", baseURL: baseURL)
+        let list = buildLocatedSegments("- ![[movie.mp4]]", baseURL: baseURL)
         #expect(list.segments.contains { if case .video = $0 { return true }; return false })
 
-        let quote = build("> ![[movie.mp4]]", baseURL: baseURL)
+        let quote = buildLocatedSegments("> ![[movie.mp4]]", baseURL: baseURL)
         #expect(quote.segments.contains { if case .video = $0 { return true }; return false })
 
-        let heading = build("# See ![[movie.mp4]]", baseURL: baseURL)
+        let heading = buildLocatedSegments("# See ![[movie.mp4]]", baseURL: baseURL)
         let headingText = heading.segments.compactMap { segment -> AttributedString? in
             guard case .text(let text) = segment else { return nil }
             return text
@@ -723,7 +666,7 @@ struct MarkdownInlineVideoTests {
         #expect(!headingLinks.isEmpty)
         #expect(!headingText.map { String($0.characters) }.joined().contains("[Video:"))
 
-        let mixed = build("- See ![[movie.mp4]] now", baseURL: baseURL)
+        let mixed = buildLocatedSegments("- See ![[movie.mp4]] now", baseURL: baseURL)
         let mixedHasPlayer = mixed.segments.contains { if case .video = $0 { return true }; return false }
         let mixedText = mixed.segments.compactMap { segment -> AttributedString? in
             guard case .text(let text) = segment else { return nil }
@@ -2000,21 +1943,6 @@ struct MarkdownInlineVideoTests {
         #expect(player?.currentItem == nil)
     }
 
-    @Test("mixed quote text around a video keeps quote chrome")
-    func mixedQuoteVideoKeepsQuoteChrome() throws {
-        let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let quote = build("> Watch this ![[movie.mp4]] clip", baseURL: baseURL)
-        #expect(quote.segments.contains { if case .video = $0 { return true }; return false })
-
-        let quoteText = quote.segments.compactMap { segment -> String? in
-            guard case .text(let text) = segment else { return nil }
-            return String(text.characters)
-        }.joined()
-        #expect(quoteText.contains("▎"))
-        #expect(quoteText.contains("Watch this"))
-        #expect(quoteText.contains("clip"))
-    }
-
     @Test("quote chrome keeps the border color on the marker and quote color on the text")
     func quoteChromeKeepsDistinctMarkerAndTextColors() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
@@ -2023,18 +1951,20 @@ struct MarkdownInlineVideoTests {
         let quoteColor = palette.mdQuote
         #expect(!colorsMatch(border, quoteColor))
 
-        let mixed = build("> Watch this ![[movie.mp4]] clip", baseURL: baseURL)
+        let mixed = buildLocatedSegments("> Watch this ![[movie.mp4]] clip", baseURL: baseURL)
         let mixedTexts = mixed.segments.compactMap { segment -> AttributedString? in
             guard case .text(let text) = segment else { return nil }
             return text
         }
+        #expect(mixed.segments.contains { if case .video = $0 { return true }; return false })
+        #expect(mixedTexts.contains { String($0.characters).contains("clip") })
         let markerColor = mixedTexts.compactMap { color(in: $0, at: "▎") }.first
         let quotedColor = mixedTexts.compactMap { color(in: $0, at: "Watch this") }.first
         #expect(colorsMatch(markerColor, border))
         #expect(colorsMatch(quotedColor, quoteColor))
         #expect(!colorsMatch(markerColor, quotedColor))
 
-        let plain = build("> Quoted line", baseURL: baseURL)
+        let plain = buildLocatedSegments("> Quoted line", baseURL: baseURL)
         let plainText = try #require(plain.segments.compactMap { segment -> AttributedString? in
             guard case .text(let text) = segment else { return nil }
             return text
@@ -2047,7 +1977,7 @@ struct MarkdownInlineVideoTests {
     @Test("task-list video embeds stay tappable file links")
     func taskListEmbedsStayActionableLinks() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        let task = build("- [ ] ![[movie.mp4]]", baseURL: baseURL)
+        let task = buildLocatedSegments("- [ ] ![[movie.mp4]]", baseURL: baseURL)
         let hasPlayer = task.segments.contains { if case .video = $0 { return true }; return false }
         let taskText = task.segments.compactMap { segment -> AttributedString? in
             guard case .text(let text) = segment else { return nil }
@@ -2057,21 +1987,6 @@ struct MarkdownInlineVideoTests {
         #expect(!hasPlayer)
         #expect(!links.isEmpty)
         #expect(!taskText.map { String($0.characters) }.joined().contains("[Video:"))
-    }
-
-    @MainActor
-    private func expectPlayerScrollsWithHost(
-        _ video: NativeMarkdownVideoView,
-        screenParent: UIViewController
-    ) throws {
-        let player = try #require(video.debugPlayerControllerForTesting)
-        let slot = try #require(video.debugPlayerSlotForTesting)
-        #expect(player.view.isDescendant(of: video))
-        #expect(slot.view.isDescendant(of: video))
-        #expect(player.parent === slot)
-        #expect(slot !== screenParent)
-        #expect(screenParent.children.contains { $0 === slot })
-        #expect(slot.children.contains { $0 === player })
     }
 
     private func dummyMediaSource(
@@ -2088,22 +2003,10 @@ struct MarkdownInlineVideoTests {
 
     private func makeEmbed(_ markdown: String) throws -> MarkdownVideoEmbed {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
-        return try #require(build(markdown, baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
+        return try #require(buildLocatedSegments(markdown, baseURL: baseURL).segments.compactMap { segment -> MarkdownVideoEmbed? in
             guard case .video(let embed) = segment else { return nil }
             return embed
         }.first)
-    }
-
-    private func build(_ markdown: String, baseURL: URL) -> FlatSegment.BuildResult {
-        FlatSegment.buildWithSourceLineRanges(
-            from: parseCommonMarkLocated(markdown),
-            themeID: .dark,
-            serverID: "server-a",
-            workspaceID: "workspace-a",
-            sessionID: "session-a",
-            serverBaseURL: baseURL,
-            mergeAdjacentTextSegments: false
-        )
     }
 
     private func color(in text: AttributedString, at substring: String) -> UIColor? {

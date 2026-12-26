@@ -56,26 +56,6 @@ struct ThemeRuntimeStateExtendedTests {
         #expect(ThemeRuntimeState.currentThemeID() == .night)
     }
 
-    // MARK: - Palette matches theme ID after switch
-
-    @Test func paletteAccessibleImmediatelyAfterSwitch() {
-        let original = ThemeRuntimeState.currentThemeID()
-        defer { ThemeRuntimeState.setThemeID(original) }
-
-        // Rapid switching should never leave the palette in an inconsistent state.
-        ThemeRuntimeState.setThemeID(.dark)
-        _ = ThemeRuntimeState.currentPalette().bg
-
-        ThemeRuntimeState.setThemeID(.light)
-        _ = ThemeRuntimeState.currentPalette().bg
-
-        ThemeRuntimeState.setThemeID(.night)
-        _ = ThemeRuntimeState.currentPalette().bg
-
-        ThemeRuntimeState.setThemeID(.dark)
-        _ = ThemeRuntimeState.currentPalette().bg
-    }
-
     // MARK: - Custom theme with saved data
 
     @Test func customThemeWithSavedDataUsesCustomPalette() {
@@ -91,7 +71,7 @@ struct ThemeRuntimeStateExtendedTests {
             name: name,
             colorScheme: "dark",
             colors: RemoteThemeColors(
-                bg: "#1a1b26", bgDark: "#16161e", bgHighlight: "#292e42",
+                bg: "#123456", bgDark: "#16161e", bgHighlight: "#292e42",
                 fg: "#c0caf5", fgDim: "#565f89", comment: "#565f89",
                 blue: "#7aa2f7", cyan: "#7dcfff", green: "#9ece6a",
                 orange: "#ff9e64", purple: "#bb9af7", red: "#f7768e",
@@ -106,7 +86,7 @@ struct ThemeRuntimeStateExtendedTests {
                 mdListBullet: "#ff9e64",
                 toolDiffAdded: "#9ece6a", toolDiffRemoved: "#f7768e",
                 toolDiffContext: "#565f89",
-                syntaxComment: "#565f89", syntaxKeyword: "#bb9af7",
+                syntaxComment: "#565f89", syntaxKeyword: "#abcdef",
                 syntaxFunction: "#7aa2f7", syntaxVariable: "#c0caf5",
                 syntaxString: "#9ece6a", syntaxNumber: "#ff9e64",
                 syntaxType: "#7dcfff", syntaxOperator: "#c0caf5",
@@ -125,8 +105,8 @@ struct ThemeRuntimeStateExtendedTests {
 
         // Palette should come from the saved custom theme, not fallback
         let palette = ThemeRuntimeState.currentPalette()
-        _ = palette.bg
-        _ = palette.syntaxKeyword
+        #expect(palette.bg == themeColor(hex: "#123456"))
+        #expect(palette.syntaxKeyword == themeColor(hex: "#abcdef"))
     }
 
     // MARK: - Custom theme preferredColorScheme

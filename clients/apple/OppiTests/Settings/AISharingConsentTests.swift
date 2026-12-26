@@ -1282,11 +1282,3 @@ private extension UIAlertController {
         block(action)
     }
 }
-
-private extension UIView {
-    func allSubviews<T: UIView>(of type: T.Type) -> [T] {
-        var found = (self as? T).map { [$0] } ?? []
-        for subview in subviews { found += subview.allSubviews(of: type) }
-        return found
-    }
-}

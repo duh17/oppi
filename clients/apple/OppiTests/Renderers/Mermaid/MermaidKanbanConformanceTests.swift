@@ -113,7 +113,7 @@ struct MermaidKanbanConformanceTests {
         #expect(layout.graphResult.nodePositions["column-0"] != nil)
         #expect(layout.graphResult.nodePositions["task-0-0"] != nil)
         #expect(layout.nodeLabels["$ticket-0-0"] == "MD-1")
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func galleryCardsStayInsideColumnsAt360() {
@@ -179,7 +179,7 @@ struct MermaidKanbanConformanceTests {
         let firstCard = layout.nodeLabels["$task-0-0"] ?? ""
         #expect(firstCard.contains("Collect"))
         #expect(firstCard.contains("\n"), "long kanban cards must wrap at 360pt")
-        #expect(draw(layout) != nil)
+        #expect(drawMermaid(layout) != nil)
     }
 
     @Test func columnsWrapOntoRowsInsteadOfSplittingWords() {
@@ -330,27 +330,4 @@ private func layoutKanban(
     maxWidth: CGFloat
 ) -> MermaidFlowchartRenderer.FlowchartLayout {
     MermaidKanbanRenderer.layout(diagram, configuration: .default(maxWidth: maxWidth))
-}
-
-private func draw(_ layout: MermaidFlowchartRenderer.FlowchartLayout) -> Bool? {
-    guard let size = layout.customSize, let draw = layout.customDraw else { return nil }
-    let width = max(Int(ceil(size.width)), 1)
-    let height = max(Int(ceil(size.height)), 1)
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
-        guard let ctx = CGContext(
-            data: raw.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: 1, y: -1)
-        draw(ctx, .zero)
-        return true
-    }
-    return ok ? true : nil
 }

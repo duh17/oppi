@@ -266,21 +266,6 @@ struct ListScreenConnectionRecoveryTests {
     }
 }
 
-/// A rebuild's bootstrap, held open until the test lets it answer.
-@MainActor
-private final class RebuildGate {
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    func wait() async {
-        await withCheckedContinuation { continuation = $0 }
-    }
-
-    func open() {
-        continuation?.resume()
-        continuation = nil
-    }
-}
-
 /// A page that loads through a connection: the client it needs is the connection's,
 /// and the page says what the kit says when there is none.
 private final class ConnectionPage: ListScreenController<ConnectionPage.Section, String> {

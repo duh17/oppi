@@ -27,7 +27,7 @@ private final class UploaderURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let body = Self.readBody(request)
+        let body = request.sentBody
         let (index, handler) = Self.lock.withLock { () -> (Int, (@Sendable (Int) -> (Int, String))?) in
             Self.seen.append(Seen(path: request.url?.path ?? "", body: body))
             return (Self.seen.count, Self.handler)
@@ -43,21 +43,6 @@ private final class UploaderURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
-
-    private static func readBody(_ request: URLRequest) -> Data {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let read = stream.read(&buffer, maxLength: buffer.count)
-            if read <= 0 { break }
-            data.append(buffer, count: read)
-        }
-        return data
-    }
 }
 
 private final class DropRecorder: @unchecked Sendable {
