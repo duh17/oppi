@@ -10,7 +10,7 @@ export type PageSaid = { readonly title: string; readonly thing: string; readonl
 
 const COLORS = ["background", "surface", "text", "secondaryText", "tint", "onTint", "fill", "separator"] as const;
 /** The app's look, each value of a closed list and checked here: never CSS text. */
-export type Dress = { readonly scheme?: "light" | "dark"; readonly corner?: number; readonly textSize?: number } & { readonly [name in (typeof COLORS)[number]]?: string };
+export type Dress = { readonly scheme?: "light" | "dark"; readonly corner?: number; readonly textSize?: number; /** Only the pen draws, as iOS has it: for `parts.tsx`. */ readonly pencilOnly?: boolean } & { readonly [name in (typeof COLORS)[number]]?: string };
 
 /** The least and most a length may be, in points, which are the page's pixels. */
 const LENGTHS = { corner: [0, 40], textSize: [10, 40] } as const;
@@ -18,8 +18,9 @@ const LENGTHS = { corner: [0, 40], textSize: [10, 40] } as const;
 /** What of `values` is a value this page knows; the rest is passed over, for a newer app may say more. */
 export function dressOf(values: unknown): Dress {
   const given = (typeof values === "object" && values !== null ? values : {}) as Readonly<Record<string, unknown>>;
-  const taken: Record<string, string | number> = {};
+  const taken: Record<string, string | number | boolean> = {};
   if (given.scheme === "light" || given.scheme === "dark") taken.scheme = given.scheme;
+  if (typeof given.pencilOnly === "boolean") taken.pencilOnly = given.pencilOnly;
   for (const name of COLORS) if (typeof given[name] === "string" && /^#[\da-f]{8}$/i.test(given[name])) taken[name] = given[name];
   for (const [name, [least, most]] of Object.entries(LENGTHS)) {
     const value = given[name];
@@ -28,11 +29,19 @@ export function dressOf(values: unknown): Dress {
   return taken;
 }
 
-export type AppSaid = { readonly kind: "dress"; readonly dress: Dress } | { readonly kind: "run"; readonly id: string } | { readonly kind: "main"; readonly thing: string | undefined };
+const GESTURES = ["doubleTap", "squeeze", "twoFingerTap"] as const;
+/** What a person does with the pen, or two fingers, that iOS tells the app alone. */
+export type PencilGesture = (typeof GESTURES)[number];
+
+export type AppSaid = { readonly kind: "pencil"; readonly gesture: PencilGesture } | { readonly kind: "dress"; readonly dress: Dress } | { readonly kind: "run"; readonly id: string } | { readonly kind: "main"; readonly thing: string | undefined };
 function said(message: unknown): AppSaid | undefined {
-  const { kind, version, values, id, thing } = (typeof message === "object" && message !== null ? message : {}) as Readonly<Record<string, unknown>>;
+  const { kind, version, values, id, thing, gesture } = (typeof message === "object" && message !== null ? message : {}) as Readonly<Record<string, unknown>>;
   if (kind === "oppi.dress" && version === 1) return { kind: "dress", dress: dressOf(values) };
   if (kind === "oppi.run" && typeof id === "string") return { kind: "run", id };
+  if (kind === "oppi.pencil") {
+    const known = GESTURES.find((each) => each === gesture);
+    return known && { kind: "pencil", gesture: known };
+  }
   return kind === "oppi.main" ? { kind: "main", thing: typeof thing === "string" ? thing : undefined } : undefined;
 }
 

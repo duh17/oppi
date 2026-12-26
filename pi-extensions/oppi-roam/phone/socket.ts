@@ -24,6 +24,7 @@ import { tellPins } from "./pins.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionReader, sessionView } from "./places.ts";
 import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
+import { askedThings, type ChatThings, thingMentions } from "./things.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { checkLimit, inTime, requireAllowed, requireAnswerAllowed } from "./sharing.ts";
 import { allowed, answeringModels, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
@@ -303,6 +304,7 @@ class Chat {
   readonly #stopModels = new AbortController();
   #models: Model[];
   readonly #projector: Projector;
+  readonly #things: ChatThings | undefined;
   readonly #stream: ChatStream;
   readonly #settled: Settled;
   #view: View;
@@ -359,7 +361,9 @@ class Chat {
       () => this.#folders,
       own,
       new SenderNames(open.session, plugins, ctx),
+      plugins?.things,
     );
+    this.#things = plugins?.things;
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
       void this.close();
@@ -729,7 +733,8 @@ class Chat {
     const message = typeof frame.message === "string" ? frame.message : "";
     const attachments = (frame.attachments as AttachmentRef[] | undefined) ?? [];
     const comments = readPromptContext(frame.context);
-    if (message.trim() === "" && attachments.length === 0 && comments === undefined) throw new Error("The message is empty.");
+    const asked = askedThings(frame.mentions, this.#things?.server());
+    if (message.trim() === "" && attachments.length === 0 && comments === undefined && asked.length === 0) throw new Error("The message is empty.");
     const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
     const sharing = readAiSharing(frame.sharing);
     if (sharing) letGo(this.#ctx, this.#open.id);
@@ -738,7 +743,11 @@ class Chat {
       this.#send({ type: "state", session });
       throw new Error(`Nothing was sent yet. This chat uses ${session.model ?? "another model"}, not the model shown before. Send again to use it.`);
     }
-    const unchecked = sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn) ? undefined : sharing;
+    const ack = (stage: string) => {
+      if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
+    };
+    // Its answer was lost: the chat has it. What it carried may be gone since, and its uploads are.
+    if (sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn)) return void ack("dispatched");
     const limit = checkLimit(stopped);
     // Roam would keep it unanswered and say why only on its own page. Before pi.agent records a model,
     // resolve the conversation's choice (or nearest default) and require it to match what was last reported
@@ -759,7 +768,7 @@ class Chat {
         if (!sharing) throw new Error("This session's model changed. Send again to use the new model.");
       }
       // Before anything is stored, the model included.
-      await this.#check(unchecked, limit, resolved.fromAgent ? undefined : resolved.choice);
+      await this.#check(sharing, limit, resolved.fromAgent ? undefined : resolved.choice);
       if (!resolved.fromAgent) {
         await allowed(withTicks(this.#open.agent, "configure"), "change its model").setModel(
           { conversation: this.#open.conversation, model: resolved.choice as never },
@@ -775,11 +784,10 @@ class Chat {
           },
         });
       }
-    } else await this.#check(unchecked, limit);
-    const parts = await messageParts(this.#ctx, this.#open, { message, comments, uploads: mentionsOf(this.#open.id, attachments) }, this.#local);
-    const ack = (stage: string) => {
-      if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
-    };
+    } else await this.#check(sharing, limit);
+    // As the person, at this moment. One that is gone refuses the message, which the app then still has.
+    const things = this.#things ? await thingMentions(asked, this.#open, this.#things, this.#ctx) : [];
+    const parts = await messageParts(this.#ctx, this.#open, { message, things, comments, uploads: mentionsOf(this.#open.id, attachments) }, this.#local);
     const steers = command === "steer" || (command === "prompt" && frame.streamingBehavior === "steer");
     const whenBusy: WhenBusy = steers ? "steer" : "followUp";
     ack("accepted");

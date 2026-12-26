@@ -19,6 +19,12 @@ const DRESSED = "data-oppi-dressed";
 const NAMES = { background: "--app-background", surface: "--app-surface", text: "--app-text", secondaryText: "--app-secondary-text", tint: "--app-tint", onTint: "--app-on-tint", fill: "--app-fill", separator: "--app-separator" } as const;
 
 /**
+ * WebKit on iOS paints an empty checkbox and a text field pure black in the dark, whatever is under them. The lighter of the
+ * two shows for the one, which leaves its line, its mark and the accent; the other, which has no mark, gets the look's own.
+ */
+const DARK_CONTROLS = `input:is([type=checkbox],[type=radio]){mix-blend-mode:lighten}textarea,input:is(:not([type]),[type=text],[type=search],[type=email],[type=url],[type=tel],[type=number],[type=password]){background:var(--app-fill);color:var(--app-text);border:1px solid var(--app-separator);border-radius:8px}`;
+
+/**
  * The base style. In a layer, before anything of the widget's: any rule of its own beats it. `colors`: whether the page's go
  * with it (see `RUN`).
  */
@@ -27,7 +33,7 @@ function baseStyle(dress: Dress): { readonly base: string; readonly colors: stri
   if (dress.corner !== undefined) values.push(`--app-corner:${dress.corner}px`);
   return {
     base: `:root{${values.join(";")}}html{font:${dress.textSize ?? 17}px/1.4 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;touch-action:manipulation}body{margin:16px}button,input,select,textarea{font:inherit}`,
-    colors: `:root{color-scheme:${dress.scheme ?? "light dark"};accent-color:var(--app-tint)}html{background:var(--app-background);color:var(--app-text)}`,
+    colors: `:root{color-scheme:${dress.scheme ?? "light dark"};accent-color:var(--app-tint)}html{background:var(--app-background);color:var(--app-text)}${dress.scheme === "dark" ? DARK_CONTROLS : ""}`,
   };
 }
 

@@ -115,7 +115,7 @@ export class ArchivedChat {
     this.#send = send;
     this.#ctx = ctx;
     const entries = part.entries as readonly Entry[];
-    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own, new SenderNames(session, plugins, ctx));
+    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own, new SenderNames(session, plugins, ctx), plugins?.things);
     this.#stream = new ChatStream(Number(conversation), { entries, ...(part.more && entries[0] ? { before: entries[0].id } : {}), docs: {} }, this.#projector, send);
   }
 

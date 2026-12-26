@@ -33,7 +33,7 @@ export default defineFacet((host, self) => {
   iconsPage(host, self);
   pairingPage(self);
   openInOppi(host, self);
-  thingPage(self);
+  thingPage(host, self);
   // Kept while Roam reads a request anew, so what somebody types stays.
   requestForm(self, Ask, AskForm, { keepDraft: true });
 });

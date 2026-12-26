@@ -10,6 +10,8 @@ import { isGone, refused } from "./follow.ts";
 import { ID, type Kinds, named, wordOf } from "./items.ts";
 import { chatLink, placeLink, thingLink } from "./link-to.ts";
 import { placesNow } from "./places.ts";
+import { openSession } from "./session.ts";
+import { type Chip, chipOf, requireReadable } from "./things.ts";
 
 /** This Pi's fingerprint, which the links this plugin writes name; undefined while its identity can't be read. */
 export const Fingerprint = oppiMobile.registry<string | undefined, string | undefined>("fingerprint", { version: 1 });
@@ -76,6 +78,18 @@ export async function thingHome(id: string, kinds: Kinds, ctx: Ctx): Promise<Jso
   return { id, type: wordOf(row.kind, kinds), home: { session: now.path[chat]?.workspace ?? null, workspace: listed ? place : null } };
 }
 
+/**
+ * Thing `id` as a chip for a message to chat `chat`, else to the one it lives in; throws in words when that chat's agents
+ * can't read it. In neither chat, that is known once it is sent.
+ */
+async function chipFor(id: string, chat: string | null, things: Kinds, server: () => string | undefined, ctx: Ctx): Promise<{ readonly chip: Chip } | undefined> {
+  const row = (await named(id, ctx))?.row;
+  if (row === undefined) return undefined;
+  const to = chat ?? ((await thingHome(id, things, ctx))?.home as { readonly session: string | null } | undefined)?.session;
+  if (to) await requireReadable(await openSession(ctx, to), [row], things, ctx);
+  return { chip: chipOf(row.kind, id, row.name || wordOf(row.kind, things), { ...things, server }) };
+}
+
 type Answer = (request: HttpRequest, ctx: Ctx) => Promise<JsonRecord | undefined>;
 const orNotThere =
   (answer: Answer) =>
@@ -90,6 +104,7 @@ const orNotThere =
 export const linkRoutes = (kinds: Kinds, origins: () => readonly string[], server: () => string | undefined) => ({
   // All that is below, so that no id has another answer.
   "GET /things/*": orNotThere((request, ctx) => thingHome(request.path.slice(`${BASE}/things/`.length), kinds, ctx)),
+  "GET /things/:thing/mention": orNotThere((request, ctx) => chipFor(request.params.thing ?? "", request.query.get("session"), kinds, server, ctx)),
   "POST /links/resolve": orNotThere(async (request, ctx) => {
     const { url } = ((await request.json()) ?? {}) as { url?: unknown };
     const target = typeof url === "string" ? targetIn(url, origins()) : undefined;

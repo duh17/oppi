@@ -18,6 +18,7 @@ import {
   withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { type MentionPart, Mentions } from "@earendil-works/pi-roam/v1/mentions";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentConversation, AgentKind, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -107,6 +108,23 @@ export async function answeringModels(root: Ctx, { session, agent }: Pick<OpenSe
       return [chosen, has];
     }
     await sleep(AGAIN_MS, root);
+  }
+}
+
+/** Which of `mentions` the agents of this chat may read now, in their order: none of a thing they have no right to, nor of a type Roam reads nothing of. */
+export async function agentsRead({ session, conversation }: Pick<OpenSession, "session" | "conversation">, mentions: readonly MentionPart[], ctx: Ctx): Promise<readonly boolean[]> {
+  const limited = withAbortSignal(AbortSignal.timeout(ASKED_MS), ctx);
+  try {
+    const worker = await ctx.get(Mentions, { session, conversation }, { readyTimeout: ASKED_MS });
+    try {
+      const check = withTicks(worker, "send")?.check({ mentions: mentions.map(({ type, subject }) => ({ type, subject })) }, limited);
+      return (await allowed(check, "send to it")).map((found) => found === "readable");
+    } finally {
+      worker.release();
+    }
+  } catch (error) {
+    if (ctx.abortSignal?.aborted || refused(error) || !(isChordError(error) || limited.abortSignal?.aborted)) throw error;
+    throw new Error(STARTING);
   }
 }
 

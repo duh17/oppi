@@ -233,14 +233,14 @@ async function fitsApart(ctx: Ctx, { session, conversation }: OpenSession, menti
 }
 
 /**
- * What the app sends to a chat, as the parts of a Roam message: its words with the paths in them as mentions, the
- * comments, the uploads, then the files picked with "@". The words come first: "/" counts only there. Call it for someone
- * who may send there.
+ * What the app sends to a chat, as the parts of a Roam message: its words with the paths in them as mentions, the things
+ * sent with it, the comments, the uploads, then the files picked with "@". The words come first: "/" counts only there.
+ * Call it for someone who may send there.
  */
 export async function messageParts(
   ctx: Ctx,
   open: OpenSession,
-  { message, comments = [], uploads }: { readonly message: string; readonly comments?: readonly PromptContextItem[] | undefined; readonly uploads: readonly MentionPart[] },
+  { message, things = [], comments = [], uploads }: { readonly message: string; readonly things?: readonly MentionPart[]; readonly comments?: readonly PromptContextItem[] | undefined; readonly uploads: readonly MentionPart[] },
   local: LocalMachine,
 ): Promise<SendPart[]> {
   const end = Date.now() + FIND_MS;
@@ -263,13 +263,14 @@ export async function messageParts(
     from = at + 1 + path.length;
   }
   parts.push(words.slice(from));
+  for (const [index, thing] of things.entries()) parts.push(index > 0 || words.trim() ? " " : "", thing);
   if (comments.length > 0) {
     const before = parts.filter((part) => typeof part !== "string").length;
     // What follows a template's name goes through Roam as its arguments, which loses lines and quotation marks.
     let [mention, text] = commentParts(comments, words.startsWith("/"));
     const fits = async () => fitsApart(ctx, open, mention, before, before + 1 + uploads.length + (files?.length ?? 0)).catch(() => false);
     if (mention.subject.apart && !(await within(left(), fits(), () => false))) [mention, text] = commentParts(comments, false);
-    parts.push(words.trim() ? "\n\n" : "", mention, text);
+    parts.push(words.trim() || things.length > 0 ? "\n\n" : "", mention, text);
   }
   const isPicture = ({ label }: MentionPart) => imageTypeOf(label) !== undefined;
   // Each mention's words need a space before them, as Roam's composer puts one.

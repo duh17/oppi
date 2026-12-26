@@ -7,6 +7,7 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 - [Set it up](#set-it-up)
 - [Schedules and usage](#schedules-and-usage)
 - [Saved agents and other chats](#saved-agents-and-other-chats)
+- [Shared Canvas](#shared-canvas)
 - [Update](#update) and [remove](#remove)
 - [What Oppi on Pi Roam doesn't have yet](#what-oppi-on-pi-roam-doesnt-have-yet)
 - [I have an Oppi server](#i-have-an-oppi-server)
@@ -113,6 +114,16 @@ It is off until you turn it on in a place's **Settings**, under **Agent tools â†
 - Private chats and places stay closed from outside. So do places with an **Agent to agent** of their own.
 - An agent that you made Admin of a place can turn it on there.
 
+## Shared Canvas
+
+**[Shared Canvas](../pi-extensions/oppi-canvas/README.md)** puts a canvas behind the **+** of each chat in the app. You draw with Apple Pencil or a finger on a board of Pi Roam's, and your agent sees it and draws on it too. It needs `oppi-roam` in the same Pi:
+
+```sh
+pi-roam plugin install npm:oppi-canvas
+```
+
+The board opens as Pi Roam's own page in the app, so it shows only with [`"pages": true`](../pi-extensions/oppi-roam/README.md#pi-roams-own-pages-in-the-app), which is off at first. [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says where to write that and what you allow with it: such a page can do in Pi Roam what you can. Nothing changes on your computer. The app's own **Canvas** stays as it is.
+
 ## Update
 
 Pi Roam looks for newer versions of plugins from npm when it starts and once a day. It never installs one by itself: press **Update** on its **Plugins** page, or run:
@@ -121,7 +132,7 @@ Pi Roam looks for newer versions of plugins from npm when it starts and once a d
 pi-roam plugin update
 ```
 
-- Keep these plugins on the same version, above all `oppi-usage` and `oppi-chats` with `oppi-roam`.
+- Keep these plugins on the same version, above all `oppi-usage`, `oppi-chats` and `oppi-canvas` with `oppi-roam`.
 - A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
 - The app updates through the App Store.
 
@@ -148,7 +159,7 @@ Pi Roam itself updates in one of two ways:
 
 | Stays | Where |
 |---|---|
-| Your projects, chats, files and sign-ins | In Pi Roam, which owns them |
+| Your projects, chats, files, boards and sign-ins | In Pi Roam, which owns them |
 | Schedules and the history of their runs | In Pi Roam's data. Nothing runs while the plugin is gone. Schedules that were active are active again when you install it again, so pause them first if you don't want that |
 | This Pi's key for phones, the list of paired devices, and what alerts need | In the folder `oppi.mobile` in Pi Roam's data folder |
 | Project icons, and what you chose on the page **Oppi** | In Pi Roam's data |
@@ -206,6 +217,7 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-usage` | `oppi.usage` | Shows what is left of model limits; only when the person asks for it |
 | `oppi-agents` | `oppi.agents` | Agents started by name, from files in a folder; only when the person asks for it |
 | `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
+| `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 
 Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, Phone Tools, Pi Roam's own pages on the phone and the switch of `oppi-chats` are the person's to turn on, not yours, also when you could.
 
@@ -289,6 +301,16 @@ curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-chats
 (sha256sum -c oppi-chats-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-chats-0.61.0.tgz.sha256) &&
 mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-chats && tar -xzf oppi-chats-0.61.0.tgz -C ~/.local/share &&
 pi-roam plugin install ~/.local/share/oppi-chats
+```
+
+**Shared Canvas**
+
+```sh
+cd "$(mktemp -d)" &&
+curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-canvas-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-canvas-0.61.0.tgz.sha256 &&
+(sha256sum -c oppi-canvas-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-canvas-0.61.0.tgz.sha256) &&
+mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-canvas && tar -xzf oppi-canvas-0.61.0.tgz -C ~/.local/share &&
+pi-roam plugin install ~/.local/share/oppi-canvas
 ```
 
 Where `sha256sum` is missing, "command not found" appears first and then "OK". That is fine.

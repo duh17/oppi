@@ -24,6 +24,7 @@ import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
 import type { SenderNames } from "./plugin-senders.ts";
 import { type OwnAgents, RoamRenderers } from "./senders.ts";
+import type { ChatThings } from "./things.ts";
 
 /** Durable's conversation view as Roam sends it. */
 export type View = {
@@ -149,6 +150,7 @@ export class Projector {
   readonly #folders: () => readonly Folder[];
   readonly #own: OwnAgents | undefined;
   readonly #names: SenderNames | undefined;
+  readonly #things: ChatThings | undefined;
   /** The entries drawn with a sender a plugin may name. */
   readonly #signed = new Map<number, Entry>();
 
@@ -160,6 +162,7 @@ export class Projector {
     folders: () => readonly Folder[] = () => [],
     own?: OwnAgents,
     names?: SenderNames,
+    things?: ChatThings,
   ) {
     this.#session = session;
     this.#providerName = providerName;
@@ -168,12 +171,13 @@ export class Projector {
     this.#folders = folders;
     this.#own = own;
     this.#names = names;
+    this.#things = things;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own, this.#names), OUTPUT_MAX);
+      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own, this.#names, this.#things), OUTPUT_MAX);
       this.#views.set(entry, view);
       if ((view.origin as { source?: string } | undefined)?.source !== undefined) this.#signed.set(entry.id, entry);
     }

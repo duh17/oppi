@@ -4,8 +4,11 @@
 import { cut } from "../phone/text.ts";
 import type { WidgetFrames } from "./frames.ts";
 
-/** A command of the thing's as the app's menu has it: Roam's commands say no symbol and no state. */
-export type MenuRow = { readonly id: string; readonly title: string };
+/**
+ * A command of the thing's as the app's menu has it: Roam's commands say no symbol and no state. `destructive`: its plugin
+ * declared it with this word, which Roam's own type doesn't have.
+ */
+export type MenuRow = { readonly id: string; readonly title: string; readonly destructive?: true };
 export type MainButton = { readonly title: string; readonly of: Element; press(): void };
 
 /** The mark of what the app says in the page's place. */

@@ -379,6 +379,23 @@ describe("a thing's page in the app", { skip: BROWSER_SKIP }, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it("shows a widget's form controls on its own ground in the dark, under any rule of the widget's", async () => {
+    const controls = `<input type="checkbox"><input type="radio"><input><textarea></textarea>`;
+    const look = `return [...document.querySelectorAll("input,textarea")].map((each) => { const { mixBlendMode, backgroundColor, borderRadius } = getComputedStyle(each); return [mixBlendMode, backgroundColor, borderRadius]; })`;
+    const FILL = "rgb(230, 229, 226)";
+    const of = async (html: string, values: object) => {
+      const page = await open(address(await widget("Controls", `<!doctype html>${html}`)));
+      await dress(page, values);
+      await page.wait(`document.querySelector("iframe[data-oppi-dressed]") !== null`);
+      return (await inFrame(page, look)) as string[][];
+    };
+    const [box, radio, field, area] = await of(controls, DARK);
+    assert.deepEqual([box![0], radio![0], field, area], ["lighten", "lighten", ["normal", FILL, "8px"], ["normal", FILL, "8px"]]);
+    const own = await of(`<style>input{mix-blend-mode:normal;border-radius:3px}</style>${controls}`, DARK);
+    assert.deepEqual([own[0]![0], own[2]], ["normal", ["normal", FILL, "3px"]]);
+    for (const untouched of [await of(controls, LIGHT), await of(`<style>p{color:${RED}}</style>${controls}`, DARK)]) assert.deepEqual(untouched.map(([blend, ground]) => [blend, ground === FILL]), Array(4).fill(["normal", false]));
+  });
+
   it("leaves a widget with colours of its own as it is in the dark, a drawing too", async () => {
     const own = { style: `<style>.card{background:#fff}p{color:${RED}}</style><p class="card">Three</p>`, svg: `<svg viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>`, fill: `<svg><path fill="#222" stroke="currentColor"/></svg>`, table: `<table bgcolor="#eee"><tr><td>1</td></tr></table>`, canvas: `<p>Late</p><script>setTimeout(() => document.body.append(document.createElement("canvas")), 300)</script>` };
     const ours = { words: `<style>.dot{fill:currentColor}</style><svg><circle class="dot" r="4"/></svg>`, names: `<svg fill="none" stroke="var(--app-tint)"><path d="M0 0h9"/></svg><p style="color:var(--app-text)">Two</p>` };

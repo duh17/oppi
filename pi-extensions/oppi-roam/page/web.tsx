@@ -3,13 +3,13 @@
 // address of it goes to where the thing shows.
 
 import { Notice } from "@earendil-works/elanor-react";
-import type { FacetSelf, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { FacetHost, FacetSelf, PiRoamPrincipal, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
   type AppProps, appView, Components, componentOf, createPortal, ErrorLine, NotAvailable, pageHold, type RouteShape, Settings, type Target, useAction, useHeld, useHostedRoute, useLinks, useMessages, useMessageText,
   usePageCommands, usePageView, useRegistry,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarView, type TitleBarViewProps } from "@earendil-works/pi-roam/v1/web/chrome";
-import { CommandMenu, Commands, commandsAt, NamedCommandScope, runCommand, type Shown, targetKey, useCommandsVersion, useDrawnPage, useViewOrder } from "@earendil-works/pi-roam/v1/web/kit";
+import { CommandMenu, Commands, NamedCommandScope, runCommand, type Shown, targetKey, useCommandsVersion, useDrawnPage, useViewOrder } from "@earendil-works/pi-roam/v1/web/kit";
 import { TargetCommands } from "@earendil-works/pi-roam/v1/web/things";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PhoneIcon } from "../pairing/phone-icon.tsx";
@@ -19,6 +19,7 @@ import { WidgetFrames } from "./frames.ts";
 import { draws, guard, isGuarded, isHere, leaveIt, open, openedPlace, wanted, type Wanted } from "./guard.ts";
 import { type AppSaid, type Dress, hear, type PageSaid, tellOpen, tellPage } from "./host.ts";
 import { type MainButton, watchLook } from "./look.ts";
+import { composeParts, ownCommands, PageParts, Parts, toParts, usePartsOf } from "./parts.tsx";
 import "./page.css";
 import styles from "./page.module.css";
 import { SETTINGS } from "./where.ts";
@@ -29,7 +30,8 @@ const FACE: RouteShape<Face> = {
   format: (face) => (face === "settings" ? [SETTINGS] : []),
 };
 
-export function thingPage(self: FacetSelf): void {
+export function thingPage(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
+  host.serve(PageParts, { compose: composeParts });
   appView(self, { id: ThingPage, title: messages.message("oppiTitle"), icon: PhoneIcon, component: ThingView, route: FACE, settingsPiece: "settings", listed: false });
   // Known as the document loads: the app opens this very page in a web view of its own, and it never turns into another.
   guard();
@@ -48,9 +50,6 @@ function OwnBar({ items, connection }: TitleBarViewProps) {
   );
 }
 
-/** The commands of the thing that shows: of its view and on itself, never the page's (Home, Plugins, a theme). */
-const ownCommands = () => commandsAt(null).filter(({ scope }) => scope.kind === "view");
-
 /** A command's handle in the app's menu. It names the thing it was offered for: pressed after the page moved on, it is none of the new one's. */
 const menuId = (command: string, thing: string) => `${command}@${thing}`;
 
@@ -59,12 +58,13 @@ const NOTHING: PageSaid = { title: "", thing: "", menu: [], main: null };
 /** Tells the app what the page is, does what the app says, and shows the page only while it draws what is here (`guard.ts`). */
 function Told() {
   const page = useDrawnPage(usePageView());
-  const its = page.kind === "app" && page.app.id === ThingPage && page.target?.kind === "thing" && isHere(page.target.workspace, page.target.thing) ? { thing: page.target.thing, title: page.end ?? "" } : undefined;
+  const its = page.kind === "app" && page.app.id === ThingPage && page.target?.kind === "thing" && isHere(page.target.workspace, page.target.thing) ? { target: page.target, title: page.end ?? "" } : undefined;
   /** Gone, or not theirs any more, or Roam can't say: the page says that. */
   const nothing = page.kind === "unavailable" || page.kind === "failed";
   const ours = its !== undefined || nothing;
   useLayoutEffect(() => draws(ours), [ours]);
-  const thing = its?.thing;
+  const thing = its?.target.thing;
+  const parts = usePartsOf(its?.target);
   const title = its?.title ?? "";
   const [frames] = useState(() => new WidgetFrames());
   const [main, setMain] = useState<MainButton>();
@@ -85,7 +85,9 @@ function Told() {
     if (message.kind === "dress") {
       dressRoot(message.dress);
       frames.dress(message.dress);
-    } else if (message.kind === "main") {
+      toParts.pencilOnly(message.dress.pencilOnly);
+    } else if (message.kind === "pencil") toParts.pencil(message.gesture);
+    else if (message.kind === "main") {
       if (message.thing === undefined || message.thing === thing) main?.press();
     } else {
       const found = thing === undefined ? undefined : ownCommands().find(({ command }) => menuId(command, thing) === message.id);
@@ -106,13 +108,14 @@ function Told() {
     if (thing === undefined) return [];
     const own = ownCommands();
     const scopes = [...new Set(own.map(({ scope }) => scope))];
+    const shown = new Set(parts.flatMap((part) => part.shown ?? []));
     const rows = [...(declared ?? [])].flatMap(([id, { value }]) => {
       const at = own.find(({ command }) => command === id);
-      return at === undefined || value.args !== undefined ? [] : [{ id: menuId(id, thing), title: text(value.title), depth: scopes.indexOf(at.scope) }];
+      return at === undefined || value.args !== undefined || shown.has(id) ? [] : [{ id: menuId(id, thing), title: text(value.title), ...((value as { readonly destructive?: unknown }).destructive === true ? { destructive: true as const } : {}), depth: scopes.indexOf(at.scope) }];
     });
     // The view's before those on the thing itself, each in the order their plugin declares them.
-    return rows.sort((a, b) => a.depth - b.depth).map(({ id, title }) => ({ id, title }));
-  }, [version, declared, text, thing]);
+    return rows.sort((a, b) => a.depth - b.depth).map(({ depth: _, ...row }) => row);
+  }, [version, declared, text, thing, parts]);
   useEffect(() => {
     if (thing !== undefined) tell({ title, thing, menu, main: main ? { title: main.title } : null });
     else if (nothing) tell(NOTHING);
@@ -130,7 +133,7 @@ function Told() {
 
 /** Puts the look's values on the document, where `page.css` reads them. */
 function dressRoot(dress: Dress): void {
-  const { scheme, ...values } = dress;
+  const { scheme, pencilOnly: _, ...values } = dress;
   const root = document.documentElement;
   for (const name of [...root.style]) if (name.startsWith("--oppi-")) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(values)) root.style.setProperty(`--oppi-${name}`, typeof value === "number" ? `${value}px` : value);
@@ -207,6 +210,7 @@ function ThingView({ focus, route }: AppProps<Face>) {
     <div className={styles.thing} data-oppi-thing="">
       <NamedCommandScope key={targetKey(focus)} name={ThingPage}>
         <TargetCommands target={focus} />
+        <Parts target={focus} />
         {route.value === "settings" ? (
           <div className={styles.inset}><Settings target={focus} /></div>
         ) : (

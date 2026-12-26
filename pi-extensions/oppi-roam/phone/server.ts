@@ -66,6 +66,7 @@ import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.t
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
 import { namedPath, readNamed } from "./named.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
+import { ChatOffers, composeOffers, offerRoutes } from "./offers.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { CHALLENGE_MS, cookieOf, GRACE_MS, linkPage, pageLines, Pages } from "./pages.ts";
@@ -196,6 +197,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PhoneRoutes, { compose: composeRoutes });
   host.serve(PhoneSenders, { compose: composeSenders });
   host.serve(PhoneAgents, { compose: composeAgents });
+  host.serve(ChatOffers, { compose: composeOffers });
   host.serve(AppStreams, { compose: composeStreams });
   host.serve(PairingNews, { compose: composePairings });
   host.serve(PhoneSide, { compose: composeSide });
@@ -303,7 +305,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const mark = randomBytes(32).toString("hex");
     const parts = own.registry(PhoneEntries);
     const others = own.registry(PhoneRoutes);
-    const plugins = pluginsOf(runtime, own.registry(PhoneSenders));
+    const offers = own.registry(ChatOffers);
     const icons = own.registry(Chosen);
     const saved = own.registry(PhoneAgents);
     const agents: Agents = { host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) }, given: () => saved.value };
@@ -364,6 +366,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       server: () => devices?.identity.fingerprint,
       local: () => localMachine(),
     };
+    const plugins = pluginsOf(runtime, own.registry(PhoneSenders), screens);
 
     /** Whether the Roam sign-in behind paired phone `device` still exists, read from Roam at the moment of asking. */
     const alive = async (device: string, ctx: Context) => {
@@ -879,6 +882,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               places: { version: 2 },
               pins: PINS,
               things: { version: 1, origins: origins() },
+              chatOffers: { version: 1 },
               promptContext: { version: 1 },
               sessionDefaults: { version: 2 },
               ...WRITING,
@@ -924,6 +928,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
         ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         ...Object.fromEntries(Object.entries(linkRoutes(screens, origins, screens.server)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
+        ...Object.fromEntries(
+          Object.entries(offerRoutes({ offers: () => offers.value, pages: screens.webPages, server: screens.server, host: screens.host })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
+        ),
         [at("GET", "/items/:item/content")]: route(async (request, ctx) => {
           const item = request.params.item ?? "";
           return (await textContent(item, screens, ctx)) ?? itemContent(item, screens, ctx);

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.trellis",
+  "version": "0.1.0",
+  "title": "Trellis",
+  "description": "A made-up plugin for Oppi's tests: it offers something behind the app's + and adds to the page of a crate."
+}

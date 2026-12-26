@@ -368,9 +368,21 @@ In `oppi.places`, `private: true` marks a place that is Private in Pi Roam itsel
 | `GET /things/<id>` | `{ id, type, home: { session, workspace } }`: its kind in a word, the chat it lives in, and the place of that chat or its own, each null where there is none. No name, so that the app can ask for the lock of the chat or place first |
 | `POST /links/resolve` with `{ "url": … }` | `{ link }`: Pi Roam's address (`/w/<path…>` or `/at/w/<place>`, each with or without `/t/<thing>`) as a link of the app. What says only how it shows (`/-/…`, the query, the fragment) is dropped |
 
+**What "+" offers in a chat, and a thing sent to one.** `capabilities.chatOffers` (`{ "version": 1 }`) says that this Pi answers these:
+
+| Request | Answers |
+| --- | --- |
+| `GET /sessions/<id>/offers` | `{ offers: [{ id, title, symbol }] }`: what other plugins [offer there](#offer-something-in-a-chat), for this person. Empty without `"pages": true` |
+| `POST /sessions/<id>/offers/<offer>` | `{ link }`: it is found or made, and this link opens it. However often it is tapped, it is one |
+| `GET /things/<id>/mention`, with `?session=<chat>` for the chat it is to go to | `{ chip: { title, symbol, type, link } }`. 404 as above, or 400 in words when that chat's agents can't read it: Pi Roam gives agents nothing of its kind, or they have no right to it. Known only with a chat, that or the one it lives in |
+
+A message in the chat's stream (`prompt`, `steer`, `follow_up`) takes `mentions`, at most 20 chips as they were given: `[{ "link": …, "title": … }]`. They go to the agent as Pi Roam's own mentions, after the words: a board with its picture and items, a document with its text. Each is looked up again as the person when the message is sent. If one is gone by then, or the chat's agents can't read it, the command fails in words, nothing is sent, and the app still has the message.
+
+A person's message that mentions a thing has a block `{ "type": "thing", "thing": { title, symbol, type, link, still? } }` for each, after its text and pictures. The text keeps the words `@<title>`, for an app that draws no such block. `still` is an attachment of the chat: the picture the agent got with it. What a person sent from the page of a board, a widget or a document is a card, with the same as `card.thing`.
+
 ### What you can rely on
 
-The registries `displays`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
+The registries `displays`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers`, `chat-offers` and `page-parts` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
 
 ### Show your plugin's things natively
 
@@ -397,6 +409,39 @@ A thing without a native view shows as its own Pi Roam page: the view alone, wit
 <div class="card">2 of 6 packed</div>
 <button data-main>Ask what is missing</button>
 ```
+
+### Add to a thing's page in the app
+
+Pi Roam's own views, and other plugins', were made for a desktop. To help one along on the phone, contribute to the registry `oppi.mobile.page-parts` from your `web.tsx`: a component, a stylesheet and what the page shows already, for the page of one kind of thing. They are there while such a thing shows in the app's page and nowhere else, never in a browser.
+
+```tsx
+const PageParts = plugin("oppi.mobile").registry<readonly object[], unknown>("page-parts", { version: 1 });
+self.contribute(PageParts, [{ kind: "acme.recipes.recipe", component: Knife, style: "[data-recipe] button { min-block-size: 44px }" }]);
+
+function Knife({ workspace, thing, pencilOnly, onPencil, run }) {
+  useEffect(() => onPencil((gesture) => void (gesture === "doubleTap" && run("acme.recipes.next-step"))), [onPencil, run]);
+  return null;
+}
+```
+
+- `component` is drawn above the thing's view, and may draw nothing. A command it handles (`useCommand`) stands in the app's menu; declared with `destructive: true`, which Pi Roam itself passes over, it is red there. That holds for the commands of your own views too. If it throws, it goes and the thing stays.
+- `pencilOnly` is `true` when only the pen is to draw, as the person has it in iOS, `false` when a finger does too, and undefined until the app says.
+- `onPencil` tells you `doubleTap`, `squeeze` and `twoFingerTap`, which iOS gives the app alone, and answers a function that ends it. Nothing happens at one unless a part does it.
+- `run` runs a command of the thing's view by its id, and answers false when the view has none such now.
+- `shown`, beside `component` and `style`, is a list of command ids the page has a control for in sight. The app's menu leaves them out, so nothing stands there twice. `run` still runs them.
+
+### Offer something in a chat
+
+In a chat, the app's "+" lists what plugins contribute to the registry `oppi.mobile.chat-offers`, from `server.ts`. A tap opens your thing in the app, as [its own page](#a-page-in-the-apps-look), so without `"pages": true` nothing is offered.
+
+```ts
+const ChatOffers = plugin("oppi.mobile").registry<readonly object[], unknown>("chat-offers", { version: 1 });
+self.contribute(ChatOffers, [{ id: "acme.recipes.shopping", title: "Shopping List", symbol: "cart", kind: "acme.recipes.list", open: async (session, ctx) => ({ thing: await listOf(session, ctx) }) }]);
+```
+
+`open` finds your thing in chat `session` or makes it there, with a `ctx` that acts as the phone's person, and answers its id within 15 seconds. It is called once at a time for a chat, so look for the thing before you make one, and wait until Pi Roam lists it. The words of what it throws show in the app. `kind` is the kind of what it opens: who may neither make one in the chat nor see one there isn't offered it. `id` is lowercase and your plugin's own; `symbol` is an SF Symbol.
+
+[oppi-canvas](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-canvas) uses both registries, and nothing else of this plugin.
 
 ### Give the app's screens your plugin's data
 

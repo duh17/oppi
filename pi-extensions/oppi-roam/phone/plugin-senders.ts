@@ -9,6 +9,7 @@ import { PlainIcon } from "../icons/contract.ts";
 import { unseenInName } from "../inbox/seen.ts";
 import { oppiMobile } from "../plugin.ts";
 import type { PluginWords } from "./cards.ts";
+import type { ChatThings } from "./things.ts";
 import { cut } from "./text.ts";
 
 /** What one message of a plugin's is shown as from. `symbol`: an SF Symbol's name. */
@@ -37,15 +38,18 @@ export type Plugins = {
   /** The one of this name; neither field for one that isn't there. */
   readonly of: (name: string) => { readonly title?: string | undefined; readonly senders?: SendersOf | undefined };
   readonly host: Pick<Host<PiRoamPrincipal>, "root">;
+  /** What their things are drawn by in a chat. */
+  readonly things?: ChatThings;
 };
 
-export function pluginsOf(runtime: { readonly value: ServerRuntime }, senders: { readonly value: ReadonlyMap<string, SendersOf> }): Plugins {
+export function pluginsOf(runtime: { readonly value: ServerRuntime }, senders: { readonly value: ReadonlyMap<string, SendersOf> }, things?: ChatThings): Plugins {
   return {
     of: (name) => {
       const row = runtime.value.plugins.rows().byName(name as PluginName);
       return row ? { title: row.manifest?.title, senders: senders.value.get(row.plugin) } : {};
     },
     host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
+    ...(things ? { things } : {}),
   };
 }
 
