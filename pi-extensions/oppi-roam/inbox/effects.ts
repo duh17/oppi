@@ -188,8 +188,9 @@ const EFFECTS: Readonly<Record<string, Effect>> = {
     tools: {},
   },
   "pi.subagents.tools": { title: "Subagents", part: "tools", does: "Subagents that work beside them.", switches: { enabled: ["subagents", true, "Start and message subagents"] }, tools: {} },
-  // This plugin's own. Who may turn it on is stricter than for the others, so it is not approved on a phone.
+  // This plugin's own. Who may turn them on is stricter than for the others, so they are not approved on a phone.
   "oppi.mobile.phone": { title: "Oppi Phone", part: "tools", tools: { ask: "Ask my phone" } },
+  "oppi.mobile.notice": { title: "Oppi Notices", part: "tools", tools: { send: "Send me notices" } },
 };
 /** Content, which no project's Settings lists; for approvals alone. */
 const CONTENT: Readonly<Record<string, Omit<Effect, "title" | "part">>> = {

@@ -105,7 +105,7 @@ check("the empty Inbox", first?.state?.title === "All caught up" || first?.secti
 const alerts = app.watch("alerts");
 const switches = await alerts.until(({ sections }) => sections);
 console.log(JSON.stringify(switches));
-check("every alert is off at first", switches?.sections[0].rows.every(({ value }: Row) => value === false), switches);
+check("every alert is off at first, but for notices, which a project's switch holds back", switches?.sections[0].rows.every(({ id, value }: Row) => value === (id === "notices")), switches);
 check("and this phone can get them", /Gets alerts/.test(switches?.sections[1].rows[0].text), switches?.sections[1]);
 for (const row of ["requests", "sessions"]) await alerts.act("switch", row, { [row]: true });
 check("turned on, one by one", await alerts.until(({ sections }) => sections[0].rows.every(({ value }: Row) => value === true)));

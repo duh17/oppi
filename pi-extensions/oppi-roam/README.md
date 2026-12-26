@@ -296,6 +296,20 @@ Instead of the switch you can name the relay in a file, `oppi.mobile.alerts.json
 
 It stands in your Inbox, on the phone and in Pi Roam, until it works again, you open it, or you press Seen. Pi Roam lets only you close such an entry, so this plugin answers "Seen" in your name.
 
+## Notices from agents
+
+An agent can send you a short notice when something happens that you asked to be told of: a nightly check that speaks only when something is wrong, or long work nobody watches. A tap on it opens the chat it came from. Off everywhere at first.
+
+**To turn it on:** in Pi Roam, open the project's Settings, Agent tools, **Oppi Notices**, press Override here and turn on "Send me notices". Do it in Global for every project. It holds for the place and the places in it, so a schedule that lives in the project can use it too. Only who is Admin at a place turns it on or off there. Your phone needs what every alert needs: [Alerts](#alerts) on, and Push Notifications for this Pi in the app. Then tell the agent, or write in the schedule's prompt, when you want one: "Check the backup. If it is older than a day, send me a notice."
+
+- **Whose phone rings:** the phone of the person the chat works for, on each device they paired, and nobody else's. That is whoever wrote what the agent works on. When nobody did, as in a schedule's run, it is who made the chat, and for a schedule that is who decided it last. If it isn't clear, nothing is sent. When two people wrote in the same turn, it works for both: in a chat you share, another person's words that come into your turn can lead to a notice for you. When another session's agent wrote in that turn, you get one only if that session is yours alone, by the same rule as for [your phone, for agents](#your-phone-for-agents); while nobody else uses this Pi, each is. As there, what such an agent wrote in an earlier turn isn't seen. Every phone paired here is the owner's, so a chat that works for somebody else rings nowhere.
+- **How many:** one a minute and five an hour from each chat, its subagents counted with it. From all chats together four a minute and 30 in 24 hours, as each run of a schedule is a chat of its own. That leaves room for your other alerts: this Pi sends a device at most 100 a day, of which the last 10 are kept for what waits for you. The count is kept across a restart, and one that couldn't be delivered counts too.
+- **Not while you look:** a phone that has the very chat open gets none. If you just put the app away, the notice waits up to 40 seconds for that.
+- **What it shows:** the agent's title and text, with the chat's name. From a project you made Private it says only that an agent has something for you, and under a lock in the app the app hides the words, as with every alert. The text goes sealed, as other alerts do, and isn't written to a log. It does stand in the chat, with the call that sent it.
+- **To have none:** in the app's Inbox, under Alerts, turn off "An agent sends me a notice". That is for you, in every project.
+
+The tool is `oppi__mobile__notice__send`, with a `title` (80 characters) and a `body` (200). It answers whether the notice was sent, to how many devices, or why not: the chat is open, no phone is paired, it is turned off, there were too many. A notice that fails isn't tried again by itself. A chat's newer alert takes the place of its notice in Notification Center, as with other alerts.
+
 ## Write for the phone
 
 Off until you turn it on, on the page [Oppi](#set-it-up) or in the app under Settings, your server, **Write for the Phone**. It holds for the whole Pi. Both show the text agents get, whole; it can't be changed yet.

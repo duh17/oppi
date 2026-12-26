@@ -1,12 +1,15 @@
 // Whose a session is, read from Roam as the person: Roam tells nobody which agent made one, but gives a person who makes
 // one a role of their own there, and says who sent each message in it.
 
-import { type Ctx, type Host, isChordError, type PiRoamPrincipal, ShareList, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Ctx, type Host, isChordError, type PersonId, type PiRoamPrincipal, ShareList, type SignInId, until, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import type { Entry, JsonRecord } from "../core/oppi.js";
 import { Gone, isGone, refused } from "../phone/follow.ts";
 import { openSession } from "../phone/session.ts";
+import type { Senders } from "../phone/tool-kind.ts";
+import { areTheirs, onlyPersonIn } from "../phone/tool-who.ts";
+import { READ_MS } from "./lasting.ts";
 
 /** How many entries back a person's own message is looked for. */
 const LOOK_BACK = 1000;
@@ -80,12 +83,12 @@ export async function lookAt(id: string, person: string, ctx: Ctx): Promise<Look
   return lookBack(person, entries as Entries, ctx);
 }
 
-/** The people with a role of their own right at session `id`: who made it, else whom it was shared with. */
-async function peopleAt(id: string, ctx: Ctx): Promise<string[]> {
+/** The people with a role of their own right at session `id`: who made it (`made`), else whom it was shared with. */
+async function peopleAt(id: string, ctx: Ctx): Promise<{ readonly made: boolean; readonly people: string[] }> {
   const { list } = await ctx.get(ShareList, { workspace: id as WorkspaceId, thing: "" as never });
   const rows = (await until(list, () => true, ctx)).rows.filter(({ rowHere }) => rowHere);
   const maker = rows.find(({ by }) => by.kind === "system" && by.as === "maker");
-  return (maker ? [maker] : rows).flatMap(({ party }) => (party.kind === "person" ? [party.person as string] : []));
+  return { made: maker !== undefined, people: (maker ? [maker] : rows).flatMap(({ party }) => (party.kind === "person" ? [party.person as string] : [])) };
 }
 
 /** Whether session `id` is still there, and not archived: read as the server, for a person it is closed to. */
@@ -101,7 +104,7 @@ export type Whose = "theirs" | "another's" | "unknown";
 export async function whoseIs(id: string, person: string, host: Pick<Host<PiRoamPrincipal>, "root">, ctx: Ctx, known?: Look, asked: Set<string> = new Set()): Promise<Whose> {
   asked.add(id);
   try {
-    const here = await peopleAt(id, ctx);
+    const { people: here } = await peopleAt(id, ctx);
     if (here.includes(person)) return "theirs";
     const look = known ?? (await lookAt(id, person, ctx));
     if (look.wrote) return "theirs";
@@ -114,4 +117,35 @@ export async function whoseIs(id: string, person: string, host: Pick<Host<PiRoam
     if (!refused(error) && !isGone(error) && !isChordError(error, "gone")) throw error;
     return (await isLive(id, host, ctx)) ? "another's" : "unknown";
   }
+}
+
+type Paired = { readonly person: PersonId; readonly name: string; readonly signIn: SignInId };
+/**
+ * Whom session `id` acts for in a turn that `senders` led to: who wrote there; when nobody did, as in a schedule's run or one
+ * another agent began, who made the session; and of one that no person made, the only one of the `paired` whose it is, or the
+ * only person let in to it. Nobody when that isn't clear, and nobody whom another's agent wrote to in that turn: a session
+ * counts as theirs by the rule of "Oppi Phone" (`areTheirs`).
+ */
+export async function actsFor(id: string, senders: Senders, paired: readonly Paired[], host: Pick<Host<PiRoamPrincipal>, "root">, ctx: Ctx): Promise<readonly string[]> {
+  const reading = withAbortSignal(AbortSignal.timeout(READ_MS), ctx);
+  /** As its own agents, or as `principal`. */
+  const as = <T>(work: (own: Ctx) => Promise<T>, principal = { kind: "worker", session: id } as unknown as PiRoamPrincipal) => host.root((own) => work(own as Ctx), reading, { principal });
+  const each = [...new Map(paired.map((phone) => [phone.person, phone])).values()];
+  /** Those of `each` for whom `is` holds, asked as them. */
+  const only = async (all: readonly Paired[], is: (person: PersonId, own: Ctx) => Promise<boolean>) => {
+    const held = await Promise.all(all.map(({ person, name, signIn }) => as((own) => is(person, own), { kind: "person", person, name, signIn } as PiRoamPrincipal)));
+    return all.filter((_, at) => held[at]);
+  };
+  const candidates = async (): Promise<readonly string[]> => {
+    if (senders.people.length > 0) return senders.people;
+    const here = await as((own) => peopleAt(id, own));
+    if (here.made) return here.people;
+    const theirs = await only(each, async (person, own) => (await whoseIs(id, person, host, own)) === "theirs");
+    if (theirs.length > 0) return theirs.length === 1 ? [theirs[0]!.person] : [];
+    const alone = await as((own) => onlyPersonIn(id, own));
+    return alone ? [alone.person] : [];
+  };
+  const people = await candidates();
+  if (senders.sessions.length === 0) return people;
+  return (await only(each.filter(({ person }) => people.includes(person)), (person, own) => areTheirs(senders.sessions, person, own))).map(({ person }) => person);
 }

@@ -1,12 +1,13 @@
 // "Oppi Phone" in a session's worker: the tool, while the switch in effect there is on. Off, or with none in effect,
 // nothing of it is in the prompt. The server decides again at each call (`tool-server.ts`).
 
-import { agentTool, type Context, contribute, type FacetHost, map, type PersonId, type PiRoamPrincipal, type SessionId, unknown, withTicks } from "@earendil-works/pi-roam/v1";
+import { agentTool, type Context, contribute, type FacetHost, type FacetSelf, map, type PersonId, type PiRoamPrincipal, type SessionId, unknown, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationId, drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
-import { againWhen, defineTool, managedPart, type OpenHarness, SessionHarness, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { againWhen, defineTool, managedPart, type OpenHarness, SessionHarness, type switchedTools, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import type { NoticesKind } from "../inbox/notice-kind.ts";
 import { oppiMobile } from "../plugin.ts";
-import { ALL_OFF, PHONE_NAME, PHONE_SWITCHES, PhoneAsk, PhoneKind, PhoneRequest, type Senders } from "./tool-kind.ts";
+import { allOff, PHONE_NAME, PHONE_SWITCHES, PhoneAsk, PhoneKind, PhoneRequest, type Senders } from "./tool-kind.ts";
 
 const DESCRIPTION = "The person's own iPhone or iPad, through the Oppi app: list their calendars, read events, add an event.";
 const INSTRUCTIONS =
@@ -94,18 +95,29 @@ const askPhone = (harness: { readonly value: OpenHarness | undefined }) => defin
 
 export function phoneToolWorker(host: FacetHost<PiRoamPrincipal>): void {
   contribute(host, oppiMobile.id("phone-tool"), (self) => {
-    const tool = askPhone(self.registry(SessionHarness));
-    switchesTools(self, PhoneKind, { description: DESCRIPTION, instructions: INSTRUCTIONS, names: PHONE_SWITCHES, seed: PHONE_NAME });
-    // Not Roam's `switchedTools`: where no switch is in effect it leaves the kind's own tools, and so a line, in the prompt.
-    thingHarness(self, PhoneKind, (things) => {
-      const nearest = things.at(-1);
-      const use = nearest && withTicks(nearest.ref, "use");
-      const off = use?.disabled.value ?? ALL_OFF;
-      return {
-        tools: off.includes("ask") ? [] : [tool],
-        ...managedPart(off),
-        ...(use ? { again: againWhen([use.disabled], (now) => ALL_OFF.filter((name) => now.includes(name)).join()) } : {}),
-      };
-    });
+    giveWhereOn(self, PhoneKind, PHONE_SWITCHES, askPhone(self.registry(SessionHarness)), { description: DESCRIPTION, instructions: INSTRUCTIONS, seed: PHONE_NAME });
+  });
+}
+
+/** Gives a session's agents `tool`, the one switch of `Kind`, while it is on there. */
+export function giveWhereOn(
+  self: FacetSelf,
+  Kind: typeof PhoneKind | typeof NoticesKind,
+  names: readonly [string],
+  tool: Parameters<typeof switchedTools>[2][number],
+  words: { readonly description: string; readonly instructions: string; readonly seed: string },
+): void {
+  const all = allOff(names);
+  switchesTools(self, Kind, { ...words, names });
+  // Not Roam's `switchedTools`: where no switch is in effect it leaves the kind's own tools, and so a line, in the prompt.
+  thingHarness(self, Kind as typeof PhoneKind, (things) => {
+    const nearest = things.at(-1);
+    const use = nearest && withTicks(nearest.ref, "use");
+    const off: readonly string[] = use?.disabled.value ?? all;
+    return {
+      tools: off.includes(names[0]) ? [] : [tool],
+      ...managedPart(off),
+      ...(use ? { again: againWhen([use.disabled], (now: readonly string[]) => all.filter((name) => now.includes(name)).join()) } : {}),
+    };
   });
 }

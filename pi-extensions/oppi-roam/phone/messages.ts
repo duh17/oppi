@@ -18,6 +18,12 @@ export const messages = oppiMobile.messages({
     phoneHidden: "Disabled here: agents here and below can't ask your phone.",
     phoneAsk: "Ask my phone",
     phoneAskLine: "Your calendars: list them, read events, add an event. Oppi asks you each time, unless you chose Always Allow there. Only in sessions that are yours alone: made Private themselves, when others use this Pi too.",
+    /** The tool that sends the person a notice (`inbox/notice-kind.ts`). */
+    noticesTitle: "Oppi Notices",
+    noticesNote: "Agents send a short notice to the iPhone or iPad of the person they work for, through the Oppi app. A tap opens the chat.",
+    noticesHidden: "Disabled here: agents here and below send no notices.",
+    noticesSend: "Send me notices",
+    noticesSendLine: "One a minute and five an hour at most from each session, and 30 a day from all. Needs Alerts on the page Oppi, and Push Notifications for this Pi in the app. In the app's Inbox, under Alerts, everybody can turn them off for themselves.",
     /** An agent's question (`ask/`). */
     askTitle: "Question",
     askFrom: "From the agent",

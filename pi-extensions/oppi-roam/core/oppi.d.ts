@@ -280,6 +280,8 @@ export type SessionPush = {
 /** And of its devices: one waits to be let in, one was. */
 export type DevicePush = ({ event: "pairing_approval"; approvalId: string } | { event: "device_enrolled"; deviceId: string }) & { title: string; body: string };
 export type PushNotification = SessionPush | DevicePush;
+/** The longest beginning of `head`, with `tail`, that fits a push beside its other fields. */
+export declare function fitPushBody(plaintext: Omit<SessionPush, "body">, head: string, tail: string): string;
 /** What became of one push; null when the phone lists neither its event nor a suite this Pi seals. */
 export type PushResult = { status: "delivered" | "gone" | "rejected" | "unavailable" | "failed" | "throttled" } | null;
 export declare class PushSender {

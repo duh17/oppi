@@ -28,6 +28,9 @@ type Stored = {
   /** What was done about each failed session, by `failures.ts`'s key, the newest last; and since when each person's are watched. */
   readonly attended?: Readonly<Record<string, Attended>>;
   readonly watched?: Readonly<Record<string, number>>;
+  /** When notices went out in the last day, by the chat they came from and by the person they went to; and who wants none. */
+  readonly notices?: Readonly<Record<string, readonly number[]>>;
+  readonly noNotices?: readonly string[];
 };
 /** One failure of `session`, first seen `at`, of the run its message at `touchedAt` began. */
 export type Attended = {
@@ -43,6 +46,16 @@ export type Attended = {
 
 /** Far more than can still come up again: a session has one newest answer, and old requests are answered or expired. */
 const TOLD_MAX = 1000;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+/**
+ * How many notices a chat may send and a person get, each in so many milliseconds. A person's leave most of what a device
+ * may get of all alerts (`PUSH_DEVICE_BUDGET`) to answers, failures and questions, however many chats send some.
+ */
+export const NOTICES: Record<"chat" | "person", readonly { readonly most: number; readonly ms: number }[]> = {
+  chat: [{ most: 1, ms: MINUTE_MS }, { most: 5, ms: 60 * MINUTE_MS }],
+  person: [{ most: 4, ms: MINUTE_MS }, { most: 30, ms: DAY_MS }],
+};
 const FAILURES_MAX = 200;
 const ATTENDED_MAX = 500;
 const RETRY_MS = 500;
@@ -181,6 +194,39 @@ export class AlertStore {
     const phone = this.phone(device);
     if (phone === undefined || phone.told.includes(key)) return;
     this.#save({ phones: { ...this.#stored.phones, [device]: { ...phone, told: [...phone.told, key].slice(-TOLD_MAX) } } }, true);
+  }
+
+  /** Whether `person` gets notices, as everybody does who hasn't turned them off. */
+  hearsNotices(person: string): boolean {
+    return !this.#stored.noNotices?.includes(person);
+  }
+
+  hearNotices(person: string, on: boolean): void {
+    const others = (this.#stored.noNotices ?? []).filter((each) => each !== person);
+    this.#save({ noNotices: on ? others : [...others, person] });
+  }
+
+  /** The notices of the last day; one from the future, by a clock set back since, counts no more. */
+  #noticesNow(now: number): Record<string, readonly number[]> {
+    return Object.fromEntries(
+      Object.entries(this.#stored.notices ?? {}).flatMap(([key, all]) => {
+        const lately = all.filter((at) => at <= now && at > now - DAY_MS);
+        return lately.length ? [[key, lately]] : [];
+      }),
+    );
+  }
+
+  /** Milliseconds until chat or person `id` may have another notice; 0 when now. */
+  noticeWait(of: keyof typeof NOTICES, id: string, now = Date.now()): number {
+    const lately = this.#noticesNow(now)[`${of}:${id}`] ?? [];
+    return Math.max(0, ...NOTICES[of].map(({ most, ms }) => (lately.at(-most) ?? 0) + ms - now));
+  }
+
+  /** Counts a notice of `chat` to `people`, sent or not: a try costs the phone's share of pushes too. */
+  noticed(chat: string, people: readonly string[], now = Date.now()): void {
+    const all = this.#noticesNow(now);
+    for (const key of [`chat:${chat}`, ...new Set(people.map((person) => `person:${person}`))]) all[key] = [...(all[key] ?? []), now];
+    this.#save({ notices: all }, true);
   }
 
   /** When the failed run of alert `key` was first seen: now, unless it was before. */

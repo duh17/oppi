@@ -3,14 +3,14 @@
 // passes it on and can't read it.
 
 import { createPrivateKey } from "node:crypto";
-import { type Ctx, type Host, Locate, type NativeWatchable, NOT_ASKED, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, Workspace, type WorkspaceId, type Writable } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Ctx, type Host, Locate, type NativeWatchable, NOT_ASKED, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, Workspace, type WorkspaceId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { checkPushRegistration, type IdentityMaterial, type JsonRecord, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
+import { checkPushRegistration, fitPushBody, type IdentityMaterial, type JsonRecord, oneLine, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
 import { keep } from "../phone/follow.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions } from "../phone/places.ts";
-import { devicesDue, type Due, dueNow, failuresDue, manyFailed, type Said, wordless } from "./due.ts";
+import { about, devicesDue, type Due, dueNow, failuresDue, manyFailed, type Said, wordless, WORDLESS_NOTICE } from "./due.ts";
 import { watchFailures } from "./failures.ts";
 import { atMost, lasting, over, READ_MS } from "./lasting.ts";
 import { openInbox } from "./requests.ts";
@@ -121,14 +121,19 @@ export class Alerts {
     (retired.relay === origin ? sender : this.#senderTo(retired.relay)).releasePermission(retired.registration);
   }
 
-  wants(person: string, which: Switch): boolean {
+  wants(person: string, which: Switch | "notices"): boolean {
+    if (which === "notices") return this.#needs.store.hearsNotices(person);
     return this.#needs.store.wants(person)[which] !== undefined;
   }
 
   /** Turns alert `which` of `ctx`'s person on or off. On, it tells what comes from now on. */
-  async want(which: Switch, on: boolean, ctx: Ctx): Promise<void> {
+  async want(which: Switch | "notices", on: boolean, ctx: Ctx): Promise<void> {
     const { person } = ctx.principal as Extract<PiRoamPrincipal, { kind: "person" }>;
     if (this.wants(person, which) === on) return;
+    if (which === "notices") {
+      this.#needs.store.hearNotices(person, on);
+      return this.#tellChange();
+    }
     // A failure has no time of its own, only its run's start: a run under way now may still fail.
     const working =
       on && which === "sessions" ? (await until(await openSessions(ctx), () => true, ctx)).rows.flatMap(({ row, attention }) => (attention === "working" ? [row as string] : [])) : undefined;
@@ -400,7 +405,7 @@ export class Alerts {
       const said = await host.root((own) => due.words(own as Ctx), reading, { principal: ctx.principal as PiRoamPrincipal });
       if (said === undefined) return "nothing";
       if (due.security) return said;
-      return (await this.#isPrivate(due, reading)) ? { ...said, push: wordless(said.push as SessionPush, due) } : said;
+      return (await this.#isPrivate(due.from, reading)) ? { ...said, push: wordless(said.push as SessionPush, due) } : said;
     } catch (error) {
       this.#logFailed(error, ctx);
       return "unread";
@@ -431,8 +436,67 @@ export class Alerts {
     return isOld(words, phone.told) || (await this.#push(phone.registration, words.push, due.failure === true)) ? "told" : "failed";
   }
 
-  /** Whether `due` may say nothing of its session: in a place Pi Roam has as Private, Global too, or nobody can tell. */
-  async #isPrivate({ from }: Due, ctx: Ctx): Promise<boolean> {
+  /**
+   * Sends the phones of `people` what an agent of `session` tells them, once: a run that waits for the answer can try again,
+   * and one that is gone must not have it sent hours later. `on`: whether the session may still send any.
+   */
+  async notice({ session, people, title, body, on }: { readonly session: string; readonly people: readonly string[]; readonly title: string; readonly body: string; readonly on: () => Promise<boolean> }, ctx: Ctx): Promise<NoticeOutcome> {
+    const { store, phones, host, pace } = this.#needs;
+    const theirs = () => (phones.value ?? []).filter(({ person }) => people.includes(person));
+    const reached = () => theirs().filter(({ person, device }) => store.hearsNotices(person) && this.#registered(device)?.registration.events.includes("notify"));
+    const none = (): NoticeOutcome => ({ status: theirs().length === 0 ? "no_phone" : "off" });
+    /** The wait that counts: the chat's own, or the shortest of the people it goes to. */
+    const tooMany = (to: readonly { readonly person: string }[]): NoticeOutcome | undefined => {
+      const wait = Math.max(store.noticeWait("chat", session), Math.min(...to.map(({ person }) => store.noticeWait("person", person))));
+      return wait > 0 ? { status: "too_many", retryAfterSeconds: Math.ceil(wait / 1000) } : undefined;
+    };
+    if (reached().length === 0) return none();
+    const early = tooMany(reached());
+    if (early) return early;
+
+    const showing = (phone: PairedPhone) => phone.open.filter((socket) => socket.session === session);
+    // An app put away a moment ago still has its sockets (`Pace.looking`): then it goes as soon as they close.
+    const shown = () => reached().some((phone) => showing(phone).length > 0);
+    if (shown()) {
+      const looking = withAbortSignal(AbortSignal.timeout(pace.looking), ctx);
+      await awaitWithContext(until(phones, () => !shown(), looking), looking).catch(() => {});
+    }
+    ctx.abortSignal?.throwIfAborted();
+    const open = await Promise.all(reached().map(async (phone) => ({ phone, seen: await anyAnswers(showing(phone)) })));
+    const away = open.flatMap(({ phone, seen }) => (seen ? [] : [phone]));
+    if (away.length === 0) return open.length > 0 ? { status: "chat_open" } : none();
+
+    const reading = withAbortSignal(AbortSignal.timeout(READ_MS), ctx) as Ctx;
+    const isPrivate = await this.#isPrivate(session, reading);
+    const ready = (
+      await Promise.all(
+        away.map(async ({ device, person, name, signIn }) => {
+          // As the person: whoever may not open the chat now hears nothing of it.
+          const its = await host.root((own) => about(session, own as Ctx), reading, { principal: { kind: "person", person, name, signIn } as PiRoamPrincipal }).catch(() => undefined);
+          return its ? [{ device, person, ...noticePush(its, title, body, isPrivate) }] : [];
+        }),
+      )
+    ).flat();
+    if (ready.length === 0) return { status: "failed" };
+    if (!(await on())) return { status: "off" };
+    ctx.abortSignal?.throwIfAborted();
+    // From here to the pushes nothing is waited for: two calls at once are counted as two.
+    const still = ready.flatMap((each) => (reached().some(({ device, person }) => device === each.device && person === each.person) ? [{ ...each, phone: this.#registered(each.device)! }] : []));
+    if (still.length === 0) return none();
+    const late = tooMany(still);
+    if (late) return late;
+    const now = still.filter(({ person }) => store.noticeWait("person", person) === 0);
+    store.noticed(session, now.map(({ person }) => person));
+    const sent = await Promise.all(now.map(async ({ phone, push }) => this.#relay?.sender.send(phone.registration, push)));
+    const devices = sent.filter((result) => result?.status === "delivered").length;
+    // Held back by the device's own limit for all alerts, which doesn't say until when.
+    if (sent.every((result) => result?.status === "throttled")) return { status: "too_many" };
+    if (devices === 0) return { status: "failed" };
+    return { status: "sent", devices, wordless: isPrivate, shortened: now.some(({ shortened }) => shortened) };
+  }
+
+  /** Whether an alert `from` there may say nothing of its session: in a place Pi Roam has as Private, Global too, or nobody can tell. */
+  async #isPrivate(from: string | undefined, ctx: Ctx): Promise<boolean> {
     if (from === undefined) return true;
     try {
       return await this.#needs.host.root(async (root) => {
@@ -452,6 +516,28 @@ export class Alerts {
       return true;
     }
   }
+}
+
+/** What became of an agent's notice. `wordless`: it said only that there is one. */
+export type NoticeOutcome =
+  | { readonly status: "sent"; readonly devices: number; readonly wordless: boolean; readonly shortened: boolean }
+  | { readonly status: "too_many"; readonly retryAfterSeconds?: number }
+  | { readonly status: "chat_open" | "no_phone" | "off" | "failed" };
+
+/** The longest beginning of `words` that takes at most `bytes` in a push, which has 510 for everything. */
+function within(words: string, bytes: number): string {
+  const all = [...words];
+  while (Buffer.byteLength(JSON.stringify(all.join(""))) - 2 > bytes) all.pop();
+  return all.join("").trim();
+}
+/** Room for the body stays beside the longest title and session name, as on an Oppi server (`session-push-notifier.ts`). */
+const TITLE_BYTES = 160;
+const NAME_BYTES = 96;
+function noticePush({ subtitle, ...session }: { readonly sessionId: string; readonly subtitle: string; readonly workspaceId?: string }, title: string, body: string, isPrivate: boolean) {
+  const [head, words] = isPrivate ? [WORDLESS_NOTICE.title, WORDLESS_NOTICE.body] : [oneLine(title) ?? "Notice", oneLine(body) ?? ""];
+  const fields = { event: "notify" as const, ...session, title: within(head, TITLE_BYTES), ...(isPrivate ? {} : { subtitle: within(subtitle, NAME_BYTES) }) };
+  const whole = fitPushBody(fields, words, "");
+  return { push: { ...fields, body: whole === words ? words : fitPushBody(fields, words, "…") }, shortened: fields.title !== head || whole !== words };
 }
 
 /** An alert to be sent to a phone now. */

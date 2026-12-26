@@ -46,7 +46,7 @@ Alerts from your Pi Roam go through the same push relay, encrypted on your compu
 
 News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam says only that something needs you or has ended.
 
-Messages an agent sends by itself, and Live Activities, need an Oppi server. The plugin's README has [the details](../pi-extensions/oppi-roam/README.md#alerts).
+An agent can also send you a notice by itself, once you turn on **Oppi Notices** in a project's Settings in Pi Roam, under **Agent tools**: [Notices from agents](../pi-extensions/oppi-roam/README.md#notices-from-agents). Live Activities need an Oppi server. The plugin's README has [the details](../pi-extensions/oppi-roam/README.md#alerts).
 
 ## Badge
 

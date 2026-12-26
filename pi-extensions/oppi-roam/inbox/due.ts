@@ -63,6 +63,9 @@ export function wordless({ event, kind, sessionId, workspaceId }: SessionPush, {
   return { event, ...(kind ? { kind } : {}), sessionId, ...(workspaceId ? { workspaceId } : {}), title, body };
 }
 
+/** An agent's notice in a private project, without a word of it. */
+export const WORDLESS_NOTICE = { title: "Notice", body: "An agent has something for you to read." };
+
 const WORDS_MAX = 200;
 /** Fewer characters than this say nothing of a reason. */
 const WHY_MIN = 20;
@@ -78,7 +81,7 @@ const withWhy = (question: string, why: string | undefined) => {
 };
 
 /** What every alert of session `id` says of it; undefined when the person can't open it any more. */
-async function about(id: string, ctx: Ctx) {
+export async function about(id: string, ctx: Ctx) {
   try {
     const { name, parent } = (await sessionAt(ctx, id)).info.value;
     return { sessionId: id, subtitle: clip(name), ...(parent ? { workspaceId: parent as string } : {}) };

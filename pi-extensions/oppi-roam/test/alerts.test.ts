@@ -15,7 +15,7 @@ import { dueNow, failuresDue } from "../inbox/due.ts";
 import { lasting } from "../inbox/lasting.ts";
 import { markReading } from "../inbox/reading.ts";
 import { answer } from "../inbox/requests.ts";
-import { AlertStore, type Switch } from "../inbox/store.ts";
+import { AlertStore, NOTICES, type Switch } from "../inbox/store.ts";
 import { lookBack } from "../inbox/whose.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions, placesNow, sessionNow, whyFailed } from "../phone/places.ts";
@@ -105,8 +105,10 @@ async function away(...wanted: Switch[]) {
     /** The app's sockets now. */
     opens: (...open: OpenSocket[]) => phones.set([{ ...paired, open }]),
     phones,
-    restart: async () => {
+    /** `between`: while it is stopped. */
+    restart: async (between = () => {}) => {
       await running.stop();
+      between();
       running = start();
     },
     read: () => Promise.all(relay.pushed.map(({ envelope }) => openPush(envelope, identity.publicKeyRaw))),
@@ -713,6 +715,129 @@ it("ends its loops with their object, however they fail", async () => {
     const was = runs;
     await wait(100);
     assert.ok(runs === was && runs <= 2, `${runs} runs`);
+  }
+});
+
+it("sends an agent's notice to its own person's phones, not to one that shows the chat, and only so many", async () => {
+  const [chat, hers] = [await session("Check the pumps", "Checked."), await session("Eve's own", "Hello.")];
+  const phone = await away();
+  const logs: string[] = [];
+  const say = ({ people = [ann.person] as string[], session = chat, on = true } = {}) =>
+    pi.server.host.root((ctx) => phone.alerts.notice({ session, people, title: "Pump 2 is down", body: "Look at the valve.\nThen start it.", on: async () => on }, ctx as Ctx), context);
+  const { chat: ofChat, person: ofPerson } = NOTICES;
+  const { error } = console;
+  console.error = (...words: unknown[]) => void logs.push(words.join(" "));
+  try {
+    // With every alert of theirs off, as this is a choice of its own; and another person's never.
+    assert.deepEqual(await say({ people: [eve.person] }), { status: "no_phone" });
+    assert.deepEqual(await say({ on: false }), { status: "off" });
+    assert.equal(phone.relay.pushed.length, 0);
+
+    // The chat is open: not sent. The app was just put away: sent once its socket is closed.
+    phone.opens(socket(chat));
+    assert.deepEqual(await say(), { status: "chat_open" });
+    const waits = say();
+    await wait(200);
+    assert.equal(phone.relay.pushed.length, 0);
+    phone.opens();
+    assert.deepEqual(await waits, { status: "sent", devices: 1, wordless: false, shortened: false });
+    const [{ ts: _ts, ...words } = {}] = await phone.read();
+    assert.deepEqual(words, { v: 1, event: "notify", sessionId: chat, workspaceId: shop, title: "Pump 2 is down", subtitle: "Check the pumps", body: "Look at the valve. Then start it." });
+
+    // One a minute, also for calls at once, and after a restart; another session has its own.
+    phone.opens(socket("another chat"));
+    assert.equal((await say()).status, "too_many");
+    await phone.restart();
+    assert.equal((await say()).status, "too_many");
+    assert.deepEqual((await Promise.all([say({ session: hers }), say({ session: hers })])).map(({ status }) => status).sort(), ["sent", "too_many"]);
+    // Five an hour, whatever becomes of them.
+    Object.assign(NOTICES, { chat: ofChat.slice(1), person: [] });
+    phone.relay.how.status = 500;
+    for (let nth = 2; nth <= 5; nth += 1) assert.deepEqual(await say(), { status: "failed" });
+    phone.relay.how.status = 200;
+    const last = await say();
+    assert.ok(last.status === "too_many" && last.retryAfterSeconds! > 3_500);
+    assert.equal(phone.relay.pushed.length, 2);
+
+    // Turned off by the person, on the phone; then no phone of theirs with Push Notifications on.
+    const third = await session("A third", "Hello.");
+    await pi.as(ann, (ctx) => phone.alerts.want("notices", false, ctx));
+    await phone.restart();
+    assert.deepEqual(await say({ session: third }), { status: "off" });
+    await pi.as(ann, (ctx) => phone.alerts.want("notices", true, ctx));
+    phone.alerts.unregister("s1" as never);
+    assert.deepEqual(await say({ session: third }), { status: "off" });
+    assert.equal(phone.relay.pushed.length, 2);
+    for (const said of [...logs, readFileSync(join(phone.folder, "alerts.json"), "utf8")]) assert.doesNotMatch(said, /Pump|valve/);
+  } finally {
+    console.error = error;
+    Object.assign(NOTICES, { chat: ofChat, person: ofPerson });
+    await phone.close();
+  }
+});
+
+it("cuts a long notice to what a push holds, with the chat's name in it, and sends none to who may not open the chat", async () => {
+  const chat = await session("灌溉系统每日检查".repeat(6), "Checked.");
+  const phone = await away();
+  const notice = (people: string[]) => pi.server.host.root((ctx) => phone.alerts.notice({ session: chat, people, title: "泵".repeat(80), body: "阀".repeat(200), on: async () => true }, ctx as Ctx), context);
+  try {
+    assert.deepEqual(await notice([ann.person]), { status: "sent", devices: 1, wordless: false, shortened: true });
+    const [{ title, subtitle, body } = {}] = await phone.read();
+    assert.match(String(title), /^泵{50,}$/);
+    assert.match(String(subtitle), /^灌溉系统每日检查灌/);
+    assert.match(String(body), /^阀{20,}…$/);
+    // Eve's phone, once the chat is closed to her.
+    await pi.at(ann, chat, (held, ctx) => (held as unknown as { setPrivate(args: object, ctx: unknown): Promise<unknown> }).setPrivate({ private: true }, ctx));
+    phone.phones.set([{ ...phone.phones.value![0]!, person: eve.person, name: "Eve" }]);
+    phone.registers("osp1.r.p.one");
+      const { chat: ofChat } = NOTICES;
+    NOTICES.chat = [];
+    try {
+      assert.deepEqual(await notice([eve.person]), { status: "failed" });
+    } finally {
+      NOTICES.chat = ofChat;
+    }
+    assert.equal(phone.relay.pushed.length, 1);
+  } finally {
+    await phone.close();
+  }
+});
+
+it("leaves a phone room for other alerts, however many chats send notices", async () => {
+  const chats = await Promise.all(Array.from({ length: 5 }, (_, nth) => session(`Check ${nth}`, "Checked.")));
+  const phone = await away("requests");
+  const notice = (chat: string) => pi.server.host.root((ctx) => phone.alerts.notice({ session: chat, people: [ann.person], title: "Pump down", body: "Look.", on: async () => true }, ctx as Ctx), context);
+  const { chat, person: ofPerson } = NOTICES;
+  try {
+    const all = await Promise.all(chats.map(notice));
+    assert.deepEqual(all.map(({ status }) => status).sort(), ["sent", "sent", "sent", "sent", "too_many"]);
+    const { status, retryAfterSeconds } = all.find((each) => each.status === "too_many") as { status: string; retryAfterSeconds: number };
+    assert.ok(status && retryAfterSeconds > 0 && retryAfterSeconds <= 60);
+    // The phone still has room this minute.
+    await ask("Shall I drain it?");
+    await until("the question", () => phone.relay.pushed.length === 5);
+
+    // Thirty in a day, by the count in the file.
+    NOTICES.chat = [];
+    const file = join(phone.folder, "alerts.json");
+    await phone.restart(() => {
+      const saved = JSON.parse(readFileSync(file, "utf8"));
+      saved.notices[`person:${ann.person}`] = Array.from({ length: 29 }, (_, nth) => Date.now() - (nth + 2) * 40 * 60_000).reverse();
+      writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+    });
+    assert.equal((await notice(chats[0]!)).status, "sent");
+    NOTICES.person = ofPerson.slice(1);
+    const last = await notice(chats[1]!);
+    assert.ok(last.status === "too_many" && last.retryAfterSeconds! > 3_600);
+
+    // Held back by the device's own limit, eight a minute of all: too many as well, not a failure.
+    NOTICES.person = [];
+    const more = [];
+    for (let nth = 0; nth < 9; nth += 1) more.push(await notice(chats[2]!));
+    assert.deepEqual([more[0]!.status, more.at(-1)], ["sent", { status: "too_many" }]);
+  } finally {
+    Object.assign(NOTICES, { chat, person: ofPerson });
+    await phone.close();
   }
 });
 

@@ -152,7 +152,7 @@ it("says of each setting whether it is on and where it is set: here, or in which
 
 it("doesn't show as in effect what a nearer one replaces, or what is disabled here", async () => {
   const [page, all] = [await settings(ann, greenhouse), await settings(ann, greenhouse, "/tools")];
-  assert.deepEqual(linesIn(page, "tools").slice(0, 2), ["Oppi Phone | Off · From Global", "Orchard's coding tools | 3 of 4 on · From Orchard"]);
+  assert.deepEqual(linesIn(page, "tools").slice(0, 3), ["Oppi Notices | Off · From Global", "Oppi Phone | Off · From Global", "Orchard's coding tools | 3 of 4 on · From Orchard"]);
   const names = rowsIn(all, "tools").map(({ title }) => title);
   assert.ok(!names.includes("Coding tools") && !names.includes("Docs"), names.join());
   assert.deepEqual(linesIn(page, "off"), ["Docs | From Global", "Old rules | From Global"]);

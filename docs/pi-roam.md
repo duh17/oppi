@@ -167,7 +167,6 @@ If you made an address for the phone, turn it off where you made it, for example
 An Oppi server has these. Pi Roam with the plugins does not:
 
 - Making and changing saved agents on a page. [The plugin for them](#saved-agents-and-other-chats) reads files you write.
-- Messages an agent sends to your phone by itself. You do get alerts for questions, answers and failed chats.
 - Cost and usage over time.
 - What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/README.md#say-what-is-left-of-the-model-limits).
 - Live streams of the Simulator, a browser or the screen, and Live Activities.

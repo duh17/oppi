@@ -6,12 +6,13 @@ import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { type JsonRecord, localClientLabel, oppiVersion, PhoneRelay, type PhoneToolsLink } from "../core/oppi.js";
+import type { NoticesKind } from "../inbox/notice-kind.ts";
 import { oppiMobile } from "../plugin.ts";
 import { type AppStream, AppStreams, PhoneCapabilities } from "./phones.ts";
 import { placesNow } from "./places.ts";
 import { modelsIn, sessionAt } from "./session.ts";
 import { sendFrame } from "./socket.ts";
-import { ALL_OFF, PHONE_SWITCHES, type PhoneAnswer, PhoneAsk, PhoneKind, type PhoneRequest } from "./tool-kind.ts";
+import { allOff, PHONE_SWITCHES, type PhoneAnswer, PhoneAsk, PhoneKind, type PhoneRequest } from "./tool-kind.ts";
 import { onlyPersonIn, type WhyNot, whyNot } from "./tool-who.ts";
 
 /** The app's own tool behind each action. */
@@ -32,7 +33,7 @@ const refusal = (code: WhyNot): PhoneAnswer => ({ text: REFUSALS[code], value: {
 /** A phone's frame larger than this is not read at all. What the relay takes is smaller still; between them it says so. */
 const FRAME_MAX = 1024 * 1024;
 
-const Switches = oppiMobile.thingValue(PhoneKind, "switches", { ...switchesValue(PHONE_SWITCHES), empty: ALL_OFF });
+const Switches = oppiMobile.thingValue(PhoneKind, "switches", { ...switchesValue(PHONE_SWITCHES), empty: allOff(PHONE_SWITCHES) });
 
 /** One person's open apps. A relay of their own, so no call can reach another person's phone. */
 type Phones = { readonly relay: PhoneRelay; readonly open: Map<AppStream, PhoneToolsLink> };
@@ -73,7 +74,7 @@ export function phoneTool(host: FacetHost<PiRoamPrincipal>): void {
         ask: ({ request, call, senders, model }, ctx) =>
           inTurn(session, async () => {
             ctx.abortSignal?.throwIfAborted();
-            if (!(await isOn(session, ctx))) throw forbidden("Oppi Phone is switched off here.");
+            if (!(await isOn(PhoneKind, "ask", session, ctx))) throw forbidden("Oppi Phone is switched off here.");
             const only = await onlyPersonIn(session, ctx);
             if (only === undefined) return refusal("session_shared");
             const { person } = only;
@@ -143,14 +144,14 @@ function follow(stream: AppStream, { relay, open }: Phones): void {
   });
 }
 
-/** Whether the switch in effect in `session` is on, as its agents hold it. */
-async function isOn(session: SessionId, ctx: Ctx): Promise<boolean> {
-  const { list } = await ctx.get(ThingsList, { workspace: session, kind: PhoneKind.name, from: "" });
+/** Whether the switch of `tool` in effect in `session` is on, as its agents hold it. */
+export async function isOn(Kind: typeof PhoneKind | typeof NoticesKind, tool: string, session: SessionId, ctx: Ctx): Promise<boolean> {
+  const { list } = await ctx.get(ThingsList, { workspace: session, kind: Kind.name, from: "" });
   const nearest = (await until(list, () => true, ctx)).rows.findLast(({ hidden }) => !hidden);
-  const thing = nearest && idOf(PhoneKind, nearest);
+  const thing = nearest && idOf(Kind as typeof PhoneKind, nearest);
   if (thing === undefined) return false;
-  const use = withTicks(await ctx.get(PhoneKind.contract, { workspace: session, thing }), "use");
-  return use !== undefined && !use.disabled.value.includes("ask");
+  const use = withTicks(await ctx.get((Kind as typeof PhoneKind).contract, { workspace: session, thing }), "use");
+  return use !== undefined && !(use.disabled.value as readonly string[]).includes(tool);
 }
 
 /** The most characters of a caller's name the app shows are 80: a long session name must not push the rest out. */

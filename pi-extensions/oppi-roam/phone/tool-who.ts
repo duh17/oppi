@@ -70,6 +70,14 @@ export async function whyNot(session: string, person: PersonId, as: Ctx, senders
   const open = await openTo(session, person, as);
   if (open !== undefined) return open;
   if (senders?.people.some((each) => each !== person)) return "other_sender";
-  for (const from of senders?.sessions ?? []) if ((await openTo(from, person, as)) !== undefined) return "other_sender";
-  return undefined;
+  return (await openToNobodyElse(senders?.sessions ?? [], person, as)) ? undefined : "other_sender";
+}
+
+/** Whether nobody but `person` and their agents can have led to what the agents of `sessions` wrote. */
+export async function areTheirs(sessions: readonly string[], person: PersonId, as: Ctx): Promise<boolean> {
+  return sessions.length === 0 || (await isAlone(as)) || openToNobodyElse(sessions, person, as);
+}
+async function openToNobodyElse(sessions: readonly string[], person: PersonId, as: Ctx): Promise<boolean> {
+  for (const session of sessions) if ((await openTo(session, person, as)) !== undefined) return false;
+  return true;
 }

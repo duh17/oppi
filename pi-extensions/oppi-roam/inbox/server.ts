@@ -13,6 +13,7 @@ import { PairedPhones, PairingNews, PhoneCapabilities, PhoneSide } from "../phon
 import { BASE, oppiMobile } from "../plugin.ts";
 import { Chosen } from "../icons/chosen.ts";
 import { Alerts, PACE } from "./alerts.ts";
+import { notices } from "./notice-server.ts";
 import { askers, AskersOf, composeAskers } from "./askers.ts";
 import { inboxEntry } from "./pages.ts";
 import { markReading } from "./reading.ts";
@@ -56,6 +57,8 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
     askers.now = (request) => told.value(request);
     askers.starts = (...asked) => told.value.starts(...asked);
   });
+
+  notices(host, () => running.alerts);
 
   contribute(host, oppiMobile.id("inbox"), (own) => {
     const icons = own.registry(Chosen);

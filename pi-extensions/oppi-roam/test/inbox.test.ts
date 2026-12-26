@@ -63,9 +63,16 @@ it("says all is caught up before anyone asked", async () => {
 });
 
 it("offers a switch for each kind of alert", async () => {
-  const page = await (await pi.phone(ann)).watch("oppi.inbox", "alerts").until(({ sections }) => sections);
-  assert.deepEqual(rowsOf(page).filter(({ kind }) => kind === "toggle").map(({ id }) => id), ["requests", "sessions"]);
+  const alerts = (await pi.phone(ann)).watch("oppi.inbox", "alerts");
+  const switches = (page: any) => rowsOf(page).filter(({ kind }) => kind === "toggle").map((row) => [row.id, (row as JsonRecord).value]);
+  const page = await alerts.until(({ sections }) => sections);
+  // Notices come once a project's own switch lets agents send any.
+  assert.deepEqual(switches(page), [["requests", false], ["sessions", false], ["notices", true]]);
   assert.match(page.sections[0].footer, /One from a private project says only/);
+  for (const on of [false, true]) {
+    await alerts.act("switch", "notices", { notices: on });
+    await alerts.until((now) => now.sections && switches(now)[2]?.[1] === on);
+  }
 });
 
 it("answers a two-choice question from its own buttons, once, and moves it to History", async () => {

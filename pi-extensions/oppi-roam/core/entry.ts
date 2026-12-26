@@ -35,6 +35,7 @@ export {
 export { deviceKeyThumbprint, DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
 export { MobileRendererRegistry } from "../../../server/src/shared/mobile-renderer.ts";
 export { localClientLabel, PhoneRelay } from "../../../server/src/shared/phone-relay.ts";
+export { fitPushBody } from "../../../server/src/shared/push/envelope.ts";
 export { PushSender } from "../../../server/src/shared/push/push-sender.ts";
 export { checkPushRegistration } from "../../../server/src/shared/push/registration.ts";
 export { parseRelayOrigin } from "../../../server/src/shared/push/relay-origin.ts";

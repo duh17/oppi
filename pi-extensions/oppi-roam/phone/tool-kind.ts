@@ -7,19 +7,25 @@ import { MANAGE, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { oppiMobile } from "../plugin.ts";
 
 export const PHONE_SWITCHES = ["ask"] as const;
-/** The switches that are off before anybody chose: all of them. */
-export const ALL_OFF: ((typeof PHONE_SWITCHES)[number] | typeof MANAGE)[] = [...PHONE_SWITCHES, MANAGE];
+/** The switches of `tools` that are off before anybody chose: all of them. */
+export const allOff = <const N extends string>(tools: readonly [N, ...N[]]): (N | typeof MANAGE)[] => [...tools, MANAGE];
 export const PHONE_NAME = "Oppi Phone";
 
-const switches = toolSwitches(PHONE_SWITCHES, PHONE_NAME);
-/** Turned only by who is Admin at the place: it decides for everybody's sessions there. So does taking a nearer one away. */
-export const PhoneKind = oppiMobile.thing("phone", {
-  ...switches,
-  make: { atLeast: admin },
-  placeAtLeast: admin,
-  ticks: { ...switches.ticks, edit: { ...switches.ticks.edit, atLeast: admin } },
-  seed: { name: PHONE_NAME, input: { disabled: ALL_OFF } },
-});
+/**
+ * A kind of Roam's tool switches, off at first. Turned only by who is Admin at the place: it decides for everybody's
+ * sessions there. So does taking a nearer one away.
+ */
+export function offAtFirst<const N extends string>(tools: readonly [N, ...N[]], name: string) {
+  const switches = toolSwitches(tools, name);
+  return {
+    ...switches,
+    make: { atLeast: admin },
+    placeAtLeast: admin,
+    ticks: { ...switches.ticks, edit: { ...switches.ticks.edit, atLeast: admin } },
+    seed: { name, input: { disabled: allOff(tools) } },
+  } as const;
+}
+export const PhoneKind = oppiMobile.thing("phone", offAtFirst(PHONE_SWITCHES, PHONE_NAME));
 
 const When = str({ min: 1, max: 100 });
 /** What the tool takes, by `action`. The phone checks it all: an id, a date or a range that is wrong is its to refuse. */
