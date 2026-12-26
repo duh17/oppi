@@ -154,6 +154,22 @@ actor TimelineCache {
         )
     }
 
+    /// What a chat's paths name (`NamedPaths`), beside its trace: it goes with it.
+    func loadNamedPaths(sessionId: String, serverId: String) -> [String: NamedPaths.Answer]? {
+        guard !isRemoved(serverId) else { return nil }
+        return load([String: NamedPaths.Answer].self, from: namedPathsPath(sessionId, serverId: serverId))
+    }
+
+    func saveNamedPaths(_ answers: [String: NamedPaths.Answer], sessionId: String, serverId: String) {
+        guard !isRemoved(serverId), deletedTraces[serverId]?.contains(sessionId) != true else { return }
+        ensureTraceServerDir(serverId)
+        save(answers, to: namedPathsPath(sessionId, serverId: serverId))
+    }
+
+    private func namedPathsPath(_ sessionId: String, serverId: String) -> String {
+        "traces/\(serverId)/\(sessionId).paths.json"
+    }
+
     // periphery:ignore - used by chat tests via @testable import
     func removeTrace(_ sessionId: String, serverId: String) {
         try? fileManager.removeItem(at: traceURL(sessionId, serverId: serverId))
@@ -184,6 +200,7 @@ actor TimelineCache {
             guard !keepsTraces else { continue }
             deletedTraces[serverId, default: []].insert(sessionId)
             try? fileManager.removeItem(at: traceURL(sessionId, serverId: serverId))
+            try? fileManager.removeItem(at: root.appending(path: namedPathsPath(sessionId, serverId: serverId)))
         }
     }
 

@@ -19,9 +19,25 @@ struct WrittenPathTests {
             let text: String
             let paths: [String]
         }
+        /// The folders a message names near one of its paths.
+        struct Near: Decodable {
+            let text: String
+            let code: String
+            let folders: [String]
+        }
         let cases: [Case]
         let messages: [Message]
+        let near: [Near]
     }
+
+    /// A server that says nothing of many paths, so each is drawn as a file by its form.
+    private let byForm: NamedPaths = {
+        let names = NamedPaths(cache: TimelineCache(rootURL: .temporaryDirectory.appending(path: "written-paths-\(UUID().uuidString)")))
+        names.server = { _ in NamedPaths.Server(asksMany: false) { _, _, _ in [] } }
+        return names
+    }()
+
+    private func looks(in text: String) -> PathLooks { PathLooks(in: text, names: byForm) }
 
     /// The plugin's tests hold Pi Roam's own reading to the same table.
     @Test func aCodeSpanIsAPathExactlyWhenPiRoamSaysSo() throws {
@@ -35,12 +51,20 @@ struct WrittenPathTests {
         #expect(WrittenPath(String(repeating: "a", count: 4_094) + ".md") == nil)
     }
 
+    @Test func aPathIsLookedForInTheFoldersNamedNearIt() throws {
+        let table = try JSONDecoder().decode(Table.self, from: ProtocolFixtures.data("path-mentions.json"))
+        #expect(!table.near.isEmpty)
+        for item in table.near { #expect(NearFolders(in: item.text).folders(near: item.code) == item.folders, "\(item.text)") }
+    }
+
     /// The plugin finds the same in a message, before it opens a file outside a chat's folders.
     @Test func aMessageLinksThePathsItNames() throws {
         let table = try JSONDecoder().decode(Table.self, from: ProtocolFixtures.data("path-mentions.json"))
         #expect(table.messages.count > 10)
         for message in table.messages {
-            let segments = FlatSegment.build(from: parseCommonMark(message.text), themeID: .dark, workspaceID: "w1")
+            let segments = looks(in: message.text).applied(
+                to: FlatSegment.build(from: parseCommonMark(message.text), themeID: .dark, serverID: "server-a", workspaceID: "w1")
+            )
             var paths: [String] = []
             for segment in segments {
                 switch segment {
@@ -62,10 +86,10 @@ struct WrittenPathTests {
     // MARK: - Drawing
 
     private func text(_ markdown: String, workspaceID: String? = "w1", sourceDirectory: String? = nil) throws -> NSAttributedString {
-        let segments = FlatSegment.build(
+        let segments = looks(in: markdown).applied(to: FlatSegment.build(
             from: parseCommonMark(markdown), themeID: .dark,
             serverID: "server-a", workspaceID: workspaceID, sessionID: "chat", sourceDirectory: sourceDirectory
-        )
+        ))
         guard case .text(let text)? = segments.first else { throw CocoaError(.coderInvalidValue) }
         return NSAttributedString(text)
     }
@@ -138,9 +162,10 @@ struct WrittenPathTests {
     /// A person's message: its paths are links from its own chat, all else as typed.
     @Test func aPersonsMessageLinksItsPathsAlone() throws {
         let origin = MarkdownResourceAccess.Identity(serverID: "server-a", workspaceID: "w1", sessionID: "chat")
-        let pieces = FlatSegment.renderMarkdownPieces(
-            "Read `docs/a.md` and [[b.md]].", defaultTextColor: .label, palette: ThemeID.dark.palette, linkingPathsFrom: origin
-        )
+        let message = "Read `docs/a.md` and [[b.md]]."
+        let pieces = looks(in: message).applied(to: FlatSegment.renderMarkdownPieces(
+            message, defaultTextColor: .label, palette: ThemeID.dark.palette, linkingPathsFrom: origin
+        ))
         guard case .attributed(let drawn)? = pieces.first else { Issue.record("no text"); return }
         #expect(references(in: drawn).map(\.fileCandidatePath) == ["docs/a.md"])
         #expect(drawn.string.contains("[[b.md]]"))
@@ -176,7 +201,9 @@ struct WrittenPathTests {
     ])
     func aFileLeadsWithItsIconFromFiles(markdown: String, path: String) throws {
         let palette = ThemeID.dark.palette
-        let segments = FlatSegment.build(from: parseCommonMark(markdown), themeID: .dark, workspaceID: "w1")
+        let segments = looks(in: markdown).applied(
+            to: FlatSegment.build(from: parseCommonMark(markdown), themeID: .dark, serverID: "server-a", workspaceID: "w1")
+        )
         let drawn: NSAttributedString
         switch segments.first {
         case .text(let text)?: drawn = NSAttributedString(text)
@@ -191,7 +218,9 @@ struct WrittenPathTests {
         let icon = try #require(icons(in: drawn).first)
         #expect(icons(in: drawn).count == 1)
         #expect(icon.index == 0)
-        #expect(icon.icon == FileIconAttachment(icon: .forPath(path), capHeight: AppFont.messageBody.capHeight))
+        let expected = try #require(FileIconAttachment(icon: .forPath(path), capHeight: AppFont.messageBody.capHeight))
+        #expect(icon.icon.image === expected.image)
+        #expect(icon.icon.bounds == expected.bounds)
         #expect(drawn.attribute(.link, at: 0, effectiveRange: nil) == nil)
         #expect(drawn.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
             == drawn.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as? NSParagraphStyle)

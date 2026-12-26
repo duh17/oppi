@@ -44,6 +44,8 @@ enum BookReaderTextAppearance {
 
         mutable.enumerateAttributes(in: fullRange, options: []) { attributes, range, _ in
             let originalFont = attributes[.font] as? UIFont
+            // The closed gap before a path that isn't there.
+            if let originalFont, originalFont.pointSize < 1 { return }
             let role = role(
                 for: originalFont,
                 referencePointSize: referencePointSize,

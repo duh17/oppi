@@ -137,6 +137,10 @@ enum MarkdownInlineRenderer {
                 result.append(NSAttributedString(string: code, attributes: attributes))
             case .link(let children, let destination):
                 let file = MarkdownInlineRenderer.fileLink(for: destination)
+                if let look = file?.look, let url = file?.url, case .code(let code)? = children.first {
+                    appendPath(code, url, look: look, context)
+                    return
+                }
                 if let icon = file?.icon,
                    let attachment = FileIconAttachment(icon: icon, capHeight: (style.faces?.body ?? style.font).capHeight) {
                     // The line's own attributes: a paragraph takes its style from its first character.
@@ -187,6 +191,26 @@ enum MarkdownInlineRenderer {
                     appendText(math.source, context)
                 }
             }
+        }
+
+        /// A path in a code span: the characters are the same in every look, so an answer that comes later moves none.
+        private func appendPath(_ code: String, _ link: URL, look: PathLook, _ context: Context) {
+            let font = style.faces?.body ?? style.font
+            let run = PathRun(
+                link: link, look: look, length: (code as NSString).length, gapFont: font,
+                linkColor: style.linkColor, codeColor: style.codeColor
+            )
+            // The line's own attributes: a paragraph takes its style from its first character.
+            let icon = NSMutableAttributedString(attachment: FileIconAttachment(path: run, capHeight: font.capHeight))
+            icon.append(NSAttributedString(string: FileIconAttachment.gap))
+            let whole = NSRange(location: 0, length: icon.length)
+            icon.addAttributes(attributes(context), range: whole)
+            icon.addAttribute(.font, value: run.font, range: whole)
+            result.append(icon)
+            var words = context
+            words.isLink = look.opens
+            words.url = look.opens ? link : nil
+            append(.code(code), words)
         }
 
         private func appendText(_ text: String, _ context: Context, color: UIColor? = nil) {
@@ -296,6 +320,8 @@ enum MarkdownInlineRenderer {
         let url: URL
         /// Nil for a wiki link without an extension: it may name a session.
         let icon: FileIcon?
+        /// Of a path in a code span.
+        let look: PathLook?
     }
 
     private static let fileLinks = LockedMemo<String, FileLink?>(limit: 2_000)
@@ -307,12 +333,12 @@ enum MarkdownInlineRenderer {
             let path = reference.fileCandidatePath ?? reference.target
             let icon: FileIcon? = if reference.target.hasSuffix("/") {
                 .folder
-            } else if reference.isWrittenPath || !(path as NSString).pathExtension.isEmpty {
+            } else if !(path as NSString).pathExtension.isEmpty {
                 .forPath(path)
             } else {
                 nil
             }
-            return FileLink(url: url, icon: icon)
+            return FileLink(url: url, icon: icon, look: reference.isWrittenPath ? ResourceReferenceURL.look(in: url) : nil)
         }
     }
 }

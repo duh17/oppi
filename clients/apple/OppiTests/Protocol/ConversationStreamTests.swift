@@ -20,11 +20,13 @@ struct ConversationStreamTests {
     private static let previewFrames = ["older_preview"]
     /// Of a chat whose server has things, outside them too.
     private static let thingFrames = ["older_things"]
+    /// Pi Roam's own, with what a message's paths name (`NamedPathsTests`).
+    private static let pathFrames = ["update_paths"]
 
     @Test func everyFixtureMessageDecodes() throws {
         let messages = try fixtureMessages()
         let serverKeys = messages.keys.filter { $0.hasPrefix("server.") }.map { String($0.dropFirst(7)) }
-        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence + Self.previewFrames + Self.thingFrames))
+        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence + Self.previewFrames + Self.thingFrames + Self.pathFrames))
         for key in serverKeys {
             _ = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.\(key)"))
         }

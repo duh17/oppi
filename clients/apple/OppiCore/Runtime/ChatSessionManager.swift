@@ -1925,6 +1925,7 @@ final class ChatSessionManager {
         guard let conversationStream else { return }
         let isSnapshot = if case .snapshot = frame { true } else { false }
         let wasRunning = conversationStream.isRunning
+        effectsStatePort.entriesCame(frame.entries, sessionId: sessionId)
         let outcome = conversationStream.receive(
             frame,
             into: reducer,

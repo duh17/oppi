@@ -139,9 +139,16 @@ final class FullScreenMarkdownSegmentCell: UICollectionViewCell, UITextViewDeleg
                 usdzView.resumeLoadingIfNeeded()
             }
         }
+        showPaths()
         stackView.invalidateIntrinsicContentSize()
         contentView.invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    /// The segment was built, or parked, before the answers that came since.
+    private func showPaths() {
+        NamedPaths.shared.shows(self)
+        linkPaths(by: NamedPaths.shared.look)
     }
 
     func setVideoPlaybackVisible(_ visible: Bool) {
@@ -221,6 +228,7 @@ final class FullScreenMarkdownSegmentCell: UICollectionViewCell, UITextViewDeleg
             sourceLineRanges: [sourceLineRange],
             hasUnclosedCodeFence: hasUnclosedCodeFence
         )
+        if !config.isStreaming { showPaths() }
         stackView.invalidateIntrinsicContentSize()
         contentView.invalidateIntrinsicContentSize()
         setNeedsLayout()
@@ -340,5 +348,11 @@ final class FullScreenMarkdownSegmentCell: UICollectionViewCell, UITextViewDeleg
             menuConfigurationFor: textItem,
             defaultMenu: defaultMenu
         ) ?? UITextItem.MenuConfiguration(menu: defaultMenu)
+    }
+}
+
+extension FullScreenMarkdownSegmentCell: PathShowing {
+    func linkPaths(by look: (ResourceReference) -> PathLook) {
+        linkPathsBelow(by: look)
     }
 }

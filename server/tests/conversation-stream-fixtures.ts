@@ -593,6 +593,31 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
       ],
     },
   },
+  // Pi Roam alone: what the paths in a message name (`capabilities.namedPaths` 2).
+  update_paths: {
+    type: "update",
+    conversationId: 3,
+    entries: [
+      {
+        id: 14,
+        kind: "pi.assistant",
+        model: [
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "text",
+                text: "`README.md:2` names `docs/` and `~/Documents/plan.md`, and `JSON.stringify` writes `gone.md`.",
+              },
+            ],
+            stopReason: "stop",
+            timestamp: 1_791_650_004_000,
+          },
+        ],
+        paths: { "README.md": "file", "docs/": "directory", "~/Documents/plan.md": "unseen" },
+      },
+    ],
+  },
   update_partial: {
     type: "update",
     conversationId: 3,

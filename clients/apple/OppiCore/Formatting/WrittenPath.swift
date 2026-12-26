@@ -161,3 +161,70 @@ struct WrittenPath: Equatable, Sendable {
         }
     }
 }
+
+/// The code spans of a message as written, to say which folders it names near a path: an agent names a folder once, then
+/// its files by name alone (`/tmp/shots/`, then `a.png`). As Pi Roam's page finds them (`foldersNear` in its
+/// `transcript/answer-mentions.ts`).
+struct NearFolders {
+    /// The most folders one path is tried in.
+    static let limit = 3
+
+    /// Each code span on one line, in order, with where it starts.
+    let spans: [(code: String, start: Int)]
+    private let folders: [(folder: String, code: String, start: Int)]
+    /// Where each code span is first.
+    private let starts: [String: Int]
+
+    init(in text: String) {
+        let units = Array(text.utf16)
+        let (tick, newline) = (UInt16(UInt8(ascii: "`")), UInt16(UInt8(ascii: "\n")))
+        var spans: [(code: String, start: Int)] = []
+        var at = 0
+        while let open = units[at...].firstIndex(of: tick) {
+            let start = open + 1
+            let end = units[start...].firstIndex { $0 == tick || $0 == newline }
+            guard let end, end > start, units[end] == tick else {
+                at = start
+                continue
+            }
+            spans.append((String(decoding: units[start ..< end], as: UTF16.self), open))
+            at = end + 1
+        }
+        self.spans = spans
+        starts = Dictionary(spans.map { ($0.code, $0.start) }) { first, _ in first }
+        folders = spans.compactMap { code, start in
+            guard let path = WrittenPath(code)?.path, let last = path.lastIndex(where: { $0 == "/" || $0 == "\\" }) else { return nil }
+            return (String(path[...last]), code, start)
+        }
+    }
+
+    /// The folders named near code span `code`, nearest first.
+    func folders(near code: String) -> [String] {
+        let at = starts[code] ?? -1
+        var after = folders.firstIndex { $0.start >= at } ?? folders.count
+        var before = after - 1
+        var near: [String] = []
+        while near.count < Self.limit, before >= 0 || after < folders.count {
+            // Of two as near, the one before it.
+            let takesBefore = before >= 0
+                && (after == folders.count || at - folders[before].start <= folders[after].start - at)
+            let other = folders[takesBefore ? before : after]
+            if takesBefore { before -= 1 } else { after += 1 }
+            if other.code != code, !near.contains(other.folder) { near.append(other.folder) }
+        }
+        return near
+    }
+}
+
+/// How a path in a code span is drawn (`NamedPaths`): only what the server found is a link.
+enum PathLook: String, Sendable {
+    /// Plain code: nothing is there, or nobody knows yet.
+    case plain
+    /// Found after its row was laid out: a link, without the icon that would move the words after it.
+    case link
+    case file
+    case directory
+
+    var hasIcon: Bool { self == .file || self == .directory }
+    var opens: Bool { self != .plain }
+}

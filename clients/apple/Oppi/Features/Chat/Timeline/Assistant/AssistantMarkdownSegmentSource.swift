@@ -659,6 +659,12 @@ final class AssistantMarkdownSegmentSource {
         config: AssistantMarkdownContentView.Configuration
     ) -> [FlatSegment] {
         var segments = segments
+        // Plain code while it grows.
+        if !config.isStreaming {
+            segments = PathLooks(
+                in: config.content, isReader: config.renderingMode == .staticReader, isStill: config.renderingMode == .export
+            ).applied(to: segments)
+        }
         if let preferences = config.readerPreferences,
            preferences != FullScreenReaderContentFamily.markdown.defaultPreferences {
             func restyled(_ segment: FlatSegment) -> FlatSegment {

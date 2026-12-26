@@ -3,7 +3,7 @@
 import { type Ctx, reportError, uuidv7, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
-import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
+import { activeEntries, ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
 import type { LocalMachine } from "./browse.ts";
 import { chatFolders, messageParts, slashCommands } from "./composer.ts";
 import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readPromptContext, sharingRefusal } from "../core/oppi.js";
@@ -23,6 +23,7 @@ import { opened, tellOpened } from "./opened.ts";
 import { tellPins } from "./pins.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionReader, sessionView } from "./places.ts";
 import { type Plugins, SenderNames } from "./plugin-senders.ts";
+import { SaidPaths } from "./said-paths.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
 import { askedThings, type ChatThings, thingMentions } from "./things.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
@@ -307,6 +308,7 @@ export class Chat {
   readonly #projector: Projector;
   readonly #things: ChatThings | undefined;
   readonly #stream: ChatStream;
+  readonly #paths: SaidPaths;
   readonly #settled: Settled;
   #view: View;
   #running: boolean;
@@ -365,11 +367,13 @@ export class Chat {
       plugins?.things,
     );
     this.#things = plugins?.things;
+    this.#paths = SaidPaths.of(ctx, open.id, local);
+    this.#paths.begin(activeEntries(view).entries.map((entry) => this.#projector.entry(entry)));
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
       reportError("oppi.mobile: updating a chat", error, ctx);
       void this.close();
       onLost();
-    });
+    }, this.#paths);
   }
 
   static async open(
@@ -445,6 +449,7 @@ export class Chat {
     this.#closed = true;
     this.#stopModels.abort();
     this.#stream.detach();
+    this.#paths.close();
     this.cards?.stop();
     await this.stop();
   }
@@ -570,6 +575,7 @@ export class Chat {
         const asked = parsed.message.conversationId;
         if (asked !== undefined && asked !== Number(this.#open.conversation)) throw new Error("Only this conversation streams here.");
         this.#stream.attach(parsed.message);
+        await this.#stream.sent();
         return undefined;
       }
       case "detach":
@@ -722,7 +728,7 @@ export class Chat {
       return entries.map((entry) => this.#projector.entry(entry, previewBytes));
     };
     const { entries, more } = await historyPage(this.#open.feed, frame, { longest: previewBytes === undefined ? READ : PAGE_MAX, show }, this.#ctx);
-    this.#send({ type, conversationId: Number(this.#open.conversation), entries, [type === "older" ? "hasOlder" : "hasNewer"]: more });
+    await this.#stream.send({ type, conversationId: Number(this.#open.conversation), entries, [type === "older" ? "hasOlder" : "hasNewer"]: more });
     void this.#stream.named(entries);
     return undefined;
   }

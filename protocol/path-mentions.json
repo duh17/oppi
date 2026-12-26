@@ -87,5 +87,12 @@
     {"text": "`/x/over\ntwo.md` and `/x/one.md`", "paths": ["/x/one.md"]},
     {"text": "See `file:///x/my%20plan.md`.", "paths": ["/x/my plan.md"]},
     {"text": "/x/plan.md and `cat /x/plan.md`", "paths": []}
+  ],
+  "near": [
+    {"text": "In `/tmp/shots/` are `a.png` and `docs/plan.md`.", "code": "a.png", "folders": ["docs/", "/tmp/shots/"]},
+    {"text": "`web/x.ts:3`, `y.ts`, `docs/z.md`, `src/`, `web/` and `y.ts`", "code": "y.ts", "folders": ["docs/", "web/", "src/"]},
+    {"text": "`one/`, `two/`, `three/`, `four/a.ts` then `b.ts`", "code": "b.ts", "folders": ["four/", "three/", "two/"]},
+    {"text": "`a/b.ts` beside `c.ts` and `d.ts`", "code": "a/b.ts", "folders": []},
+    {"text": "`git status` in `origin/main` and `x.md`", "code": "x.md", "folders": []}
   ]
 }

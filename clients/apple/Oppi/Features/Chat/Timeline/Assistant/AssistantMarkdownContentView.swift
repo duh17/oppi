@@ -492,6 +492,7 @@ final class AssistantMarkdownContentView: UIView {
             streamingTextEdit: segmentSource.lastStreamingTextEdit
         )
 
+        NamedPaths.shared.shows(self)
         stackView.invalidateIntrinsicContentSize()
         invalidateIntrinsicContentSize()
         // A finished message reads its charts and tables together, with one
@@ -597,7 +598,8 @@ enum MarkdownLinkInteractionSupport {
                 lineAnchor: reference.lineAnchor,
                 headingAnchor: reference.headingAnchor,
                 visibleLabel: reference.visibleLabel,
-                isWrittenPath: reference.isWrittenPath
+                isWrittenPath: reference.isWrittenPath,
+                nearFolders: reference.nearFolders
             )
             if routesFileReferencesThroughSession, !pinned.isWrittenFolder,
                SessionOriginLinkedFileRouting.routesThroughSessionRaw(
@@ -743,6 +745,13 @@ enum MarkdownLinkInteractionSupport {
 }
 
 extension AssistantMarkdownContentView: VegaLiteSelectionScope {}
+
+extension AssistantMarkdownContentView: PathShowing {
+    func linkPaths(by look: (ResourceReference) -> PathLook) {
+        // One that grows is plain code until its end.
+        if currentConfig?.isStreaming == false { linkPathsBelow(by: look) }
+    }
+}
 
 extension AssistantMarkdownContentView: LiveDocumentHost {
     /// "Load live data" in one of the message's blocks: the document host above

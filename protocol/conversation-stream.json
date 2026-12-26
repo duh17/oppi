@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 32
+    "messageCount": 33
   },
   "messages": {
     "server.snapshot": {
@@ -434,6 +434,34 @@
           ]
         ]
       }
+    },
+    "server.update_paths": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 14,
+          "kind": "pi.assistant",
+          "model": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "`README.md:2` names `docs/` and `~/Documents/plan.md`, and `JSON.stringify` writes `gone.md`."
+                }
+              ],
+              "stopReason": "stop",
+              "timestamp": 1791650004000
+            }
+          ],
+          "paths": {
+            "README.md": "file",
+            "docs/": "directory",
+            "~/Documents/plan.md": "unseen"
+          }
+        }
+      ]
     },
     "server.update_partial": {
       "type": "update",

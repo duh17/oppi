@@ -1,6 +1,8 @@
-// What a path written in a chat names (`GET /workspaces/:workspace/named-path`): asked only when the person taps one. In
-// Pi Roam's order (its `plugins/files/file-path.ts`), so a tap here and a press on its page open the same: the path where
-// the chat works, `~` in that computer's home, then what ends in it below that folder; a full path is never searched.
+// What a path written in a chat names: one that the person taps (`GET /workspaces/:workspace/named-path`), and many at once,
+// so that the app marks only those that name something (`POST /workspaces/:workspace/named-paths`). In Pi Roam's order (its
+// `plugins/files/file-path.ts`), so a tap here and a press on its page open the same: the path where the chat works, `~` in
+// that computer's home, then in the folders its answer names near it, then what ends in it below the chat's folder; a full
+// path is never searched.
 //
 // Inside the chat's folder or its project's, the app opens what it names as any file there. One file outside both is read
 // only where a message of the chat names it (`readNamed`), which this plugin looks up itself before it asks the computer:
@@ -19,7 +21,7 @@ import { READ } from "./history.ts";
 import { allowed, openSession, parseChatId, sessionAt } from "./session.ts";
 
 /** The longest path there is, as Pi Roam's mentions have it. */
-const PATH_MAX = 4096;
+export const PATH_MAX = 4096;
 /** The most `Files.search` takes. */
 const QUERY_MAX = 200;
 /** How far back a chat is looked through for the message that names a file. */
@@ -73,12 +75,15 @@ export function writtenPath(code: string): string | undefined {
   }
 }
 
-/** Whether `text` names file `path` in backticks, as `place` places what is written there. */
-export function namesPath(text: string, path: string, place: (written: string) => string | undefined): boolean {
+/** The same without a parser, in one pass over `text`: also those in a block of code or a link, and none in two backticks. */
+export const quickSpans = (text: string): string[] => Array.from(text.matchAll(/`([^`\n]+)`/g), ({ 1: code = "" }) => code);
+
+/** Whether `text` names file `path` in backticks, as `place` places what is written there. `spans`: how its code spans are read. */
+export function namesPath(text: string, path: string, place: (written: string) => string | undefined, spans = codeSpans): boolean {
   // All of Pi Roam waits while one is parsed, and most messages can't name it.
   if (text.length > TEXT_MAX || !text.includes("`") || !(text.includes(lastName(path)) || text.includes("file://"))) return false;
   try {
-    return codeSpans(text).some((code) => {
+    return spans(text).some((code) => {
       const written = writtenPath(code);
       return written !== undefined && place(written) === path;
     });
@@ -140,7 +145,7 @@ export class Said {
   };
 
   /** Whether one of them names `path`; false after `ms`, when nobody waits for it any more. */
-  async names(read: Page, path: string, place: (written: string) => string | undefined, ms: number): Promise<boolean> {
+  async names(read: Page, path: string, place: (written: string) => string | undefined, ms: number, spans = codeSpans): Promise<boolean> {
     const end = Date.now() + ms;
     const name = lastName(path);
     const isIn = async (texts: readonly string[], from: number): Promise<boolean | undefined> => {
@@ -149,7 +154,7 @@ export class Said {
         const mayBe = text.includes(name) || text.includes("file://");
         if (mayBe || at % READ === 0) await nextTurn();
         if (Date.now() > end) return undefined;
-        if (mayBe && namesPath(text, path, place)) return true;
+        if (mayBe && namesPath(text, path, place, spans)) return true;
       }
       return false;
     };
@@ -195,12 +200,15 @@ function saidOf(chat: string): Said {
 const known = new Set<string>();
 const KNOWN_MAX = 200;
 
-/** Whether a message of chat `chat`, which this person must be allowed to read, names `path`. */
-async function chatNames(ctx: Ctx, chat: string, path: string, place: (written: string) => string | undefined): Promise<boolean> {
+/**
+ * Whether a message of chat `chat`, which this person must be allowed to read, names `path`. `isQuick`: for what nobody
+ * tapped, which must cost next to nothing whatever the messages hold. It opens no file.
+ */
+async function chatNames(ctx: Ctx, chat: string, path: string, place: (written: string) => string | undefined, isQuick = false): Promise<boolean> {
   const read = allowed(withTicks((await openSession(ctx, chat)).feed, "read"), "read it");
-  const key = `${chat}\n${path}`;
+  const key = `${chat}\n${isQuick}\n${path}`;
   if (known.has(key)) return true;
-  if (!(await saidOf(chat).names((bounds) => read.entries(bounds, ctx), path, place, ANSWER_MS))) return false;
+  if (!(await saidOf(chat).names((bounds) => read.entries(bounds, ctx), path, place, ANSWER_MS, isQuick ? quickSpans : codeSpans))) return false;
   for (const oldest of known) if (known.size >= KNOWN_MAX) known.delete(oldest);
   known.add(key);
   return true;
@@ -249,10 +257,29 @@ async function openNamed(ctx: Ctx, chat: string, path: string, local: LocalMachi
 
 /** What a tap found: a file or folder in one of the two folders, or with a full `path` one file outside them, to be read as the chat's. */
 type Named = { readonly origin: "session" | "workspace"; readonly path: string; readonly kind: "file" | "directory" };
-/** `outside`: it is there, but outside the folders and not to be opened here. `partial`: the search was cut short. */
-type Answer = { readonly matches: readonly Named[]; readonly outside?: true; readonly partial?: true };
+/** `outside`: it is there, but outside the folders and not to be opened here. `partial`: the search was cut short. `unseen`: only a tap looks there. */
+type Answer = { readonly matches: readonly Named[]; readonly outside?: true; readonly partial?: true; readonly unseen?: true };
 const NOTHING: Answer = { matches: [] };
 const OUTSIDE: Answer = { matches: [], outside: true };
+const UNSEEN: Answer = { matches: [], unseen: true };
+
+/** What macOS asks about before Pi may read it, in the home folder. */
+const GUARDED = ["Documents", "Desktop", "Downloads", "Pictures", "Library/Mobile Documents", "Library/CloudStorage"];
+/** Other disks, and macOS's other names for every place. */
+const ELSEWHERE = /^\/(?:volumes|system\/volumes|\.nofollow|\.resolve|\.vol)(?:\/|$)/;
+/**
+ * Whether full path `path`, outside the chat's `folders`, is where looking may bring up macOS's question on the computer,
+ * or wake another disk: only a tap does that. Also below a folder that holds such a place, as the home folder does.
+ */
+export function isGuarded(home: string, folders: readonly string[], path: string): boolean {
+  const plain = (each: string) => each.normalize("NFC").toLowerCase();
+  const isIn = (folder: string, each: string) => each === folder || each.startsWith(`${folder}/`);
+  const asked = plain(path);
+  const own = folders.map(plain).filter((folder) => isIn(folder, asked));
+  if (ELSEWHERE.test(asked)) return !own.some((folder) => ELSEWHERE.test(folder));
+  const place = GUARDED.map((name) => plain(`${home}/${name}`)).find((each) => isIn(each, asked));
+  return place !== undefined && !own.some((folder) => isIn(place, folder));
+}
 
 const kindOf = ({ kind }: FileEntry): Named["kind"] => (kind === "directory" ? "directory" : "file");
 const endsIn = (names: readonly string[], tail: readonly string[]) => tail.length > 0 && tail.length <= names.length && tail.every((name, at) => names[names.length - tail.length + at] === name);
@@ -277,49 +304,88 @@ async function endingIn(opened: OpenedRoot, origin: Named["origin"], written: st
   return { matches: matches.flat(), ...(found.partial ? { partial: true } : {}) };
 }
 
-async function namedBy(ctx: Ctx, place: WorkspaceId, chat: string | undefined, written: string, local: LocalMachine): Promise<Answer> {
-  const root = chat ? await resolveSessionRoot(ctx, chat) : await resolveProjectRoot(ctx, place);
+/** A path as written, and the folders its answer names near it, nearest first: the agent named a folder once, then its files by name alone. */
+export type Asked = { readonly path: string; readonly folders: readonly string[]; /** An answer of the chat, which is being sent, names it. */ readonly isNamed?: true };
+/** The most folders one path is tried in, as Pi Roam's page has it. */
+export const NEAR_MAX = 3;
+
+/**
+ * Runs `work` with what says what a path names where chat `chat` works, or without one in project `place`. The folder,
+ * the home and the project are looked up once for all it asks, and each path is searched for once. `isTapped`: a person
+ * asks for this one path; else nothing is read that takes long, and nowhere it might be noticed on the computer.
+ */
+async function naming<T>(ctx: Ctx, place: WorkspaceId | undefined, chat: string | undefined, local: LocalMachine, isTapped: boolean, work: (names: (asked: Asked) => Promise<Answer>) => Promise<T>): Promise<T> {
+  const root = chat ? await resolveSessionRoot(ctx, chat) : await resolveProjectRoot(ctx, place as WorkspaceId);
   const opened = await openRoot(ctx, root, local);
   try {
     const home = await homeOf(opened, ctx);
-    const full = placedPath(home, root.folder, written);
-    if (full === undefined) return NOTHING;
-    if (opened.isRefused(full)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-    const isNamed = async () => chat !== undefined && (await chatNames(ctx, chat, full, (each) => placedPath(home, root.folder, each)));
-    const isInChat = [root.folder, opened.placedRoot].some((folder) => pathBelow(folder, full) !== undefined);
+    const placed = (written: string) => placedPath(home, root.folder, written);
     let project: ReturnType<typeof projectFolder> | undefined;
+    const projectNow = async () => (chat ? await (project ??= projectFolder(ctx, chat, root.machine, local)) : undefined);
     const inProject = async (path: string) => {
-      const folder = chat && (await (project ??= projectFolder(ctx, chat, root.machine, local)));
+      const folder = await projectNow();
       return folder ? pathBelow(folder, path) : undefined;
     };
-    // Before the computer is asked: no answer may tell whether there is something nobody named.
-    if (!isInChat && !(await inProject(full)) && !(await isNamed())) return OUTSIDE;
-    const miss = async () => (isFullPath(written) || FROM_HOME.test(written) ? NOTHING : await endingIn(opened, root.kind, written, home, ctx));
-    let info: FileEntry;
-    try {
-      info = await opened.files.info({ path: full }, ctx);
-    } catch (error) {
-      const key = messageKeyOf(error);
-      if (key === "unreachable") throw error;
-      if (key === "notFound" || key === "notFolder" || !(await isNamed())) return await miss();
-      if (key === "outsideFolders") return OUTSIDE;
-      throw error;
-    }
-    const kind = kindOf(info);
-    const within = pathBelow(opened.placedRoot, info.path);
-    const ofProject = within ? undefined : await inProject(info.path);
-    // A link in the folders that leads out of them: that something is there says only what a message names.
-    if (!within && !ofProject && !(await isNamed())) return await miss();
-    if (opened.isRefused(info.path)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-    if (within) return { matches: [{ origin: root.kind, path: within.join("/"), kind }] };
-    if (ofProject) return { matches: [{ origin: "workspace", path: ofProject.join("/"), kind }] };
-    if (kind !== "file") return OUTSIDE;
-    if (secretOutside(full, info)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-    return { matches: [{ origin: "session", path: full, kind }] };
+    /** What is at `full`; undefined where nothing is, as far as this person may know. `how`: put together from a folder named near it, or named by the message itself. */
+    const at = async (full: string, how?: "near" | "named"): Promise<Answer | undefined> => {
+      if (opened.isRefused(full)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+      const isNamed = async () => chat !== undefined && (how === "named" || (await chatNames(ctx, chat, full, placed, !isTapped)));
+      const isInChat = [root.folder, opened.placedRoot].some((folder) => pathBelow(folder, full) !== undefined);
+      // Before the computer is asked: no answer may tell whether there is something nobody named.
+      const isOutside = !isInChat && !(await inProject(full));
+      if (!isTapped) {
+        if (isOutside && how === "near") return OUTSIDE;
+        const folders = [root.folder, opened.placedRoot, isInChat ? undefined : await projectNow()].filter((folder) => folder !== undefined);
+        if (isGuarded(home, folders, full)) return how === "near" ? OUTSIDE : UNSEEN;
+      }
+      if (isOutside && !(await isNamed())) return OUTSIDE;
+      let info: FileEntry;
+      try {
+        info = await opened.files.info({ path: full }, ctx);
+      } catch (error) {
+        const key = messageKeyOf(error);
+        if (key === "unreachable") throw error;
+        if (key === "notFound" || key === "notFolder" || !(await isNamed())) return undefined;
+        if (key === "outsideFolders") return OUTSIDE;
+        throw error;
+      }
+      const kind = kindOf(info);
+      const within = pathBelow(opened.placedRoot, info.path);
+      const ofProject = within ? undefined : await inProject(info.path);
+      // A link in the folders that leads out of them: that something is there says only what a message names.
+      if (!within && !ofProject && !(await isNamed())) return undefined;
+      if (opened.isRefused(info.path)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+      if (within) return { matches: [{ origin: root.kind, path: within.join("/"), kind }] };
+      if (ofProject) return { matches: [{ origin: "workspace", path: ofProject.join("/"), kind }] };
+      if (kind !== "file") return OUTSIDE;
+      if (secretOutside(full, info)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+      return { matches: [{ origin: "session", path: full, kind }] };
+    };
+    const searches = new Map<string, Promise<Answer>>();
+    return await work(async ({ path: written, folders, isNamed }) => {
+      const full = placed(written);
+      if (full === undefined) return NOTHING;
+      const there = await at(full, isNamed && "named");
+      if (there?.matches.length) return there;
+      if (isFullPath(written) || FROM_HOME.test(written)) return there ?? NOTHING;
+      const bases = folders.slice(0, NEAR_MAX).map(placed);
+      const near = await Promise.all(
+        [...new Set(bases.map((base) => base && placedPath(home, base, written)))].map((each) => (each === undefined || each === full ? undefined : at(each, "near").catch(notRefused))),
+      );
+      const found = near.find((answer) => answer?.matches.length) ?? there;
+      if (found) return found;
+      const search = searches.get(written) ?? endingIn(opened, root.kind, written, home, ctx);
+      searches.set(written, search);
+      return search;
+    });
   } finally {
     opened.release();
   }
 }
+/** A file nobody asked for by its place isn't refused, it isn't offered. */
+const notRefused = (error: unknown): undefined => {
+  if (!(error instanceof BrowseFailure && error.status === 403)) throw error;
+};
 
 /** Where the folder of chat `chat`'s project really is; undefined when that is another computer than `machine`, or none this person may open. */
 async function projectFolder(ctx: Ctx, chat: string, machine: string, local: LocalMachine): Promise<string | undefined> {
@@ -361,13 +427,66 @@ export async function readNamed(request: HttpRequest, port: number, ctx: Ctx, lo
   }
 }
 
-/** `GET /workspaces/:workspace/named-path?path=&sessionId=`: `Answer`, as the person. Without a chat, a path is one of the project's document. */
+const isPath = (written: unknown): written is string => typeof written === "string" && written !== "" && written.length <= PATH_MAX && !written.includes("\0");
+
+/**
+ * `GET /workspaces/:workspace/named-path?path=&near=&sessionId=`: `Answer`, as the person. Without a chat, a path is one of
+ * the project's document. `near`: each a folder named near it.
+ */
 export async function namedPath(request: HttpRequest, ctx: Ctx, place: WorkspaceId, local: LocalMachine): Promise<HttpResponse> {
   try {
-    const written = request.query.get("path") ?? "";
-    if (written === "" || written.length > PATH_MAX || written.includes("\0")) throw new BrowseFailure(400, "path parameter required");
-    return { kind: "json", value: (await inTime(namedBy(ctx, place, request.query.get("sessionId") || undefined, written, local), ANSWER_MS, ctx)) as never };
+    const path = request.query.get("path");
+    if (!isPath(path)) throw new BrowseFailure(400, "path parameter required");
+    const asked = { path, folders: request.query.getAll("near").filter(isPath) };
+    return { kind: "json", value: (await inTime(naming(ctx, place, request.query.get("sessionId") || undefined, local, true, (names) => names(asked)), ANSWER_MS, ctx)) as never };
   } catch (error) {
     return failureResponse(error);
   }
 }
+
+/** The most paths one request asks for. */
+export const MANY_MAX = 200;
+/** How long it looks: whoever reads the chat waits for nothing, but the computer shouldn't work on for nobody. */
+const MANY_MS = 5000;
+/** How many paths it looks for at once: 73 of a chat took a median of 53 ms so and 90 by four, and Pi Roam's loop no longer. */
+const AT_ONCE = 16;
+/** `none`: nothing the person may open here, whatever the reason. `unseen`: only a tap looks there (`isGuarded`). `unknown`: not looked for to the end, so ask again. */
+export type Kind = Named["kind"] | "none" | "unseen" | "unknown";
+
+/**
+ * `POST /workspaces/:workspace/named-paths` with `{ sessionId?, paths: [{ path, near? }] }`: whether each names something, by
+ * the rule of `namedPath`, as `{ kinds }` in the order asked. For an app that marks only what is there.
+ */
+export async function namedPaths(request: HttpRequest, ctx: Ctx, place: WorkspaceId, local: LocalMachine, ms = MANY_MS): Promise<HttpResponse> {
+  try {
+    const { sessionId, paths } = ((await request.json()) ?? {}) as JsonRecord;
+    const isAsked = (each: JsonRecord | null) => isPath(each?.path) && (each.near === undefined || (Array.isArray(each.near) && each.near.every(isPath)));
+    if (!Array.isArray(paths) || paths.length > MANY_MAX || !paths.every(isAsked)) throw new BrowseFailure(400, `paths: at most ${MANY_MAX}, each with its path`);
+    const asked = (paths as { path: string; near?: string[] }[]).map(({ path, near = [] }) => ({ path, folders: near }));
+    const kinds = asked.map((): Kind => "unknown");
+    await lookFor(ctx, place, typeof sessionId === "string" && sessionId ? sessionId : undefined, asked, kinds, local, ms);
+    return { kind: "json", value: { kinds: [...kinds] } as never };
+  } catch (error) {
+    return failureResponse(error);
+  }
+}
+/** Puts what each of `asked` names in `kinds`, by the rule of `namedPath` and in their order, for `ms` at most. */
+export async function lookFor(ctx: Ctx, place: WorkspaceId | undefined, chat: string | undefined, asked: readonly Asked[], kinds: Kind[], local: LocalMachine, ms: number): Promise<void> {
+  const looked = naming(ctx, place, chat, local, false, async (names) => {
+    const end = Date.now() + ms;
+    const left = asked.entries();
+    const look = async () => {
+      for (const [index, each] of left) {
+        if (Date.now() > end) return;
+        kinds[index] = await names(each).then(kindIn, failedKind);
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, look));
+  });
+  // A folder that can't be opened at all is said as for one path.
+  await inTime(looked, ms, ctx).catch((error: unknown) => {
+    if (!(error instanceof BrowseFailure && error.message === NO_ANSWER)) throw error;
+  });
+}
+const kindIn = ({ matches: [first], unseen }: Answer): Kind => first?.kind ?? (unseen ? "unseen" : "none");
+const failedKind = (error: unknown): Kind => (error instanceof BrowseFailure && error.status === 403 ? "none" : "unknown");

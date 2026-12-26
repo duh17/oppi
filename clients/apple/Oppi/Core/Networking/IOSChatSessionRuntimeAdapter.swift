@@ -26,6 +26,9 @@ final class IOSChatSessionRuntimeAdapter:
     func loadCachedTrace(sessionId: String) async -> ChatSessionCachedTrace? {
         guard let serverId = connection?.currentServerId ?? sessionStore?.activeServerId else { return nil }
         let cached = await TimelineCache.shared.loadTrace(sessionId, serverId: serverId)
+        if let workspaceId = sessionStore?.session(id: sessionId)?.workspaceId {
+            await NamedPaths.shared.load(serverID: serverId, workspaceID: workspaceId, sessionID: sessionId)
+        }
         return cached.map {
             ChatSessionCachedTrace(
                 eventCount: $0.eventCount,
@@ -34,6 +37,21 @@ final class IOSChatSessionRuntimeAdapter:
                 page: $0.page
             )
         }
+    }
+
+    /// The answers of a page that was loaded: what they name is asked before their rows come into sight.
+    func answersLoaded(_ texts: [String], sessionId: String) {
+        guard let serverId = connection?.currentServerId,
+              let workspaceId = sessionStore?.session(id: sessionId)?.workspaceId else { return }
+        for text in texts.reversed() {
+            NamedPaths.shared.ask(in: text, serverID: serverId, workspaceID: workspaceId, sessionID: sessionId)
+        }
+    }
+
+    func entriesCame(_ entries: [ConversationEntryView], sessionId: String) {
+        guard connection?.serverCapabilities?.namedPaths?.version ?? 0 >= 2, let serverId = connection?.currentServerId,
+              let workspaceId = sessionStore?.session(id: sessionId)?.workspaceId else { return }
+        NamedPaths.shared.learn(from: entries, serverID: serverId, workspaceID: workspaceId, sessionID: sessionId)
     }
 
     func saveCachedTrace(

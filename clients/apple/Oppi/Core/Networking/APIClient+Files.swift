@@ -164,16 +164,27 @@ extension APIClient {
     }
 
     /// What `path`, as written in chat `sessionId` (without: in a document of the workspace), names on the server
-    /// (`capabilities.namedPaths`).
-    func namedPath(_ path: String, workspaceId: String, sessionId: String?) async throws -> NamedPathAnswer {
+    /// (`capabilities.namedPaths`). `near`: the folders its message names near it.
+    func namedPath(_ path: String, near: [String] = [], workspaceId: String, sessionId: String?) async throws -> NamedPathAnswer {
         try await get(
             url: makeURL(
                 pathSegments: ["workspaces", workspaceId, "named-path"],
-                queryItems: [URLQueryItem(name: "path", value: path)]
+                queryItems: [URLQueryItem(name: "path", value: path)] + near.map { URLQueryItem(name: "near", value: $0) }
                     + (sessionId.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "sessionId", value: $0)] } ?? [])
             ),
             as: NamedPathAnswer.self
         )
+    }
+
+    /// Whether each of `paths` names something the person may open, in their order (`capabilities.namedPaths` 2):
+    /// `file`, `directory`, `none`, or `unknown` for one the server didn't get to.
+    func namedPaths(_ paths: [NamedPaths.Question], workspaceId: String, sessionId: String?) async throws -> [String] {
+        struct Asked: Encodable { let sessionId: String?, paths: [NamedPaths.Question] }
+        struct Answer: Decodable { let kinds: [String] }
+        let workspace = workspaceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? workspaceId
+        return try await post(
+            "/workspaces/\(workspace)/named-paths", body: Asked(sessionId: sessionId, paths: paths), as: Answer.self
+        ).kinds
     }
 
     /// List entries in the connected server's home directory, one page at a

@@ -253,6 +253,15 @@ struct MarkdownTableGridLayout: @unchecked Sendable {
         rowOrigins.append(origin)
     }
 
+    /// Whether a path in a cell became a link.
+    @MainActor
+    mutating func linkPaths(by look: (ResourceReference) -> PathLook) -> Bool {
+        guard cells.contains(where: { $0.contains { $0.hasPathsToLink(by: look) } }) else { return false }
+        cells = cells.map { $0.map { $0.linkingPaths(by: look) } }
+        drawnCells = cells.map { $0.map(Self.withoutLinks) }
+        return true
+    }
+
     // MARK: Cell text
 
     @MainActor

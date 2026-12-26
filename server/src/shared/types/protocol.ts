@@ -1197,6 +1197,12 @@ export interface ConversationEntryView {
    * (`cacheMiss: true`, the marker for any notice row) instead.
    */
   cacheMiss?: { id: string; message: string };
+  /**
+   * What the paths in the code spans of the message name, each as written without its line, and only those that name
+   * something the person may open, or that only a tap looks for (`unseen`). Present once all of them were looked for (`capabilities.namedPaths` 2); without it the
+   * client asks. Oppi servers never send it.
+   */
+  paths?: Record<string, "file" | "directory" | "unseen">;
 }
 
 /**

@@ -284,6 +284,9 @@ protocol ChatSessionEffectsStatePort: AnyObject {
         workspaceIdHint: String?
     ) -> String?
 
+    /// Entries of the conversation came, before their rows are made.
+    func entriesCame(_ entries: [ConversationEntryView], sessionId: String)
+
     func applySharedStoreUpdate(
         for message: ServerMessage,
         sessionId: String

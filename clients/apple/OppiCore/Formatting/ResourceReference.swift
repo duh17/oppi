@@ -199,6 +199,8 @@ struct ResourceReference: Hashable, Sendable {
     /// a path names is asked (`NamedPathAnswer`), and it is no note's name: `x`
     /// is never also `x.md`.
     let isWrittenPath: Bool
+    /// The folders its message names near it (`NearFolders`), where a server that is asked looks too.
+    let nearFolders: [String]
 
     init(
         target: String,
@@ -210,7 +212,8 @@ struct ResourceReference: Hashable, Sendable {
         lineAnchor: SourceLineAnchor? = nil,
         headingAnchor: ReaderHeadingAnchor? = nil,
         visibleLabel: String? = nil,
-        isWrittenPath: Bool = false
+        isWrittenPath: Bool = false,
+        nearFolders: [String] = []
     ) {
         self.target = target
         self.sourceServerID = sourceServerID
@@ -222,6 +225,7 @@ struct ResourceReference: Hashable, Sendable {
         self.headingAnchor = headingAnchor
         self.visibleLabel = visibleLabel
         self.isWrittenPath = isWrittenPath
+        self.nearFolders = nearFolders
     }
 
     /// A folder by its slash (`docs/`): no reader opens it.
@@ -842,6 +846,7 @@ enum ResourceReferenceURL {
             queryItems.append(URLQueryItem(name: "label", value: visibleLabel))
         }
         if reference.isWrittenPath { queryItems.append(URLQueryItem(name: "written", value: "1")) }
+        queryItems += reference.nearFolders.map { URLQueryItem(name: "near", value: $0) }
 
         var components = URLComponents()
         components.scheme = scheme
@@ -889,9 +894,22 @@ enum ResourceReferenceURL {
             lineAnchor: lineAnchor,
             headingAnchor: queryValue("heading", in: queryItems).flatMap { ReaderHeadingAnchor(fragment: $0) },
             visibleLabel: queryValue("label", in: queryItems),
-            isWrittenPath: queryValue("written", in: queryItems) != nil
+            isWrittenPath: queryValue("written", in: queryItems) != nil,
+            nearFolders: queryItems.filter { $0.name == "near" }.compactMap(\.value)
         )
     }
+
+    /// The link of a path in a code span that is drawn as `look`, and the look such a link says; plain where it says none.
+    static func destination(_ reference: ResourceReference, look: PathLook) -> String? {
+        make(reference).map { "\($0.absoluteString)&\(lookName)=\(look.rawValue)" }
+    }
+
+    static func look(in url: URL) -> PathLook {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return queryValue(lookName, in: items).flatMap(PathLook.init) ?? .plain
+    }
+
+    private static let lookName = "look"
 
     private static func queryValue(_ name: String, in queryItems: [URLQueryItem]) -> String? {
         nonEmpty(queryItems.first(where: { $0.name == name })?.value)

@@ -13,6 +13,7 @@ extension ChatSessionManager {
         historyPort: (any ChatSessionHistoryPort)? = nil
     ) {
         let adapter = IOSChatSessionRuntimeAdapter()
+        NamedPaths.shared.opened(sessionID: sessionId)
         self.init(
             sessionId: sessionId,
             workspaceIdHint: workspaceIdHint,
@@ -20,7 +21,7 @@ extension ChatSessionManager {
             historyPort: historyPort ?? adapter,
             focusedStreamPort: adapter,
             effectsStatePort: adapter,
-            reducer: TimelineReducer(environment: .app()),
+            reducer: TimelineReducer(environment: .app { [weak adapter] in adapter?.answersLoaded($0, sessionId: sessionId) }),
             coalescer: DeltaCoalescer(telemetry: .appMetrics)
         )
         adapter.onFocusRegained = { [weak self] in

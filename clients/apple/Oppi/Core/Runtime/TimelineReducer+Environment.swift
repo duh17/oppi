@@ -7,7 +7,7 @@ private let timelineReducerLoadSessionLog = Logger(
 )
 
 extension TimelineReducerEnvironment {
-    static func app() -> TimelineReducerEnvironment {
+    static func app(answersLoaded: @escaping ([String]) -> Void = { _ in }) -> TimelineReducerEnvironment {
         let markdownPrewarmer = MarkdownPrewarmer()
         return TimelineReducerEnvironment(
             markdownPrewarmer: TimelineMarkdownPrewarmer(
@@ -19,6 +19,7 @@ extension TimelineReducerEnvironment {
                     MarkdownSegmentCache.shared.clearAll()
                 },
                 prewarm: { assistantTexts in
+                    answersLoaded(assistantTexts)
                     markdownPrewarmer.prewarm(assistantTexts: assistantTexts)
                 }
             ),

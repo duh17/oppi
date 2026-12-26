@@ -4,19 +4,20 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type Ctx, until as untilValue, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { Files } from "@earendil-works/pi-roam/v1/files";
-import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import { type HttpRequest, type HttpResponse, Marked } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { currentFile, currentFileMediaInfo, currentFileSidecars, resolveSessionRoot } from "../phone/browse.ts";
-import { codeSpans, NAMED_MAX, namedPath, namesPath, NO_ANSWER, NOT_NAMED, placedPath, readNamed, Said, writtenPath } from "../phone/named.ts";
+import { codeSpans, isGuarded, MANY_MAX, NAMED_MAX, namedPath, namedPaths, namesPath, NO_ANSWER, NOT_NAMED, placedPath, readNamed, Said, writtenPath } from "../phone/named.ts";
 import { placesNow } from "../phone/places.ts";
+import { pathForm, pathsIn, SaidPaths } from "../phone/said-paths.ts";
 import { openSession } from "../phone/session.ts";
 import { saveText } from "../phone/write.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
@@ -28,10 +29,23 @@ const ofRoam = (path: string) => {
 };
 
 /** What a code span is as a path, by the app and by Pi Roam's page: one table for both. */
-const { cases, messages } = JSON.parse(readFileSync(new URL("../../../protocol/path-mentions.json", import.meta.url), "utf8")) as { cases: { written: string; path: string | null }[]; messages: { text: string; paths: string[] }[] };
+const { cases, messages, near } = JSON.parse(readFileSync(new URL("../../../protocol/path-mentions.json", import.meta.url), "utf8")) as { cases: { written: string; path: string | null }[]; messages: { text: string; paths: string[] }[]; near: { text: string; code: string; folders: string[] }[] };
 it("reads a code span as a path exactly when Pi Roam's page does", async () => {
   const { pathOf } = (await ofRoam("transcript/answer-mentions.ts")) as { pathOf: (written: string) => string | undefined };
-  assert.deepEqual(cases.map(({ written }) => [written, pathOf(written) ?? null]), cases.map(({ written, path }) => [written, path]));
+  const wanted = cases.map(({ written, path }) => [written, path]);
+  for (const read of [pathOf, pathForm]) assert.deepEqual(cases.map(({ written }) => [written, read(written) ?? null]), wanted);
+});
+
+it("finds the folders a message names near a path as Pi Roam's page does, from 1.12 on", async () => {
+  const { foldersNear } = (await ofRoam("transcript/answer-mentions.ts")) as { foldersNear?: (text: string, code: string) => readonly string[] };
+  for (const { text, code, folders } of near) {
+    assert.deepEqual(pathsIn(text).find(({ path }) => path === code)?.folders, folders, text);
+    if (foldersNear) assert.deepEqual(foldersNear(text, code), folders, text);
+  }
+  // A list of thousands holds nobody up.
+  const start = worked();
+  pathsIn("`src/a.ts` `b.ts` ".repeat(20_000));
+  assert.ok(worked() - start < 200);
 });
 
 it("finds in a message the paths the app makes links of", async () => {
@@ -42,6 +56,18 @@ it("finds in a message the paths the app makes links of", async () => {
     assert.deepEqual(read, paths, text);
     for (const path of paths) assert.ok(namesPath(text, placedPath("/home/ann", "/work", path)!, (written) => placedPath("/home/ann", "/work", written)), text);
   }
+});
+
+it("knows where looking may bring up macOS's question, or wake another disk", () => {
+  const guarded = (path: string, ...folders: string[]) => isGuarded("/Users/ann", folders, path);
+  for (const path of ["/Users/ann/Documents/a.md", "/users/ANN/documents/a.md", "/Users/ann/Desktop", "/Users/ann/Downloads/x/y.pdf", "/Users/ann/Pictures/a.png", "/Users/ann/Library/Mobile Documents/com~apple~CloudDocs/a.md", "/Users/ann/Library/CloudStorage/Dropbox/a.md", "/Volumes/Backup/a.md", "/System/Volumes/Data/Users/ann/Documents/a.md", "/.nofollow/Users/ann/a.md"])
+    assert.ok(guarded(path, "/Users/ann/work") && guarded(path, "/Users/ann"), path);
+  for (const path of ["/Users/ann/notes/a.md", "/etc/hosts", "/tmp/a.png", "/Users/ann/Documents2/a.md", "/Users/ann/work/Documents/a.md", "/Users/ann/Library/Logs/a.log"]) assert.ok(!guarded(path, "/Users/ann/work"), path);
+  // A project that lies there itself, and what is beside it.
+  assert.ok(!guarded("/Users/ann/Documents/shop/a.md", "/Users/ann/Documents/shop"));
+  assert.ok(guarded("/Users/ann/Documents/other/a.md", "/Users/ann/Documents/shop"));
+  assert.ok(!guarded("/Volumes/Work/shop/a.md", "/Volumes/Work/shop"));
+  assert.ok(guarded("/Volumes/Backup/a.md", "/Volumes/Work/shop"));
 });
 
 /** What this thread itself has worked, in ms: a clock would count what else the computer does. */
@@ -137,10 +163,19 @@ describe("a path tapped on the phone", () => {
   const request = (path: string, query: Record<string, string>, headers: Record<string, string> = {}, method = "GET") =>
     ({ method, path, params: {}, query: new URLSearchParams(query), headers: new Headers(headers), json: async () => undefined, body: () => (async function* () {})() }) as unknown as HttpRequest;
   const local = () => ({ home: pi.server.home, dataDir: pi.server.dataDir, stateDir: pi.server.dataDir });
-  const tap = (path: string, sessionId: string | undefined = chat, who = ann) =>
+  const tap = (path: string, sessionId: string | undefined = chat, who = ann, near: string[] = []) =>
     pi.as(who, async (ctx) => {
-      const { status = 200, value } = (await namedPath(request("", { path, ...(sessionId ? { sessionId } : {}) }), ctx as Ctx, projectId as never, local())) as unknown as { status?: number; value: JsonRecord };
+      const asked = request("", { path, ...(sessionId ? { sessionId } : {}) });
+      for (const folder of near) asked.query.append("near", folder);
+      const { status = 200, value } = (await namedPath(asked, ctx as Ctx, projectId as never, local())) as unknown as { status?: number; value: JsonRecord };
       return status === 200 ? value : { status, ...value };
+    });
+  /** What the app marks of `paths`, each with the folders named near it. */
+  const marked = (paths: (string | { path: string; near: string[] })[], sessionId: string | undefined = chat, who = ann, ms?: number) =>
+    pi.as(who, async (ctx) => {
+      const body = { sessionId, paths: paths.map((path) => (typeof path === "string" ? { path } : path)) };
+      const { status, value } = (await namedPaths({ ...request("", {}), json: async () => body } as HttpRequest, ctx as Ctx, projectId as never, local(), ms)) as unknown as { status?: number; value: JsonRecord };
+      return (value.kinds ?? { status }) as string[];
     });
   const read = (path: string, sessionId = chat, who = ann, method = "GET") =>
     pi.as(who, async (ctx) => {
@@ -247,13 +282,80 @@ describe("a path tapped on the phone", () => {
       const base = realpathSync(join(dir, "project"));
       const answers: Record<string, string[]> = {};
       for (const path of ["plan.md", "docs/", "docs/install.md", "install.md", "a.md", "ui/form.ts", "ui/", "nothing.md", join(base, "docs/a.md"), "../project/plan.md", "deep/docs/guide.md", "guide.md", "docs/guide.md"]) {
-        const found = (await reading.check(path)) as { kind: string; subject?: { path: string }; found?: { subject: { path: string } }[] };
+        const found = (await reading.check(path, [])) as { kind: string; subject?: { path: string }; found?: { subject: { path: string } }[] };
         answers[path] = (found.kind === "found" ? [found.subject!.path] : (found.found ?? []).map(({ subject }) => subject.path)).map((each) => each.replace(`${root.folder}/`, "").replace(`${base}/`, "")).sort();
       }
       return answers;
     });
     for (const [path, wanted] of Object.entries(named)) assert.deepEqual(((await tap(path)).matches as JsonRecord[]).map((each) => each.path).sort(), wanted, path);
     assert.deepEqual([named["install.md"], named["a.md"]?.length], [["docs/install.md"], 2]);
+  });
+
+  it("tries a path in the folders its answer names near it, the nearest first, as Pi Roam's page does", async () => {
+    // Without the folders these are a choice, or not found.
+    assert.deepEqual(await tap("a.md", chat, ann, ["web/"]), file("web/a.md"));
+    assert.deepEqual(await tap("a.md", chat, ann, ["deep/", "docs/", "web/"]), file("docs/a.md"));
+    assert.deepEqual(await tap("a.md", chat, ann, ["none/", "plan.md/", "deep/", "docs/"]).then(({ matches }) => (matches as JsonRecord[]).length), 2);
+    assert.deepEqual(await tap("../ui/form.ts", chat, ann, ["web/ui/"]), file("web/ui/form.ts"));
+    assert.deepEqual(await tap("plan.md", chat, ann, ["docs/"]), file("plan.md"));
+    // One outside is still opened only where a message names it by its place, and a secret is never offered.
+    assert.deepEqual(await tap("quiet.md", chat, ann, [join(dir, "outside/")]), { matches: [] });
+    assert.deepEqual(await tap("tokens.json", chat, ann, ["../outside/"]), file("tokens.json"));
+    assert.deepEqual(await marked([{ path: "id_rsa", near: ["~/.ssh/"] }, { path: "hosts.yml", near: ["~/.config/gh/"] }]), ["none", "none"]);
+  });
+
+  it("marks of many paths those a tap opens, and says of all others one thing", async () => {
+    const plan = join(dir, "outside/plan.md");
+    const paths = ["plan.md", "docs/", "install.md", "a.md", "ui/", plan, "JSON.stringify", "/server/info", "gone.ts", ".env", "docs/leads-out.md", join(dir, "outside/quiet.md"), join(dir, "outside/folder/"), join(dir, "outside/no-such-file.md"), join(dir, "outside/.env")];
+    const kinds = ["file", "directory", "file", "file", "directory", "file", ...Array(9).fill("none")];
+    assert.deepEqual(await marked(paths), kinds);
+    for (const [index, path] of paths.entries()) assert.equal(((await tap(path)).matches as JsonRecord[] | undefined)?.length ?? 0, kinds[index] === "none" ? 0 : path === "a.md" ? 2 : 1, path);
+    // As the person: a viewer has no file outside, somebody else not even an answer.
+    assert.deepEqual(await marked(["plan.md", plan], chat, bob), ["file", "none"]);
+    assert.deepEqual(await marked(["plan.md"], chat, mallory), { status: 404 });
+    assert.deepEqual(await marked(["install.md", plan], ""), ["file", "none"]);
+    assert.deepEqual(await marked([]), []);
+    for (const wrong of [Array(MANY_MAX + 1).fill("plan.md"), [""], [{ path: "a.md", near: [7] }], [null]]) assert.deepEqual(await marked(wrong as never), { status: 400 });
+    // Out of time: what wasn't looked for is not said to be missing.
+    assert.deepEqual(await marked(["plan.md", "gone.ts"], chat, ann, 0), ["unknown", "unknown"]);
+  });
+
+  it("looks only at a tap where macOS might ask, and says so", async () => {
+    const letter = join(realpathSync(pi.server.home), "Documents/letter.md");
+    mkdirSync(join(letter, ".."), { recursive: true });
+    writeFileSync(letter, "Dear Bob");
+    const lettered = await chatWith(`I wrote \`~/Documents/letter.md\`, not \`~/Documents/other.md\` or \`${letter}\`, and \`~/from-home.md\`.`);
+    assert.deepEqual(await marked(["~/Documents/letter.md", "~/Documents/other.md", letter, "/Volumes/none/x.md", "~/from-home.md"], lettered), ["unseen", "unseen", "unseen", "unseen", "file"]);
+    assert.deepEqual(await tap("~/Documents/letter.md", lettered), file(letter));
+    assert.deepEqual(await tap("~/Documents/other.md", lettered), { matches: [] });
+    // By a folder named near it neither: that is no link.
+    assert.deepEqual(await marked([{ path: "letter.md", near: ["~/Documents/"] }], lettered), ["none"]);
+    // In a project's folder as in any: the chat's own is looked at wherever it is.
+    assert.deepEqual(await marked(["plan.md"], lettered), ["file"]);
+  });
+
+  it("parses no message for paths nobody tapped, whatever is in it", async () => {
+    const plan = join(dir, "outside/plan.md");
+    const hostile = (times: number) => `${"**a_".repeat(times)} \`${plan}\` and \`${join(dir, "outside/none.md")}\``;
+    const said = await chatWith(hostile(2000));
+    const parsed = mock.method(Marked.prototype, "lexer");
+    try {
+      const views = [{ id: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: hostile(4000) }] }] }];
+      const sent = await pi.as(ann, async (ctx) => {
+        const paths = SaidPaths.of(ctx as Ctx, said, local() as never);
+        paths.begin(views);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return paths.add(views)?.finally(() => paths.close());
+      });
+      assert.deepEqual(sent?.map(({ paths }) => paths), [{ [plan]: "file" }]);
+      assert.deepEqual(await marked([plan, join(dir, "outside/none.md"), join(dir, "outside/quiet.md")], said), ["file", "none", "none"]);
+      assert.equal(parsed.mock.callCount(), 0);
+      // A tap still does, and it counts here.
+      assert.deepEqual(await tap(join(dir, "outside/link.md")), file(join(dir, "outside/link.md")));
+      assert.ok(parsed.mock.callCount() > 0);
+    } finally {
+      parsed.mock.restore();
+    }
   });
 
   it("opens a file outside the folders only where a message of the chat names it, whole and to read", async () => {

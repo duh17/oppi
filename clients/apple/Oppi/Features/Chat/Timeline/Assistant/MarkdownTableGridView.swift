@@ -223,6 +223,12 @@ final class MarkdownTableGridView: UIView {
         contentLayer?.setNeedsDisplay()
     }
 
+    /// Makes links of the paths found since the cells were drawn; none changes its size.
+    func linkPaths(by look: (ResourceReference) -> PathLook) {
+        guard var layout, layout.linkPaths(by: look) else { return }
+        setLayout(layout)
+    }
+
     /// Drops the grid and its backing store; the table switched to clip mode.
     func clear() {
         deactivateCell()

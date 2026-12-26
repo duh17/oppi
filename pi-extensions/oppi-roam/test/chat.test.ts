@@ -4,6 +4,8 @@ import { inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { activeEntries, ChatStream, type Frame, Projector, type View } from "../phone/chat.ts";
 import type { Entry } from "../core/oppi.js";
 import { attachmentId, attachmentTarget } from "../phone/entries.ts";
+import type { Asked, Kind } from "../phone/named.ts";
+import { type Look, SaidPaths } from "../phone/said-paths.ts";
 
 const person = { kind: "person", person: "p1", name: "Ann" };
 const said = (id: number, text: string, mentions: object[] = [], extra: object[] = []): Entry => ({
@@ -17,12 +19,98 @@ const answered = (id: number, text: string): Entry => ({
   kind: "pi.assistant",
   model: [{ role: "assistant", timestamp: 2, stopReason: "stop", content: [{ type: "text", text }] }],
 });
-const stream = (view: View) => {
+const stream = (view: View, paths?: SaidPaths) => {
   const frames: Frame[] = [];
-  const chat = new ChatStream(1, view, new Projector("s1", (thing) => `name-of-${thing}`), (frame) => frames.push(frame));
+  const chat = new ChatStream(1, view, new Projector("s1", (thing) => `name-of-${thing}`), (frame) => frames.push(frame), undefined, paths);
   return { chat, frames };
 };
 const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+describe("the paths of a chat's messages", () => {
+  const there: Record<string, Kind> = { "src/app.ts": "file", "docs/": "directory" };
+  const view = (...texts: string[]): View => ({ entries: texts.map((text, at) => answered(at + 3, text)), docs: {} });
+  const pathsOf = (frame: Frame | undefined) => (frame?.entries as { paths?: object }[] | undefined)?.map(({ paths }) => paths);
+
+  it("come with the messages: only what was found, by message, and nothing for one that names none", async () => {
+    const asked: Asked[][] = [];
+    const look: Look = async (paths, kinds) => {
+      asked.push([...paths]);
+      for (const [at, { path }] of paths.entries()) kinds[at] = there[path] ?? "none";
+    };
+    const { chat, frames } = stream(view("See `src/app.ts:12` and `docs/`, not `gone.ts`.", "No path here, `npm test`.", "`JSON.stringify` alone."), new SaidPaths(look));
+    chat.attach({ type: "attach" } as never);
+    await chat.sent();
+    assert.deepEqual(pathsOf(frames[0]), [{ "src/app.ts": "file", "docs/": "directory" }, undefined, {}]);
+    // The newest first, for the time may not be enough.
+    const isNamed = true;
+    assert.deepEqual(asked, [[{ path: "JSON.stringify", folders: [], isNamed }, { path: "src/app.ts", folders: ["docs/"], isNamed }, { path: "docs/", folders: ["src/"], isNamed }, { path: "gone.ts", folders: ["docs/", "src/"], isNamed }]]);
+  });
+
+  it("hold a message up for a moment at most, in its turn, and none while the computer is slow", async () => {
+    let done: () => void = () => {};
+    let isSlow = true;
+    const slow = new SaidPaths((_, kinds) => new Promise((resolve) => {
+      done = () => (kinds.fill("file"), resolve());
+      // The newest is found in time.
+      if (isSlow) kinds[0] = "directory";
+      else done();
+    }), 40);
+    const first = view("See `src/app.ts`.", "In `docs/`.");
+    const { chat, frames } = stream(first, slow);
+    const start = performance.now();
+    chat.attach({ type: "attach" } as never);
+    assert.equal(frames.length, 0);
+    // A page behind it waits for its turn, not for a look of its own.
+    const page = chat.send({ type: "older", entries: [answered(1, "`docs/`")] } as never);
+    await page;
+    assert.ok(performance.now() - start < 400, "it waits for no computer");
+    assert.deepEqual(frames.map(({ type }) => type), ["snapshot", "older"]);
+    assert.deepEqual(pathsOf(frames[0]), [undefined, { "docs/": "directory" }]);
+    chat.advance({ ...first, entries: [...first.entries, answered(5, "And `docs/`.")] });
+    await settled();
+    assert.deepEqual(pathsOf(frames[2]), [undefined]);
+    isSlow = false;
+    done();
+    await settled();
+    chat.advance({ ...first, entries: [...first.entries, answered(5, "And `docs/`."), answered(6, "`src/app.ts`")] });
+    await settled();
+    assert.deepEqual(pathsOf(frames[3]), [{ "src/app.ts": "file" }]);
+  });
+
+  it("are looked for as the chat opens, so that the app's first page has them", async () => {
+    const asked: string[] = [];
+    const slow: Look = async (paths, kinds) => {
+      asked.push(...paths.map(({ path }) => path));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      kinds.fill("file");
+    };
+    let released = 0;
+    const paths = new SaidPaths(slow, 40, async () => () => void (released += 1));
+    const opened = view("See `src/app.ts`.");
+    const { chat, frames } = stream(opened, paths);
+    paths.begin(opened.entries as never);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    chat.attach({ type: "attach" } as never);
+    await chat.sent();
+    assert.deepEqual(pathsOf(frames[0]), [{ "src/app.ts": "file" }]);
+    assert.deepEqual(asked, ["src/app.ts"]);
+    paths.close();
+    await settled();
+    assert.equal(released, 1);
+  });
+
+  it("are left out where they can't be looked for, and never sent to a phone that looks at something else", async () => {
+    const failing = stream(view("`src/app.ts`"), new SaidPaths(() => Promise.reject(new Error("off"))));
+    failing.chat.attach({ type: "attach" } as never);
+    await failing.chat.sent();
+    assert.deepEqual(pathsOf(failing.frames[0]), [undefined]);
+    const left = stream(view("`src/app.ts`"), new SaidPaths(async (_, kinds) => void kinds.fill("file")));
+    left.chat.attach({ type: "attach" } as never);
+    left.chat.detach();
+    await settled();
+    assert.deepEqual(left.frames, []);
+  });
+});
 
 describe("a phone's chat", () => {
   it("shows a person's words without Roam's sender block, and their picture as an attachment", () => {

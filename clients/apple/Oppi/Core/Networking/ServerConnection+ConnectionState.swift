@@ -560,7 +560,10 @@ extension ServerConnection {
         let previousRelay = pushRelay
         let offeredRenderPreview = offersRenderPreview
         serverCapabilities = capabilities
-        if let currentServerId { SharedConstants.noteServerHasPlaces(hasPlaces, id: currentServerId) }
+        if let currentServerId {
+            SharedConstants.noteServerHasPlaces(hasPlaces, id: currentServerId)
+            NamedPaths.shared.connected(to: currentServerId)
+        }
         // A server upgraded under a running app: its stream is up, so declare the app now.
         if !offeredRenderPreview, offersRenderPreview, let currentServerId {
             RenderPreviewController.shared.streamConnected(serverId: currentServerId)

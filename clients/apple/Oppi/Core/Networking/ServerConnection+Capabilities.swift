@@ -135,6 +135,13 @@ extension ServerConnection {
             && (reference.isWrittenPath || reference.kind == .hostFile)
             && reference.workspaceID?.isEmpty == false && reference.fileCandidatePath?.isEmpty == false
     }
+    /// How this server is asked which paths name something (`NamedPaths`).
+    var namedPathsServer: NamedPaths.Server {
+        NamedPaths.Server(asksMany: serverCapabilities.map { ($0.namedPaths?.version ?? 0) >= 2 && offersFiles }) { [weak self] questions, workspaceID, sessionID in
+            guard let api = self?.apiClient else { throw URLError(.notConnectedToInternet) }
+            return try await api.namedPaths(questions, workspaceId: workspaceID, sessionId: sessionID)
+        }
+    }
     /// Whether this server serves files, its own and a workspace's (`capabilities.surfaces.files`).
     /// One with places serves none until it says so.
     var offersFiles: Bool { serverCapabilities?.offersFiles ?? !hasPlaces }

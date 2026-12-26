@@ -4,7 +4,7 @@ Oppi opens files and tool output in native viewers: Markdown, code, diffs, termi
 
 ## File links
 
-A file or folder named in backticks is a link, in replies, in your own messages, and in Markdown files. So are wiki links and Markdown links. Tap a link to open it; Back returns to the chat.
+A file or folder named in backticks is a link, in replies, in your own messages, and in Markdown files. On Pi Roam only one that is there is: anything else in backticks stays code. So are wiki links and Markdown links. Tap a link to open it; Back returns to the chat.
 
 | Link | Opens |
 |---|---|

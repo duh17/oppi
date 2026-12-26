@@ -691,6 +691,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         parkAllVisibleSegmentViews()
         asyncRenderTask?.cancel()
         asyncRenderTask = nil
+        if renderedSnapshot == nil { PathLooks.readerOpens(snapshot.text) }
         renderedSnapshot = snapshot
         collectionView.backgroundView = nil
         let config = AssistantMarkdownContentView.Configuration.make(

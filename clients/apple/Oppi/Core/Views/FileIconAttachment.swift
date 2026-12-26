@@ -17,11 +17,16 @@ final class FileIconAttachment: NSTextAttachment {
         let color: UIColor
         /// The box it is drawn in, a square on the text's cap height.
         let side: CGFloat
+        /// Of a path in a code span.
+        var link: URL?
+        var path: PathLook?
     }
 
     private let icon: FileIcon
     private let capHeight: CGFloat
     private let look: Look?
+    /// The path in a code span this icon leads, drawn or not.
+    let path: PathRun?
 
     private static let drawn = LockedMemo<Look, UIImage?>(limit: 400)
 
@@ -29,22 +34,56 @@ final class FileIconAttachment: NSTextAttachment {
     init?(icon: FileIcon, capHeight: CGFloat) {
         self.icon = icon
         self.capHeight = capHeight
+        path = nil
         let look = Look(
             symbolName: icon.symbolName, assetName: icon.assetName, color: icon.color, side: round(capHeight * 1.25)
         )
         self.look = look
         super.init(data: nil, ofType: nil)
         guard look.side > 0, let picture = Self.picture(look) else { return nil }
+        draw(picture, side: look.side)
+    }
+
+    /// The icon before a path in a code span, of no width where the path has none.
+    init(path: PathRun, capHeight: CGFloat) {
+        let named = ResourceReferenceURL.parse(path.link)?.fileCandidatePath ?? ""
+        let icon = path.look == .directory ? FileIcon.folder : .forPath(named)
+        self.icon = icon
+        self.capHeight = capHeight
+        self.path = path
+        let look = Look(
+            symbolName: icon.symbolName, assetName: icon.assetName, color: icon.color, side: round(capHeight * 1.25)
+        )
+        self.look = Look(
+            symbolName: look.symbolName, assetName: look.assetName, color: look.color, side: look.side, link: path.link, path: path.look
+        )
+        super.init(data: nil, ofType: nil)
+        if path.look.hasIcon, let picture = Self.picture(look) {
+            draw(picture, side: look.side)
+        } else {
+            image = Self.nothing
+            bounds = CGRect(x: 0, y: 0, width: PathRun.noRoom, height: PathRun.noRoom)
+        }
+    }
+
+    private func draw(_ picture: UIImage, side: CGFloat) {
         image = picture
-        let fit = look.side / max(picture.size.width, picture.size.height, 1)
+        let fit = side / max(picture.size.width, picture.size.height, 1)
         let size = CGSize(width: picture.size.width * fit, height: picture.size.height * fit)
         bounds = CGRect(x: 0, y: (capHeight - size.height) / 2, width: size.width, height: size.height)
     }
 
+    func showing(_ path: PathRun) -> FileIconAttachment {
+        FileIconAttachment(path: path, capHeight: capHeight)
+    }
+
     /// The same icon for text `scale` times the size.
     func scaled(by scale: CGFloat) -> FileIconAttachment? {
-        FileIconAttachment(icon: icon, capHeight: capHeight * scale)
+        if let path { return FileIconAttachment(path: path.scaled(by: scale), capHeight: capHeight * scale) }
+        return FileIconAttachment(icon: icon, capHeight: capHeight * scale)
     }
+
+    private static let nothing = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
 
     private static func picture(_ look: Look) -> UIImage? {
         drawn.value(for: look) {
@@ -73,6 +112,7 @@ final class FileIconAttachment: NSTextAttachment {
         icon = FileIcon.forPath("")
         capHeight = 0
         look = nil
+        path = nil
         super.init(coder: coder)
     }
 }

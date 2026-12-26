@@ -103,11 +103,18 @@ export interface SessionGitCapability {
  * it names, several are a choice, none a miss. `path` is below the origin's folder; a file outside both folders that a
  * message of the chat names has its full path, and `GET /files/current?origin=session` reads it, that file alone.
  * `outside`: it is on the computer, and isn't opened here. `partial`: the search was cut short. Without `sessionId` the
- * path is read in the project's folder. Oppi servers have none.
+ * path is read in the project's folder. `near=<folder>`, up to three times, nearest first: a folder the message names
+ * near the path, where a relative one is looked for too.
+ *
+ * Version 2 also says it of many, so that an app marks only paths that name something:
+ * `POST /workspaces/{id}/named-paths` with `{ sessionId?, paths: [{ path, near? }] }`, at most 200, answers `{ kinds }` in
+ * their order: `file`, `directory`, `none` (nothing this person may open here, whatever the reason), `unseen` (not looked
+ * for, as macOS might ask on the computer: a link by its form, which a tap checks) or `unknown` (the time was over: ask
+ * again). Oppi servers have none.
  * @public
  */
 export interface NamedPathsCapability {
-  version: 1;
+  version: 1 | 2;
 }
 
 /**

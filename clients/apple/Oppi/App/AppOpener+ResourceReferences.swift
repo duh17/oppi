@@ -260,7 +260,7 @@ extension AppOpener {
               let api = connection.apiClient else { return .unavailable }
         do {
             for path in reference.candidatePaths {
-                let answer = try await api.namedPath(path, workspaceId: workspaceID, sessionId: reference.sourceSessionID)
+                let answer = try await api.namedPath(path, near: reference.nearFolders, workspaceId: workspaceID, sessionId: reference.sourceSessionID)
                 try Task.checkCancellation()
                 if answer.outside == true {
                     return .refused(String(localized: "On your computer, outside this chat\u{2019}s folders: \(reference.target)"))

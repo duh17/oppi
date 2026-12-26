@@ -83,6 +83,20 @@ struct ConversationEntryView: Codable, Equatable, Sendable {
     /// Assistant entries: the answer re-billed cached context. `id` is the live `cache_miss`
     /// frame's id.
     var cacheMiss: ConversationCacheMiss?
+    /// What the paths in the message's code spans name, by path as written; one that isn't in it names nothing.
+    /// Nil where the server didn't look for all of them (`NamedPaths`).
+    var paths: [String: String]?
+
+    /// The words of a person's or another agent's message, or of an answer.
+    var saidTexts: [String] {
+        (model ?? []).flatMap { message -> [String] in
+            guard let message = message.objectValue, ["user", "assistant"].contains(message["role"]?.stringValue) else { return [] }
+            if let text = message["content"]?.stringValue { return [text] }
+            return (message["content"]?.arrayValue ?? []).compactMap {
+                $0.objectValue?["type"]?.stringValue == "text" ? $0.objectValue?["text"]?.stringValue : nil
+            }
+        }
+    }
 }
 
 struct ConversationCacheMiss: Codable, Equatable, Sendable {
@@ -248,6 +262,14 @@ enum ConversationStreamServerMessage: Decodable, Equatable, Sendable {
         case .snapshot(let snapshot): snapshot.conversationId
         case .update(let update): update.conversationId
         case .older(let page): page.conversationId
+        }
+    }
+
+    var entries: [ConversationEntryView] {
+        switch self {
+        case .snapshot(let snapshot): snapshot.entries
+        case .update(let update): update.entries ?? []
+        case .older(let page): page.entries
         }
     }
 

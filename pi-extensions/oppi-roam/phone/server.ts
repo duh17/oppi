@@ -62,7 +62,7 @@ import { chooseIcon, pictureOf } from "./icons.ts";
 import { FROM, type Gate, isItemAddress, isPagePath, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
-import { namedPath, readNamed } from "./named.ts";
+import { namedPath, namedPaths, readNamed } from "./named.ts";
 import { type News, newDevicesView } from "./new-devices.ts";
 import { ChatOffers, composeOffers, offerRoutes } from "./offers.ts";
 import { type Kept, once } from "./once.ts";
@@ -918,7 +918,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
               askAnswers: { version: 1 },
-              namedPaths: { version: 1 },
+              namedPaths: { version: 2 },
               ...(others.value.features.has("agents") ? { readOnlyAgents: { version: 1 } } : {}),
               ...entries.capability,
               ...capabilities.value,
@@ -1009,6 +1009,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           (await askedFolder(request, { local: localMachine(), port: port() }, ctx)) ?? listContents(request, ctx, placeIn(request), localMachine()),
         ),
         [at("GET", "/workspaces/:workspace/named-path")]: route((request, ctx) => namedPath(request, ctx, placeIn(request), localMachine())),
+        [at("POST", "/workspaces/:workspace/named-paths")]: route((request, ctx) => namedPaths(request, ctx, placeIn(request), localMachine())),
         [at("GET", "/workspaces/:workspace/paths")]: route((request, ctx) => filePaths(request, ctx, placeIn(request), computers)),
         [at("GET", "/files/current")]: route(async (request, ctx) =>
           (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ??

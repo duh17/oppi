@@ -24,6 +24,7 @@ import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
 import type { SenderNames } from "./plugin-senders.ts";
 import { type OwnAgents, RoamRenderers } from "./senders.ts";
+import type { SaidPaths } from "./said-paths.ts";
 import type { ChatThings } from "./things.ts";
 
 /** Durable's conversation view as Roam sends it. */
@@ -288,13 +289,17 @@ export class ChatStream {
   #lastSentAt = 0;
   /** Another one whenever the app may hold other entries than before. */
   #holding = {};
+  readonly #paths: SaidPaths | undefined;
+  /** The frames that wait for what their messages name, and those behind them. */
+  #line: Promise<void> | undefined;
 
-  constructor(conversation: number, view: View, projector: Projector, send: (frame: Frame) => void, onError?: (error: unknown) => void) {
+  constructor(conversation: number, view: View, projector: Projector, send: (frame: Frame) => void, onError?: (error: unknown) => void, paths?: SaidPaths) {
     this.#conversation = conversation;
     this.#view = view;
     this.#projector = projector;
     this.#send = send;
     this.#onError = onError;
+    this.#paths = paths;
   }
 
   /** Starts (or restarts) the stream: an `update` from the app's newest entry when it still holds, else a `snapshot`. */
@@ -361,7 +366,36 @@ export class ChatStream {
 
   #emit(frame: Frame): void {
     this.#lastSentAt = Date.now();
-    this.#send(frame);
+    void this.send(frame, this.#holding);
+  }
+
+  /** Sends `frame` in turn, with what its messages name; not once the app holds other entries than `holding`. */
+  send(frame: Frame, holding?: object): Promise<void> {
+    const entries = frame.entries as readonly EntryView[] | undefined;
+    const named = entries && this.#paths?.add(entries);
+    if (named === undefined && this.#line === undefined) {
+      this.#send(frame);
+      return Promise.resolve();
+    }
+    const line: Promise<void> = (this.#line ?? Promise.resolve())
+      .then(async () => {
+        const shown = await named;
+        if (holding === undefined || this.#holding === holding) this.#send(shown ? { ...frame, entries: shown } : frame);
+      })
+      .catch((error: unknown) => {
+        this.detach();
+        this.#onError?.(error);
+      })
+      .finally(() => {
+        if (this.#line === line) this.#line = undefined;
+      });
+    this.#line = line;
+    return line;
+  }
+
+  /** Once all that waits is sent. */
+  async sent(): Promise<void> {
+    await this.#line;
   }
 
   #docs(): Map<string, JsonRecord> {

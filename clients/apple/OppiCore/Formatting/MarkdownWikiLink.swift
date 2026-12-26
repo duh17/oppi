@@ -279,23 +279,33 @@ enum MarkdownWikiLinkRewriter {
     }
 
     private static func pathDestination(_ code: String, context: RewriteContext) -> String? {
+        pathReference(
+            code, serverID: context.serverID, workspaceID: context.workspaceID,
+            sessionID: context.sessionID, sourceDirectory: context.sourceDirectory
+        ).flatMap(ResourceReferenceURL.make)?.absoluteString
+    }
+
+    /// What code span `code` names by its form, nil for one that is no path.
+    static func pathReference(
+        _ code: String, serverID: String?, workspaceID: String?, sessionID: String?, sourceDirectory: String?
+    ) -> ResourceReference? {
         guard let written = WrittenPath(code) else { return nil }
         // A Windows path keeps its spelling for its own server to read.
         let place = contains("\\", in: written.path)
             ? nil
-            : classifyWikiTarget(written.path, sourceDirectory: context.sourceDirectory)
+            : classifyWikiTarget(written.path, sourceDirectory: sourceDirectory)
         // Normalizing drops the slash that says it is a folder.
         let candidate = place.map { $0.path.hasSuffix("/") || !written.path.hasSuffix("/") ? $0.path : $0.path + "/" }
-        return ResourceReferenceURL.make(ResourceReference(
+        return ResourceReference(
             target: written.path,
-            sourceServerID: context.serverID,
-            workspaceID: context.workspaceID,
-            sourceSessionID: context.sessionID,
+            sourceServerID: serverID,
+            workspaceID: workspaceID,
+            sourceSessionID: sessionID,
             fileCandidatePath: candidate ?? written.path,
             kind: place?.kind ?? .workspaceFile,
             lineAnchor: written.lineAnchor,
             isWrittenPath: true
-        ))?.absoluteString
+        )
     }
 
     private static func rewriteText(_ text: String, context: RewriteContext) -> [MarkdownInline] {

@@ -989,12 +989,13 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             return
         }
 
-        let pieces = FlatSegment.renderMarkdownPieces(
+        let pieces = PathLooks(in: text).applied(to: FlatSegment.renderMarkdownPieces(
             text,
             defaultTextColor: bodyTextColor(palette),
             palette: palette,
             linkingPathsFrom: currentConfiguration.origin
-        )
+        ))
+        NamedPaths.shared.shows(self)
         let hasTable = pieces.contains {
             if case .table = $0 { return true }
             return false
@@ -1353,5 +1354,11 @@ extension UserTimelineRowContentView: TimelineRowInteractionProvider {
                 ToolTimelineRowPresentationHelpers.presentFullScreenContent(.terminal(content: text, command: nil), from: self)
             }
         ]
+    }
+}
+
+extension UserTimelineRowContentView: PathShowing {
+    func linkPaths(by look: (ResourceReference) -> PathLook) {
+        linkPathsBelow(by: look)
     }
 }

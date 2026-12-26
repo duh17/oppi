@@ -210,6 +210,7 @@ final class OppiApp {
             seenStorage: SessionSeenLedgerStorage(defaults: .standard)
         )
         coordinator.planLaunchAttempts()
+        NamedPaths.shared.server = { [weak coordinator] in coordinator?.connection(for: $0)?.namedPathsServer }
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
         let composerDraftStore = ComposerDraftStore()
