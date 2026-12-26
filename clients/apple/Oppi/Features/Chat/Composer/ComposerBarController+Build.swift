@@ -205,9 +205,7 @@ extension ComposerBarController {
             self?.applyChrome()
         }
         attachmentStrip.onAnnotate = { [weak self] attachment in
-            self?.canvasBackgroundImage = ComposerShared.image(forPendingAttachment: attachment)
-            self?.canvasReplacingAttachmentID = attachment.id
-            self?.presentCanvas()
+            self?.annotate(attachment)
         }
         attachmentStrip.onRemove = { [weak self] id in
             self?.host?.removeAttachment(id: id)

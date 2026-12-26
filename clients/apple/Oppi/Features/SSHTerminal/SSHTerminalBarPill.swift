@@ -29,7 +29,7 @@ final class SSHTerminalBarButtons {
         label: SSHTerminalBarAction.switcher.accessibilityLabel,
         identifier: SSHTerminalBarAction.switcher.accessibilityIdentifier
     )
-    /// Opens the attachment menu: Photo Library, Camera, Choose File, Canvas.
+    /// Opens the attachment menu: Photo Library, Camera, Choose File.
     let attach = SSHTerminalPillButton(
         systemName: SSHTerminalBarAction.attach.symbol,
         label: SSHTerminalBarAction.attach.accessibilityLabel,

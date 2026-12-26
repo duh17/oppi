@@ -59,6 +59,7 @@ export const EXTENSION_UI_SURFACE_ICON_NAMES = [
   "network",
   "paperplane",
   "pencil",
+  "pencil.and.scribble",
   "person",
   "person.2",
   "photo",

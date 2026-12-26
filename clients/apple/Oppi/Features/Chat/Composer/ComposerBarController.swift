@@ -689,8 +689,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     var isFinishingVoiceBeforeSend = false
     var localMediaImportEpoch: UInt64 = 0
     var isInputFocused = false
-    var canvasBackgroundImage: UIImage?
-    var canvasReplacingAttachmentID: String?
     private(set) var lastAskRequestID: String?
     private var lastSending = false
     /// The SwiftUI bar showed expand from the fourth visual line (its rounding

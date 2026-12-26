@@ -1290,7 +1290,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(undo.isEnabled), "Redoing a stroke must enable Undo again")
 
         app.buttons["composer.canvas.addToChat"].tap()
-        XCTAssertTrue(app.navigationBars["Canvas"].waitUntilGone(timeout: 5), "Add to Chat must close the canvas")
+        XCTAssertTrue(app.navigationBars["Annotate"].waitUntilGone(timeout: 5), "Add to Chat must close the canvas")
         XCTAssertTrue(
             waitFor(app.descendants(matching: .any)["chat.input"].isHittable),
             "The composer must be back after Add to Chat"
@@ -1299,7 +1299,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
 
         openAnnotateCanvas(from: composerImageTile())
         app.buttons["composer.canvas.cancel"].tap()
-        XCTAssertTrue(app.navigationBars["Canvas"].waitUntilGone(timeout: 5), "Cancel must close the canvas")
+        XCTAssertTrue(app.navigationBars["Annotate"].waitUntilGone(timeout: 5), "Cancel must close the canvas")
         XCTAssertTrue(
             waitFor(app.descendants(matching: .any)["chat.input"].isHittable),
             "The composer must be back after Cancel"
@@ -1316,7 +1316,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(expandedEditor.waitUntilExists(timeout: 5), "Expanded composer did not open")
         openAnnotateCanvas(from: composerImageTile())
         app.buttons["composer.canvas.cancel"].tap()
-        XCTAssertTrue(app.navigationBars["Canvas"].waitUntilGone(timeout: 5), "Cancel must close the expanded canvas")
+        XCTAssertTrue(app.navigationBars["Annotate"].waitUntilGone(timeout: 5), "Cancel must close the expanded canvas")
         XCTAssertTrue(
             waitFor(expandedEditor.isHittable),
             "The expanded composer must be back after Cancel"
@@ -1342,7 +1342,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     private func openAnnotateCanvas(from tile: XCUIElement) {
         XCTAssertTrue(tile.isHittable, "The composer image tile must be tappable")
         tile.tap()
-        XCTAssertTrue(app.navigationBars["Canvas"].waitUntilExists(timeout: 10), "Tapping the image must open the canvas")
+        XCTAssertTrue(app.navigationBars["Annotate"].waitUntilExists(timeout: 10), "Tapping the image must open the canvas")
         XCTAssertTrue(
             app.buttons["composer.canvas.cancel"].isHittable,
             "The canvas must offer a visible way back to the chat"

@@ -134,8 +134,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     private var isHandlingVoiceLifecycle = false
     private var localMediaImportEpoch: UInt64 = 0
     private var lastSubmitInFlight = false
-    private var canvasBackgroundImage: UIImage?
-    private var canvasReplacingAttachmentID: String?
     private var didAutoFocus = false
     private var didClose = false
     private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
@@ -330,9 +328,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         suggestionStack.addArrangedSubview(filePanel)
 
         attachmentStrip.onAnnotate = { [weak self] attachment in
-            self?.canvasBackgroundImage = ComposerShared.image(forPendingAttachment: attachment)
-            self?.canvasReplacingAttachmentID = attachment.id
-            self?.presentCanvas()
+            self?.annotate(attachment)
         }
         attachmentStrip.onRemove = { [weak self] id in
             guard let self else { return }
@@ -884,7 +880,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 case .camera: self?.presentCamera()
                 case .scanObject: self?.presentObjectScan()
                 case .chooseFile: self?.presentFileImporter()
-                case .canvas: self?.presentCanvas()
                 }
             }
         )
@@ -936,34 +931,23 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         )
     }
 
-    private func presentCanvas() {
-        let background = canvasBackgroundImage.map { PaperMarkupCanvasSession.Background.image($0) } ?? .blank
-        let replacing = canvasReplacingAttachmentID
+    private func annotate(_ pending: PendingAttachment) {
+        guard let image = ComposerShared.image(forPendingAttachment: pending) else { return }
         // The host puts Cancel and Add to Chat on its navigation item, so the
         // bar's controller has to come with it. `.overFullScreen` keeps this
-        // composer rendering while the canvas writes its attachment back. The
-        // canvas dismisses itself; these closures only reset state, because a
-        // second `dismiss` here would close this composer once the canvas is gone.
+        // composer rendering while the drawing is written back. The host
+        // dismisses itself: a second `dismiss` here would close this composer.
         let controller = PaperMarkupCanvasHostController.makeNavigationController(
-            background: background,
+            image: image,
             onAddToChat: { [weak self] attachment, recognizedText in
                 guard let self else { return false }
-                let accepted = ComposerShared.applyCanvasToComposer(
+                return ComposerShared.applyCanvasToComposer(
                     attachment: attachment,
                     recognizedText: recognizedText,
                     getAttachments: { self.live.pendingAttachments },
                     setAttachments: { self.setAttachments($0) },
-                    replacingAttachmentID: replacing
+                    replacingAttachmentID: pending.id
                 )
-                if accepted {
-                    self.canvasBackgroundImage = nil
-                    self.canvasReplacingAttachmentID = nil
-                }
-                return accepted
-            },
-            onCancel: { [weak self] in
-                self?.canvasBackgroundImage = nil
-                self?.canvasReplacingAttachmentID = nil
             }
         )
         controller.modalPresentationStyle = .overFullScreen

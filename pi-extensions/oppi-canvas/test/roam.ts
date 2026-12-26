@@ -24,7 +24,7 @@ export async function eventually<T>(what: string, read: () => Promise<T | undefi
 }
 
 /** The Oppi plugin's registry of offers, once it has looked at them. */
-type Offers = ReadonlyMap<string, { readonly title: string; readonly kind: string; open(session: string, ctx: Ctx): Promise<{ thing: string }> }>;
+type Offers = ReadonlyMap<string, { readonly title: string; readonly symbol: string; readonly kind: string; open(session: string, ctx: Ctx): Promise<{ thing: string }> }>;
 const ChatOffers = plugin("oppi.mobile").registry<object, Offers>("chat-offers", { version: 1 });
 
 /** What the app's side of a page is: the handler its web view has, and all it heard. */

@@ -239,7 +239,7 @@ final class FullScreenImageViewController: UIViewController {
         // walk the presented chain again — that misses SwiftUI chat anchors
         // and can pick up an unrelated destination later.
         PaperMarkupCanvasHostController.present(
-            background: .image(PaperMarkupCanvasSession.copiedImage(from: image)),
+            image: PaperMarkupCanvasSession.copiedImage(from: image),
             from: navigationController ?? self,
             destination: addToChatDestination,
             onDeliveryAccepted: { [weak self] in
@@ -255,7 +255,7 @@ final class FullScreenImageViewController: UIViewController {
 
     func makeAnnotateHostForTesting() -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController.makeFullScreenController(
-            background: .image(PaperMarkupCanvasSession.copiedImage(from: image)),
+            image: PaperMarkupCanvasSession.copiedImage(from: image),
             destination: addToChatDestination,
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()

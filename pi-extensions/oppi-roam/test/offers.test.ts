@@ -142,7 +142,7 @@ it("gives a thing as a chip, one answer for what isn't there, and words for what
   const { session } = await chat("Paths");
   const plan = await make(BoardKind.name, "Garden plan", session);
   const mention = async (thing: string, query = "") => (({ status, text }) => [status, text])(await ask("GET", `/things/${thing}/mention${query}`));
-  const chip = { title: "Garden plan", symbol: "rectangle.3.group", type: "Board", link: link(plan) };
+  const chip = { title: "Garden plan", symbol: "pencil.and.scribble", type: "Board", link: link(plan) };
   assert.deepEqual(await mention(plan), [200, JSON.stringify({ chip })]);
   const gone = await make(BoardKind.name, "Old", session);
   await remove(gone, session);
@@ -270,7 +270,7 @@ it("shows what a person sent from a board or a widget in Roam as a card that lea
   const app = await open(trip.session);
   const cards = await until("the cards", () => ((all) => all.length === 3 && all)(app.entries().flatMap(({ card }) => (card ? [card] : []))));
   assert.deepEqual(cards.map(({ title, thing }) => [title, thing]), [
-    ["Route", { title: "Route", symbol: "rectangle.3.group", type: "Board", link: link(board) }],
+    ["Route", { title: "Route", symbol: "pencil.and.scribble", type: "Board", link: link(board) }],
     ["Packing", { title: "Packing", symbol: "sparkles.rectangle.stack", type: "Widget", link: link(widget) }],
     ["News", undefined],
   ]);

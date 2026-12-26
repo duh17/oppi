@@ -77,7 +77,7 @@ export const ROAM_DISPLAYS: readonly Display[] = [
     symbol: "doc.text",
     file: { extension: "md", from: "readText.markdown", follow: "text" },
   },
-  { kind: "pi.canvas.board", symbol: "rectangle.3.group" },
+  { kind: "pi.canvas.board", symbol: "pencil.and.scribble" },
   { kind: "pi.html-widgets.widget", symbol: "sparkles.rectangle.stack" },
 ];
 

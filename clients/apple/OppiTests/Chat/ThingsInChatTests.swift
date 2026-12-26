@@ -13,7 +13,7 @@ struct ThingsInChatTests {
     private static let plan = ThingCard(title: "Garden plan", symbol: "rectangle.3.group", type: "Board", link: link("plan"))
     private static let route = ThingCard(title: "Route", symbol: "rectangle.3.group", type: "Board", link: link("route"))
     private nonisolated static func link(_ thing: String, server: String = server) -> String { "oppi://thing/\(thing)?server=\(server)" }
-    private static let own = ["Photo Library", "Camera", "Choose File", "Canvas"]
+    private static let own = ["Photo Library", "Camera", "Choose File"]
 
     private func eventually(_ predicate: () -> Bool) async -> Bool {
         await waitForMainActorCondition(timeout: .seconds(10), predicate)

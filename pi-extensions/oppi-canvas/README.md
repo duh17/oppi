@@ -1,4 +1,4 @@
-# Shared Canvas
+# Canvas
 
 A canvas in each of your Pi Roam chats, for the Oppi app on iPhone and iPad. You draw on it with Apple Pencil or a finger, and your agent sees it and draws on it too. It is Pi Roam's own board, so everybody who has it open sees it live, on the desktop as well.
 
@@ -22,7 +22,7 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 **First step:** [turn it on](#turn-it-on). Read there first what you allow with it.
 
-**It works when** you open a chat in the app, tap **+**, then **Shared Canvas**, and what you draw there shows on the same board in Pi Roam on your computer.
+**It works when** you open a chat in the app, tap **+**, then **Canvas**, and what you draw there shows on the same board in Pi Roam on your computer.
 
 ## Turn it on
 
@@ -32,13 +32,13 @@ The canvas is a page of Pi Roam's own, and `oppi-roam` shows those in the app on
 { "pages": true }
 ```
 
-If you have one, add `"pages": true` to what stands there. The address of your paired phone stays as it is. Pi Roam reads the file as you save it. If **Shared Canvas** isn't behind **+** then, leave the chat and open it again.
+If you have one, add `"pages": true` to what stands there. The address of your paired phone stays as it is. Pi Roam reads the file as you save it. If **Canvas** isn't behind **+** then, leave the chat and open it again.
 
 **What you allow with it:** more than a canvas. Such a page is signed in as you and can do in Pi Roam what you can do on this computer. It opens only for a phone you paired. [What it keeps out, and what not](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#pi-roams-own-pages-in-the-app).
 
 ## In a chat
 
-**Shared Canvas** opens the board that lives in this chat: the newest, if there are several. The first tap makes one, named after the chat. The chat's other boards are in the app's menu, and so is **Clear the board…**, if you may clear it. What the tools along the top do isn't there a second time. Who may not make a board there sees none offered, unless there is one to open.
+**Canvas** opens the board that lives in this chat: the newest, if there are several. The first tap makes one, named after the chat. The chat's other boards are in the app's menu, and so is **Clear the board…**, if you may clear it. What the tools along the top do isn't there a second time. Who may not make a board there sees none offered, unless there is one to open.
 
 To have the agent look at it, choose **Send to Chat** in the app's menu: with your next message there, the agent gets a picture of the board and what is on it. Both go to that chat's model provider. Pi Roam's own button for sending is left off the bar in the app.
 
@@ -61,7 +61,7 @@ Which of the two it is, iOS decides: **Settings**, **Apple Pencil**, **Only Draw
 
 - **No pressure.** The board keeps a line, one of 8 colors and one of 3 widths.
 - **Small writing:** it keeps every point the pen gives, but for steps under two pixels, which it leaves out itself. Zoom in first.
-- **No drawing without a connection** to your computer. The app's own **Canvas** works then.
+- **No drawing without a connection** to your computer.
 - **A board can be full:** Pi Roam allows 5,000 items on one, 200,000 points of the pen and 500,000 characters.
 - **A new Pi Roam can change its board.** Then a part of this can stop helping until this plugin is updated, and the board works as Pi Roam made it.
 

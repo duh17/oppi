@@ -31,7 +31,7 @@ enum ComposerAttachmentButtonPlacement {
 @MainActor
 enum ComposerAttachmentPickers {
     /// Photo Library, Camera, Scan Object (when `offersObjectScan`), Choose
-    /// File, Canvas, in the app's menu order. Item identifiers are
+    /// File, in the app's menu order. Item identifiers are
     /// `<identifierPrefix>.<item>`. After them what the chat's server offers, by its own title and symbol.
     static func menu(
         identifierPrefix: String,

@@ -1171,7 +1171,7 @@ final class FullScreenCodeViewController: UIViewController {
             do {
                 let image = try await body.renderedSnapshot()
                 PaperMarkupCanvasHostController.present(
-                    background: .image(PaperMarkupCanvasSession.copiedImage(from: image)),
+                    image: PaperMarkupCanvasSession.copiedImage(from: image),
                     from: self,
                     destination: addToChatDestination,
                     onDeliveryAccepted: { [weak self] in
@@ -1375,7 +1375,7 @@ extension FullScreenCodeViewController {
 
     func makeAnnotateHostForTesting() -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController.makeFullScreenController(
-            background: .blank,
+            image: UIImage(),
             destination: addToChatDestination,
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()

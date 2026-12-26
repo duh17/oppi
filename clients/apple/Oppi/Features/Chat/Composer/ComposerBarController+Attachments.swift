@@ -2,7 +2,7 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Attaching media: the menu, the pickers, the canvas, and their delegates.
+/// Attaching media: the menu, the pickers, Annotate, and their delegates.
 extension ComposerBarController {
     func attachmentMenu() -> UIMenu {
         ComposerAttachmentPickers.menu(
@@ -16,7 +16,6 @@ extension ComposerBarController {
                 case .camera: self?.presentCamera()
                 case .scanObject: self?.presentObjectScan()
                 case .chooseFile: self?.presentFileImporter()
-                case .canvas: self?.presentCanvas()
                 }
             }
         )
@@ -65,34 +64,23 @@ extension ComposerBarController {
         )
     }
 
-    func presentCanvas() {
-        let background = canvasBackgroundImage.map { PaperMarkupCanvasSession.Background.image($0) } ?? .blank
-        let replacing = canvasReplacingAttachmentID
+    func annotate(_ pending: PendingAttachment) {
+        guard let image = ComposerShared.image(forPendingAttachment: pending) else { return }
         // The host puts Cancel and Add to Chat on its navigation item, so the
         // bar's controller has to come with it. `.overFullScreen` keeps this
-        // bar rendering while the canvas writes its attachment back. The canvas
-        // dismisses itself; these closures only reset state, because a second
-        // `dismiss` here would close this bar's own presenter once the canvas
-        // is gone.
+        // bar rendering while the drawing is written back. The host dismisses
+        // itself: a second `dismiss` here would close this bar's own presenter.
         let controller = PaperMarkupCanvasHostController.makeNavigationController(
-            background: background,
+            image: image,
             onAddToChat: { [weak self] attachment, recognizedText in
                 guard let self else { return false }
                 let accepted = self.host?.applyCanvas(
                     attachment: attachment,
                     recognizedText: recognizedText,
-                    replacingAttachmentID: replacing
+                    replacingAttachmentID: pending.id
                 ) ?? false
-                if accepted {
-                    self.canvasBackgroundImage = nil
-                    self.canvasReplacingAttachmentID = nil
-                    self.applyChrome()
-                }
+                if accepted { self.applyChrome() }
                 return accepted
-            },
-            onCancel: { [weak self] in
-                self?.canvasBackgroundImage = nil
-                self?.canvasReplacingAttachmentID = nil
             }
         )
         controller.modalPresentationStyle = .overFullScreen

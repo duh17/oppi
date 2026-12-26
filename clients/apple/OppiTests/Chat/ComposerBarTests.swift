@@ -2195,7 +2195,8 @@ struct ComposerBarTests {
         window.makeKeyAndVisible()
         defer { hideTestWindow(window); window.rootViewController = nil }
 
-        composer.presentCanvas()
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        composer.annotate(PendingImage.from(data: try #require(photo.pngData()), mimeType: "image/png", image: photo).pendingAttachment)
 
         let navigation = try #require(
             composer.presentedViewController as? UINavigationController,

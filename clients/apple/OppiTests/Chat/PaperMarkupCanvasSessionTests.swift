@@ -13,10 +13,10 @@ struct PaperMarkupCanvasSessionTests {
         let supported = ComposerAttachmentPickers.menu(identifierPrefix: "chat.attach", offersObjectScan: true) { _ in }
         let unsupported = ComposerAttachmentPickers.menu(identifierPrefix: "chat.attach", offersObjectScan: false) { _ in }
 
-        #expect(supported.children.map(\.title) == ["Photo Library", "Camera", "Scan Object", "Choose File", "Canvas"])
+        #expect(supported.children.map(\.title) == ["Photo Library", "Camera", "Scan Object", "Choose File"])
         let scan = supported.children.compactMap { $0 as? UIAction }.first { $0.title == "Scan Object" }
         #expect(scan?.identifier.rawValue == "chat.attach.scanObject")
-        #expect(unsupported.children.map(\.title) == ["Photo Library", "Camera", "Choose File", "Canvas"])
+        #expect(unsupported.children.map(\.title) == ["Photo Library", "Camera", "Choose File"])
     }
 
     @Test("Add to Chat yields a PNG pending image and leaves composer text unchanged")
@@ -90,7 +90,7 @@ struct PaperMarkupCanvasSessionTests {
     func emptyCancelDismissesImmediately() {
         #expect(PaperMarkupCanvasSession.cancelDisposition(isDirty: false) == .dismiss)
         #expect(
-            PaperMarkupCanvasHostController(background: .blank).cancelDisposition == .dismiss
+            PaperMarkupCanvasHostController(image: makeImage(width: 8, height: 8)).cancelDisposition == .dismiss
         )
     }
 
@@ -98,10 +98,10 @@ struct PaperMarkupCanvasSessionTests {
     func dirtyCancelAsksBeforeDiscarding() {
         #expect(PaperMarkupCanvasSession.cancelDisposition(isDirty: true) == .confirmDiscard)
 
-        let host = PaperMarkupCanvasHostController(background: .blank)
+        let host = PaperMarkupCanvasHostController(image: makeImage(width: 8, height: 8))
         host.markChangedForTesting()
         #expect(host.cancelDisposition == .confirmDiscard)
-        #expect(PaperMarkupCanvasSession.DiscardPrompt.title == "Discard Canvas?")
+        #expect(PaperMarkupCanvasSession.DiscardPrompt.title == "Discard Drawing?")
         #expect(PaperMarkupCanvasSession.DiscardPrompt.discardAction == "Discard")
         #expect(PaperMarkupCanvasSession.DiscardPrompt.keepAction == "Keep Editing")
     }
@@ -111,7 +111,7 @@ struct PaperMarkupCanvasSessionTests {
         let original = try makePNG().0
         let copied = PaperMarkupCanvasSession.copiedImage(from: original)
         let controller = PaperMarkupCanvasHostController.makeFullScreenController(
-            background: .image(copied)
+            image: copied
         )
 
         #expect(controller.modalPresentationStyle == .fullScreen)
@@ -160,7 +160,6 @@ struct PaperMarkupCanvasSessionTests {
         let unwrapped = try #require(host)
 
         #expect(unwrapped.modalPresentationStyle == .fullScreen || presented?.modalPresentationStyle == .fullScreen)
-        #expect(unwrapped.usesCopiedBackgroundImage)
         #expect(unwrapped.backgroundImageForTesting !== original)
     }
 
@@ -272,7 +271,7 @@ struct PaperMarkupCanvasSessionTests {
         }
 
         let host = PaperMarkupCanvasHostController(
-            background: .blank,
+            image: makeImage(width: 8, height: 8),
             destination: origin
         )
         let outcome = host.completeAddToChatForTesting(
@@ -293,7 +292,7 @@ struct PaperMarkupCanvasSessionTests {
     func addToChatWithoutDestinationKeepsCanvasAndShowsFailure() throws {
         let (image, pngData) = try makePNG()
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(pngData: pngData, image: image)
-        let host = PaperMarkupCanvasHostController(background: .blank)
+        let host = PaperMarkupCanvasHostController(image: makeImage(width: 8, height: 8))
 
         let outcome = host.completeAddToChatForTesting(
             attachment: attachment,
@@ -312,7 +311,7 @@ struct PaperMarkupCanvasSessionTests {
         let attachment = PaperMarkupCanvasSession.makePendingImageAttachment(pngData: pngData, image: image)
         let destination = ComposerCanvasDestination(sessionId: "session-origin") { _, _ in false }
         let host = PaperMarkupCanvasHostController(
-            background: .blank,
+            image: makeImage(width: 8, height: 8),
             destination: destination
         )
 
@@ -352,36 +351,17 @@ struct PaperMarkupCanvasSessionTests {
         #expect(unwrapped.backgroundImageForTesting !== original)
     }
 
-    @Test("raster export uses native pixels and caps the long edge")
-    func rasterExportUsesNativePixelsAndCapsLongEdge() {
-        let photo = PaperMarkupCanvasSession.exportPixelSize(
-            imagePixelSize: CGSize(width: 4_032, height: 3_024),
-            markupSize: CGSize(width: 4_032, height: 3_024),
-            screenScale: 3
-        )
-        let blank = PaperMarkupCanvasSession.exportPixelSize(
-            imagePixelSize: nil,
-            markupSize: CGSize(width: 2_400, height: 1_600),
-            screenScale: 3
-        )
-        let small = PaperMarkupCanvasSession.exportPixelSize(
-            imagePixelSize: CGSize(width: 800, height: 600),
-            markupSize: CGSize(width: 800, height: 600),
-            screenScale: 3
-        )
-
-        #expect(photo == CGSize(width: 2_000, height: 1_500))
-        #expect(photo != CGSize(width: 12_096, height: 9_072))
-        #expect(max(photo.width, photo.height) == PendingImage.autoResizeMaxDimension)
-        #expect(blank == CGSize(width: 2_000, height: 1_333))
-        #expect(small == CGSize(width: 800, height: 600))
+    @Test("raster export caps the long edge")
+    func rasterExportCapsLongEdge() {
+        #expect(PaperMarkupCanvasSession.cappedPixelSize(CGSize(width: 4_032, height: 3_024)) == CGSize(width: 2_000, height: 1_500))
+        #expect(PaperMarkupCanvasSession.cappedPixelSize(CGSize(width: 800, height: 600)) == CGSize(width: 800, height: 600))
     }
 
     @Test("copied raster is bounded once and the host does not copy it again")
     func copiedRasterIsBoundedOnceAndHostDoesNotCopyAgain() throws {
         let original = makeImage(width: 2_400, height: 1_600)
         let copied = PaperMarkupCanvasSession.copiedImage(from: original)
-        let host = PaperMarkupCanvasHostController(background: .image(copied))
+        let host = PaperMarkupCanvasHostController(image: copied)
         let pixels = try #require(copied.cgImage)
 
         #expect(copied !== original)
@@ -471,7 +451,7 @@ struct PaperMarkupCanvasSessionTests {
                 )
             }
             let destinationHost = PaperMarkupCanvasHostController(
-                background: .blank,
+                image: makeImage(width: 8, height: 8),
                 destination: destination
             )
             let destinationOutcome = destinationHost.completeAddToChatForTesting(
@@ -493,7 +473,7 @@ struct PaperMarkupCanvasSessionTests {
             let callbackDraft = ChatComposerDraftController(initialText: "keep me")
             callbackDraft.setMode(mode)
             let callbackHost = PaperMarkupCanvasHostController(
-                background: .blank,
+                image: makeImage(width: 8, height: 8),
                 onAddToChat: { received, recognized in
                     ChatViewController.deliverCanvasToComposer(
                         attachment: received,
@@ -528,7 +508,7 @@ struct PaperMarkupCanvasSessionTests {
             return true
         }
         let host = PaperMarkupCanvasHostController(
-            background: .blank,
+            image: makeImage(width: 8, height: 8),
             destination: destination
         )
         host.loadViewIfNeeded()
@@ -1055,10 +1035,7 @@ struct PaperMarkupCanvasSessionTests {
         let viewBounds = CGRect(x: 0, y: 0, width: 390, height: 844)
         let obscured = CGRect(x: 0, y: 744, width: 390, height: 100)
 
-        let markupBounds = PaperMarkupCanvasViewport.markupBounds(
-            imageSize: image.size,
-            fallbackViewSize: viewBounds.size
-        )
+        let markupBounds = CGRect(origin: .zero, size: image.size)
         let unobscured = PaperMarkupCanvasViewport.unobscuredRect(
             in: viewBounds,
             obscuredFrame: obscured
@@ -1068,14 +1045,12 @@ struct PaperMarkupCanvasSessionTests {
             unobscuredSize: unobscured.size
         )
 
-        #expect(markupBounds.size == CGSize(width: 2_000, height: 1_500))
-        #expect(markupBounds.size != viewBounds.size)
         #expect(unobscured.height == 744)
         #expect(zoomRange.lowerBound < 1)
         #expect(zoomRange.lowerBound <= unobscured.width / 2_000 + 0.0001)
         #expect(PaperMarkupCanvasViewport.contentVisibleFrame(for: markupBounds) == markupBounds)
 
-        let host = PaperMarkupCanvasHostController(background: .image(image))
+        let host = PaperMarkupCanvasHostController(image: image)
         let window = makeTestWindow(frame: viewBounds)
         let navigation = UINavigationController(rootViewController: host)
         window.rootViewController = navigation
@@ -1115,7 +1090,7 @@ struct PaperMarkupCanvasSessionTests {
 
     @Test("insert is tray accessory not nav +")
     func insertIsTrayAccessoryNotNavPlus() throws {
-        let host = PaperMarkupCanvasHostController(background: .image(makeImage(width: 80, height: 60)))
+        let host = PaperMarkupCanvasHostController(image: makeImage(width: 80, height: 60))
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let navigation = UINavigationController(rootViewController: host)
         window.rootViewController = navigation
@@ -1142,12 +1117,6 @@ struct PaperMarkupCanvasSessionTests {
         #expect(!features.contains(.links))
         #expect(!features.contains(.images))
         #expect(host.toolPickerColorUserInterfaceStyleForTesting == .light)
-
-        let blankFeatures = PaperMarkupCanvasSession.markupFeatureSet(for: .blank)
-        #expect(blankFeatures.contains(.text))
-        #expect(blankFeatures.contains(.stickers))
-        #expect(blankFeatures.contains(.loupes))
-        #expect(!blankFeatures.contains(.links))
 
         host.debugPresentInsertForTesting()
         let presentedInsert = host.presentedViewController
@@ -1233,7 +1202,7 @@ struct PaperMarkupCanvasSessionTests {
     func exportFailureKeepsCanvasAndShowsActionableError() async {
         let destination = ComposerCanvasDestination(sessionId: "session-origin") { _, _ in true }
         let host = PaperMarkupCanvasHostController(
-            background: .blank,
+            image: makeImage(width: 8, height: 8),
             destination: destination
         )
         host.loadViewIfNeeded()
@@ -1269,7 +1238,7 @@ struct PaperMarkupCanvasSessionTests {
     }
 
     private func presentedCanvasHost() -> PaperMarkupCanvasHostController {
-        let host = PaperMarkupCanvasHostController(background: .blank)
+        let host = PaperMarkupCanvasHostController(image: makeImage(width: 8, height: 8))
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UINavigationController(rootViewController: host)
         window.makeKeyAndVisible()

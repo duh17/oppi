@@ -5,11 +5,9 @@ import UIKit
 
 /// Full-screen PaperKit markup host shared by the composer and viewers.
 final class PaperMarkupCanvasHostController: UIViewController {
-    private let background: PaperMarkupCanvasSession.Background
-    private let onCancel: (() -> Void)?
     private let destination: ComposerCanvasDestination?
     private let onDeliveryAccepted: (() -> Void)?
-    private let supportedFeatureSet: FeatureSet
+    private let supportedFeatureSet = PaperMarkupCanvasSession.markupFeatureSet
     private var isDirty = false
     private var paperViewController: PaperMarkupViewController?
     private var addButton: UIBarButtonItem?
@@ -26,8 +24,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
     private var isExporting = false
     private var isDismissed = false
     private var exportTask: Task<Void, Never>?
-    private var backgroundImageView: UIImageView?
-    private var copiedBackgroundImage: UIImage?
+    private let image: UIImage
     private var progressOverlay: UIView?
     private var shouldFailNextExportForTesting = false
     private var isRestoringInkingTool = false
@@ -46,13 +43,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
         return !frame.isNull && !frame.isEmpty && frame.width > 0 && frame.height > 0
     }
 
-    var usesCopiedBackgroundImage: Bool {
-        copiedBackgroundImage != nil
-    }
-
-    var backgroundImageForTesting: UIImage? {
-        copiedBackgroundImage
-    }
+    var backgroundImageForTesting: UIImage { image }
 
     var destinationSessionIdForTesting: String? {
         destination?.sessionId
@@ -93,14 +84,12 @@ final class PaperMarkupCanvasHostController: UIViewController {
     }
 
     init(
-        background: PaperMarkupCanvasSession.Background,
+        image: UIImage,
         onAddToChat: ((PendingAttachment, String) -> Bool)? = nil,
-        onCancel: (() -> Void)? = nil,
         destination: ComposerCanvasDestination? = nil,
         onDeliveryAccepted: (() -> Void)? = nil
     ) {
-        self.background = background
-        self.onCancel = onCancel
+        self.image = image
         if let destination {
             self.destination = destination
         } else if let onAddToChat {
@@ -111,10 +100,6 @@ final class PaperMarkupCanvasHostController: UIViewController {
             self.destination = nil
         }
         self.onDeliveryAccepted = onDeliveryAccepted
-        self.supportedFeatureSet = PaperMarkupCanvasSession.markupFeatureSet(for: background)
-        if case .image(let image) = background {
-            copiedBackgroundImage = image
-        }
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -127,16 +112,14 @@ final class PaperMarkupCanvasHostController: UIViewController {
     }
 
     static func makeFullScreenController(
-        background: PaperMarkupCanvasSession.Background,
+        image: UIImage,
         onAddToChat: ((PendingAttachment, String) -> Bool)? = nil,
-        onCancel: (() -> Void)? = nil,
         destination: ComposerCanvasDestination? = nil,
         onDeliveryAccepted: (() -> Void)? = nil
     ) -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController(
-            background: background,
+            image: image,
             onAddToChat: onAddToChat,
-            onCancel: onCancel,
             destination: destination,
             onDeliveryAccepted: onDeliveryAccepted
         )
@@ -147,16 +130,14 @@ final class PaperMarkupCanvasHostController: UIViewController {
     /// navigation controller.
     /// Present this, not the host itself.
     static func makeNavigationController(
-        background: PaperMarkupCanvasSession.Background,
+        image: UIImage,
         onAddToChat: ((PendingAttachment, String) -> Bool)? = nil,
-        onCancel: (() -> Void)? = nil,
         destination: ComposerCanvasDestination? = nil,
         onDeliveryAccepted: (() -> Void)? = nil
     ) -> UINavigationController {
         let host = makeFullScreenController(
-            background: background,
+            image: image,
             onAddToChat: onAddToChat,
-            onCancel: onCancel,
             destination: destination,
             onDeliveryAccepted: onDeliveryAccepted
         )
@@ -169,14 +150,14 @@ final class PaperMarkupCanvasHostController: UIViewController {
     }
 
     static func present(
-        background: PaperMarkupCanvasSession.Background,
+        image: UIImage,
         from presenter: UIViewController,
         onAddToChat: ((PendingAttachment, String) -> Bool)? = nil,
         destination: ComposerCanvasDestination? = nil,
         onDeliveryAccepted: (() -> Void)? = nil
     ) {
         let navigation = makeNavigationController(
-            background: background,
+            image: image,
             onAddToChat: onAddToChat,
             destination: destination,
             onDeliveryAccepted: onDeliveryAccepted
@@ -345,7 +326,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
     }
 
     private func setupNavigation(palette: ThemePalette) {
-        title = "Canvas"
+        title = PaperMarkupCanvasSession.AnnotateAction.title
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             title: "Cancel",
             style: .plain,
@@ -499,10 +480,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
         let bounds = view.bounds
         guard bounds.width > 0, bounds.height > 0, paperViewController == nil else { return }
 
-        let markupBounds = PaperMarkupCanvasViewport.markupBounds(
-            imageSize: copiedBackgroundImage?.size ?? .zero,
-            fallbackViewSize: bounds.size
-        )
+        let markupBounds = CGRect(origin: .zero, size: image.size)
 
         let markup = PaperMarkup(bounds: markupBounds)
         let paper = PaperMarkupViewController(
@@ -514,13 +492,10 @@ final class PaperMarkupCanvasHostController: UIViewController {
         markupChangeRelay = relay
         paper.isEditable = true
 
-        if let image = copiedBackgroundImage {
-            let imageView = UIImageView(image: image)
-            imageView.contentMode = .scaleToFill
-            imageView.frame = markupBounds
-            paper.contentView = imageView
-            backgroundImageView = imageView
-        }
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleToFill
+        imageView.frame = markupBounds
+        paper.contentView = imageView
 
         let picker = PKToolPicker()
         picker.addObserver(paper)
@@ -712,7 +687,6 @@ final class PaperMarkupCanvasHostController: UIViewController {
 
     private func dismissCanvasAfterAcceptedDelivery() {
         dismissCanvas()
-        // Do not reuse onCancel — that path is discard/close, not accepted delivery.
         onDeliveryAccepted?()
     }
 
@@ -721,7 +695,6 @@ final class PaperMarkupCanvasHostController: UIViewController {
         isDismissed = true
         cancelTrackedExport()
         didDismissForTesting = true
-        onCancel?()
         if presentingViewController != nil {
             dismiss(animated: true)
         }
@@ -764,14 +737,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
     ) async -> (data: Data, image: UIImage)? {
         let size = bounds.size
         guard size.width > 0, size.height > 0 else { return nil }
-        let imagePixelSize = copiedBackgroundImage.map(PendingImage.pixelSize(of:))
-        let displayScale = traitCollection.displayScale
-        let screenScale = displayScale > 0 ? displayScale : 1
-        let pixelSize = PaperMarkupCanvasSession.exportPixelSize(
-            imagePixelSize: imagePixelSize,
-            markupSize: size,
-            screenScale: screenScale
-        )
+        let pixelSize = PaperMarkupCanvasSession.cappedPixelSize(PendingImage.pixelSize(of: image))
         let pixelWidth = max(1, Int(pixelSize.width.rounded()))
         let pixelHeight = max(1, Int(pixelSize.height.rounded()))
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -793,14 +759,9 @@ final class PaperMarkupCanvasHostController: UIViewController {
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
 
-        if let backgroundImage = copiedBackgroundImage {
-            UIGraphicsPushContext(context)
-            backgroundImage.draw(in: CGRect(origin: .zero, size: size))
-            UIGraphicsPopContext()
-        } else {
-            context.setFillColor(UIColor.white.cgColor)
-            context.fill(CGRect(origin: .zero, size: size))
-        }
+        UIGraphicsPushContext(context)
+        image.draw(in: CGRect(origin: .zero, size: size))
+        UIGraphicsPopContext()
 
         await markup.draw(
             in: context,
@@ -808,9 +769,9 @@ final class PaperMarkupCanvasHostController: UIViewController {
             options: RenderingOptions(darkUserInterfaceStyle: false)
         )
         guard let cgImage = context.makeImage() else { return nil }
-        let image = UIImage(cgImage: cgImage, scale: 1, orientation: .up)
-        guard let data = image.pngData() else { return nil }
-        return (data, image)
+        let rendered = UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        guard let data = rendered.pngData() else { return nil }
+        return (data, rendered)
     }
 }
 

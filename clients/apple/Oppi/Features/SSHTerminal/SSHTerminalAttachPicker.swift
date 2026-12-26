@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The bottom bar's Attach menu: the composer's pickers (Photo Library, Camera,
-/// Choose File, Canvas, `ComposerAttachmentPickers`) and its importers, with the
+/// Choose File, `ComposerAttachmentPickers`) and its importers, with the
 /// terminal as where the picks go. Each pick is handed to `deliver` at once; the
 /// screen saves it on the host and types its path, as it does for a pasted image.
 @MainActor
@@ -34,7 +34,6 @@ final class SSHTerminalAttachPicker: NSObject, PHPickerViewControllerDelegate,
             case .photoLibrary: present(ComposerAttachmentPickers.photoLibrary(delegate: self))
             case .camera: present(ComposerAttachmentPickers.camera(delegate: self))
             case .chooseFile: presentFileImporter()
-            case .canvas: presentCanvas()
             case .scanObject: break
             }
         }
@@ -55,21 +54,6 @@ final class SSHTerminalAttachPicker: NSObject, PHPickerViewControllerDelegate,
         picker.allowsMultipleSelection = true
         picker.delegate = self
         present(picker)
-    }
-
-    private func presentCanvas() {
-        // The canvas dismisses itself once its drawing is accepted.
-        let controller = PaperMarkupCanvasHostController.makeNavigationController(
-            background: .blank,
-            onAddToChat: { [weak self] attachment, _ in
-                self?.deliver([attachment])
-                self?.closed()
-                return self != nil
-            },
-            onCancel: { [weak self] in self?.closed() }
-        )
-        controller.modalPresentationStyle = .overFullScreen
-        present(controller)
     }
 
     /// The importers commit into a draft; here the draft is always empty and

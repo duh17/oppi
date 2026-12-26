@@ -1,11 +1,11 @@
-// "Shared Canvas" behind the "+" of the Oppi app: the board that lives in the chat, the newest of several, else a new one.
+// "Canvas" behind the "+" of the Oppi app: the board that lives in the chat, the newest of several, else a new one.
 
 import { type Ctx, defineFacet, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
 import { ChatOffers } from "./oppi.ts";
 import { canvas } from "./plugin.ts";
 
-const TITLE = "Shared Canvas";
+const TITLE = "Canvas";
 
 /** Everything as the person (`ctx`), by Roam's own ways. The Oppi plugin asks once at a time for a chat. */
 export async function openCanvas(session: string, ctx: Ctx): Promise<{ readonly thing: string }> {
@@ -24,5 +24,5 @@ export async function openCanvas(session: string, ctx: Ctx): Promise<{ readonly 
 }
 
 export default defineFacet((_host, self) => {
-  self.contribute(ChatOffers, [{ id: canvas.id("board"), title: TITLE, symbol: "rectangle.3.group", kind: BoardKind.name, open: openCanvas }]);
+  self.contribute(ChatOffers, [{ id: canvas.id("board"), title: TITLE, symbol: "pencil.and.scribble", kind: BoardKind.name, open: openCanvas }]);
 });

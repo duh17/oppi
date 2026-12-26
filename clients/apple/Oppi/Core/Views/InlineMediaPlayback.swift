@@ -960,7 +960,7 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
             do {
                 let image = try await containerView.snapshotRenderedImage()
                 PaperMarkupCanvasHostController.present(
-                    background: .image(PaperMarkupCanvasSession.copiedImage(from: image)),
+                    image: PaperMarkupCanvasSession.copiedImage(from: image),
                     from: self,
                     destination: addToChatDestination,
                     onDeliveryAccepted: { [weak self] in
@@ -987,7 +987,7 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
 
     func makeAnnotateHostForTesting() -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController.makeFullScreenController(
-            background: .blank,
+            image: UIImage(),
             destination: addToChatDestination,
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()

@@ -1,4 +1,4 @@
-// "Shared Canvas" behind the app's "+", on a real Pi Roam with the Oppi plugin beside it.
+// "Canvas" behind the app's "+", on a real Pi Roam with the Oppi plugin beside it.
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
@@ -14,7 +14,7 @@ after(() => pi.close());
 
 const open = async (session: string, who = pi.ann) => {
   const offer = (await pi.offers()).get("oppi.canvas.board")!;
-  assert.deepEqual([offer.title, offer.kind], ["Shared Canvas", BoardKind.name]);
+  assert.deepEqual([offer.title, offer.symbol, offer.kind], ["Canvas", "pencil.and.scribble", BoardKind.name]);
   return (await pi.as(who, (ctx) => offer.open(session, ctx))).thing;
 };
 const names = (chat: string) =>

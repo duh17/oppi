@@ -9,11 +9,6 @@ import UIKit
 /// The host never writes markup back to a source file. Add to Chat always
 /// produces a PNG pending image attachment. Recognized text stays out of the composer.
 enum PaperMarkupCanvasSession {
-    enum Background {
-        case blank
-        case image(UIImage)
-    }
-
     enum CancelDisposition: Equatable {
         case dismiss
         case confirmDiscard
@@ -35,7 +30,6 @@ enum PaperMarkupCanvasSession {
         case camera = "Camera"
         case scanObject = "Scan Object"
         case chooseFile = "Choose File"
-        case canvas = "Canvas"
 
         var title: String { rawValue }
 
@@ -49,14 +43,12 @@ enum PaperMarkupCanvasSession {
                 return "cube.transparent"
             case .chooseFile:
                 return "paperclip"
-            case .canvas:
-                return "pencil.and.scribble"
             }
         }
     }
 
     enum DiscardPrompt {
-        static let title = "Discard Canvas?"
+        static let title = "Discard Drawing?"
         static let message = "Your drawing will be lost."
         static let discardAction = "Discard"
         static let keepAction = "Keep Editing"
@@ -74,8 +66,8 @@ enum PaperMarkupCanvasSession {
     /// (`ObjectScan.isSupported`).
     static func attachmentMenuItems(offersObjectScan: Bool) -> [AttachmentMenuItem] {
         offersObjectScan
-            ? [.photoLibrary, .camera, .scanObject, .chooseFile, .canvas]
-            : [.photoLibrary, .camera, .chooseFile, .canvas]
+            ? [.photoLibrary, .camera, .scanObject, .chooseFile]
+            : [.photoLibrary, .camera, .chooseFile]
     }
 
     static let writesBackToSourceFile = false
@@ -234,23 +226,6 @@ enum PaperMarkupCanvasSession {
         }
     }
 
-    static func exportPixelSize(
-        imagePixelSize: CGSize?,
-        markupSize: CGSize,
-        screenScale: CGFloat
-    ) -> CGSize {
-        let raw: CGSize
-        if let imagePixelSize, imagePixelSize.width > 0, imagePixelSize.height > 0 {
-            raw = imagePixelSize
-        } else {
-            raw = CGSize(
-                width: markupSize.width * screenScale,
-                height: markupSize.height * screenScale
-            )
-        }
-        return cappedPixelSize(raw)
-    }
-
     static func renderedSnapshot(image: UIImage?, error: Error?) -> Result<UIImage, Error> {
         if let image {
             return .success(image)
@@ -277,13 +252,10 @@ enum PaperMarkupCanvasSession {
 
     /// Image annotate keeps drawing, text, and shapes. Stickers, links, loupes,
     /// and extra image insertion fight the photo and the PencilKit tray.
-    /// Blank composer canvas stays on the broader system set.
-    static func markupFeatureSet(for background: Background) -> FeatureSet {
+    static var markupFeatureSet: FeatureSet {
         var features = FeatureSet.latest
         features.remove(.links)
-        if case .image = background {
-            features.remove(.images)
-        }
+        features.remove(.images)
         return features
     }
 }
@@ -333,16 +305,6 @@ enum PaperMarkupInsertScaling {
 /// PaperKit zoom contract: markup stays in image-model points; the first
 /// visible frame is an aspect-fit of that rectangle into the unobscured view.
 enum PaperMarkupCanvasViewport {
-    static func markupBounds(imageSize: CGSize, fallbackViewSize: CGSize) -> CGRect {
-        let size: CGSize
-        if imageSize.width > 0, imageSize.height > 0 {
-            size = imageSize
-        } else {
-            size = fallbackViewSize
-        }
-        return CGRect(origin: .zero, size: size)
-    }
-
     static func unobscuredRect(in viewBounds: CGRect, obscuredFrame: CGRect) -> CGRect {
         guard viewBounds.width > 0, viewBounds.height > 0 else { return viewBounds }
         guard !obscuredFrame.isNull, !obscuredFrame.isInfinite, !obscuredFrame.isEmpty,
