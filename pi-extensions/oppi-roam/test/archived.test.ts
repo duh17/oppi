@@ -68,14 +68,14 @@ const search = (q: string, who = ann, more: Record<string, string> = {}) =>
   pi.as(who, async (ctx) => (await searchSessions(new URLSearchParams({ q, ...more }), ctx as Ctx)).results as Result[]);
 const ids = (results: Result[]) => results.map(({ sessionId }) => sessionId);
 const row = (who: PagePerson, id: string) => pi.as(who, (ctx) => sessionNow(ctx as Ctx, id));
-/** A session of Ann's in the shop, archived once Pi Roam has taken in the last word of `answers`, and its file closed. */
+/** A session of Ann's in the shop, archived once Pi Roam has taken in the last word of `answers`, and its worker gone. */
 const archived = async (name: string, words: string, ...answers: string[]) => {
   const session = await place(name, shop, SessionWorkspace.name, { model: await model(...answers) });
   await say(session, words);
   const last = answers.at(-1)!;
   await until(last, async () => (await search(last)).some(({ sessionId }) => sessionId === session));
   await pi.as(ann, (ctx) => archive(ctx as Ctx, session));
-  await until("a closed file", () => readdirSync(folderOf(session)).join() === "store.sqlite");
+  await pi.ended(session);
   return session;
 };
 const folderOf = (session: string) => join(pi.server.dataDir, "workers", session);

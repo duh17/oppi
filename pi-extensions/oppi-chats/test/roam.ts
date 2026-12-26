@@ -1,6 +1,6 @@
 // A real Pi Roam in this process with the plugin and the Oppi plugin beside it, and agents that do what a script says.
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context, type Ctx, type PersonId, type PiRoamPrincipal, PI_WORKSPACE, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -79,8 +79,8 @@ export async function roam({ oppi = true } = {}) {
     archive: async (session: string) => {
       const parent = await at(session, async (place) => place.info.value.parent as string);
       await at(parent, (place, ctx) => place.archiveWorkspace({ workspace: session, archived: true }, ctx));
-      const folder = join(data, "workers", session);
-      if (existsSync(folder)) await eventually("a closed file", () => readdirSync(folder).join() === "store.sqlite");
+      // Its files don't say when that is: of a worker that Pi Roam cuts off, as on a busy computer, the log stays for good.
+      await eventually("the end of its worker", async () => !(session in (await server.workers(context))));
     },
     /** Turns the tools on at `place`, for it and what is in it. */
     allow: (place: string) => at(place, (held, ctx) => held.makeThing({ kind: ChatsKind.name, name: "Other chats", input: { disabled: ["manage"] } }, ctx)),

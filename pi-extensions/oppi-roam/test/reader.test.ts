@@ -138,6 +138,19 @@ for (const { what, enter } of MOMENTS)
     }
   });
 
+it("reads the file of a worker that was ended with it open, log and all, and leaves it so", async () => {
+  const close = openReader(dir);
+  const at = chat();
+  try {
+    for (const end of ["", "-wal", "-shm"]) copyFileSync(`${at.from}${end}`, `${at.to}${end}`);
+    assert.deepEqual(await at.page(), [1]);
+    assert.deepEqual(readdirSync(join(at.to, "..")), ["store.sqlite", "store.sqlite-shm", "store.sqlite-wal"]);
+  } finally {
+    at.db.close();
+    close();
+  }
+});
+
 it("answers at once for a file that is missing or of another shape, and in bounds for one that is never closed", async () => {
   const close = openReader(dir);
   const at = chat();

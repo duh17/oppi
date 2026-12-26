@@ -107,6 +107,14 @@ async function start(plugins: readonly string[], shared: boolean, prepare: (fold
     /** Runs `work` with place `place` held as `principal`. */
     at: <T>(principal: PiRoamPrincipal, place: string, work: (held: Place, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
       as(principal, async (ctx) => work((await ctx.get(Workspace, { workspace: place as WorkspaceId })) as unknown as Place, ctx)),
+    /**
+     * Waits until the worker of a session just archived is gone. Pi Roam cuts off one that takes seconds to close, as on
+     * a busy computer: its file's log then stays beside the file for good, so the files don't say when that is.
+     */
+    ended: async (session: string) => {
+      for (const end = Date.now() + 20_000; session in (await server.workers(context)); await new Promise((resolve) => setTimeout(resolve, 40)))
+        if (Date.now() > end) throw new Error("Never came: the end of its worker");
+    },
     /** This Pi's, as the links the plugin writes name it. */
     fingerprint: () => server.host.usableRegistry(Fingerprint)?.value ?? assert.fail("no fingerprint"),
     /** What went wrong in Roam; not a read cut off because its phone left the page meanwhile. */

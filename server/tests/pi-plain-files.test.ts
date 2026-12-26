@@ -129,11 +129,11 @@ const meanwhile = async (operation) => {
 };
 /** The processes that read Pi's files for this server: it starts no others here but \`ps\`. */
 const readers = () =>
-  execFileSync("ps", ["-A", "-o", "pgid=,pid=,comm="], { encoding: "utf8" })
+  execFileSync("ps", ["-g", String(process.pid), "-o", "pid=,comm="], { encoding: "utf8" })
     .split("\\n")
     .map((line) => line.trim().split(/\\s+/))
-    .filter(([group, pid, name]) => +group === process.pid && +pid !== process.pid && !/(^|\\/)ps$/.test(name))
-    .map(([, pid]) => +pid);
+    .filter(([pid, name]) => +pid > 0 && +pid !== process.pid && !/(^|\\/)ps$/.test(name))
+    .map(([pid]) => +pid);
 const until = async (reached) => { while (!reached()) await sleep(50); };
 /** From here on a limit of \`from\` to \`to\` ms is reached after \`ms\`. */
 const shorten = (from, to, ms) => {
@@ -163,16 +163,21 @@ process.exit(0);
 
 const MAX_MEMORY_KB = 1024 * 1024;
 /** About 8 seconds on a computer that has nothing else to do. */
-const MAX_LOOKS = 60;
+const MAX_LOOKS = 80;
 
-/** Memory of a process and of each it started, as they share its process group. */
+/**
+ * Memory of a process and of each it started, as they share its process group. Asked for that group
+ * alone: a list of all the computer's processes, several times a second, took most of a test's time.
+ */
 async function groupMemoryKb(group: number): Promise<number[]> {
-  const { stdout } = await execFileAsync("ps", ["-A", "-o", "pgid=,rss="]);
-  return stdout
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/).map(Number))
-    .filter(([pgid]) => pgid === group)
-    .map(([, rss]) => rss);
+  try {
+    const { stdout } = await execFileAsync("ps", ["-g", String(group), "-o", "rss="]);
+    return stdout.trim().split("\n").map(Number);
+  } catch (error) {
+    // How `ps` says that there is none.
+    if ((error as { code?: unknown }).code === 1) return [];
+    throw error;
+  }
 }
 
 async function inServer(
@@ -306,10 +311,24 @@ describe("the processes that read", () => {
     return place;
   }
 
+  /** Makes a server start its readers so that they never begin, and do nothing. For the start of its body. */
+  function hanging(scratch: string): string {
+    const hang = join(scratch, "hang.cjs");
+    write(hang, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n");
+    return `process.env.NODE_OPTIONS = "--require=" + ${JSON.stringify(hang)};
+       process.env.BUN_OPTIONS = "--preload=" + ${JSON.stringify(hang)};`;
+  }
+
   it("are four at most: a request waits for one of them, and says so when none comes free", async () => {
+    const place = twoSandboxes();
+    // The four places are held by readers that only wait. Four that read without an end would take
+    // four cores from the server, and from every other test.
     const result = await inServer(
-      `for (let i = 0; i < 4; i += 1) void get("/skills?workspaceId=w1");
+      `${hanging(place.scratch)}
+       for (let i = 0; i < 4; i += 1) void get("/skills?workspaceId=w1");
        await until(() => readers().length === 4);
+       delete process.env.NODE_OPTIONS;
+       delete process.env.BUN_OPTIONS;
        shorten(9_001, 15_000, 200);
        const late = await get("/skills?workspaceId=w2");
        shorten(0, -1, 0);
@@ -319,7 +338,7 @@ describe("the processes that read", () => {
        process.kill(readers()[0], "SIGKILL");
        const { status, body } = await waiting;
        return { late, most, status, names: body.skills?.map((item) => item.name) };`,
-      twoSandboxes(),
+      place,
     );
 
     expect(result).toEqual({
@@ -332,12 +351,9 @@ describe("the processes that read", () => {
 
   it("are given up on when they do not start", async () => {
     const place = folder();
-    const hang = join(place.scratch, "hang.cjs");
-    write(hang, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n");
 
     const answer = await inServer(
-      `process.env.NODE_OPTIONS = "--require=" + ${JSON.stringify(hang)};
-       process.env.BUN_OPTIONS = "--preload=" + ${JSON.stringify(hang)};
+      `${hanging(place.scratch)}
        shorten(9_001, 15_000, 1_000);
        const pending = get("/skills?workspaceId=w1");
        await until(() => readers().length === 1);

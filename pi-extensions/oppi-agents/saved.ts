@@ -22,8 +22,13 @@ export type SavedAgents = {
 };
 export const Saved = agentsPlugin.registry<SavedAgents, SavedAgents | undefined>("saved", { version: 1 });
 
-/** A folder that can't be watched, as it isn't there yet, is looked at again after this. */
+/**
+ * A folder that can't be watched, as it isn't there yet, is looked at again after this. So is one that has just changed:
+ * macOS loses what happens while a process makes a watcher, whichever folder that is for, and never tells of it.
+ */
 const AGAIN_MS = 5_000;
+/** One that is watched and didn't change is looked at again after this, for the same reason. */
+const QUIET_MS = 60_000;
 /** Several files are often written one after the other. */
 const SETTLE_MS = 200;
 
@@ -52,35 +57,45 @@ export function serveSaved(host: FacetHost<PiRoamPrincipal>, facet: FacetSelf): 
       changed();
     });
     own.onLive(async (ctx) => {
+      // One watcher for as long as the folder stays: each new one is a moment in which a change can get lost.
+      let watcher: { readonly at: string; readonly stop: AbortController } | undefined;
+      const unwatch = () => {
+        watcher?.stop.abort();
+        watcher = undefined;
+      };
       while (!ctx.abortSignal?.aborted) {
         const woken = Promise.withResolvers<void>();
         changed = woken.resolve;
-        const at = folder();
-        const stop = new AbortController();
-        let watched = at === undefined;
+        const folderNow = folder();
         try {
           // Watched before it is read: a change in between is seen.
-          if (at !== undefined) {
-            const watcher = watch(await realpath(at), { recursive: true, signal: stop.signal }, () => woken.resolve());
-            watcher.on("error", () => woken.resolve());
-            watched = true;
+          const at = folderNow === undefined ? undefined : await realpath(folderNow);
+          if (at !== watcher?.at) unwatch();
+          if (at !== undefined && watcher === undefined) {
+            const stop = new AbortController();
+            watch(at, { recursive: true, signal: stop.signal }, () => changed()).on("error", () => {
+              if (watcher?.stop === stop) unwatch();
+              changed();
+            });
+            watcher = { at, stop };
           }
         } catch {
           // Not there, or not readable: `read` says so.
+          unwatch();
         }
         try {
           const last = await read();
-          if (last.revision !== saved.value.last?.revision) saved.set({ last, read, picture });
-          await Promise.race([woken.promise, sleep(watched ? 2 ** 30 : AGAIN_MS, ctx)]);
+          const same = last.revision === saved.value.last?.revision;
+          if (!same) saved.set({ last, read, picture });
+          await Promise.race([woken.promise, sleep(folderNow === undefined ? 2 ** 30 : same && watcher !== undefined ? QUIET_MS : AGAIN_MS, ctx)]);
           await sleep(SETTLE_MS, ctx);
         } catch (error) {
-          if (ctx.abortSignal?.aborted) return;
+          if (ctx.abortSignal?.aborted) break;
           reportError("agents: reading the folder", error, ctx);
-          await sleep(AGAIN_MS, ctx);
-        } finally {
-          stop.abort();
+          await sleep(AGAIN_MS, ctx).catch(() => {});
         }
       }
+      unwatch();
     });
   });
 }

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, it } from "node:test";
@@ -77,7 +76,7 @@ const chat = async (inside: string, name: string, words: string, answer: string)
 };
 const putAway = async (id: string) => {
   await pi.as(ann, (ctx) => archive(ctx as Ctx, id));
-  await until("a closed file", () => readdirSync(join(pi.server.dataDir, "workers", id)).join() === "store.sqlite");
+  await pi.ended(id);
 };
 
 type Held = { search(args: object, ctx: unknown): Promise<Static<typeof Result>>; list(args: object, ctx: unknown): Promise<Static<typeof Listed>[]>; read(args: object, ctx: unknown): Promise<Static<typeof Part>> };
