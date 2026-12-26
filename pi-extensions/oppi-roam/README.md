@@ -472,7 +472,7 @@ Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.t
 
 The page [Oppi](#set-it-up) finds out what is missing and says it, checks that the address leads to this Pi, and saves it when you are setting it up. This is what stands behind it, and the way by hand.
 
-Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once an address is saved. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
+Phones come in by a gate of the plugin's own: port 8798 on this computer's loopback address, open once an address is saved. While another program has that port, the page says so, and the gate tries it again every few seconds: phones know this one. It passes requests to this plugin, and to Pi Roam's own pages only for a phone that opened one. The app needs an HTTPS address that leads there. With Tailscale:
 
 ```sh
 tailscale serve --bg --https=8443 http://127.0.0.1:8798

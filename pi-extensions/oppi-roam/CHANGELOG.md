@@ -7,6 +7,7 @@ The first release on npm.
 - Pair an iPhone or iPad with your Pi Roam and use it in the Oppi app: projects and chats, live, with search, files you can read and change, Git, the Inbox and the Archive.
 - Set it up on a page in Pi Roam's settings: it finds the address for your phone, shows the code to scan, and lists your devices.
 - Or ask an agent: "Set up Oppi on my phone." It says what is missing and opens a card in the chat with the code to scan, which only you see.
+- If another program holds the port phones come in by, for example an older Pi Roam that is still closing, phones get in by themselves as soon as it is free.
 - Each further device shows a code to compare and waits for your yes, on a paired phone or in Pi Roam.
 - Alerts on your phone when a request waits for you, a chat answers or a session fails. Each is off until you turn it on.
 - Agents can ask you questions with formatted answers, pictures and files to choose from. Off until you turn it on in Settings, Oppi.

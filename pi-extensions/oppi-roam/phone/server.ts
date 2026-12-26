@@ -106,6 +106,8 @@ const MINUTE_MS = 60_000;
 
 /** The header that marks a request as come by the gate, with a secret of this run. */
 const MARK = "x-forwarded-oppi-gate";
+/** How long the gate waits before it tries its port again while another program has it. */
+const AGAIN_MS = 3_000;
 /** The gate as Roam names it in the provenance of a request so marked. */
 const GATE_RELAY = oppiMobile.id("gate");
 
@@ -527,6 +529,33 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       const gatePages = { session: (cookie: string | undefined) => pages.byCookie(cookie), mark: [MARK, mark] as const };
       let open: { readonly port: number; readonly gate: Gate } | undefined;
       let saved = false;
+      /** The port that another program has, from when that was said until ours is open there or wanted no more. */
+      let taken: number | undefined;
+      let again: NodeJS.Timeout | undefined;
+      const start = (wanted: number) => {
+        const gate = makeGate(BASE, port, () => (pagesOrigin === undefined ? undefined : gatePages), () => saved);
+        gate.server.on("error", (error: NodeJS.ErrnoException) => {
+          const isTaken = error.code === "EADDRINUSE";
+          if (!isTaken || taken !== wanted) reportError(`oppi.mobile: port ${wanted}`, error, ctx);
+          // A passing trouble, as with too many open files, leaves it listening: closed for that, it would cut off every phone.
+          if (open?.gate !== gate || gate.server.listening) return;
+          gate.close();
+          open = undefined;
+          gateNow.set({ port: wanted, open: false });
+          // Phones know this port and no other, so ours waits for it. Any other trouble is tried again at the next change, and
+          // when the page asks.
+          taken = isTaken ? wanted : undefined;
+          if (isTaken) again = setTimeout(() => start(wanted), AGAIN_MS);
+        });
+        gate.server.on("listening", () => {
+          if (open?.gate !== gate) return;
+          if (taken === wanted) console.error(`oppi.mobile: port ${wanted} is free again; phones can come in.`);
+          taken = undefined;
+          gateNow.set({ port: wanted, open: true });
+        });
+        open = { port: wanted, gate };
+        gate.server.listen(wanted, "127.0.0.1");
+      };
       const place = () => {
         const now = settings.value;
         // Not known for the moment: what is open stays so.
@@ -536,24 +565,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         if (origin !== pagesOrigin) pages.end();
         pagesOrigin = origin;
         const wanted = saved || checking.value ? now.port : undefined;
-        if (open?.port === wanted) return;
+        if (open !== undefined && open.port === wanted) return;
+        clearTimeout(again);
         open?.gate.close();
         open = undefined;
-        gateNow.set(undefined);
-        if (wanted === undefined) return;
-        const gate = makeGate(BASE, port, () => (pagesOrigin === undefined ? undefined : gatePages), () => saved);
-        gate.server.on("error", (error) => {
-          reportError(`oppi.mobile: port ${wanted}`, error, ctx);
-          // A passing trouble, as with too many open files, leaves it listening: closed for that, it would cut off every phone.
-          if (open?.gate !== gate || gate.server.listening) return;
-          // Tried again at the next change, and when the page asks.
-          gate.close();
-          open = undefined;
-          gateNow.set({ port: wanted, open: false });
-        });
-        gate.server.on("listening", () => open?.gate === gate && gateNow.set({ port: wanted, open: true }));
-        gate.server.listen(wanted, "127.0.0.1");
-        open = { port: wanted, gate };
+        // Of one still taken the page goes on saying so.
+        if (wanted === undefined || taken !== wanted) {
+          taken = undefined;
+          gateNow.set(undefined);
+        }
+        if (wanted !== undefined) start(wanted);
       };
       const watches = await Promise.all([settings.watch(ctx), checking.watch(ctx)]);
       for (const watch of watches) watch.start(async (call) => void (call.kind === "value" && place()));
@@ -562,7 +583,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         await untilAborted(ctx);
       } finally {
         for (const watch of watches) await watch.stop();
+        clearTimeout(again);
         open?.gate.close();
+        open = undefined;
         pages.end();
       }
     });

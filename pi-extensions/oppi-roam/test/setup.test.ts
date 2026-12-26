@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, type AddressInfo, connect, Server } from "node:net";
@@ -28,8 +28,17 @@ const REFUSED = /machine's owner only|ownBrowserOnly|the owner in a browser|forb
 /** Every server that listens in this process, Roam's and the gate's among them. */
 const servers: Server[] = [];
 const { listen } = Server.prototype;
+/** Every port that was tried, and the ports where that fails, with what. */
+const tried: number[] = [];
+const failing = new Map<number, string>();
 Server.prototype.listen = function (this: Server, ...args: unknown[]) {
   servers.push(this);
+  tried.push(args[0] as number);
+  const code = failing.get(args[0] as number);
+  if (code !== undefined) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error(`listen ${code}`), { code })));
+    return this;
+  }
   return (listen as (...args: unknown[]) => Server).apply(this, args);
 };
 // A test that fails before it closes its own leaves them open, and this process would never end.
@@ -268,6 +277,105 @@ describe("a fresh Pi", () => {
     await its.roam.restart();
     assert.equal(server.listening, false);
     await until("the gate", async () => (await raw("/health")).includes('"ok":true'));
+  });
+});
+
+describe("a port that phones can't come in by when Pi Roam starts", () => {
+  let its: Pi;
+  let port = 0;
+  let token = "";
+  const url = "https://pi.example";
+  /** Longer than one try takes to come, and than two. */
+  const [ONE_TRY, TWO_TRIES] = [4_500, 7_000];
+  const takes = async (port: number) => {
+    const other = createServer((socket) => socket.destroy()).listen(port, "127.0.0.1");
+    await new Promise((resolve) => other.once("listening", resolve));
+    return { free: () => new Promise((resolve) => other.close(resolve)) };
+  };
+  const ours = (port: number) => servers.filter((each) => each.listening && (each.address() as AddressInfo | null)?.port === port).length;
+  /** What a paired phone gets there. */
+  const phone = (port: number) => fetch(`http://127.0.0.1:${port}/server/info`, { headers: { authorization: `Bearer ${token}` } }).then(({ status }) => status, () => undefined);
+  const said = async (port: number) => {
+    await its.page(({ address, ctx }) => address.look(ctx));
+    return its.page(async ({ address }) => address.now.value.port === port && address.now.value.portTaken);
+  };
+  before(async () => {
+    port = await freePort();
+    its = await pi({ mobile: { url, port } });
+    token = (await scripted(its, "Ann's iPhone").pair((await oppiPair(its)).url)).json.accessToken;
+    await until("the phone", async () => (await phone(port)) === 200);
+  });
+  after(async () => {
+    failing.clear();
+    await its.roam.close();
+  });
+
+  it("lets phones in by itself once another program gives it back, and says each once", async (test) => {
+    const lines: string[] = [];
+    test.mock.method(console, "error", (line: string) => void lines.push(line));
+    const logged = () => lines.filter((line) => line.includes(`port ${port}`));
+    let other: Awaited<ReturnType<typeof takes>> | undefined;
+    await its.roam.restart(() => void takes(port).then((it) => (other = it)));
+    await until("the word that it is taken", () => said(port));
+    const before = tried.length;
+    await wait(TWO_TRIES);
+    assert.ok(tried.slice(before).filter((each) => each === port).length >= 2);
+    assert.deepEqual([await said(port), logged().length, ours(port)], [true, 1, 1]);
+    await other!.free();
+    await until("the phone", async () => (await phone(port)) === 200);
+    assert.deepEqual([await said(port), ours(port)], [false, 1]);
+    // It is open, so nothing is tried any more.
+    const then = tried.length;
+    await wait(ONE_TRY);
+    assert.equal(tried.slice(then).includes(port), false);
+    assert.deepEqual([logged().length, /EADDRINUSE/.test(logged()[0]!), /free again/.test(logged()[1]!)], [2, true, true]);
+  });
+
+  it("stops at once when phones get another port, are switched off, or Pi Roam ends", async () => {
+    const other = await freePort();
+    const never = async (port: number) => {
+      const from = tried.length;
+      await wait(ONE_TRY);
+      assert.deepEqual([tried.slice(from).includes(port), ours(port)], [false, 0]);
+    };
+    const takenAnew = async () => {
+      await its.write("oppi.mobile.json", { port });
+      await until("closed", () => ours(port) === 0);
+      const by = await takes(port);
+      await its.write("oppi.mobile.json", { url, port });
+      await until("the word that it is taken", () => said(port));
+      return by;
+    };
+    let by = await takenAnew();
+    await its.write("oppi.mobile.json", { url, port: other });
+    await until("the phone", async () => (await phone(other)) === 200);
+    await by.free();
+    await never(port);
+    by = await takenAnew();
+    await its.write("oppi.mobile.json", { port });
+    await by.free();
+    await never(port);
+    by = await takenAnew();
+    await its.roam.restart(() => {
+      // The next run asks for none.
+      writeFileSync(join(its.data(), "oppi.mobile.json"), JSON.stringify({ port }));
+      void by.free();
+    });
+    await never(port);
+  });
+
+  it("leaves any other trouble until the page asks, as before", async () => {
+    await its.write("oppi.mobile.json", { port });
+    await until("closed", () => ours(port) === 0);
+    failing.set(port, "EACCES");
+    const from = tried.length;
+    await its.write("oppi.mobile.json", { url, port });
+    await until("the try", () => tried.slice(from).includes(port));
+    await wait(ONE_TRY);
+    assert.equal(tried.slice(from).filter((each) => each === port).length, 1);
+    failing.clear();
+    await its.page(({ address, ctx }) => address.check({}, ctx));
+    assert.equal(await phone(port), 200);
   });
 });
 
