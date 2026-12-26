@@ -1,15 +1,15 @@
-// What is left of the model providers' limits, for the app's Providers page and its model picker: read from the Usage
-// plugin (`pi-extensions/oppi-usage`) as the person whose phone it is. That plugin may be missing, switched off or
-// reloaded at any moment.
+// What is left of the model providers' limits, for the app's Providers page and its model picker: read as the person whose
+// phone it is from whichever plugin serves the two contracts below (README, "Say what is left of the model limits"). It
+// may be missing, switched off or reloaded at any moment.
 
 import { arr, type Ctx, type Host, int, map, method, obj, PI_WORKSPACE, type PiRoamPrincipal, plugin, Server, unknown, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { JsonRecord } from "../core/oppi.js";
 import { type AsServer, providersIn } from "./session.ts";
 
 const usage = plugin("oppi.usage");
-/** Served for as long as that plugin runs: Pi Roam would wait for one that isn't there. */
+/** Declared for as long as such a plugin runs: Pi Roam would wait for one that isn't there. */
 const Reporters = usage.registry<readonly unknown[], unknown>("reporters", { version: 1 });
-/** `PhoneUsage` of its `contract.ts`, to the letter: one that differs in anything is not served. */
+/** Written in the README, to the letter: one that differs in anything is not served. */
 const PhoneUsage = usage.remote("phone", {
   version: 1,
   params: {},
@@ -24,7 +24,7 @@ const LONGEST_MS = 15_000;
 export async function usageNow(host: Pick<Host<PiRoamPrincipal>, "root" | "usableRegistry">, ctx: Ctx, asServer: AsServer): Promise<JsonRecord> {
   const isOn = () => host.usableRegistry(Reporters) !== undefined;
   const nothing = (note: string) => ({ providers: [], fetchedAt: Date.now(), note });
-  const off = () => nothing("The Usage plugin (oppi-usage) isn't running in this Pi Roam.");
+  const off = () => nothing("No plugin in this Pi Roam says what is left of your limits.");
   if (!isOn()) return off();
   try {
     const [read, named] = await Promise.all([

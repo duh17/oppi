@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.limits",
+  "version": "0.1.0",
+  "title": "Limits",
+  "description": "A made-up plugin for Oppi's tests: one that says what is left of the model limits."
+}

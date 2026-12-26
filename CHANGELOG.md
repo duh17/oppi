@@ -18,7 +18,7 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 
 ## [0.61.0] - 2026-12-24
 
-Target: iOS `1.3.0` Build `66`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, `oppi-usage@0.61.0`, `oppi-agents@0.61.0`, and `oppi-chats@0.61.0` (Pi and pi-durable 1.11.0).
+Target: iOS `1.3.0` Build `66`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, `oppi-agents@0.61.0`, and `oppi-chats@0.61.0` (Pi and pi-durable 1.11.0).
 
 Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it goes on working and gets fixes; this release fixes security problems in it, so please [update](docs/server-admin.md#update). The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address.
 
@@ -31,7 +31,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Client:** On Pi Roam, read a project's documents, files and Git changes, change its text files, and choose the model, thinking level and folder its new chats start with.
 - **Client:** Pi Roam's Inbox shows what waits for you as cards. Answer with a tap, and take an answer back within 5 seconds. [Alerts](docs/notifications.md#on-pi-roam) tell you when Oppi is closed, once you turn them on.
 - **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox, and at **Run Now** and **Run again** ([what is asked](docs/privacy.md#ai-sharing-consent)).
-- **Client:** With the plugins `oppi-schedule` and `oppi-usage` in your Pi Roam, the app also shows your [schedules](docs/pi-roam.md#schedules-and-usage) and what is left of your model limits.
+- **Client:** With the plugin `oppi-schedule` in your Pi Roam, the app also shows your [schedules](docs/pi-roam.md#schedules).
 - **Client:** A failed schedule's question in Pi Roam's Inbox comes from **Schedules**, is marked as failed, and leads with **Run again**.
 - **Pi Roam:** The plugin `oppi-agents` keeps [saved agents](docs/pi-roam.md#saved-agents-and-other-chats) in your Pi Roam, each with its role, model, thinking level and tools. Start one by name in a project, and let it give work to others you name. Three examples come with it.
 - **Pi Roam:** With the plugin `oppi-chats`, agents in Pi Roam find and read your [other chats](docs/pi-roam.md#saved-agents-and-other-chats), archived ones too, with your rights. It is off until you turn it on for a place, and Private places stay closed from outside.

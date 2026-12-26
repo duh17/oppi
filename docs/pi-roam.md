@@ -5,7 +5,7 @@ Use your [Pi Roam](https://pi.dev/roam) from your iPhone or iPad: your projects 
 Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not make it.
 
 - [Set it up](#set-it-up)
-- [Schedules and usage](#schedules-and-usage)
+- [Schedules](#schedules)
 - [Saved agents and other chats](#saved-agents-and-other-chats)
 - [Shared Canvas](#shared-canvas)
 - [Update](#update) and [remove](#remove)
@@ -69,20 +69,12 @@ Each newly paired device also stands in Pi Roam's Inbox until you press **It's m
 
 The plugin's [README](../pi-extensions/oppi-roam/README.md) describes everything it does.
 
-## Schedules and usage
+## Schedules
 
-Two more plugins work in Pi Roam by themselves. With `oppi-roam` beside them, they also show in the app. Install them in a terminal on the computer while Pi Roam runs; Pi Roam shows what it found and asks before it installs.
-
-**[Schedules](../pi-extensions/oppi-schedule/README.md)** runs a prompt in a project at the times you choose, each run in a new chat:
+The plugin **[Schedules](../pi-extensions/oppi-schedule/README.md)** works in Pi Roam by itself. With `oppi-roam` beside it, it also shows in the app. Install it in a terminal on the computer while Pi Roam runs; Pi Roam shows what it found and asks before it installs. It runs a prompt in a project at the times you choose, each run in a new chat:
 
 ```sh
 pi-roam plugin install npm:oppi-schedule
-```
-
-**[Usage](../pi-extensions/oppi-usage/README.md)** shows what is left of your limits at OpenAI Codex, OpenRouter, xAI and OpenCode Go:
-
-```sh
-pi-roam plugin install npm:oppi-usage
 ```
 
 You can also use **Plugins → Add plugin** in Pi Roam, with the part that begins with `npm:`. If npm isn't available to your Pi, use [the download](#when-pi-roam-has-no-npm).
@@ -132,7 +124,7 @@ Pi Roam looks for newer versions of plugins from npm when it starts and once a d
 pi-roam plugin update
 ```
 
-- Keep these plugins on the same version, above all `oppi-usage`, `oppi-chats` and `oppi-canvas` with `oppi-roam`.
+- Keep these plugins on the same version, above all `oppi-chats` and `oppi-canvas` with `oppi-roam`.
 - A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
 - The app updates through the App Store.
 
@@ -168,7 +160,7 @@ Pi Roam itself updates in one of two ways:
 | Who started which agent's session | In Pi Roam's data |
 | The switches of Other chats, which do nothing without the plugin | In Pi Roam's data. Turn them off first if it shouldn't be on when you install it again |
 
-Usage leaves nothing behind. If you made an address for the phone, turn it off where you made it, for example in Tailscale.
+If you made an address for the phone, turn it off where you made it, for example in Tailscale.
 
 ## What Oppi on Pi Roam doesn't have yet
 
@@ -177,6 +169,7 @@ An Oppi server has these. Pi Roam with the plugins does not:
 - Making and changing saved agents on a page. [The plugin for them](#saved-agents-and-other-chats) reads files you write.
 - Messages an agent sends to your phone by itself. You do get alerts for questions, answers and failed chats.
 - Cost and usage over time.
+- What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/README.md#say-what-is-left-of-the-model-limits).
 - Live streams of the Simulator, a browser or the screen, and Live Activities.
 - Dictation through the computer, read aloud, and Live Voice. Dictation on the device works, and so does [a dictation server of your own choice](settings.md#dictation-server).
 - A project's settings, except its name, its icon and what its new chats start with. Change the others in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
@@ -214,7 +207,6 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 |---|---|---|
 | `oppi-roam` | `oppi.mobile` | Connects the app; this is the one to install |
 | `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
-| `oppi-usage` | `oppi.usage` | Shows what is left of model limits; only when the person asks for it |
 | `oppi-agents` | `oppi.agents` | Agents started by name, from files in a folder; only when the person asks for it |
 | `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
 | `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
@@ -271,16 +263,6 @@ curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-sched
 (sha256sum -c oppi-schedule-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-schedule-0.61.0.tgz.sha256) &&
 mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-schedule && tar -xzf oppi-schedule-0.61.0.tgz -C ~/.local/share &&
 pi-roam plugin install ~/.local/share/oppi-schedule
-```
-
-**Usage**
-
-```sh
-cd "$(mktemp -d)" &&
-curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-usage-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-usage-0.61.0.tgz.sha256 &&
-(sha256sum -c oppi-usage-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-usage-0.61.0.tgz.sha256) &&
-mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-usage && tar -xzf oppi-usage-0.61.0.tgz -C ~/.local/share &&
-pi-roam plugin install ~/.local/share/oppi-usage
 ```
 
 **Agents**

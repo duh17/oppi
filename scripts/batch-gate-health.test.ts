@@ -128,7 +128,7 @@ describe("batch gate: no simulator to be had", () => {
     writeFileSync(join(fx.checkout, ".githooks", "pre-push"), `#!/bin/bash
 echo "ios-unit not-run" >> "$OPPI_PRE_PUSH_EVENTS"
 echo "[app-run] NOT RUN: the limit of 900s was reached"
-echo "[roam-plugins] NOT RUN: oppi-usage: npm install failed"
+echo "[roam-plugins] NOT RUN: oppi-schedule: npm install failed"
 `);
     const result = fx.run(["--test", "OppiUITests/ChatUITests", "--test", "OppiE2ETests/ChatE2ETests/testSend"], { OPPI_APP_RUN: "there", OPPI_APP_RUN_CONFIG: join(fx.root, "none.json") });
     expect(result.code).toBe(0);
@@ -136,7 +136,7 @@ echo "[roam-plugins] NOT RUN: oppi-usage: npm install failed"
       "[batch-gate] not run: ios-unit: the limit of 900s was reached",
       "[batch-gate] not run: ui-iphone: OPPI_APP_RUN=there, and no second Mac is configured",
       "[batch-gate] not run: e2e: OPPI_APP_RUN=there; E2E tests run only here",
-      "[batch-gate] not run: roam-plugins: oppi-usage: npm install failed",
+      "[batch-gate] not run: roam-plugins: oppi-schedule: npm install failed",
     ]);
     expect(result.out).toMatch(/^\[batch-gate\] e2e: NOT RUN /m);
     expect(result.out).not.toMatch(/(ui-iphone|e2e): PASS/);

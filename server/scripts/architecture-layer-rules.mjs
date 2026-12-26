@@ -18,7 +18,7 @@ const SERVER_TYPES_CONTRACT_SHARED_BARREL = "./shared/types.js";
 // use. It imports only itself, `node:*`, and the packages its package.json lists, types included,
 // so it can be used without the server; the plugins take nothing else from the server's source.
 const SERVER_SHARED_ROOT = "server/src/shared/";
-const ROAM_PLUGIN_ROOTS = ["pi-extensions/oppi-roam/", "pi-extensions/oppi-usage/"];
+const ROAM_PLUGIN_ROOTS = ["pi-extensions/oppi-roam/"];
 const ROAM_PLUGIN_BUNDLES = new Set(ROAM_PLUGIN_ROOTS.map((root) => `${root}core/oppi.js`)); // generated from core/entry.ts
 const SERVER_SESSION_FACADE_FILE = "server/src/sessions.ts";
 const SERVER_MIRROR_SESSION_RESUME_FILE = "server/src/mirror-session-resume.ts";

@@ -78,7 +78,7 @@ test("the page with the download commands follows the version, and must have the
   const docs = (text: string) => withVersion("9.8.7", (path) => (path === "docs/pi-roam.md" ? text : beforeRelease(path))).get("docs/pi-roam.md");
   const commands = (text: string) => text.split("\n").filter((line) => line.includes(".tgz"));
   expect(commands(docs(page("0.61.0"))!)).toEqual(commands(page("9.8.7")));
-  expect(() => docs(page("0.61.0").replaceAll("oppi-usage-0.61.0", "oppi-usage"))).toThrow("no download link for oppi-usage");
+  expect(() => docs(page("0.61.0").replaceAll("oppi-schedule-0.61.0", "oppi-schedule"))).toThrow("no download link for oppi-schedule");
 });
 
 test("a README's own download command follows the version too", () => {
@@ -88,7 +88,7 @@ test("a README's own download command follows the version too", () => {
 });
 
 test("a plugin with nothing new written down stops the release", () => {
-  const changelog = `${pluginFolder("oppi-usage")}/CHANGELOG.md`;
+  const changelog = `${pluginFolder("oppi-schedule")}/CHANGELOG.md`;
   expect(() => withVersion("9.8.7", (path) => (path === changelog ? "# Changelog\n\n## [9.8.6]\n" : beforeRelease(path)))).toThrow("write what is new in 9.8.7");
   expect(() => withVersion("9.8.7", (path) => (path === changelog ? "## [Unreleased]\n\n## [9.8.6]\n\n- Old.\n" : beforeRelease(path)))).toThrow("write what is new in 9.8.7");
 });

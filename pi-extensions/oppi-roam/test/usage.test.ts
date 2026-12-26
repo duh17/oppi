@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,12 +10,11 @@ import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
 import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
-// A paired phone at the gate of a real Pi Roam, and the real Usage plugin beside it, put in, switched and taken out as
-// its owner would. The sign-in and what OpenCode answers are made up, and nothing goes out.
+// A paired phone at the gate of a real Pi Roam, and a made-up plugin that says what is left (`plugins/limits`), put in,
+// switched and taken out as its owner would. The sign-in is made up, and nothing goes out.
 
-const USAGE = join(import.meta.dirname, "../../oppi-usage");
-const ADDRESS = "https://opencode.ai/zen/go/v1/usage";
-const NOTHING = "The Usage plugin (oppi-usage) isn't running in this Pi Roam.";
+const LIMITS = join(import.meta.dirname, "plugins/limits");
+const NOTHING = "No plugin in this Pi Roam says what is left of your limits.";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -24,16 +22,26 @@ let global = "";
 let gate = 0;
 let token = "";
 let device = "";
-/** What OpenCode does when it is asked, and how often it was. */
-let answer = async () => Response.json({ usage: { weekly: { percent: 40, resetsAt: new Date(Date.now() + 86_400_000).toISOString() } } });
-let asked = 0;
+let provider = "";
+const limits = (providerId: string, displayName: string) => ({
+  providerId,
+  displayName,
+  authenticated: true,
+  windows: [{ key: "weekly", shortLabel: "7d", title: "Weekly", usedPercent: 40, remainingPercent: 60, limitWindowSeconds: 604_800, resetAt: null, includeWeekdayInReset: true }],
+  fetchedAt: Date.now(),
+});
+/** What the plugin says when it is asked, and for whom it was. */
+const mine = async (person: string) => (person === ann.person ? [limits(provider, "My plan"), limits("gone", "Another")] : []);
+let answer = mine;
+const asked: string[] = [];
+(globalThis as Record<symbol, unknown>)[Symbol.for("acme-limits")] = (person: string) => {
+  asked.push(person);
+  return answer(person);
+};
 const { fetch: real } = globalThis;
 globalThis.fetch = async (input, init) => {
-  const url = new URL(input instanceof Request ? input.url : input);
-  if (url.hostname === "127.0.0.1") return real(input, init);
-  if (url.href !== ADDRESS) throw new TypeError("fetch failed");
-  asked += 1;
-  return answer();
+  if (new URL(input instanceof Request ? input.url : input).hostname !== "127.0.0.1") throw new TypeError("fetch failed");
+  return real(input, init);
 };
 
 const until = async <T>(what: string, is: () => T | Promise<T>): Promise<Exclude<T, false | null | undefined>> => {
@@ -58,9 +66,9 @@ const isNothing = ({ providers, fetchedAt, note }: Awaited<ReturnType<typeof quo
   assert.ok(Number.isInteger(fetchedAt));
 };
 const plugins = async () => (await pi.server.host.registry(ServerRuntime, context)).value.plugins;
-const turn = async (on: boolean) => assert.equal((await (await plugins()).change({ kind: "switch", request: { plugins: ["oppi.usage" as never], on } }, context)).kind, "delivered");
+const turn = async (on: boolean) => assert.equal((await (await plugins()).change({ kind: "switch", request: { plugins: ["acme.limits" as never], on } }, context)).kind, "delivered");
 const putIn = async () => {
-  cpSync(USAGE, join(pi.server.userRoot, "usage"), { recursive: true, filter: (path) => !/\/(node_modules|test|scripts)$/.test(path) });
+  cpSync(LIMITS, join(pi.server.userRoot, "limits"), { recursive: true });
   await pi.server.apply(context);
 };
 /** Makes the phone `person`'s: Pi Roam pairs phones for its owner only. */
@@ -77,7 +85,6 @@ const hand = async ({ person, name }: PagePerson) => {
 };
 
 before(async () => {
-  execFileSync(process.execPath, [join(USAGE, "scripts/build-core.mjs")]);
   pi = await roam();
   ann = await owner(pi.server, context);
   global = await pi.at(ann, GLOBAL, async (held) => (held as unknown as { info: { value: { workspace: string } } }).info.value.workspace);
@@ -96,21 +103,21 @@ before(async () => {
     await untilWatch((await ctx.get(OneThing, { kind: FileVaultKind.name })).thing, (id) => id !== "", ctx);
     return (await ctx.get(CredentialSignIns, { person: ann.person })).hold({ flow: kind as never, credential: { type: "api_key", key: "made-up-SECRET" } }, ctx);
   }, context);
-  await pi.at(ann, GLOBAL, (held, ctx) => held.makeThing({ kind, name: "My plan", input: { attempt } }, ctx));
+  ({ thing: provider } = await pi.at(ann, GLOBAL, (held, ctx) => held.makeThing({ kind, name: "My plan", input: { attempt } }, ctx)));
 });
 after(async () => {
   globalThis.fetch = real;
   await pi.close();
 });
 
-it("answers an empty list and one sentence without the Usage plugin, at once", async () => {
+it("answers an empty list and one sentence without such a plugin, at once", async () => {
   const start = performance.now();
   isNothing(await quotas());
   assert.ok(performance.now() - start < 2_000);
-  assert.equal(asked, 0);
+  assert.deepEqual(asked, []);
 });
 
-it("answers what is left, by the id the provider has in the app", async () => {
+it("answers what is left, by the id the provider has in the app, and leaves out one the app doesn't know", async () => {
   await putIn();
   const { providers, note } = await until("the usage", async () => {
     const found = await quotas();
@@ -129,8 +136,10 @@ it("answers another person's phone, and a viewer's, nothing of hers, whatever th
   try {
     for (const other of [eve, vera]) {
       await hand(other);
-      for (const [path, headers] of [["", {}], [`?person=${ann.person}`, { "x-person": ann.person, "x-pi-roam-person": ann.person }]] as const)
+      for (const [path, headers] of [["", {}], [`?person=${ann.person}`, { "x-person": ann.person, "x-pi-roam-person": ann.person }]] as const) {
         assert.deepEqual((await quotas(`/server/provider-quotas${path}`, { headers })).providers, [], other.name);
+        assert.equal(asked.at(-1), other.person);
+      }
     }
   } finally {
     await hand(ann);
@@ -139,36 +148,31 @@ it("answers another person's phone, and a viewer's, nothing of hers, whatever th
 });
 
 it("answers when the plugin is switched off while it reads, and again once it is back", async () => {
-  // Without what it kept, so that it asks.
-  await turn(false);
-  isNothing(await quotas());
-  await turn(true);
-  const before = asked;
-  const held = Promise.withResolvers<Response>();
-  const { answer: was } = { answer };
+  const before = asked.length;
+  const held = Promise.withResolvers<never[]>();
   answer = () => held.promise;
   const start = performance.now();
   const reading = quotas();
-  await until("the read", () => asked > before);
+  await until("the read", () => asked.length > before);
   await turn(false);
   isNothing(await reading);
   assert.ok(performance.now() - start < 10_000);
-  held.resolve(new Response("{}"));
-  answer = was;
+  held.resolve([]);
+  answer = mine;
   isNothing(await quotas());
   await turn(true);
   await until("its return", async () => (await quotas()).providers.length === 1);
 });
 
 it("answers through a reload, and once the folder is gone", async () => {
-  const file = join(pi.server.userRoot, "usage/server.ts");
+  const file = join(pi.server.userRoot, "limits/server.ts");
   writeFileSync(file, `${readFileSync(file, "utf8")}\nexport const changed = 1;\n`);
   const reload = pi.server.apply(context);
   for (let done = false; !done; ) {
     done = await Promise.race([reload.then(() => true), quotas().then(() => false)]);
   }
   await until("its usage", async () => (await quotas()).providers.length === 1);
-  rmSync(join(pi.server.userRoot, "usage"), { recursive: true });
+  rmSync(join(pi.server.userRoot, "limits"), { recursive: true });
   await pi.server.apply(context);
   isNothing(await until("its end", async () => {
     const found = await quotas();

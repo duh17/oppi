@@ -79,7 +79,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
-- What is left of your model providers' limits, on the app's Providers page and in its model picker, for the providers in Global that you manage. It comes from the plugin [`oppi-usage`](https://www.npmjs.com/package/oppi-usage); without that one there is none. Install the two in the same version, together.
+- What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](#say-what-is-left-of-the-model-limits); without one there is none.
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
 - [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
@@ -463,6 +463,43 @@ self.contribute(PhoneRoutes, {
 If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An older app sends no `sharing`, and is asked nothing.
 
 Methods are GET, POST, PUT, PATCH and DELETE. The steps of a path are lowercase letters, digits and dashes, or a parameter, which can't be the first. Paths that begin with one of Oppi's own first steps, such as `/sessions` or `/workspaces`, are refused; `OURS` in `phone/routes.ts` lists them. When two plugins give the same route, it goes to the one whose `feature` is the path's first step, else to the first by plugin name. Pi Roam reports each route that is refused, and the others stay.
+
+### Say what is left of the model limits
+
+The app shows the usage limits of model providers on its Providers page and in its model picker. The numbers come from one plugin, which may be yours. The two names below belong to the contract, not to your plugin, which has a name of its own:
+
+```ts
+const usage = plugin("oppi.usage");
+const Reporters = usage.registry<readonly unknown[], unknown>("reporters", { version: 1 });
+const PhoneUsage = usage.remote("phone", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  methods: { read: method(obj({}), obj({ providers: arr(map(unknown())), fetchedAt: int() })) },
+});
+
+export default defineFacet((host) => {
+  host.serve(Reporters, { compose: () => ({}) });
+  host.serve(PhoneUsage, (_params, principal) => ({ read: async () => ({ providers: await limitsFor(principal), fetchedAt: Date.now() }) }), {
+    admit: (_params, principal) => constant(principal.kind === "person" ? allow({}) : deny("limits: for people only")),
+  });
+});
+```
+
+Declare both to the letter: Pi Roam doesn't connect a contract that differs in anything. By the registry Oppi knows that such a plugin runs, so serve it even if it stays empty. Only one plugin can serve them: Pi Roam refuses a second.
+
+`read` is called as the phone's person, and Oppi checks nothing more: answer only the providers they may manage. It has 15 seconds. Each of `providers` is plain JSON, and one without a field marked "always" makes the app drop the whole answer:
+
+| Field | What |
+|---|---|
+| `providerId` | Always. The id of the provider's thing. Only a provider in Global shows; Oppi leaves out any other |
+| `displayName`, `authenticated`, `fetchedAt` | Always. Its name, `true`, and when you read it, in milliseconds since 1970 |
+| `windows` | Always, and may be empty. The limits: `key`, `title` ("Weekly"), `shortLabel` ("7d"), `usedPercent`, `remainingPercent` and `includeWeekdayInReset` always; `resetAt` (seconds since 1970) and `limitWindowSeconds`, whole numbers or `null` |
+| `prepaidBalanceCents` | Money left, in US cents, a whole number |
+| `note`, `error` | One line for the person: why there is no number, or that reading failed |
+
+A window may also have `pacing`; its fields are `ProviderQuotaPacing` in Oppi's `server/src/shared/provider-quota/reading.ts`. A whole plugin that does this is in `test/plugins/limits`.
 
 ### Link to your plugin's things
 
