@@ -221,6 +221,7 @@ enum ChatTimelinePerf {
         case .quietWork: "quiet_work"
         case .childTail: "child_tail"
         case .liveStream: "live_stream"
+        case .mcpApp: "mcp_app"
         }
     }
 

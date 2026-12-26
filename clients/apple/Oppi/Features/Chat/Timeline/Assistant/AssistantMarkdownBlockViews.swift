@@ -987,7 +987,7 @@ final class NativeTableBlockView: UIView {
                  .strikethrough(let children),
                  .styled(_, let children):
                 return containsLink(children)
-            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak,
+            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .pageEmbed, .softBreak, .hardBreak,
                  .html, .math:
                 return false
             }

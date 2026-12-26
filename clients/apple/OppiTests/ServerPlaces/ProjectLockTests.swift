@@ -107,7 +107,18 @@ struct ProjectLockTests {
         #expect(screen.navigationItem.titleView?.accessibilityValue == "Unlocked")
     }
 
-    enum Over: CaseIterable { case git, icon, picture }
+    enum Over: CaseIterable { case git, icon, picture, livePage }
+
+    private struct Planner: LivePageSubject {
+        var page: LivePageID { LivePageID(app: "planner", session: "c", server: nil) }
+        var title: String { "Planner" }
+        var icon: IconRole { .fileCode }
+        var size: MarkdownEmbedSize? { nil }
+        func currentRevision() async -> Int? { nil }
+        func makeHost() async throws -> LivePageHost {
+            LivePageHost(content: LivePageContent(html: "<p>Beds</p>", context: .entryOnly(filePath: nil)), title: title)
+        }
+    }
 
     /// What the page presents lies over the window, so over the lock's cover too.
     @Test(arguments: Over.allCases)
@@ -126,6 +137,12 @@ struct ProjectLockTests {
             git()?.primaryAction?.performWithSender(nil, target: nil)
         case .icon: IconPickerViewController.chooseIcon(ofProject: greenhouse, from: screen, root: fixture.root)
         case .picture: FullScreenImageViewController.present(image: UIImage(systemName: "leaf")!, from: try #require(screen.content))
+        case .livePage:
+            let page = LivePageView(), content = try #require(screen.content)
+            content.view.addSubview(page)
+            NSLayoutConstraint.activate([page.leadingAnchor.constraint(equalTo: content.view.leadingAnchor), page.topAnchor.constraint(equalTo: content.view.topAnchor), page.widthAnchor.constraint(equalToConstant: 320)])
+            page.apply(Planner(), name: "Planner", open: nil, isWriting: false, themeID: .dark, preferredDisplayWidth: 320)
+            page.descendants(of: UIButton.self).first { $0.accessibilityIdentifier == "livePage.fullScreen" }?.sendActions(for: .primaryActionTriggered)
         }
         func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
         #expect(await eventually { sheet().map { !$0.isBeingPresented } == true })

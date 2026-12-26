@@ -289,6 +289,39 @@ final class SessionContentAccess {
         )
     }
 
+    /// An embedded page's file and the folder it loads its own files from, the ones a tap on a
+    /// link to it reads (`htmlPageContext`).
+    func loadMarkdownPage(
+        embed: MarkdownPageEmbed,
+        serverID: String?,
+        workspaceId: String?,
+        sessionId: String,
+        worktreeId: String?,
+        workspaceRuntime: WorkspaceRuntime? = nil
+    ) async throws -> LivePageContent {
+        let apiClient = try await waitForAPIClient()
+        let scope = resolveMarkdownScope(
+            workspaceId: workspaceId,
+            sessionId: sessionId,
+            worktreeId: worktreeId,
+            capturedRuntime: workspaceRuntime
+        )
+        guard let route = MarkdownVideoMediaSourceRoute.resolve(
+            embed: embed,
+            workspaceID: workspaceId,
+            sessionID: sessionId,
+            worktreeID: scope.worktreeId,
+            workspaceRuntime: scope.runtime
+        ) else {
+            throw LivePageError.notFound
+        }
+        return try await LivePageContent(
+            read: { try await route.data(api: apiClient) },
+            context: htmlPageContext(for: route.path, serverID: serverID, workspaceID: workspaceId, sessionID: sessionId),
+            path: route.path
+        )
+    }
+
     func loadTimedTextSidecar(
         mediaPath: String,
         kind: TimedText.MediaKind,
@@ -486,6 +519,16 @@ final class SessionContentAccess {
                     workspaceRuntime: source.runtime
                 )
             },
+            loadMarkdownPage: { [source, serverID] embed in
+                try await self.loadMarkdownPage(
+                    embed: embed,
+                    serverID: serverID,
+                    workspaceId: source.workspaceID,
+                    sessionId: source.sessionID,
+                    worktreeId: source.worktreeId,
+                    workspaceRuntime: source.runtime
+                )
+            },
             makeTimedTextSidecar: { [source] mediaPath, kind, reference in
                 await self.loadTimedTextSidecar(
                     mediaPath: mediaPath,
@@ -498,6 +541,18 @@ final class SessionContentAccess {
                 )
             },
             audioPlayer: audioPlayer
+        )
+    }
+
+    // MARK: - Views of MCP servers' tools
+
+    /// How chat `sessionID` reaches its views; nil while its server gives none (`capability`).
+    func mcpAppAccess(_ capability: McpAppsCapability?, serverID: String?, sessionID: String) -> McpAppAccess? {
+        guard let serverID, let client = currentAPIClient(), let capability = capability?.known else { return nil }
+        return McpAppAccess(
+            serverID: serverID, sessionID: sessionID, ownHost: client.baseURL.host(), viewStateBytes: capability.viewState?.maxBytes,
+            open: { try await self.waitForAPIClient().openMcpApp(sessionId: sessionID, app: $0) },
+            send: { try await self.waitForAPIClient().sendMcpApp(sessionId: sessionID, app: $0, request: $1) }
         )
     }
 
@@ -800,6 +855,24 @@ enum MarkdownVideoMediaSourceRoute: Equatable {
 
     static func resolve(
         embed: MarkdownUSDZEmbed,
+        workspaceID: String?,
+        sessionID: String?,
+        worktreeID: String?,
+        workspaceRuntime: WorkspaceRuntime? = nil
+    ) -> Self? {
+        resolve(
+            filePath: embed.filePath,
+            kind: embed.reference.kind,
+            referenceWorkspaceID: embed.reference.workspaceID,
+            workspaceID: workspaceID,
+            sessionID: sessionID,
+            worktreeID: worktreeID,
+            workspaceRuntime: workspaceRuntime
+        )
+    }
+
+    static func resolve(
+        embed: MarkdownPageEmbed,
         workspaceID: String?,
         sessionID: String?,
         worktreeID: String?,

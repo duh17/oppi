@@ -270,7 +270,7 @@ enum ConversationTraceProjector {
     ) -> TraceEvent {
         let details = message["details"].flatMap { $0 == .null ? nil : $0 }
         let view = entry.toolResult
-        return TraceEvent(
+        var event = TraceEvent(
             id: "result-\(entry.id)",
             type: .toolResult,
             timestamp: timestamp,
@@ -288,6 +288,8 @@ enum ConversationTraceProjector {
             outputAvailability: view?.outputAvailability,
             nestedCalls: view?.nestedCalls
         )
+        event.apps = view?.apps
+        return event
     }
 
     // MARK: - Text

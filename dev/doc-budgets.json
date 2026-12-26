@@ -14,8 +14,8 @@
       "reason": "Apple client owners and rules: ServerConnection coordinators, UIKit ownership and guard-referenced sections (navigation bar, load states, alerts, settings pages, document editing), shell, server features, Live Voice, SSH/Rex, timeline, grammars, and client boundary rules, and what the project's direction means for the app (~6205 words)."
     },
     "dev/architecture-client/blocks.md": {
-      "words": 1260,
-      "reason": "Client block owners, store and focused-session invariants, extension UI, and tool inspection, and the direction line (~1251 words)."
+      "words": 1320,
+      "reason": "Client block owners, store and focused-session invariants, extension UI, tool inspection, pages that run in a chat, and the direction line (~1314 words)."
     },
     "dev/architecture-client/change-map.md": {
       "words": 550,

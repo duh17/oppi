@@ -9,7 +9,7 @@ enum TimelineCellFactory {
     /// dequeuing it through another registration.
     enum Kind: Int, CaseIterable {
         case assistant, user, thinking, tool, audio, system, compaction, error
-        case missingItem, loadMore, working, quietWork, childTail, liveStream
+        case missingItem, loadMore, working, quietWork, childTail, liveStream, mcpApp
     }
 
     static func kind(
@@ -35,6 +35,10 @@ enum TimelineCellFactory {
 
         if itemID.hasPrefix(TimelineDisplayRow.liveStreamIDPrefix) {
             return .liveStream
+        }
+
+        if itemID.hasPrefix(TimelineDisplayRow.mcpAppIDPrefix) {
+            return .mcpApp
         }
 
         guard let item = itemByID[itemID] else {

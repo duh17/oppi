@@ -1411,6 +1411,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             let matchId = event.toolCallId ?? event.id
             if let presentation = event.outputPresentation { toolArgsStore.setOutputPresentation(presentation, for: matchId) }
             if let availability = event.outputAvailability { toolArgsStore.setOutputAvailability(availability, for: matchId) }
+            if let apps = event.apps { toolDetailsStore.setApps(apps, for: matchId) }
             if let nested = event.nestedCalls {
                 toolDetailsStore.setNestedCalls(nested, for: matchId)
             } else if var recorded = toolDetailsStore.nestedCalls(for: matchId),

@@ -4,8 +4,8 @@ import Foundation
 // All of a page, and all a server says of it, is a stranger's.
 
 /// `capabilities["io.modelcontextprotocol/ui"]`: without it a server gives no views.
-struct McpAppsCapability: Decodable, Equatable, Sendable {
-    struct ViewState: Decodable, Equatable, Sendable {
+struct McpAppsCapability: Codable, Equatable, Sendable {
+    struct ViewState: Codable, Equatable, Sendable {
         let maxBytes: Int
     }
 
@@ -16,6 +16,11 @@ struct McpAppsCapability: Decodable, Equatable, Sendable {
     let mimeTypes: [String]
     /// The server keeps a view's state (`ui/set-view-state`); nil: it doesn't.
     let viewState: ViewState?
+
+    /// This, when it is what this app hosts: the protocol's version of 2026-01-26 and its HTML pages.
+    var known: Self? { version == Self.hosted && mimeTypes.contains(Self.mimeType) ? self : nil }
+    static let hosted = "2026-01-26"
+    static let mimeType = "text/html;profile=mcp-app"
 }
 
 /// One call whose tool has a view (`toolResult.apps`).

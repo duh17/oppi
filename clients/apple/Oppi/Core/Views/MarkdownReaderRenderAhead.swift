@@ -21,6 +21,7 @@ struct MarkdownReaderSegmentID: Hashable, Sendable {
         case audio
         case usdz
         case liveStream
+        case page
         case mermaid
         case geoJSON
         case vegaLite
@@ -42,6 +43,7 @@ extension FlatSegment {
         case .audio: .audio
         case .usdz: .usdz
         case .liveStream: .liveStream
+        case .page: .page
         case .mermaidDiagram: .mermaid
         case .geoJSONMap: .geoJSON
         case .vegaLiteChart: .vegaLite
@@ -235,6 +237,8 @@ enum MarkdownReaderHeightEstimate {
                 size: embed.size,
                 picture: LiveStreamEmbedLayout.knownPicture(serverID: embed.serverID, name: embed.name)
             )
+        case .page(let embed):
+            return LivePageLayout.rowHeight(for: embed, width: contentWidth)
         case .mermaidDiagram(let code):
             // Mermaid parsing is too expensive for first paint. Estimate
             // from diagram source lines; the background prefetch renders

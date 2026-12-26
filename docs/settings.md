@@ -28,7 +28,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device**, **Server**, or your own **Dictation Server**), **Words**, **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
-| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
+| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Views in Chats** ([MCP](mcp.md#views-in-the-chat)), **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
 | **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules** (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. Not shown after **Continue Without a Computer** |
 | **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 

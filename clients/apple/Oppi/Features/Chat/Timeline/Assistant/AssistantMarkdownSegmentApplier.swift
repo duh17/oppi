@@ -281,6 +281,8 @@ final class AssistantMarkdownSegmentApplier {
     /// Native inline USDZ hosts for `![[scene.usdz]]`.
     private var usdzViews: [Int: NativeMarkdownUSDZView] = [:]
     private var liveStreamViews: [Int: NativeMarkdownLiveStreamView] = [:]
+    /// Running pages for `![[page.html]]`.
+    private var pageViews: [Int: NativeMarkdownPageView] = [:]
     /// References to mermaid diagram views for in-place updates.
     private var mermaidViews: [Int: NativeMermaidBlockView] = [:]
     /// References to GeoJSON/TopoJSON map views for in-place updates.
@@ -482,6 +484,7 @@ final class AssistantMarkdownSegmentApplier {
         audioViews.removeAll()
         usdzViews.removeAll()
         liveStreamViews.removeAll()
+        pageViews.removeAll()
         mermaidViews.removeAll()
         geoJSONViews.removeAll()
         vegaLiteViews.removeAll()
@@ -703,6 +706,12 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(streamView)
             liveStreamViews[index] = streamView
 
+        case .page(let embed):
+            let pageView = NativeMarkdownPageView()
+            applyPage(pageView, embed: embed, config: config)
+            stackView.addArrangedSubview(pageView)
+            pageViews[index] = pageView
+
         case .mermaidDiagram(let code):
             let mermaidView = NativeMermaidBlockView()
             applyMermaid(
@@ -884,6 +893,7 @@ final class AssistantMarkdownSegmentApplier {
             audioViews.removeValue(forKey: index)
             usdzViews.removeValue(forKey: index)
             liveStreamViews.removeValue(forKey: index)
+            pageViews.removeValue(forKey: index)
             mermaidViews.removeValue(forKey: index)
             geoJSONViews.removeValue(forKey: index)
             vegaLiteViews.removeValue(forKey: index)
@@ -1056,6 +1066,11 @@ final class AssistantMarkdownSegmentApplier {
 
             case .liveStream(let embed):
                 liveStreamViews[index]?.apply(embed: embed, renderingMode: config.renderingMode, preferredDisplayWidth: preparationWidth)
+
+            case .page(let embed):
+                if let pageView = pageViews[index] {
+                    applyPage(pageView, embed: embed, config: config)
+                }
 
             case .geoJSONMap(let data):
                 if let mapView = geoJSONViews[index] {
@@ -1527,6 +1542,21 @@ final class AssistantMarkdownSegmentApplier {
             embed: embed,
             fileProvider: config.resourceAccess.makeMarkdownUSDZFile,
             renderingMode: config.renderingMode,
+            preferredDisplayWidth: preparationWidth
+        )
+    }
+
+    private func applyPage(
+        _ pageView: NativeMarkdownPageView,
+        embed: MarkdownPageEmbed,
+        config: AssistantMarkdownContentView.Configuration
+    ) {
+        pageView.apply(
+            embed: embed,
+            load: config.resourceAccess.loadMarkdownPage,
+            isStreaming: config.isStreaming,
+            renderingMode: config.renderingMode,
+            themeID: config.themeID,
             preferredDisplayWidth: preparationWidth
         )
     }

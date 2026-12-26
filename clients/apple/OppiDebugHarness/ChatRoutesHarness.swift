@@ -48,6 +48,7 @@ import os
 /// `CHAT_ROUTES_WIDE_IMAGE=1` ends the timeline on a reply that embeds a 1600 x 900 picture the
 /// stub serves late, so a wide image arrives while the chat follows the stream. The
 /// `chatRoutes.narrowWindow` control makes the window compact, as Split View does.
+/// `CHAT_ROUTES_PAGES=<n>` ends the timeline on n replies that embed running pages (`ChatRoutesPages`).
 /// `CHAT_ROUTES_CHART=1` adds a reply drawing a Mermaid xychart with a legend.
 /// `chatRoutes.createdSessions` counts the new sessions the stub received.
 /// `CHAT_ROUTES_CHAT_VIEW=jobs-finished`: serves a durable chat view (`Jobs · 20 finished`)
@@ -850,6 +851,7 @@ enum ChatRoutesFixture {
            let trace = try? JSONDecoder().decode([TraceEvent].self, from: data) {
             events += trace
         }
+        events += ChatRoutesPages.events { traceEvent(id: $0, type: .assistant, text: $1) }
         // `CHAT_ROUTES_WIDE_IMAGE=1`: the last reply embeds a 1600 x 900
         // picture, so a wide image arrives at the tail of a following timeline.
         if environment["CHAT_ROUTES_WIDE_IMAGE"] == "1" {
@@ -1232,6 +1234,10 @@ private final class ChatRoutesURLProtocol: URLProtocol {
                 ["name": "index.org", "path": "notebook/index.org", "type": "file", "size": 6_000, "modifiedAt": 1_900_000_000_000],
             ]
             body = Self.json(["path": "notebook/", "entries": entries, "truncated": false])
+        case ("GET", "/files/current") where ChatRoutesPages.isPage(url.query):
+            let file = ChatRoutesPages.file(url.query)
+            contentType = file?.type ?? contentType
+            body = file?.body
         case ("GET", "/files/current") where (url.query ?? "").contains(ChatRoutesPDF.fileName):
             contentType = "application/pdf"
             body = ChatRoutesPDF.data

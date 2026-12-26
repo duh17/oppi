@@ -24,24 +24,30 @@ final class WebLinkConfirm {
         if state != .asking && !(preserveRefusal && state == .refused) { state = .ready }
     }
 
-    /// Asks about `url` over `screen`, and runs `onOpen` if the person opens it.
-    func ask(_ url: URL, from screen: UIViewController, onOpen: @escaping @MainActor () -> Void) {
-        guard state == .ready else { return }
+    /// Asks about `url` over `screen`, and runs `onOpen` if the person opens it, else `onRefuse`, also when it can't ask.
+    func ask(
+        _ url: URL, isWhole: Bool = false, from screen: UIViewController, onRefuse: @escaping @MainActor () -> Void = {}, onOpen: @escaping @MainActor () -> Void
+    ) {
+        guard state == .ready else { return onRefuse() }
         let asked = load
         state = .asking
-        SandboxWebHost.externalLinkConfirmation(for: url).present(
+        SandboxWebHost.externalLinkConfirmation(for: url, isWhole: isWhole).present(
             from: screen,
             anchor: nil,
             onConfirm: { [weak self] in
                 guard let self else { return }
                 state = .ready
-                if load == asked { onOpen() }
+                if load == asked { onOpen() } else { onRefuse() }
             },
             onCancel: { [weak self] in
                 guard let self else { return }
                 state = load == asked ? .refused : .ready
+                onRefuse()
             },
-            onUnableToPresent: { [weak self] in self?.state = .ready }
+            onUnableToPresent: { [weak self] in
+                self?.state = .ready
+                onRefuse()
+            }
         )
     }
 }

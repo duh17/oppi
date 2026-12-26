@@ -86,6 +86,19 @@ extension ChatViewController {
         }
     }
 
+    /// Puts `words` a view offers (MCP Apps' `ui/message`) into the message field, after what is there, for the person
+    /// to read, change and send. False while the field is another's, or a message is on its way.
+    func takeDraft(_ words: String) -> Bool {
+        let mode = Self.resolvedComposerMode(
+            hasReviewComment: model.activeReviewCommentRequest != nil,
+            hasAskRequest: activeComposerAskRequest != nil
+        )
+        guard mode == .message, !composerDraftController.isSubmissionInFlight, model.composerTextBeforeRecording == nil else { return false }
+        let before = composerDraftController.text
+        setComposerText(before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? words : before + "\n\n" + words)
+        return true
+    }
+
     private static func opensSlashPanel(from before: String, to after: String) -> Bool {
         guard case .slash = ComposerAutocomplete.context(for: after) else { return false }
         if case .slash = ComposerAutocomplete.context(for: before) { return false }

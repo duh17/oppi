@@ -23,6 +23,9 @@ enum FlatSegment: Sendable {
     /// A live stream of the document's server, `![label](stream:name)`: a compact live view
     /// (`NativeMarkdownLiveStreamView`), a still card in an export.
     case liveStream(MarkdownStreamEmbed)
+    /// An HTML page running in place, from `![[page.html]]` or `![](page.html)`
+    /// (`NativeMarkdownPageView`); its name on a card in an export.
+    case page(MarkdownPageEmbed)
     /// A mermaid diagram code block. The applier decides whether to render
     /// the diagram or show as a code block based on streaming state.
     case mermaidDiagram(code: String)
@@ -759,7 +762,7 @@ enum FlatSegment: Sendable {
     private static func inlinesContainMediaEmbed(_ inlines: [MarkdownInline]) -> Bool {
         inlines.contains { inline in
             switch inline {
-            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed:
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .pageEmbed:
                 return true
             case .math(let math):
                 return math.isDisplay
@@ -1042,6 +1045,10 @@ enum FlatSegment: Sendable {
                 flushPendingInlines()
                 segments.append(.liveStream(embed))
                 promotedAnyImage = true
+            } else if case .pageEmbed(let embed) = inline {
+                flushPendingInlines()
+                segments.append(.page(embed))
+                promotedAnyImage = true
             } else if case .image(let alt, let source, let size) = inline,
                let imageURL = resolveImageURL(
                    source: source,
@@ -1092,7 +1099,7 @@ enum FlatSegment: Sendable {
                 if !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return true
                 }
-            case .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .math:
+            case .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .pageEmbed, .math:
                 return true
             case .emphasis(let children),
                  .strong(let children),

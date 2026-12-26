@@ -690,6 +690,27 @@ extension ChatTimelineController {
                 rowType: "live_stream",
                 durationMs: ChatTimelinePerf.elapsedMs(since: configureStartNs)
             )
+        case .mcpApp:
+            let configureStartNs = ChatTimelinePerf.timestampNs()
+            guard let tail = currentMcpAppByID[itemID], let mcpApps else {
+                applyNativeFrictionRow(
+                    to: cell,
+                    title: "View unavailable",
+                    detail: "Synthetic view row missing from snapshot.",
+                    rowType: "mcp_app_placeholder",
+                    startNs: configureStartNs
+                )
+                return
+            }
+            cell.contentConfiguration = McpAppTimelineRowConfiguration(
+                tail: tail, access: mcpApps, themeID: ThemeRuntimeState.currentThemeID(), draft: { [weak self] in self?.onDraft?($0) ?? false }
+            )
+            cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+            cell.contentView.clipsToBounds = true
+            ChatTimelinePerf.recordCellConfigure(
+                rowType: "mcp_app",
+                durationMs: ChatTimelinePerf.elapsedMs(since: configureStartNs)
+            )
         }
     }
 

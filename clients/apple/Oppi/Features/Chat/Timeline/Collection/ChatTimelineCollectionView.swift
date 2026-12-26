@@ -26,6 +26,12 @@ struct ChatTimelineConfiguration {
     var childTailByID: [String: ConversationChildTail] = [:]
     /// The `.liveStream` rows of `displayRows` by row id.
     var liveStreamByID: [String: TimelineLiveStreamTail] = [:]
+    /// The `.mcpApp` rows of `displayRows` by row id.
+    var mcpAppByID: [String: TimelineMcpAppTail] = [:]
+    /// How views of MCP servers' tools are reached; nil where the server gives none.
+    var mcpApps: McpAppAccess?
+    /// Puts words a view offers into the message field, unsent; whether there is one to take them.
+    var onDraft: ((String) -> Bool)?
     /// Full timeline order used for absolute navigation ordinals. This is
     /// separate from `items`, which may only contain the rendered suffix.
     var fullTimelineItemIDs: [String]
@@ -599,6 +605,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     var currentWorkingRowLineID: String?
     var currentChildTailByID: [String: ConversationChildTail] = [:]
     var currentLiveStreamByID: [String: TimelineLiveStreamTail] = [:]
+    var currentMcpAppByID: [String: TimelineMcpAppTail] = [:]
+    var mcpApps: McpAppAccess?
+    var onDraft: ((String) -> Bool)?
     private var workLineReplacementIDByPreviousID: [String: String] = [:]
     private var previousItemByID: [String: ChatItem] = [:]
     /// The arguments revision each running tool row was last configured with.
@@ -1084,6 +1093,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         currentWorkLineByID = configuration.workLineByID
         currentChildTailByID = configuration.childTailByID
         currentLiveStreamByID = configuration.liveStreamByID
+        currentMcpAppByID = configuration.mcpAppByID
+        mcpApps = configuration.mcpApps
+        onDraft = configuration.onDraft
         streamingAssistantID = configuration.streamingAssistantID
         updateLiveTailItemIDs(in: collectionView, configuration: configuration)
         let collapsedIDs = configuredExpandedItemIDs
@@ -1622,6 +1634,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             if candidate is UIControl { return false }
             if candidate is NativeMarkdownVideoView { return false }
             if candidate is NativeMarkdownUSDZView { return false }
+            if candidate is LivePageView { return false }
             if let textView = candidate as? UITextView, textView.isSelectable { return false }
             current = candidate.superview
         }
@@ -1702,6 +1715,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             && currentWorkLineByID[itemID] == nil
             && currentChildTailByID[itemID] == nil
             && currentLiveStreamByID[itemID] == nil
+            && currentMcpAppByID[itemID] == nil
     }
 
     func toggleQuietWorkLine(

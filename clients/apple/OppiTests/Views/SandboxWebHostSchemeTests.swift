@@ -1163,7 +1163,7 @@ struct SandboxWebHostIntegrationTests {
     @Test("hosted page: preconnect, fetch and img open no connection; a link still goes to the opener")
     func preconnectOpensNoConnection() async throws {
         // Control: with the proxy cleared, the same preconnect reaches the listener.
-        let control = try LoopbackListener(parameters: .tcp)
+        let control = try PageLoopbackListener(parameters: .tcp)
         defer { control.cancel() }
         let controlPort = try #require(await control.ready())
         // A preconnect is a hint, which a busy WebKit may leave out once.
@@ -1175,7 +1175,7 @@ struct SandboxWebHostIntegrationTests {
         }
         #expect(control.connectionCount > 0)
 
-        let tcp = try LoopbackListener(parameters: .tcp)
+        let tcp = try PageLoopbackListener(parameters: .tcp)
         defer { tcp.cancel() }
         let port = try #require(await tcp.ready())
         let origin = "http://localhost:\(port)"
@@ -1219,11 +1219,11 @@ struct SandboxWebHostIntegrationTests {
     /// only a packet watch on the host can see its connection attempt.
     @Test("HTMLRenderView: preconnect to a loopback or own-address IP literal opens no connection")
     func preconnectToUnproxiedLiteralsOpensNoConnection() async throws {
-        var listeners: [LoopbackListener] = []
+        var listeners: [PageLoopbackListener] = []
         defer { listeners.forEach { $0.cancel() } }
-        var targets: [(address: String, port: UInt16, listener: LoopbackListener)] = []
+        var targets: [(address: String, port: UInt16, listener: PageLoopbackListener)] = []
         for address in ["127.0.0.1", "::1"] + (Self.ownIPv4Address().map { [$0] } ?? []) {
-            let listener = try LoopbackListener(parameters: .tcp, host: NWEndpoint.Host(address))
+            let listener = try PageLoopbackListener(parameters: .tcp, host: NWEndpoint.Host(address))
             listeners.append(listener)
             targets.append((address, try #require(await listener.ready()), listener))
         }
@@ -1275,7 +1275,7 @@ struct SandboxWebHostIntegrationTests {
     }
 
     /// Opens a plain TCP connection from this process to `listener`; true when the listener sees it within a short wait.
-    private static func directConnectionReaches(_ listener: LoopbackListener, host: String, port: UInt16) async -> Bool {
+    private static func directConnectionReaches(_ listener: PageLoopbackListener, host: String, port: UInt16) async -> Bool {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
         let before = listener.connectionCount
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
@@ -1306,7 +1306,7 @@ struct SandboxWebHostIntegrationTests {
 
     @Test("hosted page: WebRTC ICE gathering sends nothing to a STUN host")
     func webRTCSendsNothingToSTUN() async throws {
-        let udp = try LoopbackListener(parameters: .udp)
+        let udp = try PageLoopbackListener(parameters: .udp)
         defer { udp.cancel() }
         let port = try #require(await udp.ready())
         // A STUN hostname: resolving it is itself a DNS lookup the page chose.
@@ -1384,8 +1384,8 @@ struct SandboxWebHostIntegrationTests {
 
     @Test("hosted page: no other window it can make sends anything", arguments: OtherWindow.allCases)
     func otherWindowsSendNothing(_ kind: OtherWindow) async throws {
-        let udp = try LoopbackListener(parameters: .udp)
-        let tcp = try LoopbackListener(parameters: .tcp)
+        let udp = try PageLoopbackListener(parameters: .udp)
+        let tcp = try PageLoopbackListener(parameters: .tcp)
         defer { udp.cancel(); tcp.cancel() }
         let udpPort = try #require(await udp.ready()), tcpPort = try #require(await tcp.ready())
         let (raw, _) = try await loadSideChannelPage("""
@@ -1817,7 +1817,7 @@ struct SandboxWebHostIntegrationTests {
 
     @Test("an unbundled CDN package offline or another host fails with a notice pointing to ··· > Allow Internet, and opens no connection")
     func unbundledImportsShowANoticeAndOpenNoConnection() async throws {
-        let tcp = try LoopbackListener(parameters: .tcp)
+        let tcp = try PageLoopbackListener(parameters: .tcp)
         defer { tcp.cancel() }
         let port = try #require(await tcp.ready())
         let html = """
@@ -1854,7 +1854,7 @@ struct SandboxWebHostIntegrationTests {
 }
 
 /// A listener on a local address (127.0.0.1 unless given) that counts the connections (TCP) or flows (UDP) a page opens to it.
-private final class LoopbackListener: @unchecked Sendable {
+final class PageLoopbackListener: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var connections = 0

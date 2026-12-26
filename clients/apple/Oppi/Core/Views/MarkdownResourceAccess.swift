@@ -190,6 +190,8 @@ struct MarkdownResourceAccess {
     let makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider?
     let makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider?
     let makeMarkdownUSDZFile: MarkdownUSDZFileProvider?
+    /// Reads an embedded HTML page and names the folder its own files load from.
+    let loadMarkdownPage: LivePageProvider?
     let makeTimedTextSidecar: TimedTextSidecarProvider?
     /// Shared playback owner for Markdown audio strips.
     let audioPlayer: AudioPlayerService?
@@ -206,6 +208,7 @@ struct MarkdownResourceAccess {
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
+        loadMarkdownPage: LivePageProvider? = nil,
         makeTimedTextSidecar: TimedTextSidecarProvider? = nil,
         audioPlayer: AudioPlayerService? = nil,
         liveSourceClock: LiveSourceClock = .live
@@ -219,6 +222,7 @@ struct MarkdownResourceAccess {
         self.makeMarkdownVideoSource = makeMarkdownVideoSource
         self.makeMarkdownAudioSource = makeMarkdownAudioSource
         self.makeMarkdownUSDZFile = makeMarkdownUSDZFile
+        self.loadMarkdownPage = loadMarkdownPage
         self.makeTimedTextSidecar = makeTimedTextSidecar
         self.audioPlayer = audioPlayer
         self.liveSourceClock = liveSourceClock
@@ -240,6 +244,7 @@ struct MarkdownResourceAccess {
             makeMarkdownVideoSource: makeMarkdownVideoSource,
             makeMarkdownAudioSource: makeMarkdownAudioSource,
             makeMarkdownUSDZFile: makeMarkdownUSDZFile,
+            loadMarkdownPage: loadMarkdownPage,
             makeTimedTextSidecar: makeTimedTextSidecar,
             audioPlayer: audioPlayer,
             liveSourceClock: liveSourceClock

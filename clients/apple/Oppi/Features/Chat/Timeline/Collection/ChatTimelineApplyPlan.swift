@@ -13,6 +13,7 @@ struct ChatTimelineApplyPlan {
         var workLineByID: [String: QuietTimelineWorkLine] = [:]
         var childTailByID: [String: ConversationChildTail] = [:]
         var liveStreamByID: [String: TimelineLiveStreamTail] = [:]
+        var mcpAppByID: [String: TimelineMcpAppTail] = [:]
         var extensionHiddenThinkingLabel: String?
     }
 
@@ -92,8 +93,8 @@ struct ChatTimelineApplyPlan {
             case .quietWork(let workLine):
                 workLineByID[workLine.id] = workLine
                 nextIDs.append(workLine.id)
-            case .childTail, .liveStream:
-                // Its payload is `ChatTimelineConfiguration.childTailByID` or `liveStreamByID`.
+            case .childTail, .liveStream, .mcpApp:
+                // Its payload is `ChatTimelineConfiguration.childTailByID`, `liveStreamByID` or `mcpAppByID`.
                 nextIDs.append(row.id)
             }
         }
@@ -158,6 +159,7 @@ struct ChatTimelineApplyPlan {
             && next.workLineByID == previous.workLineByID
             && next.childTailByID == previous.childTailByID
             && next.liveStreamByID == previous.liveStreamByID
+            && next.mcpAppByID == previous.mcpAppByID
             && !appearanceChanged
             && next.extensionHiddenThinkingLabel == previous.extensionHiddenThinkingLabel
     }
@@ -323,6 +325,7 @@ extension ChatTimelineApplyPlan.StructuralState {
             workLineByID: workLineByID ?? configuration.workLineByID,
             childTailByID: configuration.childTailByID,
             liveStreamByID: configuration.liveStreamByID,
+            mcpAppByID: configuration.mcpAppByID,
             extensionHiddenThinkingLabel: configuration.extensionHiddenThinkingLabel
         )
     }

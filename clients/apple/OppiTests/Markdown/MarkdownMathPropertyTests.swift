@@ -218,7 +218,7 @@ struct MarkdownMathPropertyTests {
             case .emphasis(let children), .strong(let children), .strikethrough(let children), .styled(_, let children),
                  .link(let children, _):
                 formulas(in: children)
-            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak,
+            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .pageEmbed, .softBreak, .hardBreak,
                  .html: []
             }
         }

@@ -243,7 +243,7 @@ enum MarkdownWikiLinkRewriter {
                 ))
             case .code(let code):
                 result.append(pathLink(code, context: context) ?? inline)
-            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak, .html,
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .pageEmbed, .softBreak, .hardBreak, .html,
                  .math:
                 result.append(inline)
             }
@@ -403,6 +403,8 @@ enum MarkdownWikiLinkRewriter {
         case data(MarkdownDataEmbed)
         /// A live stream; its label and size come from the dialect's own text.
         case stream(name: String)
+        /// A running page; its size comes from the dialect's own text.
+        case page(ResourceReference)
         case fileLink(MarkdownInline)
         case remoteImage(source: String)
         case failClosed
@@ -443,6 +445,8 @@ enum MarkdownWikiLinkRewriter {
                 size: sized.size,
                 serverID: context.serverID
             ))]
+        case .page(let reference):
+            return [.pageEmbed(MarkdownPageEmbed(reference: reference, size: sized.size))]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage, .failClosed:
@@ -488,6 +492,8 @@ enum MarkdownWikiLinkRewriter {
                 size: size,
                 serverID: context.serverID
             ))]
+        case .page(let reference):
+            return [.pageEmbed(MarkdownPageEmbed(reference: reference, size: size))]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage(let remoteSource):
@@ -595,7 +601,9 @@ enum MarkdownWikiLinkRewriter {
             if dialect == .markdown, format.kind == .plain {
                 return .image(source: classified.path)
             }
-        case .document, .diagram, .html, .binary:
+        case .html:
+            return .page(reference())
+        case .document, .diagram, .binary:
             break
         }
         return .fileLink(fileLinkInline(

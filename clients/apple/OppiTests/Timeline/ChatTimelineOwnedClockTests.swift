@@ -195,6 +195,37 @@ struct ChatTimelineOwnedClockTests {
         )
     }
 
+    /// A server that offers no views, or no longer does, leaves the call's row alone.
+    @Test func aViewShowsOnlyWhileTheServerOffersViews() throws {
+        let windowed = makeWindowedTimelineHarness(sessionId: "owned-mcp-app")
+        let sessionManager = ChatSessionManager(sessionId: windowed.sessionId)
+        defer {
+            windowed.window.isHidden = true
+            sessionManager.cleanup()
+        }
+        windowed.reducer.loadSession(longToolTurnTraceEvents(toolCalls: 1, trailingMessages: 1))
+        let call = try #require(windowed.reducer.items.first { if case .toolCall = $0 { true } else { false } })
+        let ref = McpAppRef(id: "a1", server: .init(id: "s", name: "Maps", host: nil), tool: "show", resourceUri: "ui://maps/map")
+        windowed.reducer.toolDetailsStore.setApps([ref], for: call.id)
+        let access = McpAppAccess(
+            serverID: "pi", sessionID: windowed.sessionId, ownHost: nil, viewStateBytes: nil,
+            open: { _ in throw CancellationError() }, send: { _, _ in throw CancellationError() }
+        )
+        func rows(_ access: McpAppAccess?) -> [String] {
+            var configuration = makeTimelineConfiguration(
+                items: [], isBusy: false, sessionId: windowed.sessionId, reducer: windowed.reducer, toolOutputStore: windowed.toolOutputStore,
+                toolArgsStore: windowed.toolArgsStore, toolSegmentStore: windowed.toolSegmentStore, connection: windowed.connection,
+                scrollController: windowed.scrollController, audioPlayer: windowed.audioPlayer, ownsTimelineProjection: true, sessionManager: sessionManager
+            )
+            configuration.mcpApps = access
+            windowed.coordinator.updateHostChrome(configuration: configuration, to: windowed.collectionView)
+            return windowed.coordinator.currentIDs.filter { $0.hasPrefix(TimelineDisplayRow.mcpAppIDPrefix) }
+        }
+        #expect(rows(nil).isEmpty)
+        #expect(rows(access) == [TimelineDisplayRow.mcpAppIDPrefix + "a1"])
+        #expect(rows(nil).isEmpty)
+    }
+
     @Test func outlineAvailabilityPublishesOnlyOnEmptyTransitionsAndBind() async {
         let windowed = makeWindowedTimelineHarness(sessionId: "owned-outline")
         let availability = ChatTimelineOutlineAvailability()

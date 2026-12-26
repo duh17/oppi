@@ -77,6 +77,51 @@ enum ToolTimelineRowPresentationHelpers {
         }
     }
 
+    /// The timeline's row `view` stands in changed its height by itself. Without this a row that does so right after a new
+    /// width takes the height it had there before, and measures nothing (`ChatTimelineCachedHeightLayout.unmeasuredHeight`).
+    static func rowChangedItself(around view: UIView) {
+        let above = sequence(first: view, next: \.superview)
+        guard let cell = above.lazy.compactMap({ $0 as? UICollectionViewCell }).first,
+              let timeline = above.lazy.compactMap({ $0 as? UICollectionView }).first,
+              let layout = timeline.collectionViewLayout as? ChatTimelineCachedHeightLayout,
+              let ids = (timeline.delegate as? ChatTimelineController)?.currentIDs,
+              let index = timeline.indexPath(for: cell)?.item, ids.indices.contains(index) else { return }
+        layout.contentDidChange(for: [ids[index]])
+    }
+
+    /// Scrolls the document `view` stands in so far that `rect` of it shows between its bars and above `limit`, the
+    /// keyboard's top in the window. In a timeline the reader stays there, as after a drag of their own: neither the
+    /// chat's end nor the keyboard's going pulls them away from where they type.
+    @MainActor
+    static func bringIntoSight(_ rect: CGRect, of view: UIView, above limit: CGFloat?) {
+        guard let window = view.window,
+              let scrollView = sequence(first: view, next: \.superview).lazy.compactMap({ $0 as? UIScrollView }).first(where: \.isScrollEnabled),
+              !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
+        window.layoutIfNeeded()
+        let place = view.convert(rect, to: scrollView).insetBy(dx: 0, dy: -12)
+        let seen = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+        let bottom = min(seen.maxY, limit.map { scrollView.convert(CGPoint(x: 0, y: $0), from: window).y } ?? .greatestFiniteMagnitude)
+        var move: CGFloat = 0
+        if place.maxY > bottom { move = place.maxY - bottom }
+        if place.minY < seen.minY + move { move = place.minY - seen.minY }
+        guard let timeline = scrollView as? AnchoredCollectionView else {
+            if abs(move) > 0.5 { scrollView.contentOffset.y += move }
+            return
+        }
+        let controller = timeline.delegate as? ChatTimelineController
+        controller?.scrollController?.detachFromBottomForUserScroll()
+        timeline.clearExpandCollapseAnchor()
+        timeline.isDetachedFromBottom = true
+        if abs(move) > 0.5 {
+            _ = TimelineOffsetController.apply(
+                targetOffsetY: timeline.contentOffset.y + move, reason: .viewportPreservation, collectionView: timeline,
+                scrollController: controller?.scrollController
+            )
+        }
+        timeline.captureDetachedAnchor()
+        controller?.updateScrollState(timeline, preserveDetachedState: true)
+    }
+
     @MainActor
     private final class AttachedLayoutTail {
         private weak var collectionView: UICollectionView?

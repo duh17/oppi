@@ -277,6 +277,11 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `features.providerAuth` says, which such a server leaves off for an app from before this.
         var providerSignIn: CapabilityVersion? = nil
 
+        /// Views of MCP servers' tools, under the protocol's own name (MCP Apps, `McpAppsCapability` in
+        /// `server/src/shared/types/mcp-apps.ts`). Missing: no views from this server.
+        var `io.modelcontextprotocol/ui`: McpAppsCapability? = nil
+        var mcpApps: McpAppsCapability? { `io.modelcontextprotocol/ui` }
+
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
         var pushRelay: URL? {

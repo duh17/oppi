@@ -166,6 +166,8 @@ enum MarkdownInlineRenderer {
                 appendEmbed(embed.displayLabel, embed.reference, context)
             case .dataEmbed(let embed):
                 appendEmbed(embed.displayLabel, embed.reference, context)
+            case .pageEmbed(let embed):
+                appendEmbed(embed.displayLabel, embed.reference, context)
             case .streamEmbed(let embed):
                 var link = context
                 link.isLink = true

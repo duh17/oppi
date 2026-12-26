@@ -80,3 +80,12 @@ Trust protects `.pi/settings.json`, `.pi/mcp.json`, `.pi/extensions`, `.pi/skill
 - **Workspace Settings → Project Trust** shows the current answer. To change a remembered **Don't trust**, use Pi on the host.
 - Sign-in and live status for a workspace server need a remembered **Trust**. Without one the server shows **Needs remembered trust**, and the global servers listed with it are checked outside the project folder, so one that needs that folder shows as failed there.
 - **Global servers in a project you do not trust** still load, but a command server starts in a folder of Oppi's own (`mcp-cwd` in its data directory) instead of the project's. This applies after **Don't trust**, and where Pi's `defaultProjectTrust` is `never`. A server that works on the folder it starts in then finds none of the project's files or fails to start; the session says which failed. To give it the project, trust the project, or set an absolute `cwd` for the server in `mcp.json`. In a trusted project, and in one you have not decided on, it starts in the project folder.
+
+## Views in the chat
+
+A server's tool can come with a view of its own, such as a map ([MCP Apps](https://github.com/modelcontextprotocol/ext-apps)). On a paired Pi Roam where they are turned on (its settings, **Oppi › Extras**), such a call has its view right under it in the chat, also when a codemode script made the call: you can use it there, or open it full screen. An Oppi server doesn't offer them yet.
+
+- **It asks first.** Before anything of a server's runs, the app names the server, its address and every website the view may send to. A yes holds for that server and those websites together, on this device; a view that wants others, or some of two answers mixed, asks again. **Settings → Privacy & Security → Views in Chats** lists what you allowed and withdraws it.
+- **What a view gets:** what the agent asked that tool and its answer, your language, time zone and the app's look. It may ask its own server for more by itself, by what the server says only reads.
+- **What it can't:** reach any website it didn't name, or your network; read the chat; see other views; send a message. It can offer words, which land in the message field for you to send, and open a link, which shows the whole address first. Both need your tap.
+- A view that stops answering is ended and starts again only when you ask.

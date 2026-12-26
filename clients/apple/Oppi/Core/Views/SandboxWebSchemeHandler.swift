@@ -72,6 +72,8 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
+    /// The offline policy every response carries.
+    private let offlinePolicy: String
     private let pageSource: any PageSource
     private let manifest: SandboxWebLibraryManifest
     private let libraryResourceRootURL: URL?
@@ -119,8 +121,10 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
         maxUncachedCDNBytes: Int = SandboxWebCDNPolicy.maxUncachedBytesPerView,
         maxConcurrentUncachedCDNFetches: Int = SandboxWebCDNPolicy.maxConcurrentUncachedFetchesPerView,
         entryRelativePath: String? = nil,
-        entryHTMLOverride: String? = nil
+        entryHTMLOverride: String? = nil,
+        framedBy ancestor: String = "'none'"
     ) {
+        self.offlinePolicy = SandboxWebHost.hostedDocumentContentSecurityPolicy(viewHost: viewHost, framedBy: ancestor)
         self.viewHost = viewHost
         self.pageSource = pageSource
         self.manifest = manifest
@@ -627,7 +631,7 @@ final class SandboxWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private func send(_ response: SchemeResponse, to task: any WKURLSchemeTask, url: URL) {
         let csp = allowInternet
             ? SandboxWebHost.hostedDocumentInternetAllowedContentSecurityPolicy
-            : SandboxWebHost.hostedDocumentContentSecurityPolicy(viewHost: viewHost)
+            : offlinePolicy
         var headers = [
             "Content-Security-Policy": csp,
             "Cache-Control": "no-store",

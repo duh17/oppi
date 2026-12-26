@@ -306,6 +306,10 @@ extension ChatViewController {
         )
         configuration.emptyChat = emptyChatHost
         configuration.usagePlan = usagePlan
+        configuration.mcpApps = connection.sessionContent.mcpAppAccess(
+            connection.serverCapabilities?.mcpApps, serverID: resolvedServerId, sessionID: sessionId
+        )
+        configuration.onDraft = { [weak self] in self?.takeDraft($0) ?? false }
         configuration.onErrorRowShown = { [weak self] in self?.loadProviderPlansIfNeeded() }
         return configuration
     }
@@ -325,6 +329,7 @@ extension ChatViewController {
             agentIcon: session?.launch?.agentIcon,
             agentGreeting: model.agentGreeting,
             readAloudAvailable: connection.speechAvailable,
+            givesMcpApps: connection.serverCapabilities?.mcpApps?.known != nil,
             routeScope: focusedRouteScope,
             model: session?.model,
             usagePlan: usagePlan,
@@ -352,6 +357,8 @@ struct ChatTimelineChromeKey: Equatable {
     let agentGreeting: ChatAgentGreeting?
     /// `capabilities.speech`: reloaded on foreground and after a failed read aloud.
     let readAloudAvailable: Bool
+    /// The server gives views of MCP servers' tools.
+    let givesMcpApps: Bool
     let routeScope: SessionRouteScope?
     let model: String?
     /// The plan paying for the session's model, once the server's plans are read.

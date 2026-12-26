@@ -11,9 +11,12 @@ enum TimelineDisplayRow: Equatable, Identifiable {
     /// A live view of the stream a tool row of the running turn names, right after the newest row
     /// that names it.
     case liveStream(TimelineLiveStreamTail)
+    /// The view of a tool call, right after the row that holds the call.
+    case mcpApp(TimelineMcpAppTail)
 
     static let childTailIDPrefix = "child-tail:"
     static let liveStreamIDPrefix = "live-stream:"
+    static let mcpAppIDPrefix = "mcp-app:"
 
     var id: String {
         switch self {
@@ -21,6 +24,7 @@ enum TimelineDisplayRow: Equatable, Identifiable {
         case .quietWork(let workLine): return workLine.id
         case .childTail(let tail): return Self.childTailID(tail)
         case .liveStream(let tail): return Self.liveStreamIDPrefix + tail.stream.name
+        case .mcpApp(let tail): return Self.mcpAppIDPrefix + tail.ref.id
         }
     }
 
@@ -28,7 +32,7 @@ enum TimelineDisplayRow: Equatable, Identifiable {
         switch self {
         case .item(let item): return [item.id]
         case .quietWork(let workLine): return workLine.sourceItemIDs
-        case .childTail, .liveStream: return []
+        case .childTail, .liveStream, .mcpApp: return []
         }
     }
 
@@ -69,6 +73,18 @@ enum TimelineDisplayRow: Equatable, Identifiable {
             for tail in held.sorted(by: { $0.stream.name < $1.stream.name }) {
                 result.append(.liveStream(tail))
             }
+        }
+        return result
+    }
+
+    /// `rows` with each view after the row that holds its tool call, placed as a live stream is.
+    static func insertingMcpApps(_ tails: [String: [TimelineMcpAppTail]], into rows: [Self]) -> [Self] {
+        guard !tails.isEmpty else { return rows }
+        var result: [Self] = []
+        for row in rows {
+            result.append(row)
+            if case .quietWork(let line) = row, line.isExpanded { continue }
+            for id in row.sourceItemIDs { result += (tails[id] ?? []).map(Self.mcpApp) }
         }
         return result
     }

@@ -11,6 +11,6 @@ export const WRITING_GUIDE = [
   "- Keep paragraphs short and tables narrow: three columns fit a phone.",
   "- Draw charts and diagrams as ```mermaid blocks: `xychart-beta` for bars and lines, `pie`, `flowchart`, `sequenceDiagram`, `gantt`, `timeline` and the other usual kinds. Not as ```vega-lite or ```geojson: the computer shows those as code.",
   "- Write formulas as $…$ and $$…$$.",
-  "- Show a picture, a CSV table, a GeoJSON map, a recording, a video or a 3D model (USDZ, STL, OBJ) in place with ![what it shows](path), on a line of its own. The path is relative to the project's folder, also when you work in another one; an absolute path or a file outside doesn't show. The computer shows only the words, so name the file in backticks as well.",
+  "- Show a picture, a CSV table, a GeoJSON map, a recording, a video, a 3D model (USDZ, STL, OBJ) or an HTML page in place with ![what it shows](path), on a line of its own. The path is relative to the project's folder, also when you work in another one; an absolute path or a file outside doesn't show. A page runs right there: make it for touch and a phone's width, with no internet but pinned files of the usual CDNs. The computer shows only the words, so name the file in backticks as well.",
   "- No [[links]], HTML, footnotes or callouts: one of the two shows them as typed.",
 ].join("\n");

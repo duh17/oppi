@@ -200,6 +200,11 @@ extension ChatTimelineController {
             details: { reducer.toolDetailsStore.details(for: $0) }
         )
         visibleRows = TimelineDisplayRow.insertingLiveStreams(liveStreams, into: visibleRows)
+        // The view of a call whose MCP server has one stands after the call's row for good.
+        if config.mcpApps != nil, reducer.toolDetailsStore.hasApps {
+            let apps = TimelineMcpAppTail.tails(items: reducer.items, apps: { reducer.toolDetailsStore.apps(for: $0) })
+            visibleRows = TimelineDisplayRow.insertingMcpApps(apps, into: visibleRows)
+        }
 
         let items = visibleRows.compactMap { row -> ChatItem? in
             if case .item(let item) = row { return item }
@@ -219,6 +224,9 @@ extension ChatTimelineController {
         })
         config.liveStreamByID = Dictionary(uniqueKeysWithValues: visibleRows.compactMap { row in
             if case .liveStream(let tail) = row { (row.id, tail) } else { nil }
+        })
+        config.mcpAppByID = Dictionary(uniqueKeysWithValues: visibleRows.compactMap { row in
+            if case .mcpApp(let tail) = row { (row.id, tail) } else { nil }
         })
         config.fullTimelineItemIDs = projection.fullTimelineItemIDs
         config.hiddenCount = hiddenCount
@@ -422,6 +430,7 @@ extension ChatTimelineController {
             || previous.agentIcon != next.agentIcon
             || previous.emptyChat?.greeting != next.emptyChat?.greeting
             || previous.readAloudAvailable != next.readAloudAvailable
+            || (previous.mcpApps != nil) != (next.mcpApps != nil)
             || previous.iconAssetCache !== next.iconAssetCache
             || previous.topOverlap != next.topOverlap
             || previous.bottomOverlap != next.bottomOverlap

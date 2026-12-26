@@ -11,7 +11,7 @@ import UIKit
 @MainActor
 final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyViewController.Section, SettingsPrivacyViewController.Item> {
     enum Section: Hashable, Sendable {
-        case appLock, confirmNewServers, aiServices, remoteImages, renderPreviews, diagnostics, privacyPolicy
+        case appLock, confirmNewServers, aiServices, mcpViews, remoteImages, renderPreviews, diagnostics, privacyPolicy
     }
     enum Item: Hashable, Sendable {
         case appLock, confirmNewServers, remoteImages, renderPreviews, diagnostics, privacyPolicy
@@ -19,6 +19,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case aiService(serverId: String, kind: AISharingConsent.Recipient.Kind, id: String)
         /// A model for titles and suggestions this device answered Not Now.
         case declinedSideModel(serverId: String, id: String)
+        /// An MCP server allowed to show views (`McpAppConsent`).
+        case mcpView(McpAppConsent.Grant)
         /// No AI service allowed yet.
         case aiServicesNone
     }
@@ -79,6 +81,14 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 footer: String(localized: "Before your prompts, attachments, voice, or text to read aloud first go through a server to a model provider or voice service, Oppi names it and asks. Withdraw one and Oppi asks again next time. Withdrawing doesn't delete what was already sent."),
                 items: aiServiceItems.isEmpty ? [.aiServicesNone] : aiServiceItems
             ),
+        ] + (McpAppConsent.device.grants.isEmpty ? [] : [
+            ListSection(
+                .mcpViews,
+                header: String(localized: "Views in Chats"),
+                footer: String(localized: "MCP servers you let show views in your chats, and where those may send what they get. Withdraw one and Oppi asks again at its next view."),
+                items: McpAppConsent.device.servers.map(Item.mcpView)
+            ),
+        ]) + [
             ListSection(
                 .remoteImages,
                 footer: SettingsCatalog.remoteImages.copy.footer,
@@ -123,6 +133,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             settingInputs(SettingsCatalog.renderPreviews)
         case .privacyPolicy, .aiServicesNone:
             AnyHashable(0)
+        case .mcpView(let grant):
+            AnyHashable([AnyHashable(grant), AnyHashable(serverName(grant.serverID))])
         case .aiService(let serverId, _, _), .declinedSideModel(let serverId, _):
             AnyHashable([
                 AnyHashable(grant(for: item)?.recipient.name), AnyHashable(grant(for: item)?.allowedHosts),
@@ -190,12 +202,38 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         }
     }
 
+    private lazy var mcpViewRow = UICollectionView.CellRegistration<SettingsEntryRowCell, Item> { [weak self] cell, _, item in
+        guard let self, case .mcpView(let grant) = item else { return }
+        cell.configure(
+            title: grant.name,
+            caption: [
+                serverName(grant.serverID),
+                grant.hosts.isEmpty ? String(localized: "Reaches no website") : String(localized: "Reaches \(grant.hosts.formatted(.list(type: .and)))"),
+            ].compactMap(\.self).joined(separator: " \u{00B7} "),
+            systemImage: IconRole.entityMcpServer.appleName,
+            identifier: "settings.mcpViews.\(grant.name)"
+        ) { [weak self, weak cell] in
+            guard let self else { return }
+            Confirmation(
+                title: String(localized: "Withdraw \(grant.name)?"),
+                message: String(localized: "Its views stop showing until you allow them again."),
+                actionTitle: String(localized: "Withdraw"),
+                isDestructive: true,
+                actionIdentifier: "settings.mcpViews.withdraw"
+            ).present(from: self, anchor: cell) {
+                McpAppConsent.device.withdraw(grant)
+                // One that runs ends, and asks before it shows again.
+                LivePageCenter.shared.stop()
+            }
+        }
+    }
+
     private lazy var aiServicesNoneRow = UICollectionView.CellRegistration<SettingsStateRowCell, Item> { cell, _, _ in
         cell.configure(.message(String(localized: "None yet")), identifier: "settings.aiServices.none")
     }
 
     override func prepareRegistrations() {
-        _ = (menuRow, linkRow, aiServiceRow, aiServicesNoneRow)
+        _ = (menuRow, linkRow, aiServiceRow, mcpViewRow, aiServicesNoneRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -203,6 +241,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case .appLock: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .privacyPolicy: collectionView.dequeueConfiguredReusableCell(using: linkRow, for: indexPath, item: item)
         case .aiService, .declinedSideModel: collectionView.dequeueConfiguredReusableCell(using: aiServiceRow, for: indexPath, item: item)
+        case .mcpView: collectionView.dequeueConfiguredReusableCell(using: mcpViewRow, for: indexPath, item: item)
         case .aiServicesNone: collectionView.dequeueConfiguredReusableCell(using: aiServicesNoneRow, for: indexPath, item: item)
         case .confirmNewServers, .remoteImages, .renderPreviews, .diagnostics: super.dequeue(item, at: indexPath)
         }
@@ -241,7 +280,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 isOn: AppPreferences.Telemetry.isEnabled,
                 identifier: "settings.sendDiagnostics"
             ) { [weak self] in self?.setDiagnostics($0) }
-        case .appLock, .privacyPolicy, .aiService, .declinedSideModel, .aiServicesNone:
+        case .appLock, .privacyPolicy, .aiService, .declinedSideModel, .mcpView, .aiServicesNone:
             break
         }
     }

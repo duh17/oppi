@@ -117,6 +117,7 @@ enum MarkdownSpecHTML {
         case .usdzEmbed(let embed): "<model src=\"\(escape(embed.reference.target))\"></model>"
         case .dataEmbed(let embed): "<object data=\"\(escape(embed.reference.target))\"></object>"
         case .streamEmbed(let embed): "<video src=\"stream:\(escape(embed.name))\"></video>"
+        case .pageEmbed(let embed): "<iframe src=\"\(escape(embed.filePath))\"></iframe>"
         case .softBreak: "\n"
         case .hardBreak: "<br />\n"
         case .html(let raw): raw

@@ -84,6 +84,7 @@ enum SessionFileFullScreenContentBuilder {
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
+        loadMarkdownPage: LivePageProvider? = nil,
         makeTimedTextSidecar: TimedTextSidecarProvider? = nil,
         audioPlayer: AudioPlayerService? = nil,
         sessionID: String
@@ -107,6 +108,7 @@ enum SessionFileFullScreenContentBuilder {
                 makeMarkdownVideoSource: makeMarkdownVideoSource,
                 makeMarkdownAudioSource: makeMarkdownAudioSource,
                 makeMarkdownUSDZFile: makeMarkdownUSDZFile,
+                loadMarkdownPage: loadMarkdownPage,
                 makeTimedTextSidecar: makeTimedTextSidecar,
                 audioPlayer: audioPlayer
             )
@@ -270,6 +272,21 @@ struct SessionTouchedFileOrigin: Equatable {
                     key: key,
                     pathExtension: (embed.filePath as NSString).pathExtension,
                     data: data
+                )
+            },
+            loadMarkdownPage: { embed in
+                let access = FileViewerFileAccess(
+                    source: .sessionTouched(origin),
+                    serverId: nil,
+                    workspaceId: workspaceId,
+                    worktreeId: nil,
+                    sessionId: origin.sessionId,
+                    workspaceRuntime: origin.workspaceRuntime
+                )
+                return try await LivePageContent(
+                    read: { try await origin.data(api: api, path: embed.filePath) },
+                    context: access.makeHTMLPageContext(sourcePath: embed.filePath, api: api),
+                    path: embed.filePath
                 )
             },
             makeTimedTextSidecar: { mediaPath, kind, _ in

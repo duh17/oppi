@@ -163,6 +163,10 @@ enum MarkdownBlockSerializer {
         case .streamEmbed(let embed):
             let alt = MarkdownEmbedSize.joined(label: embed.label ?? "", size: embed.size)
             return "![\(alt)](\(MarkdownStreamEmbed.scheme):\(embed.name))"
+        case .pageEmbed(let embed):
+            let label = embed.reference.visibleLabel.flatMap { $0 == embed.reference.target ? nil : $0 } ?? ""
+            let sized = MarkdownEmbedSize.joined(label: label, size: embed.size)
+            return sized.isEmpty ? "![[\(embed.reference.target)]]" : "![[\(embed.reference.target)|\(sized)]]"
         case .softBreak:
             return inTableCell ? " " : "\n"
         case .hardBreak:

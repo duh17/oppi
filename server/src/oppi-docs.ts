@@ -11,7 +11,7 @@ export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
   "",
   "- Name files and folders in backticks, a folder with its slash (`src/app.ts:12`, `docs/`): they open with a tap.",
-  "- Show a local file in place with ![[path]] or ![alt](path): images, audio, video, 3D models (USDZ, USD, STL, OBJ, PLY), CSV/TSV tables and GeoJSON/TopoJSON maps. Remote https images load on tap. A file beside the note is `./data/x.csv` for an embed and for a chart's `data.url` alike; `~/…` for anything elsewhere.",
+  "- Show a local file in place with ![[path]] or ![alt](path): images, audio, video, 3D models (USDZ, USD, STL, OBJ, PLY), CSV/TSV tables, GeoJSON/TopoJSON maps, and HTML pages, which run right in the reply (for touch, at a phone's width; no internet but the pinned CDN libraries). Remote https images load on tap. A file beside the note is `./data/x.csv` for an embed and for a chart's `data.url` alike; `~/…` for anything elsewhere.",
   "- Relative paths resolve from this session's checkout root (its worktree, if any), not the shell's cwd. Use ~/ or absolute paths for anything else, including paths another session, subagent or tool reports; in a sandbox, use sandbox paths. Check that a file exists before you link or embed it.",
   "- Show a live stream of this server in place with ![label](stream:<name>) (`oppi stream list` names them); [label](stream:<name>) only links.",
   // Every oppi:// link here is a protocol/links.json vector (oppi-docs.test.ts), which Apple's

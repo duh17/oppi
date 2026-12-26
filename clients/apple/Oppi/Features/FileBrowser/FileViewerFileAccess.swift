@@ -351,6 +351,9 @@ struct FileViewerFileAccess {
             makeMarkdownUSDZFile: { embed in
                 try await access.markdownUSDZFile(api: api, embed: embed)
             },
+            loadMarkdownPage: { embed in
+                try await access.markdownPage(api: api, embed: embed)
+            },
             makeTimedTextSidecar: { mediaPath, kind, reference in
                 if case .sessionFile = access.source {
                     return await access.loadTimedText(api: api, path: mediaPath, kind: kind)
@@ -367,6 +370,42 @@ struct FileViewerFileAccess {
                 )
             },
             audioPlayer: audioPlayer
+        )
+    }
+
+    private func markdownPage(api: APIClient, embed: MarkdownPageEmbed) async throws -> LivePageContent {
+        let path = embed.filePath
+        // The page's folder is read as the page is: from the host for a path outside this file's origin.
+        func reading(_ source: FileBrowserContentSource) -> Self {
+            Self(
+                source: source, serverId: serverId, workspaceId: workspaceId, worktreeId: worktreeId,
+                sessionId: sessionId, workspaceRuntime: workspaceRuntime
+            )
+        }
+        if case .sessionFile = source {
+            let access = reading(source)
+            return try await LivePageContent(
+                read: { try await access.browseFile(api: api, path: path) },
+                context: access.makeHTMLPageContext(sourcePath: path, api: api),
+                path: path
+            )
+        }
+        guard let route = MarkdownVideoMediaSourceRoute.resolve(
+            embed: embed,
+            workspaceID: workspaceId,
+            sessionID: sessionId,
+            worktreeID: worktreeId,
+            workspaceRuntime: workspaceRuntime
+        ) else { throw LivePageError.notFound }
+        let origin: FileBrowserContentSource = switch route {
+        case .host: .hostFile
+        case .session(_, let sessionID, _): .sessionFile(sessionId: sessionID)
+        case .workspace: .workspaceFile
+        }
+        return try await LivePageContent(
+            read: { try await route.data(api: api) },
+            context: reading(origin).makeHTMLPageContext(sourcePath: route.path, api: api),
+            path: route.path
         )
     }
 

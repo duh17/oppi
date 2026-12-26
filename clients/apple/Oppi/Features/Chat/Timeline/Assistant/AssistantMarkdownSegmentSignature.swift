@@ -35,6 +35,7 @@ enum SegmentSignature: Equatable {
     case audio(reference: ResourceReference)
     case usdz(reference: ResourceReference)
     case liveStream(MarkdownStreamEmbed)
+    case page(MarkdownPageEmbed)
     case mermaidDiagram
     case geoJSONMap
     case vegaLiteChart
@@ -47,7 +48,7 @@ enum SegmentSignature: Equatable {
         switch self {
         case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .dataTable, .layout, .latexBlock:
             true
-        case .table, .thematicBreak, .image, .video, .audio, .usdz, .liveStream:
+        case .table, .thematicBreak, .image, .video, .audio, .usdz, .liveStream, .page:
             false
         }
     }
@@ -72,6 +73,8 @@ enum SegmentSignature: Equatable {
             self = .usdz(reference: embed.reference)
         case .liveStream(let embed):
             self = .liveStream(embed)
+        case .page(let embed):
+            self = .page(embed)
         case .mermaidDiagram:
             self = .mermaidDiagram
         case .geoJSONMap:

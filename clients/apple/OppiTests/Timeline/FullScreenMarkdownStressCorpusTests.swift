@@ -80,7 +80,7 @@ struct FullScreenMarkdownStressCorpusTests {
                 break
             case .audio:
                 break
-            case .usdz, .liveStream:
+            case .usdz, .liveStream, .page:
                 break
             case .codeBlock:
                 code += 1

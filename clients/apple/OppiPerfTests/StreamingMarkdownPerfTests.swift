@@ -212,7 +212,7 @@ struct IncrementalParseCorrectnessTests {
             case .video: return .text
             case .audio: return .text
             case .usdz: return .text
-            case .liveStream: return .text
+            case .liveStream, .page: return .text
             case .mermaidDiagram: return .codeBlock(language: "mermaid")
             case .geoJSONMap: return .codeBlock(language: "geojson")
             case .vegaLiteChart: return .codeBlock(language: "vega-lite")

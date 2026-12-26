@@ -323,6 +323,24 @@ struct MarkdownUSDZEmbed: Hashable, Sendable {
 /// RealityKit loading stays in the platform UI layer.
 typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -> USDZLocalFileStore.Handle
 
+/// An HTML page file a document shows in place, running: `![[page.html]]`, `![Plan|300x400](page.html)`.
+/// Made only after the origin check every file embed takes; where it can't run (an export, a
+/// table cell) it is its label, and its reference opens it in the reader.
+struct MarkdownPageEmbed: Hashable, Sendable {
+    let reference: ResourceReference
+    let size: MarkdownEmbedSize?
+
+    var displayLabel: String {
+        let label = reference.visibleLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let label, !label.isEmpty { return label }
+        return reference.target
+    }
+
+    var filePath: String {
+        reference.fileCandidatePath ?? reference.target
+    }
+}
+
 /// The data a document draws in place, by fence language or file extension:
 /// a table (`csv`, `tsv`) or a map (`geojson`, `topojson`). These blocks link
 /// with the document's charts by column name. A kind comes only from a

@@ -64,7 +64,9 @@ enum SandboxWebHost {
     ///
     /// `sandbox` without `allow-same-origin` gives the page an origin nothing shares. Its own files answer it
     /// through `Access-Control-Allow-Origin`, and `PageStorage` stands in for what else its origin gave it.
-    static func hostedDocumentContentSecurityPolicy(viewHost: String) -> String {
+    ///
+    /// `ancestor`: the one place that may frame it, for a page one of the app's own pages frames (`LivePageHost`).
+    static func hostedDocumentContentSecurityPolicy(viewHost: String, framedBy ancestor: String = "'none'") -> String {
         [
             "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock",
             "default-src 'none'",
@@ -77,7 +79,7 @@ enum SandboxWebHost {
             "worker-src 'none'",
             "frame-src 'none'",
             "object-src 'none'",
-            "frame-ancestors 'none'",
+            "frame-ancestors \(ancestor)",
             "base-uri 'none'",
             "form-action 'none'",
         ].joined(separator: "; ")
@@ -121,16 +123,32 @@ enum SandboxWebHost {
     /// the app's opener: WebKit reports a script's `a.click()` as a tapped
     /// link, so the person reads the address, which may carry page data, and
     /// decides.
-    static func externalLinkConfirmation(for url: URL) -> Confirmation {
+    ///
+    /// `isWhole`: never shortened, for a view of an MCP server's tool, whose links are short enough.
+    static func externalLinkConfirmation(for url: URL, isWhole: Bool = false) -> Confirmation {
         Confirmation(
             title: String(localized: "Open Link?"),
-            message: linkAddressForDisplay(url),
+            message: isWhole ? wrappable(url.absoluteString) : linkAddressForDisplay(url),
             actionTitle: String(localized: "Open"),
             style: .alert,
             isDestructive: false,
             actionIdentifier: "sandbox-web.open-link",
             cancelIdentifier: "sandbox-web.open-link-cancel"
         )
+    }
+
+    /// `address` with places to break it at: an alert measures one that has none as fewer lines than it
+    /// needs, and cuts off its end.
+    private static func wrappable(_ address: String) -> String {
+        var run = 0
+        return address.reduce(into: "") { text, character in
+            text.append(character)
+            run = character.isLetter || character.isNumber ? run + 1 : 0
+            if run == 0 || run == 12 {
+                text.append("\u{200B}")
+                run = 0
+            }
+        }
     }
 
     /// The longest address the open-link confirm shows, beyond scheme and host.
@@ -208,18 +226,23 @@ enum SandboxWebHost {
     /// When `allowInternet` is true (explicit per-view user consent), neither the dead-end
     /// proxy nor the network blocker is installed so http(s) requests reach the network.
     ///
+    /// `reachesPlaces` is for a page with declared places (`McpAppReach`): no dead-end proxy, since
+    /// some hosts must be reached, and WebRTC removed all the same. The caller must
+    /// `installReach(_:in:)` before the first load, in the blocker's stead.
+    ///
     /// `runsPageScripts` is off for a still nobody opened (`FileShareService.htmlStill`).
     @MainActor
     static func makeHostedDocumentConfiguration(
         schemeHandler: any WKURLSchemeHandler,
         allowInternet: Bool = false,
+        reachesPlaces: Bool = false,
         runsPageScripts: Bool = true
     ) -> WKWebViewConfiguration {
         let configuration = makeBaseConfiguration(allowsContentJavaScript: runsPageScripts)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: viewScheme)
         configuration.setURLSchemeHandler(schemeHandler, forURLScheme: cdnScheme)
         if !allowInternet {
-            configuration.websiteDataStore.proxyConfigurations = [deadEndProxy]
+            if !reachesPlaces { configuration.websiteDataStore.proxyConfigurations = [deadEndProxy] }
             configuration.userContentController.addUserScript(WKUserScript(
                 source: removeWebRTCScript,
                 injectionTime: .atDocumentStart,
@@ -269,6 +292,20 @@ enum SandboxWebHost {
         return true
     }
 
+    /// Adds rules that block every address but those of `reach`. Returns false when they could not be
+    /// compiled: the page must not load.
+    @MainActor
+    static func installReach(_ reach: McpAppReach, in controller: WKUserContentController) async -> Bool {
+        guard !reach.isEmpty else { return await installNetworkBlocker(in: controller) }
+        let store = WKContentRuleListStore.default()
+        let name = "oppi.view.reach." + UUID().uuidString
+        guard let list = try? await store?.compileContentRuleList(forIdentifier: name, encodedContentRuleList: reach.contentRules) else { return false }
+        controller.add(list)
+        // The list in use stays; what it was compiled to has no business on disk.
+        try? await store?.removeContentRuleList(forIdentifier: name)
+        return true
+    }
+
     /// Replaces every WebRTC interface and `navigator.mediaDevices` with a
     /// read-only, non-configurable `undefined`, so the page can neither use
     /// nor restore them.
@@ -307,6 +344,7 @@ enum SandboxWebHost {
     static func makeHostedDocumentWebView<View: WKWebView>(
         schemeHandler: any WKURLSchemeHandler,
         allowInternet: Bool = false,
+        reachesPlaces: Bool = false,
         runsPageScripts: Bool = true,
         frame: CGRect = .zero,
         _ make: (CGRect, WKWebViewConfiguration) -> View
@@ -314,7 +352,7 @@ enum SandboxWebHost {
         let webView = make(
             frame,
             makeHostedDocumentConfiguration(
-                schemeHandler: schemeHandler, allowInternet: allowInternet, runsPageScripts: runsPageScripts
+                schemeHandler: schemeHandler, allowInternet: allowInternet, reachesPlaces: reachesPlaces, runsPageScripts: runsPageScripts
             )
         )
         webView.isInspectable = hostedWebViewInspectable

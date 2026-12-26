@@ -66,7 +66,7 @@ Do not inline base64 media in Markdown or `details`, and do not write generated 
 
 ## Markdown embeds
 
-In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, 3D model, table, or map file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links. In an Org file, a file link without a description (`[[file:laps.csv]]`) embeds the same way.
+In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, 3D model, table, map, or HTML page file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links. In an Org file, a file link without a description (`[[file:laps.csv]]`) embeds the same way.
 
 | Source | Result |
 |---|---|
@@ -82,6 +82,7 @@ In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an
 - **Scripts:** a WebVTT sidecar that names speakers (`<v Narrator>Night fell.</v>`) is shown as a script with the cast, for audiobooks and audio dramas.
 - **3D models** (`usdz`, `usd`, `usda`, `usdc`, `reality`, `stl`, `obj`, `ply`, `abc`) show in the [3D viewer](../viewers.md#3d-models). Tap **Interact** to orbit and zoom, **Expand** for full screen.
 - **Tables** (`csv`, `tsv`) show as a grid and **maps** (`geojson`, `topojson`, and the GPS tracks `gpx`, `kml`, `tcx`, `fit`) as a map, linked with the message's or note's charts through shared column names ([Diagrams, maps, and charts](../viewers.md#diagrams-maps-and-charts)). A track with timestamps adds a line of activity stats (distance, moving time, pace, climb) in the units the device's region uses for road distances. A table file over 5 MB or a map over 2 MB shows **Too large to draw here**.
+- **HTML pages** (`html`, `htm`) run in place, as soon as the message is complete and the page is in sight. They are made and sandboxed as in the [reader](../viewers.md#html-pages): files from the page's folder and the pinned CDN libraries load, the internet does not. The page stands as tall as its content, up to 520 points; `![[page.html|300x240]]` sets its size. One page runs at a time (two in a wide window) and the others show their last picture until you scroll to or tap them. Swiping up and down scrolls the chat, never the page; **Full Screen** gives the running page the whole screen, and its name opens it in the reader. A page over 5 MB shows a note. Write pages for touch and a phone's width.
 - In a table cell or a heading, an embed shows as a file link.
 - **Live streams:** `![label](stream:name)` or `![[stream:name]]` shows a [live stream](../live-streams.md#watch) of the server in place, by the same rules; an export shows a card.
 

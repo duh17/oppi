@@ -63,6 +63,8 @@ struct TraceEvent: Codable, Identifiable, Equatable, Sendable {
     var inputPresentation: ToolInputPresentation? = nil
     var display: ToolDisplay? = nil
     var nestedCalls: NestedToolCalls? = nil
+    /// The calls of a tool result that have a view (`McpAppRef`).
+    var apps: [McpAppRef]? = nil
 
     // Tool result fields
     let output: String?

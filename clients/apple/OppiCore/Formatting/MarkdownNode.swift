@@ -91,6 +91,9 @@ indirect enum MarkdownInline: Equatable, Sendable {
     /// `![label](stream:name)` / `![[stream:name]]`: a live stream of the document's server,
     /// drawn in place. Produced by the wiki-link rewriter for a valid stream name.
     case streamEmbed(MarkdownStreamEmbed)
+    /// `![[page.html]]` / `![](page.html)`: an HTML page file, running in place. Produced by
+    /// the wiki-link rewriter after origin and file-type checks succeed.
+    case pageEmbed(MarkdownPageEmbed)
     case softBreak
     case hardBreak
     case html(String)
@@ -214,6 +217,7 @@ func plainText(from inlines: [MarkdownInline]) -> String {
         case .usdzEmbed(let embed): return embed.displayLabel
         case .dataEmbed(let embed): return embed.displayLabel
         case .streamEmbed(let embed): return embed.displayLabel
+        case .pageEmbed(let embed): return embed.displayLabel
         case .softBreak: return " "
         case .hardBreak: return "\n"
         case .html(let s): return MarkdownBadge(markup: s)?.text ?? s
