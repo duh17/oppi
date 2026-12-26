@@ -15,7 +15,7 @@ import { placesNow } from "../phone/places.ts";
 import { closeSocket } from "../phone/server.ts";
 import { type AsServer, createSession, modelsIn, openSession } from "../phone/session.ts";
 import { appEvents, sendFrame, SESSION_COMMANDS, sessionSocket } from "../phone/socket.ts";
-import { heldRun, LOCAL, NO_AGENTS, type Roam, roam } from "./roam.ts";
+import { ALLOWED, heldRun, LOCAL, NO_AGENTS, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -47,7 +47,7 @@ const chatting = (session: string, use: (chat: { frames: JsonRecord[]; ask(frame
       until: next,
       ask: (frame) => {
         const requestId = `r${(asked += 1)}`;
-        socket.emit("message", JSON.stringify({ ...frame, requestId }));
+        socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
         return next((each) => each.type === "command_result" && each.requestId === requestId);
       },
     });
@@ -91,7 +91,7 @@ it("refuses a first message only when Roam has no model, and otherwise picks the
   });
 });
 
-it("reports the session's nearest default model on connect and refuses sending if that choice changes before the first prompt", async () => {
+it("reports the session's nearest default model on connect and asks about another before the first prompt goes there", async () => {
   const [global] = (await pi.as(ann, placesNow)).keys();
   const provA = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, name: "Alpha", script: ["From A."] }, context);
   const project = (
@@ -137,9 +137,8 @@ it("reports the session's nearest default model on connect and refuses sending i
       const defaults = await ctx.get(SessionDefaultsKind.contract, { workspace: project as never, thing: projectDefaultsId! });
       await defaults.setFields?.({ model: { provider: provA, model: "faux-thinking", thinking: "high" } as never }, ctx);
     });
-    const refusal = await chat.ask({ type: "prompt", message: "Hi", clientTurnId: "p-changed" });
-    assert.equal(refusal.success, false, "must refuse when resolved model changed since last reported");
-    assert.ok(typeof refusal.error === "string" && refusal.error.length > 0);
+    const refusal = await chat.ask({ type: "prompt", message: "Hi", clientTurnId: "p-changed", sharing: { providers: [{ id: "faux" }] } });
+    assert.deepEqual([refusal.success, (refusal.sharingRequired as JsonRecord).provider], [false, "faux-2"]);
     assert.ok(chat.frames.every((f) => f.type !== "turn_ack"), "must not dispatch turn before consent sees new model");
     const updated = chat.frames.findLast((f) => f.type === "state");
     assert.equal((updated?.session as JsonRecord | undefined)?.model, "faux-2/faux-thinking");
@@ -480,7 +479,7 @@ it("closes sessionSocket and appEvents when a watch ends unexpectedly", async ()
     });
     await sessionSocket(chatSocket as never, { params: { session } } as never, chatCtx, "epoch", asServer, LOCAL);
     armed = true;
-    chatSocket.emit("message", JSON.stringify({ type: "prompt", message: "Hi", clientTurnId: "t-watch", requestId: "p1" }));
+    chatSocket.emit("message", JSON.stringify({ type: "prompt", sharing: ALLOWED, message: "Hi", clientTurnId: "t-watch", requestId: "p1" }));
     await waitState("sessionSocket closed on watch error", () => closedWith !== undefined);
     assert.equal(refusedOnce, true);
     assert.equal(closedWith?.[0], 1011);
@@ -787,6 +786,7 @@ it("refreshes a chat's model list once providers finish loading and before set_m
                 return {
                   granted: new Set(["worker"]),
                   complete,
+                  definition: async ({ model }: { model: string }) => ({ id: model, provider: "faux", api: "openai-completions", baseUrl: "http://localhost:1" }),
                   list: async () => {
                     listCalls += 1;
                     return rows;
@@ -831,7 +831,7 @@ it("refreshes a chat's model list once providers finish loading and before set_m
     let asked = 0;
     const ask = (frame: JsonRecord) => {
       const requestId = `m${(asked += 1)}`;
-      socket.emit("message", JSON.stringify({ ...frame, requestId }));
+      socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
       return next((each) => each.type === "command_result" && each.requestId === requestId);
     };
 
@@ -955,7 +955,7 @@ const chattingAs = async (
   let asked = 0;
   const sendRaw = (frame: JsonRecord) => {
     const requestId = `q${(asked += 1)}`;
-    socket.emit("message", JSON.stringify({ ...frame, requestId }));
+    socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
     return requestId;
   };
   const ask = (frame: JsonRecord) => {

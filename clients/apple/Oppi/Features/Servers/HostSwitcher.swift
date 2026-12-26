@@ -25,15 +25,12 @@ enum HostSwitcherDestination: Hashable {
 
     /// The server menu: Providers, the views the server lists there (`serverMenu`) by their
     /// `order`, then Server Settings; a view the server unlists (Server Metrics while sampling is
-    /// off) is not in the list. `serverMenu` is nil for a server from before placements (0.57), one
+    /// off) is not in the list. Every server has Server Settings: also where it serves no settings of
+    /// its own (`offersServerSettings`), the page has its name, alerts, lock and About. `serverMenu` is nil for a server from before placements (0.57), one
     /// whose plugins have not loaded yet (it says so with `features_changed` once they have), or
     /// before its `/server/info` arrives: the menu then has the two native items alone.
-    static func menuItems(
-        serverMenu: [PluginScreenSidebarEntry]?,
-        offersServerSettings: Bool = true
-    ) -> [Self] {
-        let settings: [Self] = offersServerSettings ? [.serverSettings] : []
-        let items: [Self] = [.modelProviders] + (serverMenu ?? []).map(Self.view) + settings
+    static func menuItems(serverMenu: [PluginScreenSidebarEntry]?) -> [Self] {
+        let items: [Self] = [.modelProviders] + (serverMenu ?? []).map(Self.view) + [.serverSettings]
         return items.enumerated()
             .sorted {
                 ($0.element.menuRank.order, $0.element.menuRank.view, $0.offset)
@@ -172,8 +169,7 @@ struct HostSwitcherModel {
 
     var destinations: [HostSwitcherDestination] {
         HostSwitcherDestination.menuItems(
-            serverMenu: currentConnection?.serverCapabilities?.pluginServerMenu,
-            offersServerSettings: currentConnection?.offersServerSettings ?? true
+            serverMenu: currentConnection?.serverCapabilities?.pluginServerMenu
         )
     }
 

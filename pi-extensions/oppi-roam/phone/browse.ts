@@ -14,7 +14,6 @@ import {
   lastName,
   parentPath,
   pathBelow,
-  PI_WORKSPACE,
   type Reference,
   sessionOf,
   ThingsList,
@@ -643,8 +642,7 @@ export function parseCurrentQuery(request: HttpRequest, fullToo = false): Parsed
     if (!workspaceId || sessionId !== null) return { ok: false, response: errorResponse(400, "Conflicting origin parameters") };
     const trimmedWorktree = worktreeId?.trim();
     if (trimmedWorktree && trimmedWorktree !== "main") return { ok: false, response: errorResponse(404, "Worktree not found") };
-    const place = (workspaceId === "global" ? PI_WORKSPACE : workspaceId) as WorkspaceId;
-    return { ok: true, origin: "workspace", workspaceId: place, path: parsed.normalized };
+    return { ok: true, origin: "workspace", workspaceId: workspaceId as WorkspaceId, path: parsed.normalized };
   }
   if (!sessionId || workspaceId !== null || worktreeId !== null) {
     return { ok: false, response: errorResponse(400, "Conflicting origin parameters") };

@@ -12,6 +12,7 @@ extension QuickSessionViewController {
         errorPanel.apply(
             message: error,
             offersChooseWorkspace: model.offersChooseCompatibleWorkspace,
+            usesProjectWord: model.usesProjectWord,
             offersOpenAgents: model.offersOpenAgents,
             offersTryAgain: model.offersTryAgain && !model.isCreating,
             colors: colors

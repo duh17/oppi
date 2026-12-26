@@ -10,7 +10,6 @@ import {
   type Ctx,
   type FacetHost,
   type FacetSelf,
-  PI_WORKSPACE,
   type PiRoamPrincipal,
   reportError,
   type RequestId,
@@ -41,8 +40,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, readAiSharing, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
-import { askedAbout, holdFirst } from "./consent.ts";
+import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
 import { defaultsRoutes } from "./defaults.ts";
 import { Devices, type Phone } from "./devices.ts";
 import { inChat, refusal } from "../archived/chat.ts";
@@ -85,8 +83,9 @@ import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, answeringModels, archive, type AsServer, createSession, type Model, type ModelChoice, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
-import { requireAllowed, requireAnswerAllowed, serveRecipients } from "./sharing.ts";
+import { allowed, answeringModels, archive, type AsServer, createSession, type Model, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
+import { Shares } from "./share.ts";
+import { requireAllowed, requireAnswerAllowed, serveRecipients, sharingOf } from "./sharing.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
 import { subagentsView } from "./subagents.ts";
 import { mended } from "./text.ts";
@@ -145,8 +144,8 @@ const said = (error: unknown) => (error instanceof Error ? error.message : Strin
 const closeReason = (error: unknown) => Buffer.from(said(error)).subarray(0, 120).toString().replace(/\uFFFD$/, "");
 const bodyOf = async (request: HttpRequest) => ((await request.json()) ?? {}) as JsonRecord;
 
-/** The place a request names. App builds from before `capabilities.places` know Global as `global`; goes with them. */
-const placeIn = ({ params }: HttpRequest) => (params.workspace === "global" ? PI_WORKSPACE : (params.workspace ?? "")) as WorkspaceId;
+/** The place a request names. */
+const placeIn = ({ params }: HttpRequest) => (params.workspace ?? "") as WorkspaceId;
 /** The access token a request carries. */
 const tokenOf = (request: HttpRequest) => /^Bearer (at_\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
 /** The token of Roam's own page: a bearer token, or its link's second subprotocol. */
@@ -298,6 +297,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       },
     };
     const epoch = `roam-${uuidv7()}`;
+    const shares = new Shares(() => runtime.value.host);
     const startedAt = Date.now();
     const sockets = new Map<SignInId, Set<WebSocketHandle>>();
     const pages = new Pages();
@@ -761,7 +761,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           return appEvents(handle, request, ctx, agents);
         }),
         [`${BASE}/screens/stream`]: socket((handle, request, ctx) => screensSocket(handle, request, ctx, screens)),
-        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins)),
+        [`${BASE}${session}/stream`]: socket((handle, request, ctx) => {
+          shares.opened(ctx, request.params.session ?? "");
+          return sessionSocket(handle, request, ctx, epoch, asServer(ctx), localMachine(), undefined, undefined, plugins);
+        }),
       },
       routes: {
         // Pairing and token refresh: no sign-in yet, or an expired one.
@@ -1045,11 +1048,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
         [at("POST", "/workspaces/:workspace/sessions")]: route(async (request, ctx) => {
           const body = await bodyOf(request);
-          const sharing = readAiSharing(body.sharing);
+          const prompt = typeof body.prompt === "string" ? body.prompt : "";
+          const sends = prompt.trim() !== "";
+          // A session without a first message sends nothing yet, and no app says anything with it.
+          const sharing = sends ? sharingOf(body.sharing) : undefined;
           const place = placeIn(request);
           // Check as the person before any server-privileged read of the place's models or defaults.
           await placeForNewSession(ctx, place);
-          type Made = { readonly id: string; readonly choice: ModelChoice | undefined; readonly chosenModel: Model | undefined };
+          type Made = { readonly id: string; readonly chosenModel: Model | undefined };
           return once(runtime.value.host, ctx, body.launchIdempotencyKey, [place, body.prompt, body.model], async (ctx, kept: Kept<Made>) => {
             const wanted = typeof body.model === "string" ? body.model : undefined;
             const thinking = typeof body.thinking === "string" ? body.thinking : undefined;
@@ -1057,26 +1063,20 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
             if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
             const fallback = model ? undefined : await asServer(ctx)((root) => modelForNew(root, place, models, thinking));
-            const prompt = typeof body.prompt === "string" ? body.prompt : "";
             // Roam keeps such a message unanswered and says why only on its own page.
-            if (!model && !fallback && prompt.trim()) throw new Error("Choose a model first.");
+            if (!model && !fallback && sends) throw new Error("Choose a model first.");
             const start = model ? { provider: model.thing, model: model.model, thinking: thinking ?? "medium" } : fallback?.choice;
             const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
             // Before a session is made for it: a refused message leaves nothing behind.
-            if (sharing && prompt.trim()) {
+            if (sharing) {
               if (kept.made) {
                 // One a try that failed left: by the model it has now.
                 const { session, agent, conversation } = await openSession(ctx, kept.made.id);
                 await requireAllowed(asServer(ctx), sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, conversation), ctx);
               } else if (start) await requireAllowed(asServer(ctx), sharing, { workspace: place, agents: "new" }, () => [start], ctx);
             }
-            kept.made ??= { id: await createSession(ctx, place, { name, model: start }), choice: start, chosenModel: model ?? fallback?.model };
-            const { id, choice, chosenModel } = kept.made;
-            // Without a model or `sharing` in the request, the person was asked about the default /models marked: a message for
-            // another provider waits in the chat, where the app asks about that one.
-            const sends = prompt.trim() !== "" && (sharing !== undefined || model !== undefined || (choice !== undefined && askedAbout(ctx, choice)));
-            // Quick Session's comes by the chat, as it opens and without asking again.
-            if (!prompt.trim() && !model && choice && !askedAbout(ctx, choice, chosenModel)) holdFirst(ctx, id);
+            kept.made ??= { id: await createSession(ctx, place, { name, model: start }), chosenModel: model ?? fallback?.model };
+            const { id, chosenModel } = kept.made;
             if (sends) {
               const opened = await openSession(ctx, id);
               const send = allowed(withTicks(opened.feed, "send"), "send to it");
@@ -1130,7 +1130,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           knownTo(ctx).add(dialogs.map((card) => String(card.id)));
           return { dialogs, serverNow: Date.now() };
         }),
-        // A command to a chat whose stream isn't open (Ask card answer, or renaming from a session list).
+        // The share sheet's way with files, which knows no socket (`share.ts`).
+        [at("POST", `${session}/resume`)]: route((request, ctx) => shares.begin(ctx, request.params.session ?? "")),
+        // A command to a chat whose stream isn't open (Ask card answer, renaming from a session list, or a share with files).
         ...Object.fromEntries(
           ["/sessions/:session/command", `${session}/command`].map((path) => [
             at("POST", path),
@@ -1149,6 +1151,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
                 await answerCard(id, frame, ctx);
               } else if (frame.type === "set_session_name") {
                 await rename(ctx, id, String(frame.name ?? ""));
+              } else if (frame.type === "prompt") {
+                return { messages: await shares.send(ctx, id, frame, { asServer: asServer(ctx), local: localMachine(), plugins }) };
               } else {
                 return undefined;
               }
@@ -1170,9 +1174,11 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", `${session}/tool-output/:call`)]: route((request, ctx) => toolOutput(request, ctx)),
         [at("GET", `${session}/trace-outline`)]: route((request, ctx) => outline(request, ctx, plugins)),
         [at("POST", `${session}/attachments`)]: route(async (request, ctx) =>
-          json(await createUpload(request.params.session ?? "", await bodyOf(request), ctx), 201),
+          json(await shares.upload(ctx, request.params.session ?? "", async () => createUpload(request.params.session ?? "", await bodyOf(request), ctx)), 201),
         ),
-        [at("PUT", `${session}/attachments/:attachment/content`)]: route((request, ctx) => receiveUpload(request, port(), ctx, computers.signedIn)),
+        [at("PUT", `${session}/attachments/:attachment/content`)]: route((request, ctx) =>
+          shares.upload(ctx, request.params.session ?? "", () => receiveUpload(request, port(), ctx, computers.signedIn)),
+        ),
         // The app loads a picture by its session alone, and an upload's bytes by the full path.
         ...Object.fromEntries(
           ["/sessions/:session/attachments/:attachment", `${session}/attachments/:attachment/content`].map((path) => [

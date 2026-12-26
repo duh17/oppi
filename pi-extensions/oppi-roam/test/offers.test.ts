@@ -14,7 +14,7 @@ import { type ChatOffer, ChatOffers, offerRoutes } from "../phone/offers.ts";
 import { askedThings } from "../phone/things.ts";
 import { BASE } from "../plugin.ts";
 import { freePort } from "./port.ts";
-import { GLOBAL } from "./roam.ts";
+import { ALLOWED, GLOBAL } from "./roam.ts";
 import { calls, chat as chatIn, oppiPair, type Pi, pi, scripted, until } from "./setup.ts";
 
 const NOT_THERE = '{"error":"This isn\'t there, or you can\'t see it."}';
@@ -76,7 +76,7 @@ async function open(session: string) {
   let asked = 0;
   const command = async (frame: object) => {
     const requestId = `r${(asked += 1)}`;
-    socket.send(JSON.stringify({ ...frame, requestId }));
+    socket.send(JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
     return until("its answer", () => frames.find((frame) => frame.type === "command_result" && frame.requestId === requestId));
   };
   assert.equal((await command({ type: "attach" })).success, true);

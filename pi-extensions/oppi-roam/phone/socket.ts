@@ -6,13 +6,13 @@ import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-work
 import { ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
 import type { LocalMachine } from "./browse.ts";
 import { chatFolders, messageParts, slashCommands } from "./composer.ts";
-import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readAiSharing, readPromptContext, sharingRefusal } from "../core/oppi.js";
+import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readPromptContext, sharingRefusal } from "../core/oppi.js";
 import { type Agents, followAgents } from "./agents.ts";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
 import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
-import { holds, letGo, markSent, sentBefore } from "./consent.ts";
+import { markSent, sentBefore } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type ExtractedFileMention, type Folder, splitFileMentions } from "./entries.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
@@ -26,7 +26,7 @@ import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
 import { askedThings, type ChatThings, thingMentions } from "./things.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
-import { checkLimit, inTime, requireAllowed, requireAnswerAllowed } from "./sharing.ts";
+import { checkLimit, inTime, requireAllowed, requireAnswerAllowed, sharingOf } from "./sharing.ts";
 import { allowed, answeringModels, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
 import { jsonOf } from "./text.ts";
 import { writtenOnPhone } from "./writing.ts";
@@ -293,7 +293,8 @@ export async function sessionSocket(
   else cards.stop();
 }
 
-class Chat {
+/** One chat as a phone sends to it: over its socket, or by a single call (`share.ts`). */
+export class Chat {
   readonly #open: OpenSession;
   readonly #send: (frame: JsonRecord | Frame) => void;
   readonly #ctx: Ctx;
@@ -640,7 +641,7 @@ class Chat {
       case "compact": {
         const configure = allowed(withTicks(this.#open.feed, "configure"), "compact it");
         // The whole conversation goes to its model.
-        await this.#check(readAiSharing(frame.sharing), checkLimit(stopped));
+        await this.#check(sharingOf(frame.sharing), checkLimit(stopped));
         await configure.compact(
           typeof frame.customInstructions === "string" && frame.customInstructions ? { instructions: frame.customInstructions } : {},
           ctx,
@@ -653,8 +654,7 @@ class Chat {
   }
 
   /** Refuses what the phone hasn't allowed to go to the model that answers here, or to `choice`, the default it is about to get. */
-  async #check(sharing: AiSharing | undefined, limit: AbortSignal, choice?: ModelChoice): Promise<void> {
-    if (!sharing) return;
+  async #check(sharing: AiSharing, limit: AbortSignal, choice?: ModelChoice): Promise<void> {
     const { session, agent, conversation } = this.#open;
     await requireAllowed(this.#asServer, sharing, { workspace: session, agents: "own" }, (root) => answeringModels(root, { session, agent }, conversation, choice), this.#ctx, limit);
   }
@@ -736,13 +736,7 @@ class Chat {
     const asked = askedThings(frame.mentions, this.#things?.server());
     if (message.trim() === "" && attachments.length === 0 && comments === undefined && asked.length === 0) throw new Error("The message is empty.");
     const turn = typeof frame.clientTurnId === "string" ? frame.clientTurnId : undefined;
-    const sharing = readAiSharing(frame.sharing);
-    if (sharing) letGo(this.#ctx, this.#open.id);
-    else if (holds(this.#ctx, this.#open.id, turn)) {
-      const session = await this.session();
-      this.#send({ type: "state", session });
-      throw new Error(`Nothing was sent yet. This chat uses ${session.model ?? "another model"}, not the model shown before. Send again to use it.`);
-    }
+    const sharing = sharingOf(frame.sharing);
     const ack = (stage: string) => {
       if (turn) this.#send({ type: "turn_ack", command, clientTurnId: turn, stage, ...(frame.requestId ? { requestId: frame.requestId } : {}) });
     };
@@ -750,23 +744,19 @@ class Chat {
     if (sentBefore(this.#ctx, this.#open.id, this.#open.conversation, turn)) return void ack("dispatched");
     const limit = checkLimit(stopped);
     // Roam would keep it unanswered and say why only on its own page. Before pi.agent records a model,
-    // resolve the conversation's choice (or nearest default) and require it to match what was last reported
-    // to the phone so AI sharing consent always names the actual provider.
+    // resolve the conversation's choice (or nearest default), and tell the phone when it is another than it last heard.
     const { model } = this.#view.docs["pi.agent"] ?? {};
     if (!model) {
       const resolve = async () => {
-        const known = sharing && (await this.#resolvedChoice(this.#models));
+        const known = await this.#resolvedChoice(this.#models);
         // A message that is checked waits for no other provider once its own is listed; the check reads that one anew.
         if (known && this.#models.some(({ id }) => id === known.id)) return known;
         this.#models = await this.#asServer((root) => modelsIn(root, this.#open.session, "own", this.#modelsWaitMs));
         return this.#resolvedChoice(this.#models);
       };
-      const resolved = await (sharing ? inTime(limit, resolve(), this.#ctx) : resolve());
+      const resolved = await inTime(limit, resolve(), this.#ctx);
       if (!resolved) throw new Error("Choose a model first.");
-      if (this.#reportedModel !== resolved.id) {
-        this.#send({ type: "state", session: await this.session() });
-        if (!sharing) throw new Error("This session's model changed. Send again to use the new model.");
-      }
+      if (this.#reportedModel !== resolved.id) this.#send({ type: "state", session: await this.session() });
       // Before anything is stored, the model included.
       await this.#check(sharing, limit, resolved.fromAgent ? undefined : resolved.choice);
       if (!resolved.fromAgent) {
@@ -801,7 +791,6 @@ class Chat {
 
   async #setModel(frame: JsonRecord, stopped?: AbortSignal): Promise<void> {
     const configure = allowed(withTicks(this.#open.agent, "configure"), "change its model");
-    const sharing = readAiSharing(frame.sharing);
     const limit = checkLimit(stopped);
     let complete = true;
     const reading = this.#asServer((root) =>
@@ -809,7 +798,7 @@ class Chat {
         complete = false;
       }),
     );
-    this.#models = await (sharing ? inTime(limit, reading, this.#ctx) : reading);
+    this.#models = await (frame.sharing === undefined ? reading : inTime(limit, reading, this.#ctx));
     if (complete) this.#stopModels.abort();
     // As Roam's own picker: the conversation itself hears of a choice only later, maybe after the phone's next one.
     const { model } = await this.#ctx.get(ConversationChoice, { session: this.#open.session, conversation: this.#open.conversation });
@@ -821,8 +810,9 @@ class Chat {
     if (chosen === undefined) throw new Error(asked ? `This session can't use ${asked}.` : "Choose a model first.");
     const level = typeof frame.level === "string" ? frame.level : (now?.thinking ?? "medium");
     if (!THINKING.includes(level)) throw new Error(`No thinking level ${level}.`);
-    // What waits or runs here goes to the new one too, unasked. A level alone changes nobody who gets it.
-    if (sharing && !(chosen.thing === now?.provider && chosen.model === now.model)) {
+    // What waits or runs here goes to the new one too, unasked. A level alone changes nobody who gets it, and the app says nothing with it.
+    if (!(chosen.thing === now?.provider && chosen.model === now.model)) {
+      const sharing = sharingOf(frame.sharing);
       const choice = { provider: chosen.thing, model: chosen.model };
       await requireAllowed(this.#asServer, sharing, { workspace: this.#open.session, agents: "own" }, () => [choice], this.#ctx, limit);
     }
@@ -832,7 +822,6 @@ class Chat {
       { conversation: this.#open.conversation, model: { provider: chosen.thing, model: chosen.model, thinking: level } as never },
       this.#ctx,
     );
-    if (asked) letGo(this.#ctx, this.#open.id);
     const session = await this.session();
     this.#reportedModel = chosen.id;
     this.#send({ type: "state", session: { ...session, model: chosen.id, contextWindow: chosen.contextWindow, thinkingLevel: level } });

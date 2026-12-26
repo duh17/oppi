@@ -16,7 +16,7 @@ import type { JsonRecord } from "../core/oppi.js";
 import { attachmentContent } from "../phone/files.ts";
 import { isGone } from "../phone/follow.ts";
 import { outlineOf } from "../phone/outline.ts";
-import { sessionNow } from "../phone/places.ts";
+import { placesNow, sessionNow } from "../phone/places.ts";
 import { searchSessions } from "../phone/search.ts";
 import { toolOutput } from "../phone/server.ts";
 import { archive, openSession } from "../phone/session.ts";
@@ -124,7 +124,7 @@ it("finds archived chats after the open ones, by name and by words, says so, and
   assert.deepEqual([results[1]?.workspaceId, results[1]?.session.workspaceName, results[1]?.session.status], [shop, "Shop", "ready"]);
   assert.deepEqual(results[1]?.session, await row(ann, old));
   // Its real place, and as many as asked for of each kind.
-  assert.deepEqual(ids(await search("copper gutter", ann, { workspaceId: "global" })), []);
+  assert.deepEqual(ids(await search("copper gutter", ann, { workspaceId: [...(await pi.as(ann, placesNow)).keys()][0]! })), []);
   assert.deepEqual(ids(await search("copper gutter", ann, { limit: "1" })), [open, old]);
   // Eve may restore it. That she could read it before, Pi Roam doesn't say.
   assert.deepEqual(ids(await search("copper gutter", eve)), [open]);

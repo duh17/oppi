@@ -22,6 +22,9 @@ import { type Checked, composeViews, viewsNow } from "../phone/views.ts";
 import { openGate } from "./port.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+const some = (name: string) => Array.from({ length: 60 }, (_, at) => `${name}-${at + 1}`);
+/** What an app says its person allowed, with whatever goes to a model: every made-up provider of these tests. */
+export const ALLOWED = { providers: ["faux", ...some("faux"), ...some("subfaux"), "acme", "acme-2", "alpha", "beta", "gamma", "hand", "thinker", "barn-models"].map((id) => ({ id })) };
 
 type Handle<T> = Awaited<ReturnType<NativeWatchable<T>["watch"]>>;
 /** A value a test changes, followed as Roam's are. */
@@ -226,9 +229,9 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
         frames: () => frames.filter((frame) => frame.watch === watch),
         end: () => say({ type: "unwatch", watch }),
         /** Taps a button, or changes a row; answers the result. */
-        act: async (action: string, row?: string, values: Record<string, unknown> = {}, sharing?: object): Promise<JsonRecord> => {
+        act: async (action: string, row?: string, values: Record<string, unknown> = {}, sharing: object = ALLOWED): Promise<JsonRecord> => {
           const call = `c${(count += 1)}`;
-          say({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(sharing ? { sharing } : {}) });
+          say({ type: "act", watch, call, action, ...(row ? { row } : {}), values: Object.entries(values).map(([field, value]) => ({ field, value })), sharing });
           for (const end = Date.now() + 10_000; ; ) {
             const result = frames.find((frame) => frame.type === "result" && frame.call === call);
             if (result) return result;

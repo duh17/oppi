@@ -541,9 +541,14 @@ private struct DecodedSessionWireFields {
         programStatus = (try? container.decodeIfPresent(ProgramStatus.self, forKey: .programStatus)) ?? nil
         standing = try container.decodeStanding()
         model = try container.decodeIfPresent(String.self, forKey: .model)
-        messageCount = try container.decode(Int.self, forKey: .messageCount)
-        tokens = try container.decode(TokenUsage.self, forKey: .tokens)
-        cost = try container.decode(Double.self, forKey: .cost)
+        // A server that keeps its own places marks each row, and its lists need not know the totals and the engine.
+        let isPlaced = container.contains(.mark)
+        messageCount = isPlaced
+            ? try container.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0 : try container.decode(Int.self, forKey: .messageCount)
+        tokens = isPlaced
+            ? try container.decodeIfPresent(TokenUsage.self, forKey: .tokens) ?? TokenUsage(input: 0, output: 0)
+            : try container.decode(TokenUsage.self, forKey: .tokens)
+        cost = isPlaced ? try container.decodeIfPresent(Double.self, forKey: .cost) ?? 0 : try container.decode(Double.self, forKey: .cost)
         changeStats = try container.decodeIfPresent(SessionChangeStats.self, forKey: .changeStats)
         contextTokens = try container.decodeIfPresent(Int.self, forKey: .contextTokens)
         contextWindow = try container.decodeIfPresent(Int.self, forKey: .contextWindow)
@@ -566,7 +571,7 @@ private struct DecodedSessionWireFields {
         // An unknown future engine is not durable, so it reads as classic.
         if let engineName = try container.decodeIfPresent(String.self, forKey: .engine) {
             engine = SessionEngine(rawValue: engineName) ?? .classic
-        } else if serverDurable != nil {
+        } else if serverDurable != nil || isPlaced {
             engine = .durable
         } else {
             engine = .classic

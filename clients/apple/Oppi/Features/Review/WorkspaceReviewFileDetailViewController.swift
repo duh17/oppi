@@ -868,6 +868,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         let readerRows = readerBar.overflowElements()
         let reader: [UIMenuElement] = readerRows.isEmpty ? [] : [UIMenu(options: .displayInline, children: readerRows)]
         return reader + WorkspaceQuickActionMenu.elements(
+            offersTemplates: connection.offersPromptTemplates,
             options: quickActionOptions,
             isLoading: isLoadingQuickActions,
             newSessionDisabled: busy,
@@ -906,7 +907,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     }
 
     private func loadQuickActionsIfNeeded() async {
-        guard !isLoadingQuickActions, let api = apiClient else { return }
+        guard connection.offersPromptTemplates, !isLoadingQuickActions, let api = apiClient else { return }
 
         isLoadingQuickActions = true
         defer { isLoadingQuickActions = false }
@@ -1180,7 +1181,9 @@ enum WorkspaceQuickActionMenu {
         }
     }
 
+    /// `offersTemplates`: whether the server lists any (`ServerConnection.offersPromptTemplates`).
     static func elements(
+        offersTemplates: Bool,
         options: [WorkspaceQuickActionOption],
         isLoading: Bool,
         newSessionDisabled: Bool,
@@ -1195,6 +1198,7 @@ enum WorkspaceQuickActionMenu {
         ) { _ in
             Task { await onNewSession() }
         }
+        guard offersTemplates else { return [newSession] }
         let sortedOptions = sorted(options)
         let templates: [UIMenuElement]
         if isLoading && options.isEmpty {

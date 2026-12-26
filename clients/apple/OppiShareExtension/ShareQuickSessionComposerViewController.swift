@@ -96,7 +96,6 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
         workspaceButton.configuration = .tinted()
         workspaceButton.configuration?.image = .icon(.entityWorkspace)
         workspaceButton.configuration?.imagePadding = 8
-        workspaceButton.configuration?.title = "Loading workspaces…"
         workspaceButton.configuration?.cornerStyle = .medium
         workspaceButton.contentHorizontalAlignment = .leading
         workspaceButton.showsMenuAsPrimaryAction = true
@@ -226,7 +225,6 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
         workspaces = []
         workspaceButton.menu = nil
         workspaceButton.isEnabled = false
-        workspaceButton.configuration?.title = "Loading workspaces…"
         updateSendEnabled()
         let servers: [PairedServer]
         do {
@@ -246,9 +244,12 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
             return
         }
 
+        // What every paired server calls them, by its own word; "workspaces" where they differ.
+        let words = servers.allSatisfy { SharedConstants.serverHasPlaces($0.id) } ? "projects" : "workspaces"
         activity.startAnimating()
         statusLabel.textColor = .secondaryLabel
-        statusLabel.text = "Loading workspaces…"
+        statusLabel.text = "Loading \(words)…"
+        workspaceButton.configuration?.title = statusLabel.text
         loadTask = Task { [weak self] in
             let outcomes = await withTaskGroup(of: ShareWorkspaceLoadOutcome.self) { group in
                 for server in servers {
@@ -294,10 +295,10 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                     : $0.server.sortOrder < $1.server.sortOrder
             }
             guard let first = self.workspaces.first else {
-                self.workspaceButton.configuration?.title = "Workspaces unavailable"
+                self.workspaceButton.configuration?.title = "\(words.capitalized) unavailable"
                 self.statusLabel.textColor = .systemRed
                 self.statusLabel.text = failures.first
-                    ?? "No workspaces are available on the paired servers."
+                    ?? "No \(words) are available on the paired servers."
                 self.retryButton.isHidden = false
                 return
             }

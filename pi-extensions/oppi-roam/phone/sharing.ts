@@ -1,6 +1,6 @@
 // Who gets what a phone sends, checked before anything of it is stored: as an Oppi server does
 // (`server/src/shared/ai-sharing.ts`), with what the app says its person allowed (`sharing`), at the address Pi Roam would
-// send to now. An app that says nothing of it is one from before, which `consent.ts` is for.
+// send to now. An app that says nothing of it is one from before 1.3.0: nothing of it goes anywhere (`sharingOf`).
 
 import { awaitWithContext, type Api, type Ctx, type FacetHost, lit, method, type Model as Definition, obj, opt, PI_WORKSPACE, type PiRoamPrincipal, plugin, Server, str, type RequestView, ThingId, union, unknown, until, withAbortSignal, withTicks, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ModelId, ProviderId, type RequestAuth, SessionModels } from "@earendil-works/pi-roam/v1/providers";
@@ -145,6 +145,13 @@ export async function endpointHosts(root: Ctx, at: Agents, models: readonly Mode
 }
 
 type Choices = readonly Pick<ModelChoice, "provider" | "model">[];
+/** What the app says its person allowed. Any that says so sends it with everything that goes to a model. */
+export function sharingOf(sharing: unknown): AiSharing {
+  const given = readAiSharing(sharing);
+  if (given === undefined) throw new Error("Please update Oppi to use it with Pi Roam.");
+  return given;
+}
+
 /** Refuses what `sharing` doesn't allow to go to any of `choices`, the models that may answer. */
 export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at: Agents, choices: (root: Ctx) => Choices | Promise<Choices>, ctx: Ctx, limit: AbortSignal = checkLimit()): Promise<void> {
   const check = async (root: Ctx) => {
@@ -176,8 +183,8 @@ export async function requireAllowed(asServer: AsServer, sharing: AiSharing, at:
 
 /** The same for an answer to a question, which goes to the model of the conversation that asked. A question ignored gives nobody words. */
 export async function requireAnswerAllowed(asServer: AsServer, chat: string, { id, value, cancelled, sharing }: JsonRecord, ctx: Ctx, stopped?: AbortSignal): Promise<void> {
-  const given = readAiSharing(sharing);
-  if (given === undefined || cancelled === true || typeof value !== "string") return;
+  if (cancelled === true || typeof value !== "string") return;
+  const given = sharingOf(sharing);
   const limit = checkLimit(stopped);
   const target = parseChatId(chat);
   // First of all: only whom a question of this chat waits for learns where its answer would go.
@@ -205,12 +212,10 @@ export async function requireStartAllowed(asServer: AsServer, sharing: AiSharing
  * model, but for what the plugin says it would start (`askers.ts`).
  */
 export async function requireReplyAllowed(asServer: AsServer, view: RequestView, answer: string, sharing: unknown, ctx: Ctx): Promise<void> {
-  const given = readAiSharing(sharing);
-  if (given === undefined) return;
   // No word of whether it would be allowed: tried with one list after another, that would tell them the provider.
   if (hidesSession(view)) throw new Error("Pi Roam can't tell you now which AI service gets this answer. Nothing was sent. Try again, or answer it in Pi Roam on your computer.");
-  if (view.conversation) await requireAskerAllowed(asServer, given, view.conversation, ctx, checkLimit());
+  if (view.conversation) await requireAskerAllowed(asServer, sharingOf(sharing), view.conversation, ctx, checkLimit());
   if (!askedByPlugin(view)) return;
   const limit = checkLimit();
-  for (const start of await inTime(limit, askers.starts(view.request, answer, ctx), ctx)) await requireStartAllowed(asServer, given, start, ctx, limit);
+  for (const start of await inTime(limit, askers.starts(view.request, answer, ctx), ctx)) await requireStartAllowed(asServer, sharingOf(sharing), start, ctx, limit);
 }

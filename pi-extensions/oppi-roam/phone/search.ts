@@ -32,9 +32,7 @@ const lost = (error: unknown) => isGone(error) || refused(error) || isChordError
 export async function searchSessions(query: URLSearchParams, ctx: Ctx, longest = LONGEST_MS, archiveMs = ARCHIVE_MS): Promise<JsonRecord> {
   const asked = (query.get("q") ?? "").trim();
   const limit = Math.min(Math.max(Math.trunc(Number(query.get("limit"))) || CHATS, 1), MESSAGES);
-  // App builds from before `capabilities.places` know Global as `global`.
-  const within = query.get("workspaceId") || undefined;
-  const place = within === "global" ? PI_WORKSPACE : within;
+  const place = query.get("workspaceId") || undefined;
   const unsearched = (error: unknown) => {
     ctx.abortSignal?.throwIfAborted();
     // Never its message, which may have what the person asked for. A file that can't be read was reported.

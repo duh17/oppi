@@ -878,7 +878,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case .skills: "Skills"
         case .tools: "Tools"
         case .mcpServers: "MCP servers"
-        case .extensions: "Extensions"
+        case .extensions: connection.hasPlaces ? String(localized: "Plugins") : "Extensions"
         case .usage: "Session usage"
         }
     }
@@ -932,7 +932,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case .skills: "No skills loaded."
         case .tools: "This session's runtime does not report its tools."
         case .mcpServers: "No MCP servers."
-        case .extensions: "No extensions loaded."
+        case .extensions: connection.hasPlaces ? String(localized: "No plugins loaded.") : "No extensions loaded."
         case .usage: "Session usage is not available yet."
         }
     }

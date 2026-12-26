@@ -50,6 +50,8 @@ const info = await call("GET", "/server/info");
 check("server info", info.json?.capabilities?.places?.version === 2 && !("webPages" in info.json), info.json);
 const models = await call("GET", "/models");
 check("models", models.json?.models?.length > 0, models.json);
+/** Every provider there is, allowed by the person of this phone. */
+const sharing = { providers: models.json.models.map(({ provider }: { provider: string }) => ({ id: provider })) };
 const workspaces = await call("GET", "/workspaces");
 const [{ id: global }] = workspaces.json.workspaces;
 check("Global is a workspace, first", workspaces.json.workspaces[0].name === "Global", workspaces.json);
@@ -57,7 +59,7 @@ const made = await call("POST", `/workspaces/${global}/sessions`, { model: model
 const id = made.json?.session?.id;
 check("a new session", made.status === 201 && id, made.json);
 const byDefault = models.json?.models?.filter((each: Frame) => each.isDefault);
-const unset = await call("POST", `/workspaces/${global}/sessions`, { prompt: "hello" });
+const unset = await call("POST", `/workspaces/${global}/sessions`, { prompt: "hello", sharing });
 check(
   "a first message without a model starts with the one marked as default",
   unset.status === 201 && unset.json?.prompted === true && byDefault?.length === 1 && unset.json.session.model === byDefault[0].id,
@@ -80,7 +82,7 @@ const open = async (path: string) => {
     }
     return undefined;
   };
-  return { socket, frames, wait, state, send: (frame: Frame) => socket.send(JSON.stringify(frame)) };
+  return { socket, frames, wait, state, send: (frame: Frame) => socket.send(JSON.stringify({ sharing, ...frame })) };
 };
 const events = await open("/app/events/stream");
 check("app events connect", await events.wait((frame) => frame.type === "app_events_connected"), events.frames);
@@ -146,7 +148,7 @@ await desk.place(named("Website"));
 const greenhouse = await desk.place(named("Greenhouse"), named("Orchard"));
 check("1. a nested place shows", (await inTree("1. a project in a project", "Greenhouse", "Orchard")) === greenhouse);
 const inside = await desk.place(named("Drip lines"), named("Greenhouse"));
-const kept = await call("POST", `/workspaces/${inside}/sessions`, { model: models.json?.models?.[0]?.id, prompt: "a long answer please" });
+const kept = await call("POST", `/workspaces/${inside}/sessions`, { model: models.json?.models?.[0]?.id, sharing, prompt: "a long answer please" });
 check("a session starts in a nested place", kept.json?.session?.workspaceId === inside, kept.json);
 for (const [method, path] of [["DELETE", ""], ["POST", "/stop"], ["POST", "/attachments"]])
   check(`a project's id is no session: ${method}${path}`, (await call(method!, `/workspaces/${global}/sessions/${greenhouse}${path}`, {})).status === 404);

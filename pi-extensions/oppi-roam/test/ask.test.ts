@@ -26,7 +26,7 @@ import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { Extras } from "../pairing/extras.ts";
 import { BASE } from "../plugin.ts";
-import { beforeTicks, GLOBAL, LOCAL, NO_AGENTS, phonePort, type Roam, roam, switchable } from "./roam.ts";
+import { ALLOWED, beforeTicks, GLOBAL, LOCAL, NO_AGENTS, phonePort, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -331,7 +331,7 @@ it("stops the chat while a picked file is still being read, and then takes the p
   const { id } = await card(session);
   const frames: JsonRecord[] = [];
   const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void frames.push(JSON.parse(words) as JsonRecord) });
-  const say = (requestId: string, frame: JsonRecord) => socket.emit("message", JSON.stringify({ ...frame, requestId }));
+  const say = (requestId: string, frame: JsonRecord) => socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
   const result = (requestId: string) => frames.find((frame) => frame.type === "command_result" && frame.requestId === requestId);
   let go = () => {};
   const slow = new Promise<void>((resolve) => (go = resolve));
@@ -498,18 +498,6 @@ it("reads a file for a phone in its turn, once for the pieces of a clip, and ane
   writeFileSync(join(folder, "art", "leaf.png"), "picture of a leaf");
 });
 
-it("says on the card that comes again why a pick wasn't taken", async () => {
-  const session = await working(asks(icons), "Asked.", "Noted.");
-  const { id } = await card(session);
-  writeFileSync(join(folder, "art", "leaf.png"), "picture of a loaf");
-  await assert.rejects(cardAnswer(session, id, { q0: "Leaf" }), /changed/);
-  const [{ context: words }] = (await card(session)).questions as [JsonRecord];
-  assert.match(String(words), /^<strong>“leaf.png” was changed after the agent asked. Your answer wasn't sent/);
-  writeFileSync(join(folder, "art", "leaf.png"), "picture of a leaf");
-  await cardAnswer(session, id, { q0: "Glass house" });
-  assert.deepEqual(await readAs(session, String(id)), { status: "answered", answers: [{ picked: ["Glass house"] }] });
-});
-
 it("takes a remark beside the picks, and draws the answered card with its picture", async () => {
   const session = await working(asks({ ...icons, options: [icons.options[0], { ...icons.options[1], recommended: true }] }, seeds, day), "Asked.", "Noted.");
   const { id, questions } = await card(session);
@@ -529,15 +517,6 @@ it("takes a remark beside the picks, and draws the answered card with its pictur
     { question: "Which day?", picked: [] },
   ]);
   assert.match(String(settled?.body), /^“Which icon\?” Glass house \(“Darker”\)/);
-});
-
-it("leaves it to an app that waits for the result to say why a pick wasn't taken", async () => {
-  const session = await working(asks(icons), "Asked.");
-  const { id } = await card(session);
-  writeFileSync(join(folder, "art", "leaf.png"), "picture of a loaf");
-  await assert.rejects(asAnn((ctx) => answerCard(session, { id, value: JSON.stringify({ q0: "Leaf" }), requestId: "r" }, ctx)), /changed/);
-  assert.equal(((await card(session)).questions as [JsonRecord])[0].context, undefined);
-  writeFileSync(join(folder, "art", "leaf.png"), "picture of a leaf");
 });
 
 it("refuses files that are too much together", async () => {

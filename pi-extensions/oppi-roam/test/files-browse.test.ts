@@ -755,12 +755,10 @@ describe("Pi Roam files browsing", () => {
     const badSub = await phoneFetch(`/files/current?origin=session&sessionId=${sessionId}.999&path=moved.txt`);
     assert.equal(badSub.status, 404);
 
-    // No folder yet: Global has no project folder (by both "global" and its UUID), and noFolderSessionId has location=null.
-    for (const globalId of ["global", globalWorkspaceId]) {
-      const globalRes = await phoneFetch(`/workspaces/${globalId}/contents/`);
-      assert.equal(globalRes.status, 404);
-      assert.match(((await globalRes.json()) as { error: string }).error, /doesn't have a folder yet/i);
-    }
+    // No folder yet: Global has no project folder, and noFolderSessionId has location=null.
+    const globalRes = await phoneFetch(`/workspaces/${globalWorkspaceId}/contents/`);
+    assert.equal(globalRes.status, 404);
+    assert.match(((await globalRes.json()) as { error: string }).error, /doesn't have a folder yet/i);
 
     const noFolderRes = await phoneFetch(`/workspaces/${projectId}/contents/?sessionId=${noFolderSessionId}`);
     assert.equal(noFolderRes.status, 404);
@@ -1452,11 +1450,10 @@ describe("Pi Roam files browsing", () => {
 
   it("sends code=no_folder on missing-folder 404s and no code on missing files", async () => {
     for (const path of [
-      `/workspaces/global/contents/`,
       `/workspaces/${globalWorkspaceId}/contents/`,
       `/workspaces/${projectId}/contents/?sessionId=${noFolderSessionId}`,
       `/workspaces/${deletedProjectId}/contents/`,
-      `/files/current?origin=workspace&workspaceId=global&path=a.txt`,
+      `/files/current?origin=workspace&workspaceId=${globalWorkspaceId}&path=a.txt`,
       `/files/current?origin=session&sessionId=${noFolderSessionId}&path=a.txt`,
     ]) {
       const res = await phoneFetch(path);

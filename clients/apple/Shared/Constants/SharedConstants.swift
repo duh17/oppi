@@ -19,6 +19,20 @@ enum SharedConstants {
     /// UserDefaults key for the ordered list of paired server IDs.
     static let pairedServerIdsKey = "pairedServerIds"
 
+    /// The paired servers that said they have places, whose workspaces the share sheet calls projects: it asks
+    /// no server what it can do.
+    private static let placesServerIdsKey = "placesServerIds"
+
+    static func serverHasPlaces(_ id: String) -> Bool {
+        sharedDefaults.stringArray(forKey: placesServerIdsKey)?.contains(id) == true
+    }
+
+    static func noteServerHasPlaces(_ hasPlaces: Bool, id: String) {
+        guard hasPlaces != serverHasPlaces(id) else { return }
+        let others = (sharedDefaults.stringArray(forKey: placesServerIdsKey) ?? []).filter { $0 != id }
+        sharedDefaults.set(hasPlaces ? others + [id] : others, forKey: placesServerIdsKey)
+    }
+
     /// Keychain service name. Must match across app and extension so
     /// items stored by the main app are readable from Live Activity intents.
     static let keychainService = "dev.chenda.Oppi"

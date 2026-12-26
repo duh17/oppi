@@ -7,7 +7,7 @@ import { ConversationChoice, SessionWorkspace } from "@earendil-works/pi-roam/v1
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { openReader } from "../archived/reader.ts";
 import type { JsonRecord } from "../core/oppi.js";
-import { sessionNow } from "../phone/places.ts";
+import { placesNow, sessionNow } from "../phone/places.ts";
 import { searchSessions } from "../phone/search.ts";
 import { archive, openSession } from "../phone/session.ts";
 import { GLOBAL, type Roam, roam } from "./roam.ts";
@@ -85,7 +85,7 @@ it("finds chats by name, the closest first, then by what was said, each once and
   assert.deepEqual(ids(await search("walnut hinge", { limit: "2" })), [exact, named]);
   // Right in a place, as its list of sessions.
   assert.deepEqual(ids(await search("walnut hinge", { workspaceId: shed })), [twice]);
-  assert.deepEqual(ids(await search("walnut hinge", { workspaceId: "global" })), []);
+  assert.deepEqual(ids(await search("walnut hinge", { workspaceId: [...(await pi.as(ann, placesNow)).keys()][0]! })), []);
   // Eve is let in to the shed alone.
   assert.deepEqual(ids(await search("walnut hinge", {}, eve)), [twice]);
 

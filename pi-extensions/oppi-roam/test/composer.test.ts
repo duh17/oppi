@@ -23,7 +23,7 @@ import { filePaths, slashCommands, typedPaths } from "../phone/composer.ts";
 import { placesNow } from "../phone/places.ts";
 import { createSession, openSession } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
-import { heldRun, type Roam, roam } from "./roam.ts";
+import { ALLOWED, heldRun, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -95,7 +95,7 @@ const chatting = (session: string, use: (chat: Phone) => Promise<void>, who: Pag
     let asked = 0;
     const ask = (frame: JsonRecord) => {
       const requestId = `r${(asked += 1)}`;
-      socket.emit("message", JSON.stringify({ ...frame, requestId }));
+      socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
       return next(() => frames.find((each) => each.type === "command_result" && each.requestId === requestId));
     };
     const entries = () => frames.flatMap((frame) => (frame.entries as JsonRecord[] | undefined) ?? []);

@@ -387,6 +387,7 @@ final class CommitDetailViewController: UIViewController {
     private func actionMenuElements() -> [UIMenuElement] {
         let state = actionMenuState
         return WorkspaceQuickActionMenu.elements(
+            offersTemplates: connection.offersPromptTemplates,
             options: quickActionOptions,
             isLoading: isLoadingQuickActions,
             newSessionDisabled: state.menuDisabled,
@@ -458,7 +459,7 @@ final class CommitDetailViewController: UIViewController {
     }
 
     private func loadQuickActionsIfNeeded() async {
-        guard !isLoadingQuickActions, let api = apiClient else { return }
+        guard connection.offersPromptTemplates, !isLoadingQuickActions, let api = apiClient else { return }
         isLoadingQuickActions = true
         defer { isLoadingQuickActions = false }
         do {

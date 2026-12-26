@@ -9,6 +9,7 @@ import { ServerCommands, ServerRuntime } from "@earendil-works/pi-roam/v1/server
 import { owner, person, type PagePerson } from "@earendil-works/pi-roam/v1/testing";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ARCHIVED } from "../archived/chat.ts";
+import { placesNow } from "../phone/places.ts";
 import { composeRoutes } from "../phone/routes.ts";
 import { BASE } from "../plugin.ts";
 import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
@@ -379,7 +380,7 @@ it("tells an open app of each change of a view, one that only begins to have a n
 it("serves pins to a phone alone, with the answers the app knows", async () => {
   // Below 3, by which an app that doesn't know `targets` would offer Pin on what is refused here.
   assert.deepEqual((await get("/server/info")).json.capabilities.pins, { version: 0, targets: ["session", "thing"] });
-  const { json } = await ask("POST", "/workspaces/global/sessions", { body: '{"name":"Roses"}' });
+  const { json } = await ask("POST", `/workspaces/${[...(await pi.as(ann, placesNow)).keys()][0]}/sessions`, { body: '{"name":"Roses"}' });
   const { id } = json.session;
   const pin = (target: object, bearer?: string) => ask("POST", "/pins", { body: JSON.stringify({ target }), ...(bearer === undefined ? {} : { bearer }) });
   assert.equal((await pin({ kind: "session", id }, pi.server.token(ann))).status, 401);

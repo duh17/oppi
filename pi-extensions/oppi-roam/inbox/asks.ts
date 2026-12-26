@@ -12,19 +12,10 @@ import { parseChatId, sessionAt } from "../phone/session.ts";
 import { knownTo } from "./known.ts";
 import { answer, askedIn, type Inbox, openInbox, questionOf, readRequest, waitingNow } from "./requests.ts";
 
-/**
- * For each person, why the last answer they sent to a question of our kind wasn't taken. An app from before
- * `capabilities.askAnswers` says of any such only "Couldn't confirm response", so the card that comes again says it. By
- * person, so it never grows.
- */
-const refusals = new Map<unknown, { readonly request: string; readonly words: string }>();
-const personOf = (ctx: Ctx) => (ctx.principal as { readonly person?: string } | undefined)?.person;
-
 const cardOf = (view: RequestView, ctx: Ctx): JsonRecord[] => {
   const [question, ask] = [questionOf(view), askOf(view)];
   if (question) return [{ id: view.request, ...questionCard(question, view.why, view.raisedAt) }];
-  const refusal = refusals.get(personOf(ctx));
-  return ask ? [{ id: view.request, ...askCard(view.request, ask, { at: view.raisedAt, ...(refusal?.request === view.request ? { trouble: refusal.words } : {}) }) }] : [];
+  return ask ? [{ id: view.request, ...askCard(view.request, ask, { at: view.raisedAt }) }] : [];
 };
 
 /** An open question's card, with the session and conversation key it is from. */
@@ -132,9 +123,9 @@ export async function followCards(session: string, send: (frame: JsonRecord) => 
 
 /**
  * The app's `extension_ui_response`: the card's answer, or that it was ignored. `slow` is called before picked files are
- * read again, which may take a while. An app that sends a `requestId` waits for the result and says itself why it failed.
+ * read again, which may take a while.
  */
-export async function answerCard(session: string, { id, value, cancelled, requestId }: JsonRecord, ctx: Ctx, slow: () => void = () => {}): Promise<void> {
+export async function answerCard(session: string, { id, value, cancelled }: JsonRecord, ctx: Ctx, slow: () => void = () => {}): Promise<void> {
   const request = String(id);
   if (!(await cardsNow(session, ctx)).some((card) => card.id === request)) throw new Error("This question no longer waits for you.");
   if (cancelled === true || typeof value !== "string") return answer(request, undefined, "decline", ctx);
@@ -146,12 +137,5 @@ export async function answerCard(session: string, { id, value, cancelled, reques
   }
   const reply = askAnswer(ask, value) ?? "decline";
   if (reply !== "decline" && pickedFiles(ask, reply).length > 0) slow();
-  try {
-    await answer(request, undefined, reply, ctx);
-    refusals.delete(personOf(ctx));
-  } catch (error) {
-    // Not when the phone left meanwhile: that says nothing of the answer.
-    if (requestId === undefined && error instanceof Error && !ctx.abortSignal?.aborted) refusals.set(personOf(ctx), { request, words: error.message });
-    throw error;
-  }
+  await answer(request, undefined, reply, ctx);
 }

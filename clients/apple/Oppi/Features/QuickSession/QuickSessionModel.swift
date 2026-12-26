@@ -238,8 +238,12 @@ final class QuickSessionModel {
     var workspacePickerEmptyMessage: String {
         selectedAgent == nil
             ? "Pair or refresh a server, then try again."
-            : "\(selectedAgent?.name ?? "This Agent") requires a compatible workspace. Edit the Agent or add one, then try again."
+            : "\(selectedAgent?.name ?? "This Agent") requires a compatible \(workspaceNoun). Edit the Agent or add one, then try again."
     }
+
+    /// Whether the selected server calls its workspaces projects.
+    var usesProjectWord: Bool { selectedServerConnection()?.hasPlaces == true }
+    private var workspaceNoun: String { usesProjectWord ? "project" : "workspace" }
 
     /// Plain Pi and Agent launches send a model only after an explicit picker choice, or the
     /// one the workspace's own defaults name, so the launch gets the model shown here.
@@ -470,7 +474,7 @@ final class QuickSessionModel {
         resetWorktreeSelection()
         // An Agent the app only starts always names its projects: the open menu of those says enough.
         if selectedServerConnection()?.changesAgents != false {
-            error = "Choose a workspace compatible with \(selectedAgent?.name ?? "this Agent")."
+            error = "Choose a \(workspaceNoun) compatible with \(selectedAgent?.name ?? "this Agent")."
         }
         showWorkspacePicker = true
         showWorktreePicker = false

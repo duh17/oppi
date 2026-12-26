@@ -29,12 +29,9 @@ final class SettingsAppearanceViewController: ListScreenController<SettingsAppea
         } else {
             String(localized: "Uses your iOS Display & Brightness setting, including Apple's automatic schedule.")
         }
-        // Custom Themes has no bar to describe one in where the server takes none.
-        let importing = EditWithSession.offers(.themes, on: root.windowConnectionOrStandIn)
-            ? String(localized: "Import themes from your server, or describe a new one and Oppi writes it.")
-            : String(localized: "Import themes from your server.")
+        let importing = String(localized: "Import themes from your server, or describe a new one and Oppi writes it.")
         let files = String(localized: "Themes are JSON files in the Oppi data directory (usually ~/.config/oppi/themes); Pi TUI themes in ~/.pi/agent/themes are converted automatically.")
-        return [
+        let sections: [ListSection<Section, Item>] = [
             ListSection(.source, footer: themeStore.mode.detail, items: [.source]),
             ListSection(
                 .themes,
@@ -46,12 +43,9 @@ final class SettingsAppearanceViewController: ListScreenController<SettingsAppea
                 footer: SettingsCatalog.piIcon.copy.footer,
                 items: [.piIcon]
             ),
-            ListSection(
-                .custom,
-                footer: "\(importing) \(files)",
-                items: [.customThemes]
-            ),
         ]
+        guard root.windowConnectionOrStandIn.offersThemeFiles else { return sections }
+        return sections + [ListSection(.custom, footer: "\(importing) \(files)", items: [.customThemes])]
     }
 
     override func inputs(of item: Item) -> AnyHashable {

@@ -20,7 +20,7 @@ import { PairedPhones } from "../phone/phones.ts";
 import { placesNow } from "../phone/places.ts";
 import { BASE } from "../plugin.ts";
 import { freePort } from "./port.ts";
-import { GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
+import { ALLOWED, GLOBAL, phonePort, type Roam, roam } from "./roam.ts";
 
 // Scripted devices on a real Pi Roam's port, by the app's own calls.
 
@@ -43,6 +43,8 @@ before(async () => {
   eve = await person(pi.server, { name: "Eve", in: [global as never], role: "admin" }, context);
   await phonePort(pi.server);
 });
+/** Where a new session of Global is made. */
+const inGlobal = async () => `/workspaces/${[...(await pi.as(ann, placesNow)).keys()][0]}/sessions`;
 after(async () => {
   await pi.close();
   assert.deepEqual(pi.errors(), []);
@@ -242,7 +244,7 @@ it("answers /auth/devices with a complete user-facing explanation", async () => 
 
 it("says which models can't think, marks the default, and uses it when a session starts without one", async () => {
   // With no model provider at all, creating a prompted session without a model refuses with the expected words.
-  const noModelPrompt = await phone.call("POST", "/workspaces/global/sessions", { prompt: "Hi" });
+  const noModelPrompt = await phone.call("POST", await inGlobal(), { prompt: "Hi", sharing: ALLOWED });
   assert.equal(noModelPrompt.status, 400);
   assert.equal(noModelPrompt.json.error, "Choose a model first.");
 
@@ -257,7 +259,7 @@ it("says which models can't think, marks the default, and uses it when a session
     ],
   );
   // Creating a session without an explicit model uses the same default model.
-  const created = await phone.call("POST", "/workspaces/global/sessions", {});
+  const created = await phone.call("POST", await inGlobal(), {});
   assert.equal(created.status, 201);
   assert.equal(created.json.session.model, "faux/faux-1");
 });
@@ -305,7 +307,7 @@ it("applies the requested thinking level over a configured Session defaults mode
   });
 
   // Request naming thinking: "high" overrides the configured default's "low".
-  const overridden = await phone.call("POST", "/workspaces/global/sessions", { thinking: "high" });
+  const overridden = await phone.call("POST", await inGlobal(), { thinking: "high" });
   assert.equal(overridden.status, 201);
   const overriddenChoice = await pi.as(ann, async (ctx) => {
     const open = await openSession(ctx, overridden.json.session.id);
@@ -315,7 +317,7 @@ it("applies the requested thinking level over a configured Session defaults mode
   assert.equal(overriddenChoice?.thinking, "high");
 
   // Request omitting thinking preserves the configured default's "low".
-  const kept = await phone.call("POST", "/workspaces/global/sessions", {});
+  const kept = await phone.call("POST", await inGlobal(), {});
   assert.equal(kept.status, 201);
   const keptChoice = await pi.as(ann, async (ctx) => {
     const open = await openSession(ctx, kept.json.session.id);
@@ -332,7 +334,7 @@ it("applies the requested thinking level over a configured Session defaults mode
 });
 
 it("renames a session over HTTP command without an open chat socket", async () => {
-  const created = await phone.call("POST", "/workspaces/global/sessions", { name: "Before Rename" });
+  const created = await phone.call("POST", await inGlobal(), { name: "Before Rename" });
   assert.equal(created.status, 201);
   const id = created.json.session.id as string;
 
@@ -349,36 +351,18 @@ it("renames a session over HTTP command without an open chat socket", async () =
   assert.equal(loaded.json.session.name, "After Rename");
 });
 
-it("keeps a new session's first message back when it would go to another provider than the one the app asked about", async () => {
-  const barn = (
-    await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Barn", input: { folder: pi.server.home } }, ctx))
-  ).workspace;
-  await testModelProvider(pi.server, { workspace: barn as never, by: ann as never, name: "Barn models", script: ["From the barn."] }, context);
-  const made = async (place: string, body: JsonRecord) => {
-    const { status, json } = await phone.call("POST", `/workspaces/${place}/sessions`, { prompt: "Hi", ...body });
-    assert.equal(status, 201);
-    return [json.prompted, json.session.status];
-  };
-  // The app reads the models before it asks.
-  await phone.call("GET", "/models");
-  assert.deepEqual(await made(barn, {}), [false, "ready"]);
-  // Named in the request, it is the one the person agreed to.
-  assert.deepEqual(await made(barn, { model: "faux/faux-1" }), [true, "busy"]);
-  assert.deepEqual(await made("global", {}), [true, "busy"]);
-});
-
 it("makes one session of two tries under one key, and another for other words, another key or none", async () => {
   await phone.call("GET", "/models");
-  const make = async (body: JsonRecord) => (await phone.call("POST", "/workspaces/global/sessions", body)).json.session.id as string;
-  const share = { prompt: "Only once, please", launchIdempotencyKey: "share-1" };
+  const make = async (body: JsonRecord) => (await phone.call("POST", await inGlobal(), body)).json.session.id as string;
+  const share = { sharing: ALLOWED, prompt: "Only once, please", launchIdempotencyKey: "share-1" };
   // Beside each other, and later.
   const [first, second] = await Promise.all([make(share), make(share)]);
   assert.deepEqual([second, await make(share)], [first, first]);
-  const others = [await make({ ...share, prompt: "Something else" }), await make({ ...share, launchIdempotencyKey: "share-2" }), await make({ prompt: share.prompt }), await make({ prompt: share.prompt })];
+  const others = [await make({ ...share, prompt: "Something else" }), await make({ ...share, launchIdempotencyKey: "share-2" }), await make({ ...share, launchIdempotencyKey: undefined }), await make({ ...share, launchIdempotencyKey: undefined })];
   assert.equal(new Set([first, ...others]).size, 5);
   // One that failed is tried anew, not refused for good.
   const bad = { ...share, launchIdempotencyKey: "share-3", model: "faux/none" };
-  for (let tries = 0; tries < 2; tries += 1) assert.notEqual((await phone.call("POST", "/workspaces/global/sessions", bad)).status, 201);
+  for (let tries = 0; tries < 2; tries += 1) assert.notEqual((await phone.call("POST", await inGlobal(), bad)).status, 201);
 });
 
 it("takes ten tries a minute from one address, and others go on", async () => {

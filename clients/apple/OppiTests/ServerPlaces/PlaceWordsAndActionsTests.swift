@@ -13,7 +13,7 @@ struct PlaceWordsAndActionsTests {
 
     // MARK: Fixtures
 
-    private static let surfaces = #"{"version":1,"agents":false,"extensions":false,"pairingApprovals":true,"git":false,"serverSettings":false}"#
+    private static let surfaces = #"{"version":1,"agents":false,"extensions":false,"pairingApprovals":true,"git":false,"hostFiles":false,"serverSettings":false}"#
 
     /// A server with places as it describes itself, or an Oppi server that serves everything.
     private static func info(places: Bool) throws -> ServerInfo {
@@ -267,6 +267,8 @@ struct PlaceWordsAndActionsTests {
         quick.isInitialized = true
         quick.handleSend()
         #expect(quick.error == "Choose a \(word) first.")
+        connection.workspaceStore.workspaces = [makeTestWorkspace(id: "w", name: "Orchard")]
+        #expect(ScheduleRowBadges(connection: connection).badge(workspaceId: "w", agentId: nil)?.spoken == "Orchard \(word)")
 
         let files = ChatFilePanelViewController(
             root: root,
@@ -387,6 +389,58 @@ struct PlaceWordsAndActionsTests {
         #expect((model.pairedDevicesError == nil) == places, "and a hidden list is not asked for")
     }
 
+    @Test func aRowOfAServerWithPlacesNeedsNoTotalsAndNoEngine() throws {
+        func row(_ more: String) throws -> Session {
+            try JSONDecoder().decode(Session.self, from: Data(#"{"id":"s","status":"ready","createdAt":1000,"lastActivity":2000\#(more)}"#.utf8))
+        }
+        let placed = try row(#","mark":null"#)
+        #expect(placed.engine == .durable && placed.messageCount == 0 && placed.cost == 0 && placed.tokens.input == 0)
+        #expect(throws: DecodingError.self) { try row("") }
+    }
+
+    /// What a server with places doesn't serve is not offered there, and stays everywhere else.
+    @Test(arguments: [true, false])
+    func nothingIsOfferedThatTheServerDoesNotServe(places: Bool) async throws {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })
+        defer { routes.end() }
+        let (root, connection) = try await makeRoot(places: places)
+
+        let menu = WorkspaceQuickActionMenu.elements(
+            offersTemplates: connection.offersPromptTemplates, options: [], isLoading: false,
+            newSessionDisabled: false, templatesDisabled: false, onNewSession: {}, onTemplate: { _ in }
+        )
+        #expect(menu.flatMap(Self.titles) == (places ? ["New Session"] : ["New Session", "No prompt templates"]))
+
+        let sendsDiagnostics = AppPreferences.Telemetry.isEnabled
+        defer { AppPreferences.Telemetry.setEnabled(sendsDiagnostics) }
+        AppPreferences.Telemetry.setEnabled(true)
+        #expect(SettingsPrivacyViewController(root: root).sections().contains { $0.id == .diagnostics }, "one that is on stays in sight")
+        #expect(connection.takesDiagnostics == !places)
+        AppPreferences.Telemetry.setEnabled(false)
+        func switches() -> Set<SettingsPrivacyViewController.Section> {
+            Set(SettingsPrivacyViewController(root: root).sections().map(\.id)).intersection([.renderPreviews, .diagnostics])
+        }
+        #expect(switches() == (places ? [] : [.renderPreviews, .diagnostics]))
+        connection.serverCapabilities?.renderPreview = .init(version: 1)
+        #expect(switches() == (places ? [.renderPreviews] : [.renderPreviews, .diagnostics]), "by the server's own word")
+
+        let host = try #require(root.coordinator.serverStore.server(for: Self.serverId)).host
+        let session = SSHTerminalConnectSession()
+        session.connectedProfile = SSHTerminalProfile(host: host, username: "ann")
+        session.showsTerminal = true
+        let channel = try SSHTerminalChannel()
+        channel.opened(TerminalConnectionFixture())
+        channel.event(.data(Data("$ ".utf8)))
+        let terminal = SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {}, hostLabel: "ann@\(host)", session: session)
+        let stack = UINavigationController(rootViewController: UIViewController())
+        stack.pushViewController(terminal, animated: false)
+        let window = show(stack, root: root)
+        defer { hideTestWindow(window) }
+        let open = try #require(terminal.gridView?.openTargetForHeldCell)
+        #expect((open(SSHTerminalHeldCell(text: "~/beds.md", spans: [])) == nil) == places, "a path is only copied")
+        #expect(open(SSHTerminalHeldCell(text: "https://example.com/beds", spans: [])) != nil)
+    }
+
     @Test func aboutAndProvidersNameTheServersOwnSoftware() async throws {
         let answer = try JSONEncoder().encode(Self.info(places: true))
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
@@ -411,7 +465,8 @@ struct PlaceWordsAndActionsTests {
         })
         let labels = Self.labels(in: about.view)
         #expect(labels.contains("Greenhouse Host"))
-        #expect(labels.contains("Oppi Server") && labels.contains("0.9.0"), "Oppi's own version stays: \(labels)")
+        #expect(labels.contains("Oppi plugin") && labels.contains("0.9.0"), "Oppi's own version stays: \(labels)")
+        #expect(!labels.contains("Oppi Server"))
         #expect(about.sections().flatMap(\.items).contains(.minimumVersion), "and so does the notice that it is too old")
         #expect(labels.contains("Manage paired devices in Greenhouse Host on your computer."))
         #expect(!labels.contains { $0 == "Pi SDK" || $0.contains("Oppi sessions") }, "\(labels)")

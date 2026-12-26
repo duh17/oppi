@@ -55,10 +55,13 @@ struct ScheduleRowBadge: Hashable {
     let name: String
     let icon: IconEntity
     let isAgent: Bool
+    /// Its server calls workspaces projects.
+    var isProject = false
 
-    /// "oppi workspace", "Night crew Agent".
+    /// "oppi workspace", "Orchard project", "Night crew Agent".
     var spoken: String {
-        isAgent ? String(localized: "\(name) Agent") : String(localized: "\(name) workspace")
+        if isAgent { return String(localized: "\(name) Agent") }
+        return isProject ? String(localized: "\(name) project") : String(localized: "\(name) workspace")
     }
 
     @MainActor
@@ -77,7 +80,7 @@ struct ScheduleRowBadges {
 
     init(connection: ServerConnection? = nil, agents: [AgentDefinitionSummary] = []) {
         workspaces = Dictionary((connection?.workspaceStore.workspaces ?? []).map {
-            ($0.id, ScheduleRowBadge(name: $0.name, icon: ProjectIcons.entity(of: $0, on: connection), isAgent: false))
+            ($0.id, ScheduleRowBadge(name: $0.name, icon: ProjectIcons.entity(of: $0, on: connection), isAgent: false, isProject: connection?.hasPlaces == true))
         }, uniquingKeysWith: { first, _ in first })
         self.agents = Dictionary(agents.map {
             ($0.id, ScheduleRowBadge(name: $0.name, icon: .agent($0.icon), isAgent: true))

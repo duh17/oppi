@@ -1318,7 +1318,7 @@ final class WorkspaceContextBarView: UIView {
         actions.spacing = 8
         actions.addArrangedSubview(newSessionButton(palette: palette))
         let options = WorkspaceQuickActionMenu.sorted(quickActionOptions)
-        if options.isEmpty {
+        if options.isEmpty, connection.offersPromptTemplates {
             actions.addArrangedSubview(Self.label(
                 isLoadingQuickActions ? String(localized: "Loading templates…") : String(localized: "No prompt templates"),
                 font: font(.caption2, .caption1),
@@ -1723,7 +1723,7 @@ final class WorkspaceContextBarView: UIView {
     }
 
     private func loadQuickActionsIfNeeded() async {
-        guard isSelecting else { return }
+        guard isSelecting, connection.offersPromptTemplates else { return }
         guard let workspaceId = context.workspaceId, let api = apiClient else { return }
         let selectedSessionId = context.sessionId
         let selectedWorktreeId = context.worktreeId

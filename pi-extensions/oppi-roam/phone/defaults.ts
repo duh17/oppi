@@ -23,7 +23,6 @@ import type { HttpRequest } from "@earendil-works/pi-roam/v1/server";
 import { FIRST_DEFAULTS, type SessionDefaults, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import type { JsonRecord } from "../core/oppi.js";
 import { messageKeyOf } from "./browse.ts";
-import { tellDefault } from "./consent.ts";
 import { inFull } from "./folders.ts";
 import { followed, Gone, isGone, keep, type Page, refused } from "./follow.ts";
 import type { Act, Acted } from "./views.ts";
@@ -424,11 +423,10 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
   "GET /models": async (request, ctx) => {
     const asked = request.query.get("place");
     const held = asked === null ? undefined : await hold(ctx, asked);
-    // Without a place, as app builds from before `capabilities.sessionDefaults` ask: Global's, for whoever has a phone here.
+    // Without a place, as the share sheet and Siri ask: Global's, for whoever has a phone here.
     const models = await (held ? held.models(asServer(ctx)) : asServer(ctx)((root) => modelsIn(root, PI_WORKSPACE, "new")));
     const here = held?.start(models);
     const start = held ? here : await asServer(ctx)((root) => defaultModelIn(root, PI_WORKSPACE, models));
-    tellDefault(ctx, start?.model);
     // Roam shows a provider's address to those who configure it; here it is for whoever may send there too.
     const workspace = held?.workspace ?? PI_WORKSPACE;
     const hosts = (await mayStartIn(ctx, workspace)) ? await asServer(ctx)((root) => endpointHosts(root, { workspace, agents: "new" }, models)) : new Map<string, string>();

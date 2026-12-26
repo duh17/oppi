@@ -15,7 +15,7 @@ import { type Screens, screensSocket } from "../phone/screens.ts";
 import { archive, openSession, parseChatId, rename } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { buildListPage, buildStatePage, SUBAGENT_PACE, SUBAGENTS, subagentsView } from "../phone/subagents.ts";
-import { changing, checkedView, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
+import { ALLOWED, changing, checkedView, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
 
 const makeRow = (id: string, overrides: Partial<SubagentRow> = {}): SubagentRow => ({
   conversation: id as never,
@@ -314,7 +314,7 @@ describe("oppi.subagents page layout and classification", () => {
     } as unknown as Screens;
 
     await screensSocket(socket as never, undefined as never, context as never, screens);
-    const say = (frame: JsonRecord) => socket.emit("message", JSON.stringify(frame));
+    const say = (frame: JsonRecord) => socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame }));
     say({ type: "watch", watch: "w-chat-on-server", entry: SUBAGENTS, scope: "server", page: "list", v: 1 });
     say({ type: "watch", watch: "w-index-on-server", entry: CHAT_INDEX_ID, scope: "server", page: "list", v: 1 });
     say({ type: "watch", watch: "w-sidebar-on-session", entry: "oppi.notes", scope: "session:s-ok", page: "list", v: 1 });
@@ -540,7 +540,7 @@ describe("oppi.subagents in Pi Roam", () => {
             until: next,
             ask: (frame) => {
               const requestId = `r${(asked += 1)}`;
-              socket.emit("message", JSON.stringify({ ...frame, requestId }));
+              socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame, requestId }));
               return next((each) => each.type === "command_result" && each.requestId === requestId);
             },
           });

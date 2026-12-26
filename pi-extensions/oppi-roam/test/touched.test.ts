@@ -16,7 +16,7 @@ import type { JsonRecord } from "../core/oppi.js";
 import { placesNow, sessionsNow } from "../phone/places.ts";
 import { sessionSocket } from "../phone/socket.ts";
 import { sessionChanges, sessionDiff } from "../phone/touched.ts";
-import { GLOBAL, type Roam, roam } from "./roam.ts";
+import { ALLOWED, GLOBAL, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -35,7 +35,7 @@ const opened = (words: string | undefined, is: (stats: JsonRecord, session: Json
     const frames: JsonRecord[] = [];
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (frame: string) => void frames.push(JSON.parse(frame) as JsonRecord) });
     await sessionSocket(socket as never, { params: { session: chat } } as never, ctx as Ctx, "epoch", asServer, local());
-    if (words) socket.emit("message", JSON.stringify({ type: "prompt", message: words, clientTurnId: words, requestId: "r1" }));
+    if (words) socket.emit("message", JSON.stringify({ type: "prompt", sharing: ALLOWED, message: words, clientTurnId: words, requestId: "r1" }));
     try {
       for (const end = Date.now() + 30_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
         const session = frames.findLast((frame) => frame.session !== undefined)?.session as JsonRecord | undefined;

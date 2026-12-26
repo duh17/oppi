@@ -45,6 +45,8 @@ const paired = (await pairPhone((path, body) => call("POST", path, body), { pair
 const { deviceId } = paired;
 token = paired.accessToken;
 check("the phone pairs", token, paired);
+/** Every provider there is, allowed by the person of this phone. */
+const sharing = { providers: (await call("GET", "/models")).json.models.map(({ provider }: { provider: string }) => ({ id: provider })) };
 /** A new access token, as the app gets one: also what it does after Pi Roam restarted. */
 const renew = async () => {
   const { json } = await call("POST", "/auth/challenge", { deviceId });
@@ -58,7 +60,7 @@ const open = async (path: string) => {
   socket.onmessage = ({ data }) => void frames.push(JSON.parse(String(data)));
   await new Promise((resolve) => (socket.onopen = resolve));
   let count = 0;
-  const send = (frame: Frame) => socket.send(JSON.stringify(frame));
+  const send = (frame: Frame) => socket.send(JSON.stringify({ sharing, ...frame }));
   return {
     frames,
     send,
@@ -116,7 +118,7 @@ const project = `Garden ${run}`;
 const place = await desk.place(project);
 await desk.close();
 const model = (await call("GET", "/models")).json.models[0].id;
-const session = async (prompt: string, name: string) => (await call("POST", `/workspaces/${place}/sessions`, { model, prompt, name })).json.session.id as string;
+const session = async (prompt: string, name: string) => (await call("POST", `/workspaces/${place}/sessions`, { model, sharing, prompt, name })).json.session.id as string;
 const asked = await session(`ask {"question":"Plant the beans now?","choices":["Now","Later"],"why":"It may still freeze."}`, "Plan the beds");
 const page = await list.until((value) => sectionOf(value, "Plant the beans now?"));
 console.log(JSON.stringify(page));
@@ -198,7 +200,7 @@ const marked = await session("hello", "Marked");
 const marks = async (what: string, mark: string | null) => {
   const own = (rows: Frame[] = []) => rows.find(({ id }) => id === marked)?.mark;
   const onPage = await garden.until(({ sessions }) => own(sessions) === mark);
-  const inEvents = await until(() => events.frames.findLast(({ sessionId }) => sessionId === marked)?.summary.mark === mark);
+  const inEvents = await until(() => events.frames.findLast(({ sessionId }) => sessionId === marked)?.summary?.mark === mark);
   const listed = own((await call("GET", "/sessions/recent")).json.sessions);
   check(`${what}: ${mark}`, onPage && inEvents && listed === mark, [own((await garden.until(({ sessions }) => sessions))?.sessions), listed]);
 };

@@ -1054,8 +1054,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             herdrAvailable: readableHerdr?.available == true,
             openTerminals: openTerminals,
             // The Files browser over this terminal's folder needs the host to
-            // report one and to be a paired Oppi server.
-            canBrowseFiles: !channel.workingDirectory.isEmpty && pairedServer != nil,
+            // report one and to be a paired server that serves its files.
+            canBrowseFiles: !channel.workingDirectory.isEmpty && fileServer != nil,
             // Dictation needs the paired server (its engine setting and
             // dictionary) and the microphone, which a Live Voice call holds.
             canDictate: SSHTerminalBarOffer.canDictate(
@@ -2135,8 +2135,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         return servers.first { $0.id == id }
     }
 
+    /// `pairedServer`, unless it says that it serves no computer-wide files: a path is only copied there.
+    private var fileServer: PairedServer? {
+        guard let server = pairedServer, AppRootEnvironment.near(self)?.coordinator.offersHostFiles(serverId: server.id) == true else { return nil }
+        return server
+    }
+
     /// Open and Copy for a held link, URL, or path. A path needs a paired
-    /// server, and a path outside that server's home is not offered at all:
+    /// server that serves its files, and a path outside that server's home is not offered at all:
     /// owner-host files are rooted at the user's home there.
     private func heldOpenTarget(_ held: SSHTerminalHeldCell) -> SSHTerminalOpenTarget? {
         let folder = channel.workingDirectory.isEmpty ? nil : channel.workingDirectory
@@ -2144,7 +2150,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             text: held.text, hyperlink: held.hyperlink, folder: folder,
             shellHost: channel.engine.workingDirectoryHost, sshHost: sshHost
         ) else { return nil }
-        return SSHTerminalHostPathPolicy.offers(target, isPairedServer: pairedServer != nil, home: pairedHome) ? target : nil
+        return SSHTerminalHostPathPolicy.offers(target, isPairedServer: fileServer != nil, home: pairedHome) ? target : nil
     }
 
     /// Opens a held or tapped target. With no `placement` it goes where a
@@ -2191,9 +2197,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     private typealias PairedFiles = (server: PairedServer, api: APIClient, root: AppRootEnvironment)
 
-    /// The paired server's file routes, when this host is one.
+    /// The paired server's file routes, when this host is one that serves computer-wide files.
     private var pairedFiles: PairedFiles? {
-        guard let server = pairedServer, let root = AppRootEnvironment.near(self),
+        guard let server = fileServer, let root = AppRootEnvironment.near(self),
               let api = root.coordinator.apiClient(for: server.id) else { return nil }
         return (server, api, root)
     }

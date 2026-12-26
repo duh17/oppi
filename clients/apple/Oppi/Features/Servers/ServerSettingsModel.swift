@@ -82,7 +82,8 @@ final class ServerSettingsModel {
     /// one, otherwise the running server version. A linked checkout rebuilds; an
     /// outdated server with nothing to install says so instead of offering one.
     var aboutSummary: String? {
-        guard hasUpdateNotice else { return info?.version }
+        // One with places has a version of its own, beside the one of the Oppi plugin in it.
+        guard hasUpdateNotice else { return info?.capabilities?.hasPlaces == true ? info?.piVersion : info?.version }
         guard let update = info?.update, update.available else { return "Server Outdated" }
         return update.isSourceLink ? "Rebuild Available" : "Update Available"
     }

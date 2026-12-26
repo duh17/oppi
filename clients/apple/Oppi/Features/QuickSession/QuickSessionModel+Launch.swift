@@ -94,7 +94,6 @@ extension QuickSessionModel {
             return
         }
         // Files from a Shortcut or the draft, aimed at a server that takes no uploads.
-        let usesProjectWord = selectedServerConnection()?.hasPlaces == true
         if !pendingAttachments.isEmpty, !acceptsAttachments {
             let noun = usesProjectWord ? "project" : "workspace"
             error = "This server can't receive attachments. Remove them, or choose a \(noun) on another server."

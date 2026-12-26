@@ -19,7 +19,7 @@ type Asked = { params?: Record<string, string>; query?: string; body?: unknown; 
 /** What the phone gets of `route`; it gives up once `signal` is aborted. */
 const phone = (route: string, { params = {}, query = "", body = {}, who = r.ann, signal = new AbortController().signal }: Asked = {}): Promise<any> =>
   r.server.host.root(
-    (ctx) => r.server.host.usableRegistry(Routes)!.value.routes[route]({ params, query: new URLSearchParams(query), json: async () => (typeof body === "function" ? body() : body) }, ctx),
+    (ctx) => r.server.host.usableRegistry(Routes)!.value.routes[route]({ params, query: new URLSearchParams(query), json: async () => (typeof body === "function" ? body() : body), requireAllowed: async () => {} }, ctx),
     withAbortSignal(signal, context) as Ctx,
     { principal: who },
   );
@@ -173,10 +173,10 @@ describe("a run started from the phone", () => {
     const host = Object.getPrototypeOf(r.server.host);
     const { root } = host;
     let asked = false;
-    let rights = 0;
-    // Once her right is looked up, nothing done as Ann ends: her run is claimed, and its session never made.
+    let lookedUp = 0;
+    // Once its model and her right are looked up, nothing done as Ann ends: her run is claimed, and its session never made.
     t.mock.method(host, "root", function (this: unknown, work: unknown, ctx: unknown, options?: { principal?: { person?: string } }) {
-      return asked && options?.principal?.person === r.ann.person && (rights += 1) > 1 ? new Promise(() => {}) : root.call(this, work, ctx, options);
+      return asked && options?.principal?.person === r.ann.person && (lookedUp += 1) > 2 ? new Promise(() => {}) : root.call(this, work, ctx, options);
     });
     const answered = phone("POST /schedules/:id/run", { params: { id }, body: () => ((asked = true), { requestId: "slow" }) });
     const watched = await Promise.race([answered, new Promise((resolve) => setTimeout(resolve, 9_000, "late"))]);

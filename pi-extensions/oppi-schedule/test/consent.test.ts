@@ -220,11 +220,12 @@ describe("a paired phone", { skip }, () => {
     assert.deepEqual(await sent("default"), [`clover at ${HOME}`]);
   });
 
-  it("asks nothing of an app that says nothing of it", async () => {
+  it("starts nothing for an app that says nothing of it, and tells it to update", async () => {
     const schedule = await r.schedule("older");
     await pause(schedule);
-    assert.equal((await run(schedule, undefined)).status, 200);
-    assert.equal((await sent("older")).length, 1);
+    const { status, json } = await run(schedule, undefined);
+    assert.deepEqual([status, json.error], [400, "Please update Oppi to use it with Pi Roam."]);
+    assert.deepEqual(await madeOf("older", schedule), [0, 0, 0]);
   });
 });
 

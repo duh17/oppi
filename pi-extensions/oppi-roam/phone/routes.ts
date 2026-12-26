@@ -3,10 +3,9 @@
 
 import { type ComposeContext, type Ctx, type Host, type PiRoamPrincipal, type RegistryTable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { type HttpRequest, isJsonValue } from "@earendil-works/pi-roam/v1/server";
-import { readAiSharing } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import { type AsServer, type ModelChoice } from "./session.ts";
-import { requireStartAllowed } from "./sharing.ts";
+import { requireStartAllowed, sharingOf } from "./sharing.ts";
 
 /** What a handler learns of a request: never its headers, which carry the phone's access. */
 export type PhoneRequest = {
@@ -18,7 +17,7 @@ export type PhoneRequest = {
   /**
    * For a request that has a new session in `place` send its person's words to `model`: refuses it unless `sharing`, as the
    * app put it in the body, allows the provider and the address of now. Let what it throws through as it is: by that the
-   * app asks its person, and sends the same request again. Without `sharing`, from an older app, it checks nothing.
+   * app asks its person, and sends the same request again. Without `sharing`, from an app before 1.3.0, it says to update.
    */
   readonly requireAllowed: (sharing: unknown, to: { readonly place: string; readonly model: Pick<ModelChoice, "provider" | "model"> }) => Promise<void>;
 };
@@ -141,8 +140,7 @@ export async function answerRoute({ served }: Routes, request: HttpRequest, path
   const late = new Promise<never>((_, reject) => limit.addEventListener("abort", () => reject(new Error(method === "GET" ? "This took too long. Try again." : "This took too long. Look whether it was done before you try again.")), { once: true }));
   const asked = { method, path, params, query, json: () => request.json() };
   const checks = (own: Ctx): PhoneRequest["requireAllowed"] => async (sharing, to) => {
-    const given = readAiSharing(sharing);
-    if (given === undefined) return;
+    const given = sharingOf(sharing);
     const asServer: AsServer = (work) => host.root((root) => work(root as Ctx), own) as never;
     await requireStartAllowed(asServer, given, to, own);
   };

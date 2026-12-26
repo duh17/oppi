@@ -325,8 +325,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         const held = await open(entry, ctx);
         const edit = () => allowed(withTicks(held, "edit"), ctx);
         edit();
-        // An app from before `sharing` sends none, and is asked nothing, as by an Oppi server.
-        if (sharing !== undefined) await requireRunAllowed(request.requireAllowed, { schedule: entry.schedule as ScheduleId, workspace: entry.workspace, request: asked, sharing }, ctx);
+        await requireRunAllowed(request.requireAllowed, { schedule: entry.schedule as ScheduleId, workspace: entry.workspace, request: asked, sharing }, ctx);
         const run = await edit().runNow({ request: asked }, ctx);
         for (const end = Date.now() + SESSION_MS; ; await sleep(100, ctx)) {
           const found = await store.run({ run }, ctx);

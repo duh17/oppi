@@ -33,3 +33,10 @@ export function once<T, M>(host: Pick<Host<PiRoamPrincipal>, "root">, ctx: Ctx, 
   });
   return answer;
 }
+
+/** Frees the key under which this phone had session `id` made here, so that the next try makes another; undefined: it had none. */
+export function madeHere(ctx: Ctx, id: string): (() => void) | undefined {
+  for (const [name, { kept }] of tries)
+    if ((kept.made as { readonly id?: string } | undefined)?.id === id && (JSON.parse(name) as unknown[])[0] === phoneKeyOf(ctx)) return () => void tries.delete(name);
+  return undefined;
+}

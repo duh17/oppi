@@ -16,7 +16,7 @@ import type { Entry, JsonRecord } from "../core/oppi.js";
 import { type Model, type OpenSession, openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { partsOf, phoneWorker } from "../phone/worker.ts";
-import { changing, LOCAL, NO_AGENTS } from "./roam.ts";
+import { ALLOWED, changing, LOCAL, NO_AGENTS } from "./roam.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const usage = (input: number, cost = 0) => ({ input, output: 10, cacheRead: 5, cacheWrite: 0, totalTokens: input + 15, cost: { total: cost } });
@@ -109,7 +109,7 @@ it("what a session used counts its models, by the app's names, and its tools", (
 function phone() {
   const frames: JsonRecord[] = [];
   const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void frames.push(JSON.parse(words) as JsonRecord) });
-  const say = (frame: JsonRecord) => socket.emit("message", JSON.stringify(frame));
+  const say = (frame: JsonRecord) => socket.emit("message", JSON.stringify({ sharing: ALLOWED, ...frame }));
   const heard = async (is: (frame: any) => unknown): Promise<any> => {
     for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) {
       const found = frames.find(is);
@@ -171,8 +171,8 @@ async function openedOn(server: TestServer, dir: string) {
   const session = (await make(SessionWorkspace, project.workspace, "Pruning", {})).workspace;
   // The test provider's models have one window; here the second's is smaller.
   const asServer = async <T>(work: (root: Ctx) => Promise<T>) => {
-    const models = (await server.host.root(work as never, context)) as Model[];
-    return models.map((each) => (each.model === "faux-thinking" ? { ...each, contextWindow: 50_000 } : each)) as T;
+    const models = (await server.host.root(work as never, context)) as Model[] | undefined;
+    return models?.map((each) => (each.model === "faux-thinking" ? { ...each, contextWindow: 50_000 } : each)) as T;
   };
   const [chat, list] = [phone(), phone()];
   let hangUp = () => {};
@@ -352,7 +352,9 @@ it("answers the totals, and Stop at once, while the session's worker doesn't ser
     const parts = Promise.all([chat.ask("get_session_stats"), chat.ask("get_prompt_section", { key: "project_context" })]).then((answers) => ({ answers, ms: Date.now() - asked }));
     const prompted = await chat.ask("prompt", { message: "Hi", clientTurnId: "0199aaaa-0000-7000-8000-000000000002" });
     const stopped = await chat.ask("stop");
-    assert.ok(prompted.success && stopped.success);
+    // Nothing goes to a model nobody names.
+    assert.match(prompted.error, /still starting this chat. Nothing was sent/);
+    assert.ok(stopped.success);
     assert.ok(!chat.frames.some(({ command }) => command === "get_session_stats"), "the prompt and Stop waited for the panel");
     const { answers: [stats, section], ms } = await parts;
     // The app gives up after 8 seconds.

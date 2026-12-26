@@ -144,6 +144,13 @@ extension ServerConnection {
     var offersSessionOutline: Bool { serverCapabilities?.offersSessionOutline ?? !hasPlaces }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
     var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? !hasPlaces }
+    /// Whether this app's diagnostics may go to this server. One with places has no address for them, and nothing is
+    /// tried before the server said which it is.
+    var takesDiagnostics: Bool { streamCapabilitiesLoaded && !hasPlaces }
+    /// Whether this server lists prompt templates to start a session with and theme files to import.
+    /// One with places serves neither.
+    var offersPromptTemplates: Bool { !hasPlaces }
+    var offersThemeFiles: Bool { !hasPlaces }
     /// Whether this host serves plugin screens (`capabilities.surfaces.pluginScreens`).
     var offersPluginScreens: Bool { serverCapabilities?.offersPluginScreens ?? true }
     /// Whether this host serves an HTML page's folder reads itself (`capabilities.surfaces.serverPageFolders`).
@@ -230,5 +237,18 @@ extension ServerConnection {
     var pushNotificationsAvailable: Bool {
         guard pushRelay != nil, let currentServerId else { return false }
         return PushRegistration.isEnabled(serverId: currentServerId)
+    }
+}
+
+extension ConnectionCoordinator {
+    /// Whether paired server `serverId` serves computer-wide files; one out of reach may.
+    func offersHostFiles(serverId: String) -> Bool { connection(for: serverId)?.offersHostFiles != false }
+
+    /// Whether a setting that lets servers have something does anything: a paired server `takes` it, or one without
+    /// places, which has always been offered it. Before the first server is paired it does.
+    func someServerTakes(_ takes: (ServerConnection) -> Bool) -> Bool {
+        serverStore.servers.isEmpty || serverStore.servers.contains {
+            connection(for: $0.id).map { !$0.hasPlaces || takes($0) } ?? true
+        }
     }
 }

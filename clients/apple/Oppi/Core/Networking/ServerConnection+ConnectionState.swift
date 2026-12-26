@@ -555,10 +555,12 @@ extension ServerConnection {
         let serverName = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
         connectedServerName = serverName.isEmpty ? nil : serverName
         connectedServerVersion = info.version
+        let tookDiagnostics = takesDiagnostics
         let capabilities = info.appCapabilities
         let previousRelay = pushRelay
         let offeredRenderPreview = offersRenderPreview
         serverCapabilities = capabilities
+        if let currentServerId { SharedConstants.noteServerHasPlaces(hasPlaces, id: currentServerId) }
         // A server upgraded under a running app: its stream is up, so declare the app now.
         if !offeredRenderPreview, offersRenderPreview, let currentServerId {
             RenderPreviewController.shared.streamConnected(serverId: currentServerId)
@@ -581,6 +583,7 @@ extension ServerConnection {
             .missingRequiredSplitStreamCapabilities(in: capabilities)
         streamCapabilitiesRefreshFailed = false
         streamCapabilitiesLoaded = true
+        if takesDiagnostics != tookDiagnostics { onAPIClientChanged?(apiClient) }
         followLockedProjects()
     }
 

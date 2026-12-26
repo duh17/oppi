@@ -25,6 +25,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
 
     private let root: AppRootEnvironment
     private let appLock: AppLockService
+    /// A switch that is on never goes out of sight, nor right as it is turned off.
+    private let diagnosticsWereOn = AppPreferences.Telemetry.isEnabled
 
     init(root: AppRootEnvironment, appLock: AppLockService = .shared, settings: SettingsStore? = nil) {
         self.root = root
@@ -46,6 +48,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
     }
 
     // MARK: - Sections
+
+    private var takesDiagnostics: Bool { root.coordinator.someServerTakes { _ in false } }
 
     override func sections() -> [ListSection<Section, Item>] {
         [
@@ -80,18 +84,23 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 footer: SettingsCatalog.remoteImages.copy.footer,
                 items: [.remoteImages]
             ),
+        ] + (root.coordinator.someServerTakes(\.offersRenderPreview) ? [
             ListSection(
                 .renderPreviews,
                 footer: SettingsCatalog.renderPreviews.copy.footer,
                 items: [.renderPreviews]
             ),
+        ] : []) + (takesDiagnostics || diagnosticsWereOn ? [
             ListSection(
                 .diagnostics,
-                footer: AppPreferences.Telemetry.isEnabled
+                footer: !AppPreferences.Telemetry.isEnabled
+                    ? String(localized: "Diagnostics uploads are off.")
+                    : takesDiagnostics
                     ? String(localized: "Diagnostics are sent only to your server.")
-                    : String(localized: "Diagnostics uploads are off."),
+                    : String(localized: "Your server takes no diagnostics, so none are sent."),
                 items: [.diagnostics]
             ),
+        ] : []) + [
             ListSection(
                 .privacyPolicy,
                 footer: String(localized: "Explains where Oppi data goes. Opens using your Open Links setting."),

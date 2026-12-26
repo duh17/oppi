@@ -202,7 +202,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         case .uptime: return AnyHashable(info?.uptimeLabel ?? "")
         case .piSDK: return AnyHashable([info?.piVersion, placesName])
         case .piTUI: return AnyHashable(info?.piCliVersion ?? "")
-        case .oppiServer: return AnyHashable(info?.version ?? "")
+        case .oppiServer: return AnyHashable([info?.version, placesName])
         case .voice(let feature): return AnyHashable(String(describing: backend(feature)))
         case .updateStartError: return AnyHashable(model.updateStartError ?? "")
         case .updateDidNotReturn: return AnyHashable(0)
@@ -303,7 +303,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             config.secondaryText = info?.piCliVersion
             cell.accessibilityIdentifier = "server.about.piTUI"
         case .oppiServer:
-            config.text = String(localized: "Oppi Server")
+            config.text = placesName == nil ? String(localized: "Oppi Server") : String(localized: "Oppi plugin")
             config.secondaryText = info?.version
             cell.accessibilityIdentifier = "server.about.version"
         case .minimumVersion:

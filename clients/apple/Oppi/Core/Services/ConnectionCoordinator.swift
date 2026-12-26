@@ -739,12 +739,12 @@ final class ConnectionCoordinator {
                   let connection,
                   self.activeServerId == serverId,
                   self.connections[serverId] === connection else { return }
-            self.setUploadClient(client)
+            self.setUploadClient(connection.takesDiagnostics ? client : nil)
         }
     }
 
     private func syncActiveUploadClient() {
-        setUploadClient(activeServerId.flatMap { connections[$0]?.apiClient })
+        setUploadClient(activeServerId.flatMap { connections[$0] }.flatMap { $0.takesDiagnostics ? $0.apiClient : nil })
     }
 
     func prepareInactiveConnectionsReady(excluding selectedServerId: String) async {

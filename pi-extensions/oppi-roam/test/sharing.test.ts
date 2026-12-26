@@ -194,6 +194,8 @@ const refused = (result: any, { provider }: Listed, host: string) => {
   assert.deepEqual([typeof result.sharingRequired.name, typeof result.sharingRequired.destination.kind, typeof result.sharingRequired.destination.name], ["string", "string", "string"]);
   assert.match(result.error, /Nothing was sent/);
 };
+/** What an app from before 1.3.0 is told, which says nothing of what its person allowed. */
+const outdated = ({ error, message }: { error?: string; message?: string }) => assert.equal(error ?? message, "Please update Oppi to use it with Pi Roam.");
 const sessions = async () => (await pi.as(ann, (ctx) => sessionsNow(ctx as Ctx))).length;
 
 before(async () => {
@@ -317,6 +319,104 @@ it("makes no session for a message that isn't allowed, and takes the same one af
   assert.deepEqual([await sessions(), sentOn("Prune the pear").length], [before + 1, 1]);
 });
 
+/** The share sheet with a file, call by call as the app makes them; it stops where one fails. `size`: what it says the file has. */
+const share = async (key: string, message: string, sharing: object | undefined, size = 5) => {
+  const at = `/workspaces/${farm}/sessions`;
+  const { id } = (await call(phone, "POST", at, { launchIdempotencyKey: key })).json.session;
+  assert.deepEqual([(await call(phone, "POST", `${at}/${id}/resume`)).json.session.id], [id]);
+  const upload = async () => {
+    const { status, json } = await call(phone, "POST", `${at}/${id}/attachments`, { name: "beds.txt", mimeType: "text/plain", sizeBytes: size });
+    if (status !== 201) return { error: json.error as string };
+    const put = await fetch(`http://127.0.0.1:${pi.server.port}${BASE}${at}/${id}/attachments/${json.uploadId}/content`, { method: "PUT", headers: { authorization: `Bearer ${phone.token}`, "content-type": "text/plain" }, body: "beans" });
+    const landed = (await put.json()) as any;
+    return put.ok ? { ref: landed.attachment } : { error: landed.error as string };
+  };
+  const { ref, error } = await upload();
+  if (!ref) return { id, error };
+  const prompt = { type: "prompt", message, attachments: [ref], requestId: key, clientTurnId: key, ...(sharing ? { sharing } : {}) };
+  const send = async (more: object = {}) => (await call(phone, "POST", `${at}/${id}/command`, { ...prompt, ...more })).json.messages?.find(({ type }: any) => type === "command_result");
+  return { id, send, result: await send() };
+};
+const isThere = async (id: string) => (await pi.as(ann, (ctx) => sessionsNow(ctx as Ctx))).some((each) => each.id === id);
+
+it("takes a share with a file once, by the checks of a chat, and leaves no session of one that failed", async () => {
+  const pear = await model("pear");
+  await setDefault(farm, await pi.as(ann, async (ctx) => (await openSession(ctx as Ctx, (await call(phone, "POST", `/workspaces/${farm}/sessions`, { model: pear.id })).json.session.id)).agent.model.value!));
+  const before = await sessions();
+  try {
+    // Not allowed, at that address or at all; a file of another size than was said; and an app that says nothing of it.
+    const first = await share("beds", "Weed the beds", allows([pear, AWAY]));
+    refused(first.result, pear, HOME);
+    const second = await share("beds", "Weed the beds", NOTHING);
+    refused(second.result, pear, HOME);
+    const cut = await share("beds", "Weed the beds", allows([pear, HOME]), 6);
+    assert.match(cut.error!, /cut short/);
+    const large = await share("beds", "Weed the beds", allows([pear, HOME]), 1e9);
+    assert.match(large.error!, /larger than/);
+    const failed = [first.id, second.id, cut.id, large.id];
+    assert.equal(new Set(failed).size, 4);
+    for (const id of failed) assert.equal(await isThere(id), false);
+    assert.deepEqual([await sessions(), got.length], [before, 0]);
+
+    // The same share again, as the sheet stays open: allowed now, and sent once however often it comes.
+    const sent = await share("beds", "Weed the beds", allows([pear, HOME]));
+    assert.equal(sent.result.success, true);
+    await until("the message", () => sentOn("Weed the beds").length > 0);
+    assert.match(sentOn("Weed the beds")[0]!.text, /beds\.txt/);
+    assert.deepEqual([(await sent.send!()).success, (await share("beds", "Weed the beds", allows([pear, HOME]))).id], [true, sent.id]);
+    // A later one that fails takes nothing away from a chat with words in it.
+    refused(await sent.send!({ message: "Water the beds", clientTurnId: "later", attachments: [], sharing: NOTHING }), pear, HOME);
+    assert.equal(await isThere(sent.id), true);
+    assert.deepEqual([await sessions(), sentOn("Water the beds").length], [before + 1, 0]);
+    const chatNow = await chat(sent.id);
+    await chatNow.idle();
+    chatNow.close();
+    assert.equal(sentOn("Weed the beds").length, 1);
+  } finally {
+    await setDefault(farm, null);
+  }
+});
+
+it("archives no session that a failed share didn't make, that somebody opened or wrote in meanwhile, and deletes none", async () => {
+  const pear = await model("pear");
+  const at = `/workspaces/${farm}/sessions`;
+  const tooLarge = { name: "a.mov", mimeType: "video/quicktime", sizeBytes: 1e9 };
+  const own = (await call(phone, "POST", at, { model: pear.id })).json.session.id;
+  await call(phone, "POST", `${at}/${own}/resume`);
+  assert.notEqual((await call(phone, "POST", `${at}/${own}/attachments`, tooLarge)).status, 201);
+  assert.equal(await isThere(own), true);
+
+  const begun = async (key: string) => {
+    const { id } = (await call(phone, "POST", at, { launchIdempotencyKey: key, model: pear.id })).json.session;
+    await call(phone, "POST", `${at}/${id}/resume`);
+    return id as string;
+  };
+  const fail = async (id: string) => assert.notEqual((await call(phone, "POST", `${at}/${id}/attachments`, tooLarge)).status, 201);
+  // Something was put into it on the computer: it comes back whole.
+  const held = await begun("held");
+  const { thing } = await pi.at(ann, held, (place, ctx) => place.makeThing({ kind: "pi.markdown-documents.document" as never, name: "Seeds", input: { markdown: "Beans" } }, ctx));
+  await fail(held);
+  assert.equal(await isThere(held), false);
+  await pi.at(ann, farm, (place, ctx) => place.archiveWorkspace({ workspace: held, archived: false }, ctx));
+  await until("it back", () => isThere(held));
+  const names = await pi.as(ann, async (ctx) => (await untilWatch((await ctx.get(ThingsList, { workspace: held as never, kind: "" as never, from: "here" })).list, ({ rows }) => rows.length > 0, ctx)).rows.map(({ thing }) => thing));
+  assert.ok(names.includes(thing as never));
+  // Opened in the app before anything was said.
+  const seen = await begun("seen");
+  (await chat(seen)).close();
+  await fail(seen);
+  assert.equal(await isThere(seen), true);
+
+  const made = await begun("meanwhile");
+  const open = await chat(made);
+  assert.equal((await open.send("Rake the leaves", allows([pear, HOME]))).success, true);
+  await until("the message", () => sentOn("Rake the leaves").length);
+  await open.idle();
+  open.close();
+  await fail(made);
+  assert.equal(await isThere(made), true);
+});
+
 it("asks once about a project's own default, by Quick Session's chat, and keeps nothing of it before", async () => {
   const [pear, clover] = [await model("pear"), await model("clover")];
   const thingOf = async ({ id }: Listed) => {
@@ -328,7 +428,6 @@ it("asks once about a project's own default, by Quick Session's chat, and keeps 
   await setDefault(farm, await thingOf(clover));
   try {
     assert.equal((await listed()).find(({ isDefault }) => isDefault)?.id, pear.id);
-    // Made without a message and so without `sharing`, which held the first one.
     const { session } = (await call(phone, "POST", `/workspaces/${farm}/sessions`, { thinking: "medium" })).json;
     assert.equal(session.model, clover.id);
     const path = `/workspaces/${farm}/sessions/${session.id}/attachments`;
@@ -415,11 +514,9 @@ it("checks each message at the address of that moment, however it is sent", asyn
   await open.idle();
   // A provider allowed at no host in particular, as one the app was told none of, is allowed at any.
   assert.equal((await open.send("Three", allows([pear]))).success, true);
-  // An app that says nothing of it is asked nothing.
-  assert.equal((await open.send("Four", undefined)).success, true);
-  assert.equal((await open.send("Five", { providers: [{}] })).success, false);
+  assert.equal((await open.send("Four", { providers: [{}] })).success, false);
   // Its requests name earlier words too: one that came late would count for the next test.
-  await until("Four", () => sentOn("Four").length);
+  await until("Three", () => sentOn("Three").length);
   await open.idle();
   open.close();
 });
@@ -502,6 +599,34 @@ it("checks an answer to a question, over the chat and without it, but not a ques
   open.close();
 });
 
+it("tells an app that says nothing of what is allowed to update, wherever an AI would get words, and lets it do the rest", async () => {
+  const [pear, clover] = [await model("pear"), await model("clover")];
+  scripts = { pear: [roams("Which bed?"), "Asked."] };
+  const before = await sessions();
+  const make = { model: pear.id, prompt: "Old words", launchIdempotencyKey: "old" };
+  outdated((await call(phone, "POST", `/workspaces/${farm}/sessions`, make)).json);
+  assert.equal(await sessions(), before);
+  // The old share sheet's session goes with the refusal.
+  const shared = await share("old share", "Old words", undefined);
+  outdated(shared.result);
+  assert.equal(await isThere(shared.id), false);
+
+  const open = await talking(pear);
+  for (const type of ["prompt", "steer", "follow_up"]) outdated(await open.send("Old words", undefined, { type }));
+  for (const frame of [{ type: "compact" }, ...["set_model", "set_thinking_level"].map((type) => ({ type, level: "low", model: clover.id }))]) outdated(await open.say(frame));
+  outdated((await call(phone, "POST", `/sessions/${open.session}/command`, { type: "prompt", message: "Old words", clientTurnId: "o" })).json.messages[0]);
+  assert.equal((await open.say({ type: "set_thinking_level", level: "low" })).success, true);
+  assert.equal((await open.send("One", allows([pear, HOME]))).success, true);
+  const { id } = await open.heard((frame) => frame.type === "extension_ui_request");
+  const answer = { type: "extension_ui_response", id, value: JSON.stringify({ q0: "Old words" }) };
+  outdated(await open.say(answer));
+  outdated((await call(phone, "POST", `/sessions/${open.session}/command`, answer)).json);
+  assert.equal((await open.say({ ...answer, value: undefined, cancelled: true })).success, true);
+  await open.idle();
+  assert.equal(sentOn("Old words").length, 0);
+  open.close();
+});
+
 /** An agent's call that asks, with Roam's own question or one of our kind. */
 const roams = (question: string, choices?: string[]) => ({ code: `return await tools.pi__things__workspace__ask(${JSON.stringify({ question, ...(choices ? { choices } : {}) })})` });
 const ours = (headline: string, labels: string[] = [], several = false) => ({ code: `return await tools.oppi__question__ask(${JSON.stringify({ questions: [{ headline, options: labels.map((label) => ({ label })), ...(several ? { several } : {}) }] })})` });
@@ -581,7 +706,7 @@ for (const { what, asks, row, values } of INBOX_ANSWERS)
     held.close();
   });
 
-it("asks nothing in the Inbox for an app without the field, for a decline, and for what a person asked", async () => {
+it("asks nothing in the Inbox for a decline and for what a person asked, and tells an app without the field to update", async () => {
   const pear = await model("pear");
   scripts = { pear: [roams("Which row?", ["North", "South"]), "Asked."] };
   const asked = async () => {
@@ -592,14 +717,16 @@ it("asks nothing in the Inbox for an app without the field, for a decline, and f
     return { id: id as string, ...(await inInbox(id)) };
   };
   const old = await asked();
-  assert.equal((await old.list.act("answer", old.rows.at(-1)?.id)).ok, true);
+  outdated(await old.list.act("answer", old.rows.at(-1)?.id));
+  assert.equal(await waits(old.id), true);
+  assert.equal((await old.list.act("decline", old.rows[0]?.id)).ok, true);
   const declined = await asked();
   assert.equal((await declined.list.act("decline", declined.rows[0]?.id, {}, NOTHING)).ok, true);
   assert.deepEqual([await waits(old.id), await waits(declined.id)], [false, false]);
   const ben = await person(pi.server, { name: "Ben", in: [farm as never], role: "participant" }, context);
   const { request } = (await pi.at(ben, farm, (held, ctx) => held.raise({ type: "pi.things.question", input: { question: "Tea?", choices: ["Yes", "No"] }, why: "" }, ctx))) as { request: string };
   const his = await inInbox(request);
-  assert.equal((await his.list.act("answer", his.rows.at(-1)?.id, {}, NOTHING)).ok, true);
+  assert.equal((await his.list.act("answer", his.rows.at(-1)?.id)).ok, true);
   for (const { held } of [old, declined, his]) held.close();
 });
 
@@ -651,10 +778,11 @@ it("checks what a plugin says an answer in the Inbox starts, and gives it no ans
     assert.equal((await run.give("Run again", allows([pear, HOME]))).ok, true);
     // Once for each of the three, and once more for one whose check was late.
     assert.deepEqual([await waits(run.request), asked.length >= 3, [...new Set(asked)]], [false, true, [`${run.request} Run again`]]);
-    // An answer that starts nothing; and an app from before the field, which is asked nothing.
+    // An answer that starts nothing; and an app from before the field.
     const [leave, old] = [await asks(), await asks()];
     assert.equal((await leave.give("Leave it", NOTHING)).ok, true);
-    assert.equal((await old.give("Run again")).ok, true);
+    outdated(await old.give("Run again"));
+    assert.equal((await old.give("Leave it")).ok, true);
     // No word of what it starts, or a wrong one: no answer.
     const lost = await asks();
     for (const [says, words] of [[() => { throw new Error("The schedule is gone."); }, /^The schedule is gone\.$/], [async () => ({ place: farm }), /doesn't say which model.*Nothing was sent/]] as const) {
@@ -900,9 +1028,6 @@ it("switches to no model that isn't allowed, while a message waits, and then by 
     assert.equal((await open.send("Three", allows([clover, HOME]))).success, true);
     assert.equal((await until("Three", () => sentOn("Three")[0])).model, "clover");
     await open.idle();
-    // An app that says nothing of it switches as before.
-    assert.equal((await open.say({ type: "set_model", model: pear.id })).success, true);
-    await until("the switch", async () => (await now()) === pear.id);
   } finally {
     answers.resolve();
     open.close();
@@ -945,7 +1070,8 @@ it("gives another plugin's route the same check, which tells no address to one w
   const no = await ask(ann, NOTHING);
   assert.ok(no instanceof AiSharingRequiredError);
   refused(sharingRefusal(no), pear, HOME);
-  for (const sharing of [allows([pear, HOME]), undefined]) assert.deepEqual(await ask(ann, sharing), { sent: true });
+  assert.deepEqual(await ask(ann, allows([pear, HOME])), { sent: true });
+  outdated({ error: (await ask(ann) as Error).message });
   const vic = await person(pi.server, { name: "Vic 3", in: [farm as never], role: "viewer" }, context);
   assert.match(String(await ask(vic, NOTHING)), /Your role here doesn't let you start a session here/);
 });

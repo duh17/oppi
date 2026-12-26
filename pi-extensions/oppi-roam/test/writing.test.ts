@@ -12,7 +12,7 @@ import { sessionSocket } from "../phone/socket.ts";
 import { Writing } from "../phone/writing.ts";
 import { WRITING_GUIDE } from "../phone/writing-guide.ts";
 import { BASE } from "../plugin.ts";
-import { GLOBAL, LOCAL } from "./roam.ts";
+import { ALLOWED, GLOBAL, LOCAL } from "./roam.ts";
 import { freePort } from "./port.ts";
 import { chat, oppiPair, otherOwner, type Pi, pi, scripted, until } from "./setup.ts";
 
@@ -46,7 +46,7 @@ const onPhone = (id: string, words: string) =>
     const frames: JsonRecord[] = [];
     const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (frame: string) => void frames.push(JSON.parse(frame)) });
     await sessionSocket(socket as never, { params: { session: id } } as never, ctx as Ctx, "epoch", (<T>(work: (root: Ctx) => Promise<T>) => its.roam.server.host.root(work as never, context)) as never, LOCAL);
-    socket.emit("message", JSON.stringify({ type: "prompt", message: words, clientTurnId: `${id}:${words}`, requestId: "r1" }));
+    socket.emit("message", JSON.stringify({ type: "prompt", sharing: ALLOWED, message: words, clientTurnId: `${id}:${words}`, requestId: "r1" }));
     const result = await until("the send", () => frames.find(({ type }) => type === "command_result"));
     socket.readyState = 3;
     socket.emit("close");
@@ -164,7 +164,7 @@ it("is in the first prompt of a chat the phone starts", async () => {
   const { accessToken } = (await scripted(its, "Ann's iPhone").pair((await oppiPair(its)).url)).json;
   const call = async (method: string, path: string, body?: object) =>
     (await (await fetch(`http://127.0.0.1:${its.roam.server.port}${BASE}${path}`, { method, headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json()) as any;
-  const { session, prompted } = await call("POST", `/workspaces/${project}/sessions`, { prompt: "Hello", model: (await call("GET", `/models?place=${project}`)).models[0].id });
+  const { session, prompted } = await call("POST", `/workspaces/${project}/sessions`, { sharing: ALLOWED, prompt: "Hello", model: (await call("GET", `/models?place=${project}`)).models[0].id });
   assert.equal(prompted, true);
   await answered(session.id, 1);
   assert.deepEqual([await told(session.id), await kept(other)], [[SECTION], 0]);

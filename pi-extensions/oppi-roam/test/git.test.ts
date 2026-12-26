@@ -279,7 +279,7 @@ describe("Which folder's Git", () => {
     const plain = join(dir, "plain");
     mkdirSync(plain);
     const inside = await makeProject("Beds", join(project, "beds"));
-    for (const path of [of(await makeProject("Plain", plain), "status"), of(inside, "status"), of(place, `status?selectedSessionId=${await makeChat(place, null)}`), of("global", "status")]) {
+    for (const path of [of(await makeProject("Plain", plain), "status"), of(inside, "status"), of(place, `status?selectedSessionId=${await makeChat(place, null)}`), of([...(await pi.as(ann, placesNow)).keys()][0]!, "status")]) {
       const { status, body } = await get(path);
       assert.deepEqual([status, body.isGitRepo, body.files], [200, false, []], path);
     }

@@ -102,14 +102,14 @@ export function optionArtifact(request: string, question: number, option: number
 }
 
 /** The card of request `request` of our kind, asked at `at`; `trouble`: why the answer sent last wasn't taken. */
-export const askCard = (request: string, { questions }: AskInput, { at, trouble }: { readonly at?: number; readonly trouble?: string } = {}): JsonRecord => ({
+export const askCard = (request: string, { questions }: AskInput, { at }: { readonly at?: number } = {}): JsonRecord => ({
   method: "ask",
   allowCustom: true,
   questions: questions.map(({ headline, context, options, several }, place) => ({
     id: idOf(place),
     // The app says it as it is in an alert and to VoiceOver, and draws it as Markdown on the card.
     question: isPlain(headline) && !OPENS_BLOCK.test(headline.trim()) ? headline : plain(headline),
-    ...contextOf(trouble && options.some(({ file }) => file) ? `<strong>${plain(trouble)}</strong>` : "", context?.trim() ? contextMarkdown(context, true) : ""),
+    ...(context?.trim() ? { context: contextMarkdown(context, true) } : {}),
     ...(several ? { multiSelect: true } : {}),
     options: options.map(({ label, why, recommended, file }, index) => {
       const description = optionWords({ why, recommended, file });
@@ -127,10 +127,6 @@ export const askCard = (request: string, { questions }: AskInput, { at, trouble 
     ...(at === undefined ? {} : { at }),
   })),
 });
-const contextOf = (...parts: readonly string[]) => {
-  const context = parts.filter(Boolean).join("\n\n");
-  return context ? { context } : {};
-};
 /** What stands under an option: "Recommended · Reads best when small". */
 export function optionWords({ why, recommended, file }: Pick<AskInput["questions"][number]["options"][number], "why" | "recommended" | "file">): string {
   return [recommended && "Recommended", why, file && kindOf(file) !== "Picture" && `${nameOf(file)} · ${aboutFile(file)}`].filter(Boolean).join(" · ");

@@ -231,7 +231,6 @@ final class QuickSessionErrorPanel: UIView {
         messageRow.isAccessibilityElement = true
         messageRow.accessibilityTraits = .staticText
 
-        chooseWorkspaceButton.configuration?.title = "Choose Compatible Workspace"
         chooseWorkspaceButton.addAction(UIAction { [weak self] _ in self?.onChooseWorkspace?() }, for: .primaryActionTriggered)
         openAgentsButton.configuration?.title = "Open Agents"
         openAgentsButton.addAction(UIAction { [weak self] _ in self?.onOpenAgents?() }, for: .primaryActionTriggered)
@@ -262,6 +261,7 @@ final class QuickSessionErrorPanel: UIView {
     func apply(
         message: String,
         offersChooseWorkspace: Bool,
+        usesProjectWord: Bool,
         offersOpenAgents: Bool,
         offersTryAgain: Bool,
         colors: ComposerThemeColors
@@ -272,6 +272,7 @@ final class QuickSessionErrorPanel: UIView {
         messageLabel.text = message
         messageLabel.textColor = colors.red
         messageLabel.superview?.accessibilityLabel = message
+        chooseWorkspaceButton.configuration?.title = usesProjectWord ? "Choose Compatible Project" : "Choose Compatible Workspace"
         chooseWorkspaceButton.setHiddenIfChanged(!offersChooseWorkspace)
         openAgentsButton.setHiddenIfChanged(!offersOpenAgents)
         tryAgainButton.setHiddenIfChanged(!offersTryAgain)
