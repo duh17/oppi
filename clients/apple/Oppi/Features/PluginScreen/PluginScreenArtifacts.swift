@@ -162,7 +162,7 @@ extension PluginScreenViewController {
 
     /// Opens `artifact`, which `row` shows, in the app's own viewer.
     func open(_ artifact: PluginScreenRow.Artifact, of row: String) {
-        let lock = lockTarget(of: artifact) ?? lockTarget(ofRow: row)
+        let lock = ScopedLockTarget.joined([lockTarget(of: artifact), lockTarget(ofRow: row)])
         if let lock, !scopedLocks.gate(lock, onUnlock: { [weak self] in self?.open(artifact, of: row) }) { return }
         guard let session = artifact.session else { return openFile(artifact.file, about: lock) }
         guard let serverId = connection?.currentServerId else { return }

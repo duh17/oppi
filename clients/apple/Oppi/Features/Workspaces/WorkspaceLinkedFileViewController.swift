@@ -353,3 +353,7 @@ extension WorkspaceLinkedFileViewController {
         return current
     }
 }
+
+extension WorkspaceLinkedFileViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { Self.lockTarget(for: target) }
+}

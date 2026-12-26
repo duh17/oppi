@@ -174,3 +174,7 @@ final class SSHTerminalFolderViewController: UIViewController, SSHTerminalOpener
         return String(localized: "Opening \(folder) in \(kind.multiplexer.name) on \(profile.endpointLabel)…")
     }
 }
+
+extension SSHTerminalFolderViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { target.lock }
+}

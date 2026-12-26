@@ -302,6 +302,7 @@ enum Router {
             preconditionFailure("Router.present needs a RouterModalContainer or a navigation presentation")
         }
 
+        note(container, from: presenter)
         presentation.apply(to: container, source: sourceView ?? presenter.view)
         container.onDismissed = onDismiss
         if presentation.style == .overFullScreen || presentation.style == .fullScreen {

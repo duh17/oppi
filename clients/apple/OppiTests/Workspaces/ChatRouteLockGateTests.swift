@@ -113,6 +113,22 @@ struct ChatRouteLockGateTests {
         }, "the sheet stayed over the locked chat")
     }
 
+    @Test("a sheet opened from a chat closes when the lock falls on it")
+    func aSheetGoesWithTheChat() async throws {
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "painter", workspaceId: "w1", status: .stopped))
+        let route = push("painter", workspaceId: "w1", in: fixture)
+        Router.present(UIViewController(), presentation: .sheet.inNavigation(), from: try #require(route.chat), theme: fixture.root.themeStore)
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet().map { !$0.isBeingPresented } == true })
+        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w1"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            fixture.navigation.view.layoutIfNeeded()
+            return hasLockCover(route) && sheet() == nil
+        })
+    }
+
     @Test("a session that moves into a locked workspace is covered at once, stays covered on Back, and reveals its chat when unlocked")
     func movedSessionFollowsTheLockAcrossCoverBackAndUnlock() async throws {
         let fixture = try await makeFixture()

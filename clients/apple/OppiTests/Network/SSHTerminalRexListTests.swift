@@ -1816,7 +1816,8 @@ struct SSHTerminalRexFindingBarContextTests {
         // The screen leaves when its session stops showing a terminal.
         session.channel = channel
         session.showsTerminal = true
-        let controller = SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {}, session: session)
+        // As the connecting screen's, which keeps the session.
+        let controller = SSHTerminalViewController(channel: channel, reconnect: { session.reconnect() }, editHost: {}, session: session)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
@@ -1842,6 +1843,34 @@ struct SSHTerminalRexFindingBarContextTests {
         #expect(!hosts.store().rexHosts.hasSeenRex(on: mini))
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { self.hosts.store().rexHosts.hasSeenRex(on: self.mini) })
         #expect(!world.requests("session.attach_all").isEmpty, "the Herdr terminal read Rex")
+    }
+
+    /// One opened from a project's page: its lock covers the screen, with a way back, and the shell goes on.
+    @Test func theLockOfThePageItWasOpenedFromCoversTheTerminalAndEndsNoShell() async throws {
+        let world = RexFakeWorld.preview()
+        let mounted = try mountHerdrTerminal { world.host().open(sink: $0) }
+        let server = "sha256:terminal-lock-\(UUID().uuidString)", locks = ScopedLockService.shared
+        defer {
+            tearDown(mounted)
+            locks.forgetServer(server)
+        }
+        let stack = try #require(mounted.window.rootViewController as? UINavigationController)
+        let screen = try #require(stack.topViewController as? SSHTerminalViewController)
+        let session = try #require(screen.session)
+        let project = ScopedLockTarget.workspace(serverId: server, workspaceId: "w1")
+        SSHTerminalFolderEntry.prepare(session: session, profile: mini, target: .init(serverHost: "mac-mini", folder: "/srv", lock: project))
+        func isCovered() -> Bool {
+            screen.setNeedsUpdateProperties()
+            screen.updatePropertiesIfNeeded()
+            return screen.children.contains { $0 is ScopedLockCoverViewController } && screen.view.subviews.last?.accessibilityIdentifier == "scopedLock.cover"
+        }
+        #expect(!isCovered() && screen.hidesNavigationBar)
+        locks.lock(project.scope)
+        #expect(await waitForMainActorCondition { isCovered() && !stack.isNavigationBarHidden && screen.gridView?.isFirstResponder == false })
+        #expect(mounted.channel.connected)
+        locks.noteCreated(project)
+        #expect(await waitForMainActorCondition { !isCovered() && stack.isNavigationBarHidden })
+        #expect(mounted.channel.connected)
     }
 
     /// No `rex` on the host of a `herdr` terminal: the memory is dropped.

@@ -59,6 +59,18 @@ struct ScopedLockTarget: Hashable, Sendable {
         return target
     }
 
+    /// One target that a lock on any of `named` holds; the first gives its name. Nil for none.
+    static func joined(_ named: [Self?]) -> Self? {
+        var all: [Self] = []
+        for var each in named.compactMap(\.self).flatMap({ [$0] + $0.others }) {
+            each.others = []
+            if !all.contains(each) { all.append(each) }
+        }
+        guard var first = all.first else { return nil }
+        first.others = Array(all.dropFirst())
+        return first
+    }
+
     static func server(_ serverId: String) -> Self {
         Self(serverId: serverId, workspaceId: nil, parentSessionIds: [], sessionId: nil, isIncognito: false)
     }

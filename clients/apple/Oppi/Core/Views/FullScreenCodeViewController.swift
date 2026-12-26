@@ -256,6 +256,8 @@ final class FullScreenCodeViewController: UIViewController {
         setupBackSwipeDismissIfNeeded()
 
         let nav = UINavigationController(rootViewController: makeContentController())
+        // Without a title UIKit names the bar by the class of its screen.
+        nav.navigationBar.accessibilityIdentifier = "fullScreen.code.bar"
         if case .contentOnly = presentationMode {
             nav.setNavigationBarHidden(true, animated: false)
         }

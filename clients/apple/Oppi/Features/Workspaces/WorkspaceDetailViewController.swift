@@ -48,7 +48,7 @@ final class WorkspaceDetailViewController: UIViewController {
     var routeWorkspace: Workspace
     private var coordinator: ConnectionCoordinator { root.coordinator }
     var navigation: SceneNavigation { root.navigation }
-    private var lockTarget: ScopedLockTarget { .workspace(serverId: serverId, workspaceId: workspaceId) }
+    var lockTarget: ScopedLockTarget { .workspace(serverId: serverId, workspaceId: workspaceId) }
 
     typealias List = SessionListCollection<Section, Item, Row, GroupToggle>
     /// Session rows, and local-session rows that import and resume on a tap.

@@ -400,6 +400,7 @@ enum ImagePreviewPresentationCoordinator {
     static func present(_ controller: UIViewController, from presenter: UIViewController) {
         let navigation = controller as? ImagePreviewNavigationController
         navigation?.preserveTimelineViewport(from: presenter)
+        Router.note(controller, from: presenter)
         presenter.present(controller, animated: true) {
             navigation?.presentationDidSucceed()
         }

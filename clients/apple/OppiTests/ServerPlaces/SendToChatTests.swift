@@ -77,6 +77,48 @@ struct SendToChatTests {
         #expect(!shown.rig.asked.contains { $0.hasPrefix("greenhouse") } && shown.handed("s-2").isEmpty)
     }
 
+    @Test func theFallingLockTakesTheListOfChatsAway() async throws {
+        let shown = try await show(home: #"{"session":null,"workspace":"p-1"}"#)
+        defer { shown.end() }
+        #expect(await eventually { shown.send != nil })
+        shown.send?.performWithSender(nil, target: nil)
+        func sheet() -> UIViewController? { shown.window.rootViewController?.presentedViewController }
+        #expect(await eventually { (sheet() as? UINavigationController)?.topViewController is ThingChatPicker && sheet()?.isBeingPresented == false })
+        ScopedLockService.shared.lock(.workspace(serverId: ThingRig.orchard, workspaceId: "p-1"))
+        #expect(await eventually { sheet() == nil && shown.screen.content is ScopedLockCoverViewController })
+    }
+
+    @Test func whatOpensFromTheRowsOfAChatsThingIsBehindTheLockOfThatChat() async throws {
+        let shown = try await show(home: #"{"session":"s-1","workspace":"p-1"}"#)
+        defer { shown.end() }
+        try shown.rig.places.set(ServerPlaces.itemEntry, "board", #"{"title":"Trays","show":"page","page":{"title":"Trays","sections":[{"id":"s","rows":[{"kind":"item","id":"t","title":"Tomato","push":"more"}]}]}}"#)
+        #expect(await eventually { shown.screen.content is PluginScreenViewController })
+        let about = try #require((shown.screen.content as? PluginScreenViewController)?.lockTarget(ofRow: "t"))
+        #expect(!ScopedLockService.shared.isLocked(about))
+        ScopedLockService.shared.lock(.session(serverId: ThingRig.orchard, sessionId: "s-1"))
+        #expect(ScopedLockService.shared.isLocked(about))
+    }
+
+    @Test func whatOpensFromAThingThatMovedIsBehindTheLockOfWhereItIsNow() async throws {
+        let shown = try await show(home: #"{"session":null,"workspace":"p-1"}"#)
+        defer { shown.end() }
+        func draw(_ title: String) throws {
+            try shown.rig.places.set(ServerPlaces.itemEntry, "board", #"{"title":"\#(title)","show":"page","page":{"title":"\#(title)","sections":[{"id":"s","rows":[{"kind":"item","id":"t","title":"Tomato","push":"more"}]}]}}"#)
+        }
+        try draw("Trays")
+        #expect(await eventually { shown.screen.content is PluginScreenViewController })
+        shown.rig.answers["orchard GET /things/board"] = ThingRig.thing("board", home: #"{"session":null,"workspace":"p-2"}"#)
+        shown.screen.viewWillAppear(false)
+        #expect(await eventually { shown.screen.place.placeId == "p-2" })
+        try draw("Moved trays")
+        #expect(await eventually { shown.screen.title == "Moved trays" })
+        let about = try #require((shown.screen.content as? PluginScreenViewController)?.lockTarget(ofRow: "t"))
+        ScopedLockService.shared.lock(.workspace(serverId: ThingRig.orchard, workspaceId: "p-1"))
+        #expect(!ScopedLockService.shared.isLocked(about))
+        ScopedLockService.shared.lock(.workspace(serverId: ThingRig.orchard, workspaceId: "p-2"))
+        #expect(ScopedLockService.shared.isLocked(about))
+    }
+
     /// A server that stumbles has not said that it can't: it is asked again.
     @Test func aServerThatStumblesIsAskedAgain() async throws {
         let shown = try await show(home: #"{"session":null,"workspace":"p-1"}"#, sends: false)

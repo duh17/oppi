@@ -48,12 +48,21 @@ extension ChatViewController {
                 dismissKeyboard()
                 root?.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: server))
             case .failure(let why):
+                // What isn't there any more goes from "+" too: the server says what is.
+                if why.isGone {
+                    model.offersAsked = false
+                    loadOffersIfNeeded()
+                }
                 errorAlerts.show(title: String(localized: "Can\u{2019}t Open \(offer.title)"), message: why.words)
             }
         }
     }
 
-    struct NotOpened: Error { let words: String }
+    struct NotOpened: Error {
+        let words: String
+        /// The server has no such offer now: its plugin went.
+        var isGone = false
+    }
 
     /// The link the server answers for `offer`: only one to a thing of that very server. The limit is for the whole
     /// wait, whatever the connection does meanwhile.
@@ -78,7 +87,12 @@ extension ChatViewController {
                 return .failure(NotOpened(words: String(localized: "Your computer answered with something Oppi can\u{2019}t open.")))
             }
             return .success(link)
-        case .failure(let error): return .failure(NotOpened(words: ThingWords.why(error)))
+        case .failure(let error):
+            let isGone = switch error {
+            case APIError.server(status: 404, _), APIError.codedServer(status: 404, _, _): true
+            default: false
+            }
+            return .failure(NotOpened(words: ThingWords.why(error), isGone: isGone))
         }
     }
 }

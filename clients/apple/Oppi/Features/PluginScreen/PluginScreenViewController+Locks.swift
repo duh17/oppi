@@ -15,7 +15,7 @@ extension PluginScreenViewController {
     }
 
     struct Locks {
-        /// What the page was opened from: its lock holds the whole page.
+        /// What the page was opened from, else what it is of beside its project: its lock holds the whole page.
         var about: ScopedLockTarget?
         /// The project the page is of, which its holder knows.
         var place: String?
@@ -105,30 +105,44 @@ extension PluginScreenViewController {
         ["session", "counts"].contains(row.kind) || row.home != nil || (row.link ?? row.url ?? row.file ?? row.place) != nil
     }
 
-    /// The one thing `page` is about: what it was opened from, or the head of a form or a page with a foot. A
-    /// chat's own page with cards says more of it than names.
+    /// What holds the whole page whatever it says, and every page opened from it: what it was opened from, and the
+    /// project it is of, else its server. A chat's own page says names alone behind its chat's lock.
+    private var holders: [ScopedLockTarget] {
+        let own = scopedServerId.flatMap { here in
+            ownProject.map { .workspace(serverId: here, workspaceId: $0) } ?? (ownChat == nil ? ScopedLockTarget.server(here) : nil)
+        }
+        return [locks.about, own].compactMap(\.self)
+    }
+
+    /// The one thing `page` is about by what it says: the head of a form or a page with a foot. A chat's own page
+    /// with cards says more of it than names.
     private func subject(of page: PluginScreenPage) -> ScopedLockTarget? {
-        if let about = locks.about { return about }
         if page.foot != nil || page.submit != nil, let target = page.sections.first?.head.flatMap(lockTarget(of:)) { return target }
         return page.sections.contains { $0.card == true } ? scopedChatLockTarget : nil
     }
 
-    /// The lock of what an act on `row`, or in `section`, is about, by the page as the server sent it.
+    /// The locks of what an act on `row`, or in `section`, is about, any of which holds it, the page's own too, and
+    /// so the locks of a page opened from there.
     func lockTarget(ofRow row: String?, in section: String? = nil) -> ScopedLockTarget? {
-        guard let page = withParts(own) else { return locks.about ?? scopedChatLockTarget }
+        .joined([named(byRow: row, in: section)] + holders + [scopedChatLockTarget])
+    }
+
+    /// What `row` or `section` is about by the page as the server sent it.
+    private func named(byRow row: String?, in section: String?) -> ScopedLockTarget? {
+        guard let page = withParts(own) else { return nil }
         if let target = subject(of: page) { return target }
         for each in page.sections {
             guard let row else {
-                if each.id == section { return subject(of: each) ?? scopedChatLockTarget }
+                if each.id == section { return subject(of: each) }
                 continue
             }
             for outer in each.rows {
                 let inner = outer.innerRows.first { $0.id == row }
                 guard inner != nil || outer.id == row else { continue }
-                return subject(of: each) ?? inner.flatMap(lockTarget(of:)) ?? lockTarget(of: outer) ?? scopedChatLockTarget
+                return subject(of: each) ?? inner.flatMap(lockTarget(of:)) ?? lockTarget(of: outer)
             }
         }
-        return scopedChatLockTarget
+        return nil
     }
 
     /// Runs `action`, on `row` or in `section`, once what it is about is unlocked: a question asked before the
@@ -162,8 +176,9 @@ extension PluginScreenViewController {
         for row in page.sections.flatMap(\.rows) {
             if let session = row.home?.session, let workspace = row.home?.workspace { locks.homes[session] = workspace }
         }
-        if let subject = subject(of: page), scopedLocks.isLocked(subject) {
-            let row = cover(Self.lockedRow, subject, link: nil)
+        let whole = holders + [subject(of: page)].compactMap(\.self)
+        if let closed = whole.first(where: scopedLocks.isLocked), let all = ScopedLockTarget.joined([closed] + whole) {
+            let row = cover(Self.lockedRow, all, link: nil)
             page.title = row.title ?? ""
             (page.note, page.noteCount, page.summary, page.state, page.search) = (nil, nil, nil, nil, nil)
             (page.switcher, page.edit, page.bar, page.submit, page.foot, page.fallback) = (nil, nil, nil, nil, nil, nil)
@@ -216,6 +231,7 @@ extension PluginScreenViewController {
         if let session = target.sessionId.flatMap({ scopedLocks.sessionLookup(target.serverId, $0) }) { return session.displayTitle }
         if target.serverId == connection?.currentServerId,
            let workspace = connection?.workspaceStore.workspaces.first(where: { $0.id == target.workspaceId }) { return workspace.name }
+        if target.scope == .server(serverId: target.serverId), let server = coordinator.serverStore.server(for: target.serverId) { return server.name }
         return target.sessionId == nil ? String(localized: "Locked") : String(localized: "Session")
     }
 

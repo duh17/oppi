@@ -109,11 +109,11 @@ struct PluginScreenLocksTests {
     }
 
     enum About: String, CaseIterable {
-        case chat, chatOfAProject, chatOfAServer, unlistedChat, unlistedChatOfAKnownProject, subagent, project, unknownProject, olderRows
+        case chat, chatOfAProject, unlistedChat, unlistedChatOfAKnownProject, subagent, project, unknownProject, olderRows
 
         var row: [String: JSONValue] {
             switch self {
-            case .chat, .chatOfAProject, .chatOfAServer, .olderRows: ["link": link("s1")]
+            case .chat, .chatOfAProject, .olderRows: ["link": link("s1")]
             case .unlistedChat: ["link": link("s9")]
             case .unlistedChatOfAKnownProject: ["link": link("s9"), "home": home("s9", "w1")]
             case .subagent: ["link": link("s9.scout"), "home": home("s9", "w2")]
@@ -125,7 +125,6 @@ struct PluginScreenLocksTests {
         func scope(_ server: String) -> ScopedLockScope {
             switch self {
             case .chat, .olderRows: .session(serverId: server, sessionId: "s1")
-            case .chatOfAServer: .server(serverId: server)
             case .subagent: .session(serverId: server, sessionId: "s9")
             default: .workspace(serverId: server, workspaceId: "w1")
             }
@@ -133,7 +132,7 @@ struct PluginScreenLocksTests {
 
         var name: String {
             switch self {
-            case .chat, .chatOfAProject, .chatOfAServer, .olderRows: "Garden"
+            case .chat, .chatOfAProject, .olderRows: "Garden"
             case .unlistedChatOfAKnownProject, .project: "Orchard"
             case .subagent: "Harbour"
             case .unlistedChat, .unknownProject: "Session"
@@ -550,6 +549,103 @@ struct PluginScreenLocksTests {
         var file = WorkspaceLinkedFileNavTarget.hostFile(serverId: fixture.serverId, workspaceId: "", path: "/srv/shed.png")
         file.lock = about
         #expect(fixture.locks.isLocked(WorkspaceLinkedFileViewController.lockTarget(for: file)))
+    }
+
+    /// Pages opened from a page that is itself of a project, a chat or a server, none of whose rows names one.
+    enum Inside: CaseIterable {
+        case project, projectAbove, projectsView, chatsView, server
+
+        var scope: String {
+            switch self {
+            case .project, .projectAbove, .server: "server"
+            case .projectsView: "workspace:w1"
+            case .chatsView: "session:s1"
+            }
+        }
+
+        func locked(_ server: String) -> ScopedLockScope {
+            switch self {
+            case .project, .projectsView: .workspace(serverId: server, workspaceId: "w1")
+            case .projectAbove: .workspace(serverId: server, workspaceId: "farm")
+            case .chatsView: .session(serverId: server, sessionId: "s1")
+            case .server: .server(serverId: server)
+            }
+        }
+    }
+
+    @Test("a page behind the page of what is locked covers itself as Oppi is left, with its question, and does nothing before the unlock", arguments: Inside.allCases, [false, true])
+    func aPageBehindIt(inside: Inside, isSheet: Bool) async throws {
+        let fixture = try await Fixture([.success, .cancelled, .success], scope: inside.scope)
+        let (screen, locks) = (fixture.screen, fixture.locks)
+        defer { hideTestWindow(screen.window) }
+        locks.rememberProjects(serverId: fixture.serverId, parents: ["farm": "", "w1": "farm", "w2": ""])
+        if [.project, .projectAbove].contains(inside) { screen.page.locks.place = "w1" }
+        try await screen.draw(Self.rows([.object(["kind": .string("item"), "id": .string("manage"), "title": .string("Rename or archive"), "push": .string("w1/manage")])]))
+        locks.lock(inside.locked(fixture.serverId))
+        #expect(await locks.authorize(inside == .chatsView ? locks.sessionTarget(serverId: fixture.serverId, sessionId: "s1") : .workspace(serverId: fixture.serverId, workspaceId: "w1")))
+
+        let about = screen.page.lockTarget(ofRow: "manage")
+        if isSheet { screen.page.present(page: "w1/manage", about: about) } else { screen.page.open(page: "w1/manage", about: about) }
+        func top() -> PluginScreenViewController? {
+            let stack = isSheet ? screen.window.rootViewController?.presentedViewController as? UINavigationController : screen.page.navigationController
+            return stack?.topViewController as? PluginScreenViewController
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { top().map { $0 !== screen.page && $0.watchId != nil } == true })
+        let next = try #require(top())
+        next.receive(.value(watch: next.watchId ?? "", value: Self.page([.object(["id": .string("a"), "rows": .array([
+            .object(["kind": .string("text"), "id": .string("a"), "text": .string("Paint the shed?")]),
+            .object(["kind": .string("button"), "id": .string("archive"), "title": .string("Yes, green"), "action": .string("archive")]),
+        ])])])))
+        func shows(_ rows: [String]) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(3)) {
+                next.setNeedsUpdateProperties()
+                next.updatePropertiesIfNeeded()
+                return next.shownItems == rows
+            }
+        }
+        #expect(await shows(["a", "archive"]))
+        next.ask(.init(title: "Paint the shed?", message: nil, button: "Yes, green"), destructive: true, identifier: "ask", anchor: nil) {}
+        let question = try #require(next.locks.confirmation)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { !question.isBeingPresented })
+
+        fixture.appLock.appDidEnterBackground()
+        #expect(await shows([PluginScreenViewController.lockedRow]), "\(next.shownItems)")
+        #expect(next.title != "Inbox" && !next.view.descendants(of: UILabel.self).contains { $0.text == "Paint the shed?" && !$0.isHiddenInTree })
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { question.presentingViewController == nil })
+        // As a question that was answered while the lock fell.
+        next.act("archive", row: "archive", section: "a")
+        #expect(await waitForMainActorCondition { fixture.prompts == 2 && !locks.isAuthenticating })
+        #expect(next.pending.isEmpty && next.content?.sections.first?.id == PluginScreenViewController.lockedSection, "He cancelled")
+        // One more page in is no way around it.
+        next.open(page: "w1/more", about: next.lockTarget(ofRow: nil))
+        let stack = try #require(next.navigationController)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { stack.topViewController !== next && stack.transitionCoordinator == nil })
+        let last = try #require(stack.topViewController as? PluginScreenViewController)
+        last.receive(.value(watch: last.watchId ?? "", value: Self.rows([Self.item("one", "Paint the shed?", [:])])))
+        last.redraw()
+        #expect(last.content?.sections.map(\.id) == [PluginScreenViewController.lockedSection])
+        stack.popViewController(animated: false)
+        #expect(await waitForMainActorCondition { next.isShowing })
+        next.uncover(PluginScreenViewController.lockedRow)
+        #expect(await shows(["a", "archive"]))
+        #expect(fixture.prompts == 3)
+    }
+
+    @Test("a page opened from a row is behind the lock of what the row names and of the page's project")
+    func bothLocks() async throws {
+        let fixture = try await Fixture()
+        let screen = fixture.screen
+        defer { hideTestWindow(screen.window) }
+        screen.page.locks.place = "w1"
+        try await screen.draw(Self.rows([Self.item("one", "Water it?", ["home": Self.home("s2", "w2"), "push": .string("w1/one")])]))
+        let about = try #require(screen.page.lockTarget(ofRow: "one"))
+        for workspace in ["w1", "w2"] {
+            let scope = ScopedLockScope.workspace(serverId: fixture.serverId, workspaceId: workspace)
+            fixture.locks.lock(scope)
+            #expect(fixture.locks.isLocked(about), "\(workspace)")
+            fixture.locks.forgetServer(fixture.serverId)
+            #expect(!fixture.locks.isLocked(about))
+        }
     }
 
     @Test("an answer held when the lock falls still leaves once, unseen, and its refusal says nothing of it")

@@ -862,3 +862,7 @@ final class CommitFileDiffViewController: UIViewController {
         }
     }
 }
+
+extension CommitDetailViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
+}

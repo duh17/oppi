@@ -199,3 +199,7 @@ final class GitPanelViewController: UIViewController {
         ))
     }
 }
+
+extension GitPanelViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
+}

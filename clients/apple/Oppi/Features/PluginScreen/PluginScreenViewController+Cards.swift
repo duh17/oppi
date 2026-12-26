@@ -201,7 +201,7 @@ extension PluginScreenViewController {
     }
 
     /// Whether the text `row` names a request this device can approve on this server: a button then stands in its place.
-    private func opensApproval(_ row: PluginScreenRow) -> Bool {
+    func opensApproval(_ row: PluginScreenRow) -> Bool {
         drawnKind(row) == "text" && row.approval != nil && connection?.takesRequestApprovals == true
     }
 

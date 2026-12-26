@@ -1006,3 +1006,7 @@ extension ModelProvidersViewController {
     }
 }
 #endif
+
+extension ModelProvidersViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { placeId == nil ? nil : lockTarget }
+}

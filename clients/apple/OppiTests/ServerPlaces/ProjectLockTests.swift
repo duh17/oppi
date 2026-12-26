@@ -107,6 +107,120 @@ struct ProjectLockTests {
         #expect(screen.navigationItem.titleView?.accessibilityValue == "Unlocked")
     }
 
+    enum Over: CaseIterable { case git, icon, picture }
+
+    /// What the page presents lies over the window, so over the lock's cover too.
+    @Test(arguments: Over.allCases)
+    func theFallingLockTakesAwayWhatThePagePresented(over: Over) async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let screen = ServerPlaceViewController(target: greenhouse, root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.content is PluginScreenViewController && screen.isFrontOfNavigationStack })
+        switch over {
+        case .git:
+            func git() -> UIBarButtonItem? {
+                screen.navigationItem.trailingItemGroups.flatMap(\.barButtonItems).first { $0.accessibilityIdentifier == "serverPlace.git" }
+            }
+            #expect(await eventually { git() != nil })
+            git()?.primaryAction?.performWithSender(nil, target: nil)
+        case .icon: IconPickerViewController.chooseIcon(ofProject: greenhouse, from: screen, root: fixture.root)
+        case .picture: FullScreenImageViewController.present(image: UIImage(systemName: "leaf")!, from: try #require(screen.content))
+        }
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        #expect(await eventually { sheet().map { !$0.isBeingPresented } == true })
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually { screen.content is ScopedLockCoverViewController && sheet() == nil })
+    }
+
+    /// The lock's cover lies over all of `presented`, its bars too, and takes every touch.
+    private static func isCovered(_ presented: UIViewController) -> Bool {
+        let view: UIView = presented.view
+        guard let cover = view.subviews.first(where: { $0.accessibilityIdentifier == "scopedLock.cover" }), cover.accessibilityViewIsModal else { return false }
+        let points = [40, view.bounds.midY, view.bounds.maxY - 40].flatMap { y in [30, view.bounds.maxX - 30].map { CGPoint(x: $0, y: y) } }
+        return cover.frame == view.bounds && view.subviews.allSatisfy { $0 === cover || $0.layer.zPosition < cover.layer.zPosition }
+            && points.allSatisfy { view.hitTest($0, with: nil)?.isDescendant(of: cover) == true }
+    }
+
+    enum Work: CaseIterable { case comment, changedComment, drawing }
+
+    /// Where somebody writes or draws nothing closes: the cover comes over it, and after the unlock it is all there.
+    @Test(arguments: Work.allCases)
+    func whatIsBeingWrittenOverThePageIsCoveredAndKept(work: Work) async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let screen = ServerPlaceViewController(target: greenhouse, root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.content is PluginScreenViewController })
+        let page = try #require(screen.content)
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        func isOpen() -> Bool { sheet().map { !$0.isBeingPresented && !$0.isBeingDismissed } == true }
+        func words() -> [String] { sheet()?.view.descendants(of: UITextView.self).filter(\.isEditable).map(\.text) ?? [] }
+        let comments = try makeIsolatedReviewComments(stagedCount: 1)
+        switch work {
+        case .comment:
+            let file = UIViewController()
+            Router.present(file, presentation: .sheet.inNavigation(), from: page, theme: fixture.root.themeStore)
+            #expect(await eventually(isOpen))
+            ReviewCommentInlineDraftPresenter.present(
+                sourceView: file.view, request: .init(selectedText: "beds", source: .init(sessionId: "s", surface: .fullScreenCode)),
+                router: ReviewCommentSelectionRouter(dispatch: { _ in }, inlineSave: { _, _ in true }, stash: comments)
+            )
+            let input = try #require(file.view.descendants(of: UITextView.self).first { $0.accessibilityIdentifier == "review-comment.inline-input" })
+            input.text = "Half a thought"
+        case .changedComment:
+            let list = ReviewCommentStashViewController(stash: comments, editing: try #require(comments.stagedComments.first), onClose: {})
+            Router.present(list, presentation: .sheet.inNavigation(), from: page, theme: fixture.root.themeStore)
+            #expect(await eventually { isOpen() && !words().isEmpty })
+            list.view.descendants(of: UITextView.self).first(where: \.isEditable)?.text = "Half a thought"
+        case .drawing:
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { _ in }
+            PaperMarkupCanvasHostController.present(image: picture, from: page)
+        }
+        #expect(await eventually(isOpen))
+        let kept = try #require(sheet())
+        func isCovered() -> Bool { Self.isCovered(kept) }
+
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually(isCovered))
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { sheet() === kept && isOpen() && isCovered() })
+        // As the unlock from its button records it.
+        ScopedLockService.shared.noteCreated(greenhouse.lockTarget)
+        #expect(await eventually { !isCovered() })
+        #expect(sheet() === kept && isOpen() && (work == .drawing || words() == ["Half a thought"]))
+    }
+
+    @Test func aSheetOfTheWindowsAboveOneOfThePagesStays() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let screen = ServerPlaceViewController(target: greenhouse, root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.content is PluginScreenViewController })
+        IconPickerViewController.chooseIcon(ofProject: greenhouse, from: screen, root: fixture.root)
+        func picker() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        #expect(await eventually { picker().map { !$0.isBeingPresented } == true })
+        Router.present(UIViewController(), presentation: .sheet.inNavigation(), from: try #require(fixture.window.rootViewController), theme: fixture.root.themeStore)
+        #expect(await eventually { picker()?.presentedViewController.map { !$0.isBeingPresented } == true })
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually { picker().map(Self.isCovered) == true })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { picker()?.presentedViewController?.isBeingDismissed == false })
+    }
+
+    @Test func aSheetOfAnotherScreenStays() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let screen = ServerPlaceViewController(target: greenhouse, root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.content is PluginScreenViewController })
+        // As the window's own sheets are: a quick session with what was typed in it.
+        Router.present(UIViewController(), presentation: .sheet.inNavigation(), from: try #require(fixture.window.rootViewController), theme: fixture.root.themeStore)
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        #expect(await eventually { sheet().map { !$0.isBeingPresented } == true })
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually { screen.content is ScopedLockCoverViewController })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { sheet()?.isBeingDismissed == false })
+    }
+
     /// A lock from before the menu had one, on a page that comes back locked with the app: nothing else follows
     /// the tree yet.
     @Test func anOlderLockIsInReachOnAPageThatOpensLocked() async throws {

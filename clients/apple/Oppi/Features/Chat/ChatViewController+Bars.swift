@@ -1052,7 +1052,8 @@ extension ChatViewController {
             ) {
             case .folder(path: let folder, label: let label, isWorktree: let isWorktree):
                 let folderTarget = SSHTerminalFolderTarget(
-                    serverHost: host, folder: folder, label: label, isWorktree: isWorktree
+                    serverHost: host, folder: folder, label: label, isWorktree: isWorktree,
+                    lock: connection.currentServerId.map { connection.scopedLocks.sessionTarget(serverId: $0, sessionId: self.sessionId, workspaceId: workspaceId) }
                 )
                 openTerminal(folderTarget, workspaceId: workspaceId)
             case .noFolder:

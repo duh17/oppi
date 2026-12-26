@@ -159,12 +159,13 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
             viewer.onNextVersionChange = { [weak self] in self?.setNeedsUpdateProperties() }
             show(viewer)
         case let (.page(rows), screen as PluginScreenViewController):
+            (screen.locks.about, screen.locks.place) = (place.ownLock, place.placeId)
             screen.show(rows)
         case let (.page(rows), _):
             let screen = PluginScreenViewController(
                 entry: ServerPlaces.itemEntry, page: itemId, title: page.title, root: root, connection: connection, given: rows
             )
-            screen.locks.place = place.placeId
+            (screen.locks.about, screen.locks.place) = (place.ownLock, place.placeId)
             show(screen)
         case (.dressed, _) where connection.devicePairing == .rejected:
             // The page is signed in as this device.

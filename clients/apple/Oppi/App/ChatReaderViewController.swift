@@ -567,3 +567,7 @@ private final class ChatReaderVideoPageViewController: UIViewController {
         backButton.configuration = back
     }
 }
+
+extension ChatReaderViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { payloadHolder.resolve(from: store, target: target)?.lockOrigin.map(ScopedLockService.shared.current) }
+}

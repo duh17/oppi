@@ -697,3 +697,8 @@ final class WorkspaceSettingsViewController: ListScreenController<
         root.navigation.leaveDeletedWorkspace(serverId: deleted.serverId, workspaceId: deleted.workspaceId)
     }
 }
+
+extension WorkspaceSettingsViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
+    var pageLocks: ScopedLockService { locks }
+}

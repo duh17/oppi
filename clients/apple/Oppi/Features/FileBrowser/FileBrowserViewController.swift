@@ -2097,3 +2097,7 @@ private extension FileBrowserViewController.ContentState {
         self.selectedFile = selectedFile
     }
 }
+
+extension FileBrowserViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
+}

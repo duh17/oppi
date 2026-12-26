@@ -358,6 +358,12 @@ struct RequestApprovalPageTests {
 
     // MARK: From the card
 
+    /// What VoiceOver says of the card after its headline.
+    private func spoken(_ screen: PluginScreenCardsTests.Screen) -> String? {
+        screen.page.collectionView.visibleCells.compactMap { ($0 as? SidebarListCell)?.element }
+            .first { $0.accessibilityIdentifier?.hasSuffix(".hay.hay.words") == true }?.accessibilityValue
+    }
+
     private func inbox(takesApprovals: Bool) async throws -> (PluginScreenCardsTests.Screen, ServerConnection) {
         let serverId = "sha256:approvals-\(UUID().uuidString)"
         let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "approvals.test"))
@@ -382,6 +388,7 @@ struct RequestApprovalPageTests {
         defer { hideTestWindow(screen.window) }
         #expect(await screen.shows { screen.button("hay", "hay.elsewhere") != nil })
         #expect(!screen.page.view.descendants(of: UILabel.self).contains { $0.text == "Answer it on your computer." && !$0.isHiddenInTree })
+        #expect(try !#require(spoken(screen)).contains("Answer it"))
         try screen.tap("hay", "hay.elsewhere")
         let stack = try #require(screen.page.navigationController)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { stack.topViewController is RequestApprovalViewController })
@@ -436,5 +443,6 @@ struct RequestApprovalPageTests {
         defer { hideTestWindow(screen.window) }
         #expect(await screen.shows { screen.page.view.descendants(of: UILabel.self).contains { $0.text == "Answer it on your computer." && !$0.isHiddenInTree } })
         #expect(screen.button("hay", "hay.elsewhere") == nil)
+        #expect(spoken(screen)?.contains("Answer it on your computer.") == true)
     }
 }

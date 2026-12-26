@@ -362,7 +362,7 @@ private func stashButton(in root: UIView) -> UIView? {
 }
 
 @MainActor
-private func makeIsolatedReviewComments(stagedCount: Int) throws -> ChatReviewCommentsController {
+func makeIsolatedReviewComments(stagedCount: Int) throws -> ChatReviewCommentsController {
     let suiteName = "ChatFileAccessReviewCommentStashTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defaults.removePersistentDomain(forName: suiteName)

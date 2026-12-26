@@ -62,6 +62,8 @@ final class SSHTerminalConnectSession {
     /// The Rex pane this session's terminal shows instead of a shell, over the
     /// same saved host. Part of the terminal's identity, like `folder`.
     var rexPane: RexPaneTarget?
+    /// The lock of the page the folder was opened from (`SSHTerminalFolderTarget.lock`).
+    var lock: ScopedLockTarget?
     /// Set before `connect` to open the host's Rex sessions instead of a
     /// terminal: a signed-in connection with no PTY, whose side commands read
     /// Rex (`rexSessions`). Nothing joins the registry.

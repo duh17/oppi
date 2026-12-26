@@ -10,7 +10,10 @@ import UIKit
 @MainActor
 final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// Back and the actions float over the grid instead.
-    var hidesNavigationBar: Bool { true }
+    var hidesNavigationBar: Bool { lockCover == nil }
+    /// Over the terminal while the page it was opened from is locked; the shell goes on. Its bar has the way back.
+    private var lockCover: ScopedLockCoverViewController?
+    private var lock: ScopedLockTarget?
     private(set) var channel: SSHTerminalChannel
     private let reconnect: () -> Void
     private let editHost: () -> Void
@@ -442,8 +445,20 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         barLayoutObserver = nil
     }
 
+    private func followLock() {
+        if let session { lock = session.lock }
+        guard let lock else { return }
+        let isLocked = ScopedLockService.shared.isLocked(lock)
+        let changes = isLocked != (lockCover != nil)
+        if isLocked, changes { leaveKeyboardForSheet() }
+        lockCover = ScopedLockCoverViewController.sync(lockCover, locked: isLocked, over: self, target: lock, title: String(localized: "Terminal"))
+        if changes { navigationController?.updateNavigationBar(for: self, animated: false) }
+    }
+
     override func updateProperties() {
         super.updateProperties()
+        // Over whatever the pass lays out.
+        defer { followLock() }
         if let session, let next = session.channel, next !== channel {
             if let profile = session.connectedProfile {
                 hostLabel = profile.terminalLabel(folder: session.folder, rexPane: session.rexPane)
@@ -1662,7 +1677,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             keyboardReturnsWhenUncovered = false
             wantsTerminalKeyboard = true
         }
-        guard wantsTerminalKeyboard, let grid = gridView, grid.window != nil else { return }
+        guard wantsTerminalKeyboard, lockCover == nil, let grid = gridView, grid.window != nil else { return }
         if !grid.isFirstResponder { _ = grid.becomeFirstResponder() }
         if grid.isFirstResponder { wantsTerminalKeyboard = false }
     }
@@ -1693,7 +1708,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     /// Nothing presented over the terminal and nothing pushed above it.
     private var isUncovered: Bool {
-        isOnScreen && presentedViewController == nil && navigationController.map { $0.topViewController === self } ?? true
+        isOnScreen && lockCover == nil && presentedViewController == nil && navigationController.map { $0.topViewController === self } ?? true
     }
 
     /// A sheet opened from the bar closed. Asks again once its dismissal has
@@ -2659,4 +2674,8 @@ private final class SSHTerminalBackSwipe: NSObject, UIGestureRecognizerDelegate 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
         original?.gestureRecognizer?(gesture, shouldRequireFailureOf: other) ?? false
     }
+}
+
+extension SSHTerminalViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { session?.lock ?? lock }
 }

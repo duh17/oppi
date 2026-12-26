@@ -19,8 +19,11 @@ struct SSHTerminalFolderTarget: Equatable {
     let label: String
     /// The folder is a session's git worktree, so Herdr opens it as one.
     let isWorktree: Bool
+    /// The lock of the page it was opened from, which covers the terminal too. The shell goes on.
+    let lock: ScopedLockTarget?
 
-    init(serverHost: String, folder: String, label: String = "", isWorktree: Bool = false) {
+    init(serverHost: String, folder: String, label: String = "", isWorktree: Bool = false, lock: ScopedLockTarget? = nil) {
+        self.lock = lock
         self.serverHost = serverHost
         self.folder = folder
         self.label = label
@@ -329,6 +332,7 @@ enum SSHTerminalFolderEntry {
         session.multiplexerFolder = nil
         session.rexPane = nil
         session.listsRexSessions = false
+        session.lock = target?.lock
         guard let target else { return }
         // No multiplexer: the plain login shell in the folder.
         guard let multiplexer = SSHTerminalMultiplexerKind.detected(in: profile.startupCommand)?.multiplexer else {

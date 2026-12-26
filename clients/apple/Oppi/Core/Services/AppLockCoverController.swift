@@ -68,6 +68,8 @@ final class AppLockCoverController {
             // Read before App Lock's background transition, which can end
             // the unlocks; the backgrounded scene stays covered either way.
             let scopedContentOpen = scopedLocks.hasOpenUnlock
+            // A menu stands over the cover of the page it opened from, with a picture of what it is about.
+            if scopedContentOpen { scene.windows.forEach { $0.closeMenus() } }
             if !otherScenesInForeground {
                 service.appDidEnterBackground()
             }
@@ -140,5 +142,13 @@ final class AppLockCoverController {
                 ?? shown.first { $0.windowLevel == .normal })?
                 .makeKey()
         }
+    }
+}
+
+extension UIView {
+    /// Closes whatever menu stands open from something in here.
+    fileprivate func closeMenus() {
+        for case let menu as UIContextMenuInteraction in interactions { menu.dismissMenu() }
+        subviews.forEach { $0.closeMenus() }
     }
 }

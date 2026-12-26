@@ -55,7 +55,7 @@ extension PluginScreenViewController {
             self?.sendHeldAnswer(scope)
         }
         held[scope] = PluginScreenHeldAnswer(
-            title: title, headline: head(of: section)?.title, lock: lockTarget(ofRow: row, in: section) ?? head(of: section).flatMap(lockTarget(of:)),
+            title: title, headline: head(of: section)?.title, lock: .joined([lockTarget(ofRow: row, in: section), head(of: section).flatMap(lockTarget(of:))]),
             action: action, row: row, section: section, values: values, timer: timer
         )
         UIAccessibility.post(notification: .announcement, argument: undoWords(title))

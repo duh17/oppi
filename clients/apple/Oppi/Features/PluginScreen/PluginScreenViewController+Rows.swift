@@ -29,7 +29,9 @@ extension PluginScreenViewController {
     private func wordsInCard(of row: PluginScreenRow) -> String? {
         var follows = false
         let words = (blocks[row.id] ?? []).compactMap { line -> String? in
-            defer { follows = line.kind == "button" }
+            let isButton = line.kind == "button" || opensApproval(line)
+            defer { follows = isButton }
+            if isButton { return nil }
             if line.kind == "value" { return [line.label, line.stringValue].compactMap(\.self).joined(separator: ": ") }
             return line.kind == "text" && !(follows && line.style == "footnote") ? line.text : nil
         }

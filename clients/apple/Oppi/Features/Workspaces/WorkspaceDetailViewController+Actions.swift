@@ -380,7 +380,8 @@ extension WorkspaceDetailViewController {
             SSHTerminalFolderTarget(
                 serverHost: host,
                 folder: SSHTerminalFolderTarget.workspace(workspace) ?? "",
-                label: workspace.name
+                label: workspace.name,
+                lock: lockTarget
             ),
             from: self
         )

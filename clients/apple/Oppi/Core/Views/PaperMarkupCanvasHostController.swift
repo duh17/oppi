@@ -162,6 +162,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
             destination: destination,
             onDeliveryAccepted: onDeliveryAccepted
         )
+        Router.note(navigation, from: presenter)
         presenter.present(navigation, animated: true)
     }
 

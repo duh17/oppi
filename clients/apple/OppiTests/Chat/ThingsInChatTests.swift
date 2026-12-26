@@ -82,6 +82,18 @@ struct ThingsInChatTests {
         #expect(rig.plus == Self.own + ["Trellis"])
     }
 
+    @Test func whatIsNotThereAnyMoreGoesFromPlusOnceATapFindsItGone() async throws {
+        let rig = try await ChatRig()
+        defer { rig.close() }
+        rig.answers["GET offers"] = (200, #"{"offers":[{"id":"gone","title":"Trellis","symbol":"rectangle.3.group"}]}"#)
+        rig.answers["POST offers/gone"] = (404, #"{"error":"Not found"}"#)
+        rig.connect()
+        #expect(await eventually { rig.plus.last == "Trellis" })
+        rig.answers["GET offers"] = (200, #"{"offers":[]}"#)
+        rig.tap("Trellis")
+        #expect(await eventually { rig.alert?.title == "Can\u{2019}t Open Trellis" && rig.plus == Self.own })
+    }
+
     @Test func anAnswerThatIsLateOrLeadsElsewhereOpensNothing() async throws {
         let offer = ChatOffer(id: "o", title: "Trellis", symbol: "leaf")
         let answer = OSAllocatedUnfairLock(initialState: "")

@@ -257,7 +257,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
         ) else { return }
         SSHTerminalFolderEntry.open(
             SSHTerminalFolderTarget(
-                serverHost: host, folder: SSHTerminalFolderTarget.workspace(workspace) ?? "", label: workspace.name
+                serverHost: host, folder: SSHTerminalFolderTarget.workspace(workspace) ?? "", label: workspace.name, lock: place.lockTarget
             ),
             from: self
         )
@@ -289,6 +289,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
             connection: connection,
             apiClient: connection.apiClient,
             navigation: root.navigation,
+            lockTarget: place.lockTarget,
             onClose: { [weak self] in
                 guard let gitPanel = self?.gitPanel else { return }
                 Router.finish(gitPanel)
