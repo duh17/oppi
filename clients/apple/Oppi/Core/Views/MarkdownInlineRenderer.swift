@@ -131,20 +131,25 @@ enum MarkdownInlineRenderer {
             case .code(let code):
                 var attributes = attributes(context)
                 attributes[.font] = style.codeFont
-                attributes[.foregroundColor] = style.codeColor
+                attributes[.foregroundColor] = context.isLink ? style.linkColor : style.codeColor
                 attributes[.backgroundColor] = style.codeBackground
                 attributes[.obliqueness] = nil
                 result.append(NSAttributedString(string: code, attributes: attributes))
             case .link(let children, let destination):
-                if let icon = MarkdownInlineRenderer.fileIcon(for: destination),
-                   let attachment = iconAttachment(icon) {
-                    result.append(attachment)
-                    appendText(" ", context)
+                let file = MarkdownInlineRenderer.fileLink(for: destination)
+                if let icon = file?.icon,
+                   let attachment = FileIconAttachment(icon: icon, capHeight: (style.faces?.body ?? style.font).capHeight) {
+                    // The line's own attributes: a paragraph takes its style from its first character.
+                    let drawn = NSMutableAttributedString(attachment: attachment)
+                    drawn.addAttributes(attributes(context), range: NSRange(location: 0, length: drawn.length))
+                    result.append(drawn)
+                    appendText(FileIconAttachment.gap, context)
                 }
                 var link = context
                 link.isLink = true
-                link.url = destination.flatMap(URL.init(string:)).flatMap { $0.scheme == nil ? nil : $0 }
-                link.underline = link.url.map { !ResourceReferenceURL.isReference($0) } ?? true
+                link.url = file?.url ?? destination.flatMap(URL.init(string:)).flatMap { $0.scheme == nil ? nil : $0 }
+                // Prose underlines web links alone: an underline breaks around a file name's `_`.
+                link.underline = file == nil
                 append(children, link)
             case .image(let alt, _, _):
                 let trimmed = alt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -254,22 +259,6 @@ enum MarkdownInlineRenderer {
             if let url = context.url { attributes[.link] = url }
             return attributes
         }
-
-        /// A tinted SF Symbol centred on the cap height. An unknown symbol
-        /// fails closed to no icon.
-        private func iconAttachment(_ icon: FileIcon) -> NSAttributedString? {
-            let font = style.faces?.body ?? style.font
-            let side = round(font.capHeight * 1.25)
-            guard side > 0,
-                  let image = UIImage(
-                      systemName: icon.symbolName,
-                      withConfiguration: UIImage.SymbolConfiguration(pointSize: side * 0.72, weight: .medium)
-                  )?.withTintColor(icon.color, renderingMode: .alwaysOriginal) else { return nil }
-            let attachment = NSTextAttachment()
-            attachment.image = image
-            attachment.bounds = CGRect(x: 0, y: (font.capHeight - side) / 2, width: side, height: side)
-            return NSAttributedString(attachment: attachment)
-        }
     }
 
     /// One inline formula drawn for a line of `font`: math set in TeX's text
@@ -302,16 +291,29 @@ enum MarkdownInlineRenderer {
         return attachment
     }
 
-    /// A link to a file the viewer opens in a page of its own (image, audio,
-    /// video, PDF, binary) leads with its file icon; files it reads as text
-    /// stay icon-free.
-    static func fileIcon(for destination: String?) -> FileIcon? {
-        guard let destination,
-              let url = URL(string: destination),
-              let reference = ResourceReferenceURL.parse(url) else { return nil }
-        let path = reference.fileCandidatePath ?? reference.target
-        guard RendererRegistry.fileRenderer(for: ContentFormat(path: path)) != nil else { return nil }
-        return FileIcon.forPath(path)
+    /// A link to a file or folder of the server, and the icon it leads with.
+    private struct FileLink: Sendable {
+        let url: URL
+        /// Nil for a wiki link without an extension: it may name a session.
+        let icon: FileIcon?
+    }
+
+    private static let fileLinks = LockedMemo<String, FileLink?>(limit: 2_000)
+
+    private static func fileLink(for destination: String?) -> FileLink? {
+        guard let destination, destination.hasPrefix(ResourceReferenceURL.scheme) else { return nil }
+        return fileLinks.value(for: destination) {
+            guard let url = URL(string: destination), let reference = ResourceReferenceURL.parse(url) else { return nil }
+            let path = reference.fileCandidatePath ?? reference.target
+            let icon: FileIcon? = if reference.target.hasSuffix("/") {
+                .folder
+            } else if reference.isWrittenPath || !(path as NSString).pathExtension.isEmpty {
+                .forPath(path)
+            } else {
+                nil
+            }
+            return FileLink(url: url, icon: icon)
+        }
     }
 }
 

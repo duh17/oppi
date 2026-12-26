@@ -324,7 +324,7 @@ enum ChatReaderLinkedFileRouting {
         let workspaceID = reference.workspaceID ?? workspaceID
         let sessionID = reference.sourceSessionID ?? sessionID
         guard let serverID, !serverID.isEmpty,
-              let path = reference.fileCandidatePath, !path.isEmpty else {
+              let path = reference.fileCandidatePath, !path.isEmpty, !reference.isWrittenFolder else {
             return nil
         }
         if workspaceRuntime != .host,

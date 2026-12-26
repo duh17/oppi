@@ -444,7 +444,8 @@ final class MarkdownTableGridView: UIView {
             for column in layout.columnWidths.indices {
                 let text = layout.cells[row][column]
                 let element = MarkdownTableAccessibilityCell(container: self, row: row, column: column)
-                element.accessibilityLabel = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                element.accessibilityLabel = text.words(in: NSRange(location: 0, length: text.length))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 element.accessibilityFrameInContainerSpace = layout.cellFrame(row: row, column: column)
                 var traits: UIAccessibilityTraits = row == 0 ? .header : .staticText
                 if row == 0, onHeaderTap != nil, sortableColumns.contains(column) {

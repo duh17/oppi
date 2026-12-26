@@ -1185,12 +1185,17 @@ enum FlatSegment: Sendable {
 
     /// Split markdown into text runs and table blocks for hosts that can
     /// mount `NativeTableBlockView` instead of flattening tables to ASCII.
+    /// `origin`: the chat whose files the paths in code spans open.
     static func renderMarkdownPieces(
         _ markdown: String,
         defaultTextColor: UIColor,
-        palette: ThemePalette
+        palette: ThemePalette,
+        linkingPathsFrom origin: MarkdownResourceAccess.Identity = MarkdownResourceAccess.Identity()
     ) -> [MarkdownInlineRenderPiece] {
-        let blocks = parseCommonMark(markdown)
+        let blocks = MarkdownWikiLinkRewriter.linkingPaths(
+            in: parseCommonMark(markdown),
+            serverID: origin.serverID, workspaceID: origin.workspaceID, sessionID: origin.sessionID
+        )
         guard !blocks.isEmpty else {
             return [
                 .attributed(NSAttributedString(string: markdown, attributes: [

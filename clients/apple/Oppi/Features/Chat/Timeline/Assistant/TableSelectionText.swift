@@ -32,12 +32,11 @@ enum TableSelectionText {
 
         var order: [CellPosition] = []
         var pieces: [CellPosition: String] = [:]
-        let string = attributed.string as NSString
         attributed.enumerateAttribute(cellAttribute, in: bounded, options: []) { value, runRange, _ in
             guard let point = (value as? NSValue)?.cgPointValue else { return }
             let position = CellPosition(row: Int(point.y), column: Int(point.x))
             if pieces[position] == nil { order.append(position) }
-            pieces[position, default: ""] += string.substring(with: runRange)
+            pieces[position, default: ""] += attributed.words(in: runRange)
         }
         guard let first = order.first else { return nil }
         if order.count == 1 { return pieces[first] }

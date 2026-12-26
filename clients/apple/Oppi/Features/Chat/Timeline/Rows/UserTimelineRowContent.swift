@@ -30,6 +30,8 @@ struct UserTimelineRowConfiguration: UIContentConfiguration {
     /// Set for an answered ask in the chat style: the bubble folds to each question
     /// and its answer, and opens to `text`, the full option list.
     var askRecap: AskAnswerRecap? = nil
+    /// The chat the message is in: a path in its code spans opens from there.
+    var origin = MarkdownResourceAccess.Identity()
 
     func makeContentView() -> any UIView & UIContentView {
         UserTimelineRowContentView(configuration: self)
@@ -182,11 +184,11 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     private let bodyStack = UIStackView()
     private let messageTextView = VerticalPanPassthroughTextView()
     private(set) lazy var textLinkDelegate = TimelineTextLinkDelegate(
-        classifyLink: { url in
-            MarkdownLinkInteractionSupport.classify(url, workspaceID: nil)
+        classifyLink: { [weak self] url in
+            self?.pathRequest(for: url) ?? MarkdownLinkInteractionSupport.classify(url, workspaceID: nil)
         },
-        requestForTap: { url in
-            MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
+        requestForTap: { [weak self] url in
+            self?.pathRequest(for: url) ?? MarkdownLinkInteractionSupport.contextFreeRequest(for: url)
         },
         editMenu: { [weak self] textView, range, suggestedActions in
             guard let self else { return nil }
@@ -231,6 +233,16 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let themeID: ThemeID
         let textColor: UIColor
         let typographyRevision: UInt64
+        let origin: MarkdownResourceAccess.Identity
+    }
+
+    /// What a path in the message opens as, from the message's own chat.
+    private func pathRequest(for url: URL) -> AppOpenRequest? {
+        guard ResourceReferenceURL.isReference(url) else { return nil }
+        let origin = currentConfiguration.origin
+        return MarkdownLinkInteractionSupport.classify(
+            url, serverID: origin.serverID, workspaceID: origin.workspaceID, sessionID: origin.sessionID
+        )
     }
 
     private var isReviewCommentSelectionEnabled: Bool {
@@ -938,7 +950,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             text: text,
             themeID: ThemeRuntimeState.currentThemeID(),
             textColor: bodyTextColor(palette),
-            typographyRevision: AppFont.revision
+            typographyRevision: AppFont.revision,
+            origin: currentConfiguration.origin
         )
         guard inputs != renderedMarkdownBody else { return }
         renderedMarkdownBody = inputs
@@ -955,7 +968,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let pieces = FlatSegment.renderMarkdownPieces(
             text,
             defaultTextColor: bodyTextColor(palette),
-            palette: palette
+            palette: palette,
+            linkingPathsFrom: currentConfiguration.origin
         )
         let hasTable = pieces.contains {
             if case .table = $0 { return true }
@@ -999,6 +1013,10 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             case .table(let headers, let rows, let alignments):
                 let table = NativeTableBlockView()
                 table.rowFoldLimit = NativeTableBlockView.chatFoldRowLimit
+                let origin = currentConfiguration.origin
+                table.configureResourceReferenceScope(
+                    serverID: origin.serverID, workspaceID: origin.workspaceID, sessionID: origin.sessionID
+                )
                 table.apply(headers: headers, rows: rows, alignments: alignments, palette: palette)
                 bodyStack.addArrangedSubview(table)
                 tableBlockViews.append(table)

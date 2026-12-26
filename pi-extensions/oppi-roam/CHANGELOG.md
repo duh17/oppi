@@ -19,4 +19,5 @@ The first release on npm.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
 - "Open in Oppi…" in Pi Roam: a code to scan and a link that open a chat, a document or a board on your phone.
 - A project's page ends with "Settings": all its agents get, each with whether it is on and which place sets it. Read instructions and skills, see the state of MCP servers, tools, models and plugins, and who has access.
+- Tap a file or folder an agent names in backticks, such as `src/app.ts:12` or `docs/`: it opens as on Pi Roam's page. A file outside the project opens too, if a message in the chat names it.
 - Other plugins can show their things in the app and give their messages a name.

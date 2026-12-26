@@ -387,7 +387,7 @@ struct SessionTouchedFileRoutingTests {
         let body = try #require(timelineAllViews(in: controller.view).compactMap { $0 as? NativeFullScreenMarkdownBody }.first)
         let textView = try #require(timelineAllTextViews(in: body).first { timelineRenderedText(of: $0).contains("Child") })
         let attributed = try #require(textView.attributedText)
-        let link = try #require(attributed.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+        let link = try #require(attributed.firstLink)
         guard case .sessionFile(let child) = body.linkRequest(for: link) else {
             Issue.record("Completed reader lost exact-session routing before its link delegate")
             return
@@ -423,7 +423,7 @@ struct SessionTouchedFileRoutingTests {
         let body = try #require(timelineAllViews(in: controller.view).compactMap { $0 as? NativeFullScreenMarkdownBody }.first)
         let textView = try #require(timelineAllTextViews(in: body).first { timelineRenderedText(of: $0).contains("Child") })
         let attributed = try #require(textView.attributedText)
-        let link = try #require(attributed.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+        let link = try #require(attributed.firstLink)
         guard case .sessionFile(let child) = body.linkRequest(for: link) else {
             Issue.record("Sandbox guest children must stay on session-raw, got \(String(describing: body.linkRequest(for: link)))")
             return
@@ -459,7 +459,7 @@ struct SessionTouchedFileRoutingTests {
         let body = try #require(timelineAllViews(in: controller.view).compactMap { $0 as? NativeFullScreenMarkdownBody }.first)
         let textView = try #require(timelineAllTextViews(in: body).first { timelineRenderedText(of: $0).contains("Child") })
         let attributed = try #require(textView.attributedText)
-        let link = try #require(attributed.attribute(.link, at: 0, effectiveRange: nil) as? URL)
+        let link = try #require(attributed.firstLink)
         guard case .resourceReference(let child) = body.linkRequest(for: link) else {
             Issue.record("Host-file children must be host-file references, got \(String(describing: body.linkRequest(for: link)))")
             return

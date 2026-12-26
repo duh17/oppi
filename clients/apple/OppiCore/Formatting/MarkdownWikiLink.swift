@@ -45,6 +45,10 @@ enum MarkdownWikiLinkRewriter {
         /// Inside a table cell or a heading, which draw as text and cannot host
         /// a picture or a player: an embed there is a link that opens it.
         var embedsAsLinks = false
+        /// Inside a link's own words, where a path is part of that link.
+        var isInLink = false
+        /// A person's message: its paths are links, and all else stays as typed.
+        var onlyPaths = false
     }
 
     static func rewrite(
@@ -63,6 +67,18 @@ enum MarkdownWikiLinkRewriter {
             linksHeadings: linksHeadings
         )
         return rewrite(blocks: blocks, context: context)
+    }
+
+    /// `blocks` with the paths in their code spans as links, and nothing else changed.
+    static func linkingPaths(
+        in blocks: [MarkdownBlock],
+        serverID: String?,
+        workspaceID: String?,
+        sessionID: String?
+    ) -> [MarkdownBlock] {
+        rewrite(blocks: blocks, context: RewriteContext(
+            serverID: serverID, workspaceID: workspaceID, sessionID: sessionID, sourceDirectory: nil, onlyPaths: true
+        ))
     }
 
     private struct ClassifiedWikiTarget {
@@ -199,6 +215,8 @@ enum MarkdownWikiLinkRewriter {
 
         for inline in inlines {
             switch inline {
+            case .text where context.onlyPaths, .link where context.onlyPaths, .image where context.onlyPaths:
+                result.append(inline)
             case .text(let text):
                 result.append(contentsOf: rewriteText(text, context: context))
             case .emphasis(let children):
@@ -210,8 +228,10 @@ enum MarkdownWikiLinkRewriter {
             case .styled(let style, let children):
                 result.append(.styled(style, rewrite(inlines: children, context: context)))
             case .link(let children, let destination):
+                var inLink = context
+                inLink.isInLink = true
                 result.append(contentsOf: rewriteMarkdownLink(
-                    children: rewrite(inlines: children, context: context),
+                    children: rewrite(inlines: children, context: inLink),
                     destination: destination,
                     context: context
                 ))
@@ -221,13 +241,61 @@ enum MarkdownWikiLinkRewriter {
                     source: source,
                     context: context
                 ))
-            case .code, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak, .html,
+            case .code(let code):
+                result.append(pathLink(code, context: context) ?? inline)
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak, .html,
                  .math:
                 result.append(inline)
             }
         }
 
         return result
+    }
+
+    private struct SpanKey: Hashable {
+        let code: String
+        let serverID: String?
+        let workspaceID: String?
+        let sessionID: String?
+        let sourceDirectory: String?
+    }
+
+    /// Where each code span leads, nil for one that is no path: a list being
+    /// streamed is built again whole at each tick.
+    private static let spans = LockedMemo<SpanKey, String?>(limit: 2_000)
+
+    /// A code span that is a path (`WrittenPath`) as a link that looks like it,
+    /// or nil. It reads its place as a wiki link does: from the root, and `./`
+    /// or `../` from the document's folder. Where no server and workspace are
+    /// known there is nothing to open, so it stays code.
+    private static func pathLink(_ code: String, context: RewriteContext) -> MarkdownInline? {
+        guard !context.isInLink, context.workspaceID?.isEmpty == false else { return nil }
+        let key = SpanKey(
+            code: code, serverID: context.serverID, workspaceID: context.workspaceID,
+            sessionID: context.sessionID, sourceDirectory: context.sourceDirectory
+        )
+        return spans.value(for: key) { pathDestination(code, context: context) }
+            .map { .link(children: [.code(code)], destination: $0) }
+    }
+
+    private static func pathDestination(_ code: String, context: RewriteContext) -> String? {
+        guard let written = WrittenPath(code) else { return nil }
+        // A Windows path keeps its spelling for its own server to read.
+        let place = contains("\\", in: written.path)
+            ? nil
+            : classifyWikiTarget(written.path, sourceDirectory: context.sourceDirectory)
+        // Normalizing drops the slash that says it is a folder.
+        let candidate = place.map { $0.path.hasSuffix("/") || !written.path.hasSuffix("/") ? $0.path : $0.path + "/" }
+        return ResourceReferenceURL.make(ResourceReference(
+            target: written.path,
+            sourceServerID: context.serverID,
+            workspaceID: context.workspaceID,
+            sourceSessionID: context.sessionID,
+            fileCandidatePath: candidate ?? written.path,
+            kind: place?.kind ?? .workspaceFile,
+            lineAnchor: written.lineAnchor,
+            isWrittenPath: true
+        ))?.absoluteString
     }
 
     private static func rewriteText(_ text: String, context: RewriteContext) -> [MarkdownInline] {

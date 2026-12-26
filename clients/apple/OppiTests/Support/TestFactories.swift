@@ -460,6 +460,27 @@ enum TestFixtures {
     }
 }
 
+extension AttributedString {
+    /// The words a reader sees written, without the icons before file names.
+    var words: String {
+        let text = NSAttributedString(self)
+        return text.words(in: NSRange(location: 0, length: text.length))
+    }
+}
+
+extension NSAttributedString {
+    /// The first link's address: a file's name follows its icon, which carries none.
+    var firstLink: URL? {
+        var found: URL?
+        enumerateAttribute(.link, in: NSRange(location: 0, length: length)) { value, _, stop in
+            guard let url = value as? URL else { return }
+            found = url
+            stop.pointee = true
+        }
+        return found
+    }
+}
+
 /// The cross-language contract fixtures under the repository's `protocol/`
 /// directory. `project.yml` copies that directory into the OppiTests bundle,
 /// so tests read the shipped files without computing a path from their own

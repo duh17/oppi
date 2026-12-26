@@ -4,10 +4,11 @@ Oppi opens files and tool output in native viewers: Markdown, code, diffs, termi
 
 ## File links
 
-Replies link to files with wiki links or Markdown links. Tap a link to open it; Back returns to the chat.
+A file or folder named in backticks is a link, in replies, in your own messages, and in Markdown files. So are wiki links and Markdown links. Tap a link to open it; Back returns to the chat.
 
 | Link | Opens |
 |---|---|
+| `` `src/app.ts` ``, `` `src/app.ts:12` ``, `` `docs/` ``, `` `~/notes/todo.md` `` | That file, at that line, or that folder. A name needs its extension, a folder its slash; `origin/main`, `@scope/name` and other code stay code |
 | `[[path/to/file]]`, `[[path\|label]]` | Workspace file (without extension: exact match, then `.md`, then folder) |
 | `[[Sources/App.swift#L12-L18]]` | File with those lines highlighted |
 | `[label](notes.md#setup)` | Markdown or Org file at that heading |
@@ -15,9 +16,9 @@ Replies link to files with wiki links or Markdown links. Tap a link to open it; 
 | `![[image.png]]`, `![alt](clip.mp4)`, `![[laps.csv]]` | Inline [embed](extensions/attachments.md#markdown-embeds): image, audio, video, 3D model, table, or map |
 | `![Simulator](stream:sim)`, `![[stream:sim]]` | Inline [live stream](live-streams.md#watch); `[Simulator](stream:sim)` links to it |
 
-- **Path resolution:** Wiki/Markdown links resolve from the workspace root, or from the current file when starting with `./` or `../`. Notes outside any workspace (host files) resolve relative paths from their own folder. A chart's `data.url` always resolves from the current file, so write sibling data files as `./data/x.csv` in both embeds and charts (`~/…` for files elsewhere).
+- **Path resolution:** Paths in backticks and wiki/Markdown links resolve from the workspace root, or from the current file when starting with `./` or `../`. Notes outside any workspace (host files) resolve relative paths from their own folder. A chart's `data.url` always resolves from the current file, so write sibling data files as `./data/x.csv` in both embeds and charts (`~/…` for files elsewhere).
 - Multiple matches open a chooser; a worktree missing a file falls back to the main checkout. Unsupported file types (`.zip`, `.docx`) open a card with **Share**, **Save to Files**, and **Quick Look**.
-- Turn on the [Mobile Output Guide](agents.md#what-an-agent-sees) to teach agents these links.
+- Turn on the [Mobile Output Guide](agents.md#what-an-agent-sees) to teach agents this.
 
 ### Who can read what
 

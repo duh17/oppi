@@ -10,4 +10,4 @@ TABLE
 @@@@ render
 TABLE
   hdr: <b>A</b>
-  row: <a>Alpha</a>
+  row: ◆ <a>Alpha</a>

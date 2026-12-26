@@ -722,6 +722,9 @@ final class AssistantMarkdownSegmentSource {
                let scaled = formula.scaled(by: scale) {
                 mutable.addAttribute(.attachment, value: scaled, range: range)
             }
+            if abs(scale - 1) > 0.001, let icon = (attributes[.attachment] as? FileIconAttachment)?.scaled(by: scale) {
+                mutable.addAttribute(.attachment, value: icon, range: range)
+            }
         }
 
         return AttributedString(mutable)

@@ -10,6 +10,7 @@ import {
   type Ctx,
   idOf,
   isChordError,
+  isFullPath,
   lastName,
   parentPath,
   pathBelow,
@@ -609,7 +610,8 @@ type ParsedCurrentQuery =
   | { readonly ok: true; readonly origin: "session"; readonly sessionId: string; readonly path: string }
   | { readonly ok: false; readonly response: HttpResponse };
 
-export function parseCurrentQuery(request: HttpRequest): ParsedCurrentQuery {
+/** `fullToo`: a session's file may have a full path, which stays as it is. */
+export function parseCurrentQuery(request: HttpRequest, fullToo = false): ParsedCurrentQuery {
   const params = request.query;
   for (const key of new Set(params.keys())) {
     if (key === "pageRoot") {
@@ -633,7 +635,8 @@ export function parseCurrentQuery(request: HttpRequest): ParsedCurrentQuery {
   if (origin !== "workspace" && origin !== "session") {
     return { ok: false, response: errorResponse(400, "Invalid origin") };
   }
-  const parsed = parseSafeRelativePath(rawPath, { allowEmpty: false });
+  const parsed =
+    fullToo && origin === "session" && isFullPath(rawPath) ? { ok: true as const, normalized: rawPath } : parseSafeRelativePath(rawPath, { allowEmpty: false });
   if (!parsed.ok) return { ok: false, response: errorResponse(parsed.status, parsed.error) };
 
   if (origin === "workspace") {
@@ -649,16 +652,21 @@ export function parseCurrentQuery(request: HttpRequest): ParsedCurrentQuery {
   return { ok: true, origin: "session", sessionId, path: parsed.normalized };
 }
 
+/** Opens a file outside a chat's folders, or refuses (`named.ts`). */
+type OpenOutside = (ctx: Ctx, chat: string, path: string, local: LocalMachine) => Promise<{ readonly opened: OpenedRoot; readonly lexicalPath: string; readonly info: RoamFileEntry }>;
+
 async function resolveCurrent(
   request: HttpRequest,
   ctx: Ctx,
   local: LocalMachine,
+  outside?: OpenOutside,
 ): Promise<
   | { readonly ok: true; readonly opened: OpenedRoot; readonly lexicalPath: string; readonly info: RoamFileEntry }
   | { readonly ok: false; readonly response: HttpResponse }
 > {
-  const parsed = parseCurrentQuery(request);
+  const parsed = parseCurrentQuery(request, outside !== undefined);
   if (!parsed.ok) return parsed;
+  if (outside && parsed.origin === "session" && isFullPath(parsed.path)) return { ok: true, ...(await outside(ctx, parsed.sessionId, parsed.path, local)) };
   const root =
     parsed.origin === "workspace"
       ? await resolveProjectRoot(ctx, parsed.workspaceId)
@@ -760,16 +768,17 @@ async function projectText(
   }
 }
 
-/** `GET` and `HEAD` `/files/current` for `origin=workspace` and `origin=session`. */
+/** `GET` and `HEAD` `/files/current` for `origin=workspace` and `origin=session`. `outside` opens a full path of a session's. */
 export async function currentFile(
   request: HttpRequest,
   port: number,
   ctx: Ctx,
   local: LocalMachine,
   limiter?: FileReadLimiter,
+  outside?: OpenOutside,
 ): Promise<HttpResponse> {
   try {
-    const resolved = await resolveCurrent(request, ctx, local);
+    const resolved = await resolveCurrent(request, ctx, local, outside);
     if (!resolved.ok) return resolved.response;
     const { opened, lexicalPath, info } = resolved;
     let releasedOpened = false;
@@ -806,7 +815,8 @@ export async function currentFile(
           if (!text?.bytes.length) letGo();
         }
       }
-      const start = text?.bytes ?? (info.size <= KEY_FILE_MAX ? await file.read(0, Math.min(info.size, KEY_START), ctx) : new Uint8Array(0));
+      // One outside the folders is opened before the answer begins: a computer that holds it back can still be named.
+      const start = text?.bytes ?? (info.size <= KEY_FILE_MAX || outside ? await file.read(0, Math.min(info.size, KEY_START), ctx) : new Uint8Array(0));
       if (holdsKey(start, info.size)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
       if (text === undefined) return file;
       releaseOpened();

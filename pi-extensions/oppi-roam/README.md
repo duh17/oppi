@@ -68,6 +68,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - `@` finds a project's files, less what Git ignores. A file you pick, or a path you type after `@`, goes as a real mention: the agent gets the file with your message. A project in your home folder itself, or above it, has no list.
 - Comments on a passage you select go with your message, as quotes with your words below them. The phone shows them as cards, also while the message waits, and has them back after Stop; Pi Roam's page shows them as text.
 - A project's files and a session's, on whichever computer the folder is. A project's texts (up to 1 MB) can be changed: [Changing files](#changing-files). Files that hold credentials are neither shown nor changed.
+- A file or folder named in backticks in a message (`src/app.ts:12`, `docs/`, `~/x.md`) [opens with a tap](#paths-in-messages), as on Pi Roam's own page.
 - What isn't somebody's words shows as a card: an answer that failed, with its provider's words, each try of it; a run that ended without one; an answered question with its answer; comments sent from a page.
 - What another session's agent or a subagent sends shows as in a chat of an Oppi server: a card with the sender's name, whether it is a message, a task or a report, and how that ended. A tap on the name opens the sender's chat, if you may see it. The name is the one the message was sent under.
 - What a plugin sends by itself has the same card, with the plugin's title below the name and an icon of its own, and opens nothing. The name is the one the message was sent under, unless the plugin says another (see "Name who your plugin's messages are from").
@@ -177,6 +178,14 @@ A save replaces the version you opened. If the file changed on the computer mean
 A saved text keeps its owner, its group and its rights: who may read and change it, and whether it runs. One whose owner or group can't be kept is refused. Access lists and extended attributes aren't kept. This plugin puts it in place on the computer itself, for people who have Use there. What it can't rule out: a program that changes the file in the instant between the plugin's last look and the swap loses its change. For a file you add that instant is longer, since Pi Roam writes the whole file to the disk in it.
 
 Links, files outside the project's folder and files on a computer that is switched off can't be changed either.
+
+## Paths in messages
+
+An app that knows `capabilities.namedPaths` makes a path in backticks a link, by its form alone and by the same rule as Pi Roam's page: `src/app.ts`, `docs/`, `plan.md`, `/full/path/plan.md:12` and `~/x.md`, never `origin/main`, `@scope/name` or a word. Nothing is asked until you tap one. Then the plugin looks as Pi Roam's page does: first the path itself, in the folder the chat works in, then what ends in it below that folder. One match opens, several are a choice, and a full path is never searched.
+
+**A file outside the chat's folder and its project's** opens only if a message in that chat names it in backticks. The plugin looks that up itself. A message you send counts too, so this does not protect against somebody who has your phone's sign-in. It then reads that one file as you, up to 100 MB, with the rules for credentials applied to the name in the message and to the place the file really is; outside a project they are stricter, so a `tokens.json` or `secrets.md` there stays closed. It never lists or searches a folder there and never changes a file there. All that no message names gets one answer, whether it is there or not. Where macOS asks on your computer before Pi may open a folder, the app says so after 8 seconds. A message is looked for in the last 2,000 entries of an open chat, not in an archived one. One over 16 KB isn't looked into.
+
+Two things differ from Pi Roam's page. A folder outside doesn't open. And a chat that works in your home folder itself finds only the path as written, for the reason `@` has no list there; `~/x.md` isn't searched for below your home folder either.
 
 ## What a project's agents get
 

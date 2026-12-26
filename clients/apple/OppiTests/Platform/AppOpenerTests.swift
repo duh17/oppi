@@ -2396,6 +2396,183 @@ struct AppOpenerTests {
         #expect(path == "zed.md")
     }
 
+    // MARK: - Paths in code spans
+
+    /// A server that says what a path names (`capabilities.namedPaths`) is asked once at the tap, with the path as
+    /// written and its chat, and what it answers opens: a file at its line, a folder in the File Browser.
+    @Test func aPathOpensAsTheFileOrFolderTheServerSaysItNames() async throws {
+        let harness = await namedPathHarness([
+            "install.md": #"{"matches":[{"origin":"session","path":"docs/install.md","kind":"file"}]}"#,
+            "docs/": #"{"matches":[{"origin":"workspace","path":"docs","kind":"directory"}]}"#,
+            "/Users/ann/notes/plan.md": #"{"matches":[{"origin":"session","path":"/Users/ann/notes/plan.md","kind":"file"}]}"#,
+            "../other/": #"{"matches":[{"origin":"session","path":"../other","kind":"directory"}]}"#,
+        ])
+        harness.opener.follow(.resourceReference(try pathReference("install.md:12")))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.last == .linkedFile(.sessionFile(
+            serverId: "server-a", workspaceId: "w1", sessionId: "chat", path: "docs/install.md",
+            lineAnchor: SourceLineAnchor(startLine: 12, endLine: 12), headingAnchor: nil, sourceSessionId: "chat"
+        )))
+        #expect(harness.namedPathRequests.withLock { $0 } == ["path=install.md&sessionId=chat"])
+
+        harness.opener.follow(.resourceReference(try pathReference("docs/")))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.last
+            == .fileBrowser(FileBrowserNavTarget(serverId: "server-a", workspaceId: "w1", path: "docs/")))
+
+        // One outside the folders, which a message names: the chat's own read of it.
+        harness.opener.follow(.resourceReference(try pathReference("/Users/ann/notes/plan.md")))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.last == .linkedFile(.sessionFile(
+            serverId: "server-a", workspaceId: "w1", sessionId: "chat", path: "/Users/ann/notes/plan.md",
+            lineAnchor: nil, headingAnchor: nil, sourceSessionId: "chat"
+        )))
+        #expect(harness.contentsRequests.withLock { $0 } == [], "no folder is listed for it")
+        #expect(harness.connection("server-a").extensionToast == nil)
+    }
+
+    /// Several matches come up as the choice a wiki link has, each by its whole path.
+    @Test func aPathThatEndsSeveralAsksWhich() async throws {
+        let harness = await namedPathHarness([
+            "a.md": #"{"matches":[{"origin":"session","path":"web/a.md","kind":"file"},{"origin":"session","path":"docs/a.md","kind":"file"},{"origin":"session","path":"a.md","kind":"directory"}]}"#,
+        ])
+        harness.opener.follow(.resourceReference(try pathReference("a.md")))
+        await harness.settle()
+        let choice = try #require(harness.opener.pendingResourceReferenceChoice)
+        #expect(choice.matches.map(\.choiceLabel).sorted() == ["a.md/", "docs/a.md", "web/a.md"])
+        harness.opener.startOpeningResourceReferenceMatch(try #require(choice.matches.first { $0.choiceLabel == "web/a.md" }))
+        await harness.settle()
+        #expect(harness.openedSessionFilePath == "web/a.md")
+    }
+
+    /// Nothing there, something the server won't open, and a server that doesn't answer each say so in a few words, and
+    /// keep nothing: the next tap asks again.
+    @Test func aPathThatNamesNothingSaysSoAndIsAskedAgain() async throws {
+        let harness = await namedPathHarness([
+            "plan.md": #"{"matches":[]}"#,
+            "/etc/hosts": #"{"matches":[],"outside":true}"#,
+        ])
+        harness.refusedListings.withLock { $0 = ["/workspaces/w1/named-path?path=.env": "This file holds credentials, so it isn't shown here."] }
+        let connection = harness.connection("server-a")
+        for (written, words) in [
+            ("plan.md", "plan.md was not found"),
+            ("/etc/hosts", "On your computer, outside this chat\u{2019}s folders: /etc/hosts"),
+            (".env", "This file holds credentials, so it isn't shown here."),
+            ("other.md", "Could not look for other.md right now"),
+        ] {
+            connection.extensionToast = nil
+            harness.opener.follow(.resourceReference(try pathReference(written)))
+            await harness.settle()
+            #expect(connection.extensionToast == words)
+        }
+        #expect(harness.navigation.workspaceStackRouteElements.isEmpty)
+
+        harness.listings.withLock { $0["/workspaces/w1/named-path?path=plan.md"] = #"{"matches":[{"origin":"session","path":"plan.md","kind":"file"}]}"# }
+        harness.opener.follow(.resourceReference(try pathReference("plan.md")))
+        await harness.settle()
+        #expect(harness.openedSessionFilePath == "plan.md")
+    }
+
+    /// A document opened from a chat reads its files through the session. A pane and a tap still open what the server says.
+    @Test func aPaneOpensWhatTheTapDoes() async throws {
+        let harness = await namedPathHarness([
+            "install.md": #"{"matches":[{"origin":"session","path":"docs/install.md","kind":"file"}]}"#,
+            "docs/": #"{"matches":[{"origin":"session","path":"docs","kind":"directory"}]}"#,
+        ])
+        let file = try pathReference("install.md")
+        let expected = WorkspaceLinkedFileNavTarget.sessionFile(
+            serverId: "server-a", workspaceId: "w1", sessionId: "chat", path: "docs/install.md",
+            lineAnchor: nil, headingAnchor: nil, sourceSessionId: "chat"
+        )
+        for request in [AppOpenRequest.sessionFile(file), .resourceReference(file)] {
+            #expect(await harness.opener.paneContent(for: request)?.route == PaneOpenContent(file: expected).route)
+            harness.opener.follow(request)
+            await harness.settle()
+            #expect(harness.navigation.workspaceStackRouteElements.last == .linkedFile(expected))
+        }
+        let folder = await harness.opener.paneContent(for: .sessionFile(try pathReference("docs/")))
+        #expect(folder?.route == PaneOpenContent(
+            folder: FileBrowserNavTarget(serverId: "server-a", scope: .session(workspaceId: "w1", sessionId: "chat"), path: "docs/")
+        ).route)
+    }
+
+    /// The lock of the project holds for a file and a folder a path names, as for a wiki link's.
+    @Test(arguments: ["file", "directory"])
+    func aPathInALockedProjectAsksFirst(kind: String) async throws {
+        let harness = await namedPathHarness(
+            ["docs/a.md": #"{"matches":[{"origin":"workspace","path":"docs/a.md","kind":"\#(kind)"}]}"#],
+            authOutcomes: [.cancelled, .success]
+        )
+        harness.scopedLock.lock(.workspace(serverId: "server-a", workspaceId: "w1"))
+        let reference = try pathReference("docs/a.md")
+        harness.opener.follow(.resourceReference(reference))
+        await harness.settle()
+        #expect(harness.authenticator.prompts == 1)
+        #expect(harness.navigation.workspaceStackRouteElements.isEmpty)
+        harness.opener.follow(.resourceReference(reference))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.count == 1)
+    }
+
+    /// A server without that capability, as an Oppi server: the lookups a wiki link has, by the path alone.
+    @Test func aPathOnAnOppiServerIsLookedUpAsAWikiLinkIs() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        harness.listings.withLock {
+            $0 = [
+                "/workspaces/w1/contents/.internal": contentsListing([("plan.md", "file")]),
+                "/workspaces/w1/contents": contentsListing([("docs", "directory"), (".gitignore.md", "file")]),
+                "/workspaces/w1/contents/docs": contentsListing([("a.md", "file")]),
+            ]
+        }
+        harness.opener.follow(.resourceReference(try pathReference(".internal/plan.md", session: nil)))
+        await harness.settle()
+        #expect(harness.openedWorkspaceFilePath == ".internal/plan.md")
+        harness.opener.follow(.resourceReference(try pathReference("docs/", session: nil)))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.last
+            == .fileBrowser(FileBrowserNavTarget(serverId: "server-a", workspaceId: "w1", path: "docs/")))
+        // No note's name: `.gitignore` is never `.gitignore.md`.
+        harness.opener.follow(.resourceReference(try pathReference(".gitignore", session: nil)))
+        await harness.settle()
+        #expect(harness.connection("server-a").extensionToast == ".gitignore was not found")
+        #expect(harness.namedPathRequests.withLock { $0 } == [])
+    }
+
+    private func namedPathHarness(
+        _ answers: [String: String],
+        authOutcomes: [DeviceOwnerAuthentication.Outcome] = [.success]
+    ) async -> OpenerHarness {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")], authOutcomes: authOutcomes)
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        harness.connection("server-a").serverCapabilities = ServerInfo.Capabilities(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1),
+            namedPaths: .init(version: 1)
+        )
+        harness.listings.withLock {
+            for (path, answer) in answers { $0["/workspaces/w1/named-path?path=\(path)"] = answer }
+        }
+        return harness
+    }
+
+    /// The request a code span's link makes in chat `session`.
+    private func pathReference(_ written: String, session: String? = "chat") throws -> ResourceReference {
+        let blocks = MarkdownWikiLinkRewriter.rewrite(
+            blocks: [.paragraph([.code(written)])],
+            serverID: "server-a", workspaceID: "w1", sessionID: session, sourceDirectory: nil
+        )
+        guard case .paragraph(let inlines)? = blocks.first, case .link(_, let destination?)? = inlines.first,
+              let url = URL(string: destination),
+              case .resourceReference(let reference)? = MarkdownLinkInteractionSupport.classify(
+                  url, serverID: "server-a", workspaceID: "w1", sessionID: session
+              ) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return reference
+    }
+
     @Test func webLinkAndSystemLinkNeverWaitForLaunch() async throws {
         let harness = await OpenerHarness(servers: [], launch: false)
         let web = try #require(URL(string: "https://example.com/docs"))
@@ -2607,7 +2784,7 @@ private final class OpenerHarness {
     nonisolated static func listingKey(_ url: URL?) -> String {
         guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return "" }
         var key = ""
-        for name in ["worktreeId", "after"] {
+        for name in ["worktreeId", "after", "path"] {
             guard let value = items.first(where: { $0.name == name })?.value else { continue }
             key += (key.isEmpty ? "?" : "&") + "\(name)=\(value)"
         }
@@ -2636,6 +2813,10 @@ private final class OpenerHarness {
     /// Listing keys the server answers as a folder it does not have (a 404), as
     /// a checkout without a git-ignored path does: `<path>?worktreeId=<id>`.
     let missingListings = OSAllocatedUnfairLock(initialState: Set<String>())
+    /// Listing keys the server refuses (a 403), and its words.
+    let refusedListings = OSAllocatedUnfairLock(initialState: [String: String]())
+    /// The query of every path the opener asked the server about.
+    let namedPathRequests = OSAllocatedUnfairLock(initialState: [String]())
     /// Every `/contents` request the fixture's network could not answer, by
     /// path and key: a test's failure message says which lookups missed.
     let contentsRequests = OSAllocatedUnfairLock(initialState: [String]())
@@ -2706,6 +2887,8 @@ private final class OpenerHarness {
         let listings = listings
         let missingListings = missingListings
         let contentsRequests = contentsRequests
+        let refusedListings = refusedListings
+        let namedPathRequests = namedPathRequests
         networkRoutes = TestURLProtocol.routeScope { request in
             // A listing is keyed `<path>?worktreeId=<id>&after=<cursor>`, so a
             // worktree and the main checkout answer separately.
@@ -2718,6 +2901,12 @@ private final class OpenerHarness {
                     json: #"{"error":"Directory not found"}"#,
                     for: request
                 )
+            }
+            if path.hasSuffix("/named-path") {
+                namedPathRequests.withLock { $0.append(request.url?.query(percentEncoded: false) ?? "") }
+            }
+            if let reason = refusedListings.withLock({ $0[key] }) {
+                return try mockJSONResponse(status: 403, json: #"{"error":"\#(reason)"}"#, for: request)
             }
             if let json = listings.withLock({ $0[key] }) {
                 return try mockJSONResponse(json: json, for: request)
@@ -2801,6 +2990,13 @@ private final class OpenerHarness {
             if case .session(let target) = $0 { return target.sessionId }
             return nil
         }
+    }
+
+    /// The file a chat's own read shows last.
+    var openedSessionFilePath: String? {
+        guard case .linkedFile(let file)? = navigation.workspaceStackRouteElements.last,
+              case .sessionFile(let path, _, _) = file.kind else { return nil }
+        return path
     }
 
     /// The workspace file the last opened route shows, when it shows one.

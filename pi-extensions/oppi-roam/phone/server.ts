@@ -63,6 +63,7 @@ import { chooseIcon, pictureOf } from "./icons.ts";
 import { FROM, type Gate, isItemAddress, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
+import { namedPath, readNamed } from "./named.ts";
 import { type News, newDevicesEntry } from "./new-devices.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
@@ -864,6 +865,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               // Beside `surfaces.git: false`: an app that doesn't name the chat it asks for would show another folder's Git.
               sessionGit: { version: 1 },
               askAnswers: { version: 1 },
+              namedPaths: { version: 1 },
               ...(others.value.features.has("agents") ? { readOnlyAgents: { version: 1 } } : {}),
               ...entries.capability,
               ...capabilities.value,
@@ -950,12 +952,17 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", "/workspaces/:workspace/contents/*")]: route(async (request, ctx) =>
           (await askedFolder(request, { local: localMachine(), port: port() }, ctx)) ?? listContents(request, ctx, placeIn(request), localMachine()),
         ),
+        [at("GET", "/workspaces/:workspace/named-path")]: route((request, ctx) => namedPath(request, ctx, placeIn(request), localMachine())),
         [at("GET", "/workspaces/:workspace/paths")]: route((request, ctx) => filePaths(request, ctx, placeIn(request), computers)),
         [at("GET", "/files/current")]: route(async (request, ctx) =>
-          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
+          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ??
+          (await readNamed(request, port(), ctx, localMachine(), fileReads)) ??
+          currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
         [at("HEAD", "/files/current")]: route(async (request, ctx) =>
-          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ?? currentFile(request, port(), ctx, localMachine(), fileReads),
+          (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ??
+          (await readNamed(request, port(), ctx, localMachine(), fileReads)) ??
+          currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
         [at("PUT", "/files/current")]: route((request, ctx) => saveText(request, ctx, computers)),
         [at("POST", "/workspaces/:workspace/attachments")]: route((request, ctx) => prepareAdd(request, ctx, placeIn(request), localMachine())),

@@ -1486,11 +1486,7 @@ struct AssistantTimelineRowContentViewTests {
             )
         ))
         let textView = try #require(timelineFirstTextView(in: markdownView))
-        let url = try #require(textView.attributedText.attribute(
-            .link,
-            at: 4,
-            effectiveRange: nil
-        ) as? URL)
+        let url = try #require(textView.attributedText.firstLink)
         let reference = try #require(ResourceReferenceURL.parse(url))
 
         #expect(reference.workspaceID == nil)
@@ -1513,11 +1509,7 @@ struct AssistantTimelineRowContentViewTests {
             )
         ))
         let textView = try #require(timelineFirstTextView(in: markdownView))
-        let url = try #require(textView.attributedText.attribute(
-            .link,
-            at: 5,
-            effectiveRange: nil
-        ) as? URL)
+        let url = try #require(textView.attributedText.firstLink)
         let reference = try #require(ResourceReferenceURL.parse(url))
 
         #expect(reference.kind == .hostFile)

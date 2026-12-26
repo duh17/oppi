@@ -1,7 +1,7 @@
 // Which files hold credentials: Oppi's rule, by a file's path and by what a private key starts with. A session's worker
 // loads this too, so it takes the rule alone, not all of `core/oppi.js`.
 
-export { isCredentialPath, type ProtectedRoots } from "../core/credentials.js";
+export { hasHomeCredentialName, isCredentialPath, type ProtectedRoots } from "../core/credentials.js";
 
 /** A private key under any name says so in its first line. Key files are small: only those are looked into. */
 export const PRIVATE_KEY = /^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;

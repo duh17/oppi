@@ -39,6 +39,53 @@ describe("isCredentialPath", () => {
     expect(isCredentialPath(`${macHome}/.config/oppi/worktrees/ws1/wt/.env`, roots)).toBe(true);
   });
 
+  it("knows a macOS home by the other names of its root folder, on either side", () => {
+    const roots: ProtectedRoots = {
+      home: macHome,
+      dataDir: "/Users/alex/oppi-data",
+      agentDir: "/Users/alex/agent",
+      credentialDirs: ["/Users/alex/roam-state"],
+      roamDataDirs: ["/Users/alex/roam-data"],
+    };
+    const secrets = [
+      "/Users/alex/.config/gh/hosts.yml",
+      "/Users/alex/.config/gcloud/credentials.db",
+      "/Users/alex/.config/oppi/config.json",
+      "/Users/alex/Library/Application Support/Pi/pis/default/server.db",
+      "/Users/alex/oppi-data/config.json",
+      "/Users/alex/agent/models.json",
+      "/Users/alex/roam-state/log",
+      "/Users/alex/roam-data/pis/x",
+    ];
+    for (const alias of [
+      "/System/Volumes/Data",
+      "/system/VOLUMES/data",
+      "/.nofollow",
+      "/.NoFollow",
+      "/.nofollow/System/Volumes/Data",
+      "/System/Volumes/Data/.nofollow/System/Volumes/Data",
+      "/System/Volumes/Preboot/../Data",
+      "//System//Volumes/Data",
+    ]) {
+      for (const secret of secrets) {
+        expect(isCredentialPath(alias + secret, roots), alias + secret).toBe(true);
+      }
+      expect(isCredentialPath(`${alias}/Users/alex/notes.md`, roots), alias).toBe(false);
+      expect(
+        isCredentialPath(secrets[0]!, { ...remoteRoots(alias + macHome) }),
+        `home ${alias}`,
+      ).toBe(true);
+    }
+    // Only as whole names, and only at the root.
+    for (const other of [
+      "/System/Volumes/Database/Users/alex/.config/gh/hosts.yml",
+      "/.nofollows/Users/alex/.config/gh/hosts.yml",
+      "/mnt/System/Volumes/Data/Users/alex/.config/gh/hosts.yml",
+    ]) {
+      expect(isCredentialPath(other, roots), other).toBe(false);
+    }
+  });
+
   it("protects Pi's and Pi Roam's config folder secrets across machines while keeping ordinary config readable", () => {
     for (const home of [macHome, linuxHome]) {
       const roots = remoteRoots(home);

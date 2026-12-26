@@ -398,6 +398,9 @@ describe("Pi Roam files browsing", () => {
     assert.equal(surfaces.hostFiles, false);
     assert.equal(surfaces.git, false);
     assert.equal(info.capabilities.fileEditOrigins, undefined);
+    assert.deepEqual(info.capabilities.namedPaths, { version: 1 });
+    const named = (path: string) => phoneFetch(`/workspaces/${projectId}/named-path?path=${encodeURIComponent(path)}`).then((answer) => answer.json());
+    assert.deepEqual(await named("nested.md"), { matches: [{ origin: "workspace", path: "sub/nested.md", kind: "file" }] });
   });
 
   it("refuses host files (/host/contents and origin=host)", async () => {

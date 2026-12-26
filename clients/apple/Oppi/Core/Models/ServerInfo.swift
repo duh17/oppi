@@ -261,6 +261,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Git by the folder each session works in: a chat names itself in every Git request it makes
         /// (`ServerConnection.gitSession`). Such a host pushes no `git_status`.
         var sessionGit: CapabilityVersion? = nil
+        /// The server says what a path written in a chat names (`NamedPathAnswer`).
+        var namedPaths: CapabilityVersion? = nil
         /// Each workspace keeps what its new sessions start with, answered by `GET /models?place=`. v2:
         /// it names what they really get, and a thinking level only where one is set.
         var sessionDefaults: CapabilityVersion? = nil

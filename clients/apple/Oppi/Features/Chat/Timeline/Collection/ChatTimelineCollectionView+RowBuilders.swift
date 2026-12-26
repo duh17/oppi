@@ -230,7 +230,8 @@ extension ChatTimelineController {
             chromeStyle: chromeStyle,
             iconAssetCache: iconAssetCache,
             agentMessage: agentMessage,
-            askRecap: askAnswerRecap(itemID: itemID)
+            askRecap: askAnswerRecap(itemID: itemID),
+            origin: MarkdownResourceAccess.Identity(serverID: serverId, workspaceID: workspaceId, sessionID: sessionId)
         )
     }
 

@@ -280,7 +280,9 @@ final class AppRootViewController: UIViewController {
         guard let choice else { return }
         let alert = UIAlertController(
             title: String(localized: "Choose a resource"),
-            message: String(localized: "[[\(choice.reference.target)]] matches more than one resource."),
+            message: choice.reference.isWrittenPath
+                ? String(localized: "\(choice.reference.target) is the end of more than one path.")
+                : String(localized: "[[\(choice.reference.target)]] matches more than one resource."),
             preferredStyle: .actionSheet
         )
         for match in choice.matches {

@@ -630,7 +630,7 @@ struct SessionContentAccessTests {
             timelineAllTextViews(in: body).first { timelineRenderedText(of: $0).contains("Child") }
         )
         let link = try #require(
-            textView.attributedText?.attribute(.link, at: 0, effectiveRange: nil) as? URL
+            textView.attributedText?.firstLink
         )
         let action = body.linkRequest(for: link)
 

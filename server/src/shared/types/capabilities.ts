@@ -97,6 +97,20 @@ export interface SessionGitCapability {
 }
 
 /**
+ * The host says what a path written in a chat names (`capabilities.namedPaths`), when a person taps one:
+ * `GET /workspaces/{id}/named-path?path=<as written, without its line>&sessionId=<chat>` answers
+ * `{ matches: [{ origin: "session" | "workspace", path, kind: "file" | "directory" }], outside?, partial? }`: one is what
+ * it names, several are a choice, none a miss. `path` is below the origin's folder; a file outside both folders that a
+ * message of the chat names has its full path, and `GET /files/current?origin=session` reads it, that file alone.
+ * `outside`: it is on the computer, and isn't opened here. `partial`: the search was cut short. Without `sessionId` the
+ * path is read in the project's folder. Oppi servers have none.
+ * @public
+ */
+export interface NamedPathsCapability {
+  version: 1;
+}
+
+/**
  * `GET|POST|PUT /pins` and the `pins_changed` app event. An Oppi server says v3 and leaves `targets` out: it pins
  * every pane route `types/pins.ts` names. A host that pins only some kinds says `version: 0` and names them, so an
  * app that doesn't read `targets` offers no Pin instead of one that is refused. A `session` there is one without

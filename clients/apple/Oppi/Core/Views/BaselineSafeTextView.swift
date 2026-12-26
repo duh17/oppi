@@ -81,6 +81,7 @@ final class BaselineSafeTextView: UITextView, ReviewCommentSourceLineRangeResolv
             UIPasteboard.general.string = text
             return
         }
+        guard !copiesWithoutFileIcons() else { return }
         super.copy(sender)
     }
 
@@ -262,8 +263,10 @@ final class BaselineSafeTextView: UITextView, ReviewCommentSourceLineRangeResolv
     /// spoken text. Speak each attachment's own label where it sits instead.
     override var accessibilityLabel: String? {
         get {
-            guard let text = attributedText, text.length > 0,
-                  text.containsAttachments(in: NSRange(location: 0, length: text.length)) else {
+            guard let shown = attributedText else { return super.accessibilityLabel }
+            // A file's icon is decoration, and the sentence around it stays one.
+            let text = shown.removingFileIcons() ?? shown
+            guard text.length > 0, text.containsAttachments(in: NSRange(location: 0, length: text.length)) else {
                 return super.accessibilityLabel
             }
             var pieces: [String] = []

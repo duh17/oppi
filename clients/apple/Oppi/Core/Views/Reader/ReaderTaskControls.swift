@@ -442,8 +442,10 @@ extension BaselineSafeTextView {
     /// the words around it.
     private func spokenLabel(of range: NSRange) -> String? {
         var pieces: [String] = []
-        let text = textStorage
-        text.enumerateAttribute(.attachment, in: range, options: .longestEffectiveRangeNotRequired) { value, run, _ in
+        let line = textStorage.attributedSubstring(from: range)
+        let text = line.removingFileIcons() ?? line
+        let whole = NSRange(location: 0, length: text.length)
+        text.enumerateAttribute(.attachment, in: whole, options: .longestEffectiveRangeNotRequired) { value, run, _ in
             // A fold's state is the heading's value, not words of its line.
             if let control = (value as? ReaderTaskControlAttachment)?.control, control.isFold { return }
             let piece = (value as? NSTextAttachment).map { $0.accessibilityLabel ?? "" }

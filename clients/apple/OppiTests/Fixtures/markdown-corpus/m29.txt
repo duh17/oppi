@@ -10,4 +10,4 @@ TABLE
 @@@@ render
 TABLE
   hdr: <b>Clip</b> ‖ <b>Pic</b>
-  row: ◆ <a>clips/a.mp4</a> ‖ ◆ <a>alt</a>
+  row: ◆ <a>clips/a.mp4</a> ‖ ◆ <a>alt</a>

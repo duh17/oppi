@@ -55,9 +55,13 @@ struct FileIcon: Equatable, Sendable {
         return symbol.withTintColor(color, renderingMode: .alwaysOriginal)
     }
 
+    static let folder = Self(symbolName: "folder.fill", tint: .blue)
+
     /// Resolve icon for a file path. Checks well-known filenames first,
-    /// then extension, then falls back to a generic doc icon.
+    /// then extension, then falls back to a generic doc icon. A path with a
+    /// slash at its end, and `~`, is a folder's.
     static func forPath(_ path: String) -> Self {
+        if path.hasSuffix("/") || path == "~" { return folder }
         let filename = (path as NSString).lastPathComponent.lowercased()
         let ext = (path as NSString).pathExtension.lowercased()
 

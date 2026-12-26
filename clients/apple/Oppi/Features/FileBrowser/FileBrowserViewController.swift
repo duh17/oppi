@@ -1533,7 +1533,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                 FileBrowserRowStyle.configureTreeRow(
                     cell,
                     palette: palette,
-                    image: FileBrowserRowStyle.treeSymbol("folder.fill"),
+                    image: FileBrowserRowStyle.treeSymbol(FileIcon.folder.symbolName),
                     tint: palette.ui.blue,
                     title: NSAttributedString(
                         string: name,
@@ -1548,7 +1548,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                 )
             } else {
                 var content = UIListContentConfiguration.cell()
-                content.image = UIImage(systemName: "folder.fill")
+                content.image = UIImage(systemName: FileIcon.folder.symbolName)
                 content.imageProperties.tintColor = palette.ui.blue
                 content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
                 content.text = name

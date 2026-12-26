@@ -163,6 +163,19 @@ extension APIClient {
         )
     }
 
+    /// What `path`, as written in chat `sessionId` (without: in a document of the workspace), names on the server
+    /// (`capabilities.namedPaths`).
+    func namedPath(_ path: String, workspaceId: String, sessionId: String?) async throws -> NamedPathAnswer {
+        try await get(
+            url: makeURL(
+                pathSegments: ["workspaces", workspaceId, "named-path"],
+                queryItems: [URLQueryItem(name: "path", value: path)]
+                    + (sessionId.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "sessionId", value: $0)] } ?? [])
+            ),
+            as: NamedPathAnswer.self
+        )
+    }
+
     /// List entries in the connected server's home directory, one page at a
     /// time like `listWorkspaceDirectory`.
     ///

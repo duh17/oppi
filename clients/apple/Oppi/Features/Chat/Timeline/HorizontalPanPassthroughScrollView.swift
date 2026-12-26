@@ -111,6 +111,11 @@ final class HorizontalPanPassthroughScrollView: UIScrollView {
 /// scrolling is disabled, which prevents the outer chat timeline from entering
 /// a user-drag state and can trigger detached-anchor snap-back.
 final class VerticalPanPassthroughTextView: UITextView {
+    override func copy(_ sender: Any?) {
+        guard !copiesWithoutFileIcons() else { return }
+        super.copy(sender)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
 

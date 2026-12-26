@@ -367,13 +367,11 @@ enum ReviewCommentSelectionTextViewSupport {
             return nil
         }
 
-        let fullText = textView.attributedText?.string ?? textView.text ?? ""
-        let nsText = fullText as NSString
-        guard NSMaxRange(range) <= nsText.length else {
+        guard let fullText = textView.attributedText, NSMaxRange(range) <= fullText.length else {
             return nil
         }
 
-        let selected = nsText.substring(with: range)
+        let selected = fullText.words(in: range)
         let normalized = ReviewCommentSelectionTextFormatter.normalizedSelectedText(selected)
         return normalized.isEmpty ? nil : normalized
     }

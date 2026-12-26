@@ -10,4 +10,4 @@ TABLE
 @@@@ render
 TABLE
   hdr: <b>File</b> ‖ <b>Note</b>
-  row: <a>Alpha</a> ‖ ◆ <a>img/pic.png</a>
+  row: ◆ <a>Alpha</a> ‖ ◆ <a>img/pic.png</a>

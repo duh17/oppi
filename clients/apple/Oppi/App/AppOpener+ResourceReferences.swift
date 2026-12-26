@@ -125,6 +125,9 @@ extension AppOpener {
         _ reference: ResourceReference,
         generation: UInt64
     ) async -> AppOpenOutcome {
+        if asksServer(what: reference) {
+            return await handleResourceReference(reference, generation: generation)
+        }
         guard let target = Self.sessionFileTarget(for: reference) else {
             toast("Could not open this session file")
             return .finished
@@ -181,6 +184,10 @@ extension AppOpener {
             sessionMatches: sessionMatches,
             fileLookup: fileLookup
         ) {
+        case .refused(let reason):
+            toast(reason)
+        case .unavailable where reference.isWrittenPath:
+            toast(String(localized: "Could not look for \(reference.target) right now"))
         case .unavailable:
             toast("Could not resolve [[\(reference.target)]] right now")
         case .authorizationFailed:
@@ -192,7 +199,9 @@ extension AppOpener {
                 return await openFolder(folder, generation: generation)
             }
             guard isCurrent(generation) else { return .finished }
-            toast("Could not resolve [[\(target)]]")
+            toast(reference.isWrittenPath
+                ? String(localized: "\(target) was not found")
+                : "Could not resolve [[\(target)]]")
         case .resolution(.resolved(let match)):
             return await openResourceReferenceMatch(
                 match,
@@ -231,6 +240,9 @@ extension AppOpener {
     func currentFileMatches(
         for reference: ResourceReference
     ) async throws -> ResourceReferenceFileLookup {
+        if let connection = sourceConnection(of: reference), connection.names(reference) {
+            return try await namedFileMatches(for: reference, on: connection)
+        }
         switch ResourceReferenceFileLookupPolicy.kind(for: reference) {
         case .hostFile:
             return await currentHostFileMatches(for: reference)
@@ -239,10 +251,49 @@ extension AppOpener {
         }
     }
 
+    /// What the source server says the path names, folders too (`ServerConnection.names`): asked at each tap, kept nowhere.
+    private func namedFileMatches(
+        for reference: ResourceReference,
+        on connection: ServerConnection
+    ) async throws -> ResourceReferenceFileLookup {
+        guard let serverID = reference.sourceServerID, let workspaceID = reference.workspaceID,
+              let api = connection.apiClient else { return .unavailable }
+        do {
+            for path in reference.candidatePaths {
+                let answer = try await api.namedPath(path, workspaceId: workspaceID, sessionId: reference.sourceSessionID)
+                try Task.checkCancellation()
+                if answer.outside == true {
+                    return .refused(String(localized: "On your computer, outside this chat\u{2019}s folders: \(reference.target)"))
+                }
+                guard !answer.matches.isEmpty else { continue }
+                return .complete(answer.matches.map { match in
+                    .workspaceFile(WorkspaceFileResourceReference(
+                        serverID: serverID,
+                        workspaceID: workspaceID,
+                        worktreeID: nil,
+                        path: match.path,
+                        workspaceName: connection.heldPlaceTree?.value?[workspaceID]?.title ?? "",
+                        serverName: resourceReferenceServerName(serverID),
+                        sessionID: match.origin == .session ? reference.sourceSessionID : nil,
+                        found: match.kind
+                    ))
+                })
+            }
+            return .complete([])
+        } catch let APIError.server(status, message) where status == 403 || status == 503 {
+            return .refused(message)
+        } catch let APIError.codedServer(status, message, _) where status == 403 || status == 503 {
+            return .refused(message)
+        } catch {
+            try Task.checkCancellation()
+            return .unavailable
+        }
+    }
+
     func currentHostFileMatches(
         for reference: ResourceReference
     ) async -> ResourceReferenceFileLookup {
-        guard let fileCandidatePath = reference.fileCandidatePath else {
+        guard reference.fileCandidatePath != nil else {
             return .notApplicable
         }
 
@@ -261,7 +312,7 @@ extension AppOpener {
         for scope in scopes {
             guard scope.connection.offersHostFiles else { continue }
             guard let apiClient = scope.connection.apiClient else { return .unavailable }
-            for candidatePath in WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath) {
+            for candidatePath in reference.candidatePaths {
                 do {
                     let resolvedPath = try await apiClient.resolveHostFile(path: candidatePath)
                     try Task.checkCancellation()
@@ -292,7 +343,7 @@ extension AppOpener {
     ) async throws -> ResourceReferenceFileLookup {
         guard reference.kind == .workspaceFile,
               let workspaceID = reference.workspaceID,
-              let fileCandidatePath = reference.fileCandidatePath else {
+              reference.fileCandidatePath != nil else {
             return .notApplicable
         }
 
@@ -331,7 +382,7 @@ extension AppOpener {
             // On a server with places (Pi Roam), resolve relative chat links against
             // the session's own folder (which may differ from the project's).
             if scope.connection.hasPlaces, let sourceSessionID = reference.sourceSessionID, !sourceSessionID.isEmpty {
-                let candidates = WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
+                let candidates = reference.candidatePaths
                 let outcome = try await exactFileListingResult(
                     candidates,
                     workspaceID: workspaceID,
@@ -374,7 +425,7 @@ extension AppOpener {
             )
             // An extensionless target is tried as the file, then as its `.md`
             // note, in one listing of the folder that holds both.
-            let candidates = WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
+            let candidates = reference.candidatePaths
 
             var outcome = try await exactFileListingResult(
                 candidates,
@@ -515,6 +566,9 @@ extension AppOpener {
                 generation: generation
             )
 
+        case .workspaceFile(let file) where file.found == .directory:
+            return await openFolder(Self.folderTarget(file), generation: generation)
+
         case .workspaceFile(let file):
             guard let connection = coordinator.connection(for: file.serverID),
                   connection.hasPlaces || connection.workspaceStore.workspaces.contains(where: { $0.id == file.workspaceID }) else {
@@ -559,6 +613,17 @@ extension AppOpener {
             }
             return .finished
         }
+    }
+
+    /// The folder a server found (`WorkspaceFileResourceReference.found`).
+    nonisolated static func folderTarget(_ file: WorkspaceFileResourceReference) -> FileBrowserNavTarget {
+        let path = file.path.isEmpty ? "" : file.path + "/"
+        if let sessionID = file.sessionID {
+            return FileBrowserNavTarget(
+                serverId: file.serverID, scope: .session(workspaceId: file.workspaceID, sessionId: sessionID), path: path
+            )
+        }
+        return FileBrowserNavTarget(serverId: file.serverID, workspaceId: file.workspaceID, path: path)
     }
 
     /// The file a `[[path]]` match opens, at the reference's anchors.
@@ -635,6 +700,8 @@ extension AppOpener {
         case .resourceReference(let reference):
             guard let lookup = try? await currentFileMatches(for: reference) else { return nil }
             switch ResourceReferenceCandidateCollector.resolve(reference, sessionMatches: [], fileLookup: lookup) {
+            case .resolution(.resolved(.workspaceFile(let file))) where file.found == .directory:
+                return PaneOpenContent(folder: Self.folderTarget(file))
             case .resolution(.resolved(.workspaceFile(let file))):
                 return PaneOpenContent(file: Self.linkedFileTarget(file, reference: reference))
             case .resolution(.resolved(.hostFile(let file))):
@@ -653,6 +720,8 @@ extension AppOpener {
             guard let serverId = windowServerId else { return nil }
             return PaneOpenContent(entry: PaneStackEntry(serverId: serverId, route: .browser(url)))
         case .sessionFile(let reference):
+            // Found as the tap finds it, never by a guess of its own.
+            guard !asksServer(what: reference) else { return await paneContent(for: .resourceReference(reference)) }
             return Self.sessionFileTarget(for: reference).map { PaneOpenContent(file: $0) }
         case .fileLink(let payload):
             return resolveFileLink(payload).map { PaneOpenContent(file: $0) }
@@ -742,6 +811,11 @@ extension AppOpener {
 
     // MARK: - Folders
 
+    /// Whether the reference's server says itself what it names, so no reader opens it by its own guess.
+    func asksServer(what reference: ResourceReference) -> Bool {
+        sourceConnection(of: reference)?.names(reference) == true
+    }
+
     /// The connection of the server a reference came from: its files and
     /// folders resolve there, never on the window's server.
     private func sourceConnection(of reference: ResourceReference) -> ServerConnection? {
@@ -772,7 +846,9 @@ extension AppOpener {
     func folderTarget(for reference: ResourceReference) async -> FileBrowserNavTarget? {
         guard let path = reference.fileCandidatePath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty,
               let serverID = reference.sourceServerID,
-              let connection = sourceConnection(of: reference), let api = connection.apiClient else { return nil }
+              let connection = sourceConnection(of: reference), let api = connection.apiClient,
+              // Such a server named a folder beside the files.
+              !connection.names(reference) else { return nil }
         switch ResourceReferenceFileLookupPolicy.kind(for: reference) {
         case .hostFile:
             guard connection.offersHostFiles, path == "~" || path.hasPrefix("~/") else { return nil }

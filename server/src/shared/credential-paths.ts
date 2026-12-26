@@ -128,6 +128,20 @@ function normWindows(path: string): string {
   return `${slashed.slice(0, 2).toLowerCase()}${rest === "/" ? "" : rest.toLowerCase()}`;
 }
 
+/**
+ * macOS's other names for the root folder, any case and one after the other: the data volume,
+ * which holds the home folders and all else a person writes, and the prefix that follows no
+ * link. `realpath` keeps both.
+ */
+const MACOS_ROOT_ALIAS = /^(?:\/(?:system\/volumes\/data|\.nofollow)(?=\/|$))+/i;
+
+/** `path` by the one name its folders have on this list's roots; a Windows path as it is. */
+function withoutRootAlias(path: string): string {
+  if (!path.startsWith("/")) return path;
+  return posix.normalize(path).replace(MACOS_ROOT_ALIAS, "") || "/";
+}
+
+/** `candidate` relative to `root` and case-folded, or null outside it. */
 function relativeWithin(candidate: string, root: string): string | null {
   if (WINDOWS_DRIVE.test(candidate) || WINDOWS_DRIVE.test(root)) {
     if (!WINDOWS_DRIVE.test(candidate) || !WINDOWS_DRIVE.test(root)) return null;
@@ -136,8 +150,9 @@ function relativeWithin(candidate: string, root: string): string | null {
     if (c === r) return "";
     return c.startsWith(`${r}/`) ? c.slice(r.length + 1) : null;
   }
-  if (!isPathWithinRoot(candidate, root)) return null;
-  return posixRelative(root, candidate).toLowerCase();
+  const [path, base] = [withoutRootAlias(candidate), withoutRootAlias(root)];
+  if (!isPathWithinRoot(path, base)) return null;
+  return posixRelative(base, path).toLowerCase();
 }
 
 /**

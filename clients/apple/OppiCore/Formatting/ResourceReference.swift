@@ -195,6 +195,10 @@ struct ResourceReference: Hashable, Sendable {
     let lineAnchor: SourceLineAnchor?
     let headingAnchor: ReaderHeadingAnchor?
     let visibleLabel: String?
+    /// A path written in a code span (`WrittenPath`). A server that says what such
+    /// a path names is asked (`NamedPathAnswer`), and it is no note's name: `x`
+    /// is never also `x.md`.
+    let isWrittenPath: Bool
 
     init(
         target: String,
@@ -205,7 +209,8 @@ struct ResourceReference: Hashable, Sendable {
         kind: ResourceReferenceKind = .workspaceFile,
         lineAnchor: SourceLineAnchor? = nil,
         headingAnchor: ReaderHeadingAnchor? = nil,
-        visibleLabel: String? = nil
+        visibleLabel: String? = nil,
+        isWrittenPath: Bool = false
     ) {
         self.target = target
         self.sourceServerID = sourceServerID
@@ -216,6 +221,16 @@ struct ResourceReference: Hashable, Sendable {
         self.lineAnchor = lineAnchor
         self.headingAnchor = headingAnchor
         self.visibleLabel = visibleLabel
+        self.isWrittenPath = isWrittenPath
+    }
+
+    /// A folder by its slash (`docs/`): no reader opens it.
+    var isWrittenFolder: Bool { isWrittenPath && fileCandidatePath?.hasSuffix("/") == true }
+
+    /// The paths a tap looks for, in order.
+    var candidatePaths: [String] {
+        guard let fileCandidatePath else { return [] }
+        return isWrittenPath ? [fileCandidatePath] : WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
     }
 }
 
@@ -464,6 +479,27 @@ struct WorkspaceFileResourceReference: Hashable, Sendable {
     let serverName: String
     /// Non-nil when the file belongs to a session's own folder (e.g. a moved Pi Roam session).
     var sessionID: String? = nil
+    /// The server found it for the path as written (`NamedPathAnswer`): it may
+    /// have another name, and be a folder.
+    var found: NamedPathAnswer.Kind?
+}
+
+/// What a server says a written path names (`GET /workspaces/{id}/named-path`,
+/// `capabilities.namedPaths`): one match is what it names, several are a
+/// choice, none a miss.
+struct NamedPathAnswer: Decodable, Equatable, Sendable {
+    enum Origin: String, Decodable, Sendable { case session, workspace }
+    enum Kind: String, Decodable, Sendable { case file, directory }
+    struct Match: Decodable, Equatable, Sendable {
+        let origin: Origin
+        /// Below the origin's folder; full for a file outside both folders.
+        let path: String
+        let kind: Kind
+    }
+
+    let matches: [Match]
+    /// It is on the computer, outside what the app opens here.
+    var outside: Bool?
 }
 
 struct HostFileResourceReference: Hashable, Sendable {
@@ -493,6 +529,8 @@ enum ResourceReferenceMatch: Hashable, Sendable {
         case .session(let session):
             let workspace = session.workspaceName.map { " — \($0)" } ?? ""
             return "Session: \(session.displayName)\(workspace) on \(serverLabel(name: session.serverName, id: session.serverID))"
+        case .workspaceFile(let file) where file.found != nil:
+            return file.found == .directory ? file.path + "/" : file.path
         case .workspaceFile(let file):
             let fileName = (file.path as NSString).lastPathComponent
             return "File: \(fileName) — \(file.workspaceName) on \(serverLabel(name: file.serverName, id: file.serverID))"
@@ -517,14 +555,16 @@ enum ResourceReferenceMatch: Hashable, Sendable {
         case .session(let session):
             guard reference.lineAnchor == nil else { return false }
             return session.sessionID == reference.target
+        case .workspaceFile(let file) where file.found != nil:
+            // The server compared the names.
+            return file.serverID == reference.sourceServerID && file.workspaceID == reference.workspaceID
         case .workspaceFile(let file):
             guard reference.kind == .workspaceFile,
-                  let workspaceID = reference.workspaceID,
-                  let fileCandidatePath = reference.fileCandidatePath else {
+                  let workspaceID = reference.workspaceID else {
                 return false
             }
             return file.workspaceID == workspaceID
-                && WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath).contains(file.path)
+                && reference.candidatePaths.contains(file.path)
                 && (reference.sourceServerID == nil || file.serverID == reference.sourceServerID)
         case .hostFile(let file):
             guard reference.kind == .hostFile,
@@ -604,12 +644,15 @@ enum ResourceReferenceFileLookup: Equatable, Sendable {
     case complete([ResourceReferenceMatch])
     case unavailable
     case authorizationFailed
+    /// The server won't open it, and why.
+    case refused(String)
 }
 
 enum ResourceReferenceCandidateCollectionResult: Equatable, Sendable {
     case resolution(ResourceReferenceResolution)
     case unavailable
     case authorizationFailed
+    case refused(String)
 }
 
 enum ResourceReferenceSelfLinkPolicy {
@@ -649,6 +692,8 @@ enum ResourceReferenceCandidateCollector {
             return .unavailable
         case .authorizationFailed:
             return .authorizationFailed
+        case .refused(let reason):
+            return .refused(reason)
         }
     }
 }
@@ -796,6 +841,7 @@ enum ResourceReferenceURL {
         if let visibleLabel = nonEmpty(reference.visibleLabel) {
             queryItems.append(URLQueryItem(name: "label", value: visibleLabel))
         }
+        if reference.isWrittenPath { queryItems.append(URLQueryItem(name: "written", value: "1")) }
 
         var components = URLComponents()
         components.scheme = scheme
@@ -842,7 +888,8 @@ enum ResourceReferenceURL {
             kind: kind,
             lineAnchor: lineAnchor,
             headingAnchor: queryValue("heading", in: queryItems).flatMap { ReaderHeadingAnchor(fragment: $0) },
-            visibleLabel: queryValue("label", in: queryItems)
+            visibleLabel: queryValue("label", in: queryItems),
+            isWrittenPath: queryValue("written", in: queryItems) != nil
         )
     }
 

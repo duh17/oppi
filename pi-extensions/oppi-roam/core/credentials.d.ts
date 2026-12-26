@@ -7,3 +7,4 @@ export type ProtectedRoots = {
   roamDataDirs?: readonly string[];
 };
 export declare function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean;
+export declare function hasHomeCredentialName(absolutePath: string): boolean;

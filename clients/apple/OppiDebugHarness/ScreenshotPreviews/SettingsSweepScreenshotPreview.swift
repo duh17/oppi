@@ -58,8 +58,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
     private static let defaultGuide = """
         You are running in Oppi: your Markdown renders in a native iPhone/iPad app.
 
-        - Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text.
-        - Embed local images, audio, video or USDZ with ![[path]] or ![alt](path); [[path]] only links. Remote https images load on tap.
+        - Name files and folders in backticks, a folder with its slash (`src/app.ts:12`, `docs/`): they open with a tap.
+        - Embed local images, audio, video or USDZ with ![[path]] or ![alt](path). Remote https images load on tap.
         - ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey and kanban.
         """
 

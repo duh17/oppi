@@ -10,7 +10,7 @@ import UIKit
 struct FlatSegmentBuildTests {
     private func textSegmentString(_ segments: [FlatSegment]) -> String? {
         guard segments.count == 1, case .text(let attributed) = segments[0] else { return nil }
-        return String(attributed.characters)
+        return attributed.words
     }
 
     private func inlineMathAttachments(in segments: [FlatSegment]) -> [NSTextAttachment] {
@@ -302,7 +302,7 @@ struct FlatSegmentBuildTests {
             #expect(!segments.contains { if case .latexBlock = $0 { return true }; return false })
             let visible = segments.compactMap { segment -> String? in
                 guard case .text(let attributed) = segment else { return nil }
-                return String(attributed.characters)
+                return attributed.words
             }.joined(separator: "\n")
             #expect(visible.contains("Before"))
             #expect(visible.contains("After"))
@@ -493,7 +493,7 @@ struct FlatSegmentBuildTests {
         #expect(inlineMathAttachments(in: segments).isEmpty)
         let visible = segments.compactMap { segment -> String? in
             guard case .text(let attributed) = segment else { return nil }
-            return String(attributed.characters)
+            return attributed.words
         }.joined()
         #expect(visible.contains(#"\(\alpha\)"#))
         guard segments.contains(where: {
@@ -962,7 +962,7 @@ struct FlatSegmentBuildTests {
     @Test(arguments: ["about ~10~20ms", "a List~int~ field", "Org ~code~ markup"])
     func singleTildesStayPlainText(markdown: String) throws {
         let attributed = try firstTextSegment(markdown)
-        #expect(String(attributed.characters) == markdown)
+        #expect(attributed.words == markdown)
         #expect(!hasUIKitStrikethrough(attributed))
     }
 
@@ -1071,7 +1071,7 @@ struct WorkspaceWikiLinkRenderingTests {
         )
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See oppi-jZhDRKeV next")
+        #expect(attributed.words == "See oppi-jZhDRKeV next")
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "oppi-jZhDRKeV")
@@ -1086,7 +1086,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let segments = FlatSegment.build(from: blocks, themeID: .dark, workspaceID: "workspace-1")
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "Read session note.")
+        #expect(attributed.words == "Read session note.")
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "notes/sessions/oppi-jZhDRKeV")
@@ -1144,7 +1144,7 @@ struct WorkspaceWikiLinkRenderingTests {
         )
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See topic note")
+        #expect(attributed.words == "See topic note")
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "./topic")
@@ -1177,7 +1177,7 @@ struct WorkspaceWikiLinkRenderingTests {
         )
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See that session")
+        #expect(attributed.words == "See that session")
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "RV97TbYj")
@@ -1225,7 +1225,7 @@ struct WorkspaceWikiLinkRenderingTests {
         )
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "Open \(source)")
+        #expect(attributed.words == "Open \(source)")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
     }
 
@@ -1292,7 +1292,7 @@ struct WorkspaceWikiLinkRenderingTests {
             workspaceID: "workspace-1"
         ))
 
-        #expect(String(attributed.characters) == "Open \(source)")
+        #expect(attributed.words == "Open \(source)")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
     }
 
@@ -1306,7 +1306,7 @@ struct WorkspaceWikiLinkRenderingTests {
             sessionID: "session-source"
         ))
 
-        #expect(String(attributed.characters) == "Open \(source)")
+        #expect(attributed.words == "Open \(source)")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
     }
 
@@ -1685,7 +1685,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let segments = FlatSegment.build(from: blocks, themeID: .dark, workspaceID: "workspace-1")
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See today's list")
+        #expect(attributed.words == "See today's list")
         let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
         #expect(parsed.fileCandidatePath == "notes/daily/2026-06-06")
         #expect(parsed.headingAnchor == .slug("open-items"))
@@ -1697,7 +1697,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let segments = FlatSegment.build(from: blocks, themeID: .dark, workspaceID: "workspace-1")
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "Use [[note]] literally")
+        #expect(attributed.words == "Use [[note]] literally")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
     }
 
@@ -1706,7 +1706,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let segments = FlatSegment.build(from: blocks, themeID: .dark, workspaceID: "workspace-1")
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "Use [[note|label]] literally")
+        #expect(attributed.words == "Use [[note|label]] literally")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
     }
 }
@@ -1745,7 +1745,7 @@ struct StandardMarkdownFileLinkTests {
         )
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See Contributing next")
+        #expect(attributed.words == "See Contributing next")
         let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
         #expect(parsed.target == "CONTRIBUTING.md")
         #expect(parsed.sourceServerID == "server-1")
@@ -1849,7 +1849,7 @@ struct StandardMarkdownFileLinkTests {
             themeID: .dark,
             workspaceID: "workspace-1"
         ))
-        #expect(String(attributed.characters) == "Jump to License")
+        #expect(attributed.words == "Jump to License")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
         #expect(resourceLinks(in: attributed).isEmpty)
     }
@@ -1903,7 +1903,7 @@ struct StandardMarkdownFileLinkTests {
             workspaceID: "workspace-1"
         )
         let attributed = try textSegment(from: segments)
-        #expect(String(attributed.characters) == "Click")
+        #expect(attributed.words == "Click")
         #expect(attributed.runs.compactMap(\.link).isEmpty)
         #expect(resourceLinks(in: attributed).isEmpty)
     }
@@ -2078,7 +2078,7 @@ struct NonTextWikiLinkIconTests {
     }
 
     private func visibleText(in attributed: AttributedString) -> String {
-        NSAttributedString(attributed).string
+        attributed.words
             .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespaces)
     }
@@ -2224,19 +2224,17 @@ struct NonTextWikiLinkIconTests {
         #expect(text.contains("and"))
     }
 
-    @Test(arguments: [
-        "[[README.md]]",
-        "[[Sources/App.swift]]",
-        "[[notes.md]]",
-        "[[config.json]]",
-    ])
-    func textAndCodeWikiLinksStayIconFree(source: String) throws {
+    @Test(arguments: ["README.md", "Sources/App.swift", "notes.md", "config.json"])
+    func textAndCodeWikiLinksLeadWithTheirIcon(path: String) throws {
         let attributed = try textSegment(from: FlatSegment.build(
-            from: parseCommonMark(source),
+            from: parseCommonMark("[[\(path)]]"),
             themeID: .dark,
             workspaceID: "workspace-1"
         ))
-        #expect(attachments(in: attributed).isEmpty, "\(source) must stay text-only")
+        #expect(attachments(in: attributed) == [
+            try #require(FileIconAttachment(icon: .forPath(path), capHeight: AppFont.messageBody.capHeight)),
+        ])
+        #expect(attributed.words == path)
         #expect(distinctLinkURLs(in: attributed).count == 1)
     }
 
@@ -4693,7 +4691,7 @@ struct NativeLatexBlockViewTests {
             #expect(!segments.contains { if case .latexBlock = $0 { return true }; return false })
             let visible = segments.compactMap { segment -> String? in
                 guard case .text(let attributed) = segment else { return nil }
-                return String(attributed.characters)
+                return attributed.words
             }.joined(separator: "\n")
             #expect(visible == delimited)
         }

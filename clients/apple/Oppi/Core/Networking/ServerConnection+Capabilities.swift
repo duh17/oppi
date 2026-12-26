@@ -120,6 +120,13 @@ extension ServerConnection {
     func gitSession(_ sessionId: String?) -> String? {
         serverCapabilities?.sessionGit?.version ?? 0 >= 1 ? sessionId : nil
     }
+    /// Whether this server says itself what `reference` names, by the path as written (`capabilities.namedPaths`):
+    /// one in a code span, and any written in full, which its folder listings can't answer.
+    func names(_ reference: ResourceReference) -> Bool {
+        serverCapabilities?.namedPaths?.version ?? 0 >= 1 && offersFiles
+            && (reference.isWrittenPath || reference.kind == .hostFile)
+            && reference.workspaceID?.isEmpty == false && reference.fileCandidatePath?.isEmpty == false
+    }
     /// Whether this server serves files, its own and a workspace's (`capabilities.surfaces.files`).
     /// One with places serves none until it says so.
     var offersFiles: Bool { serverCapabilities?.offersFiles ?? !hasPlaces }

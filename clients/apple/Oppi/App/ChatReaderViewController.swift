@@ -473,6 +473,11 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
     /// link is tapped.
     private func openLinkedFile(_ request: AppOpenRequest?, payload: ChatReaderPayload) -> Bool {
         let identity = Self.documentIdentity(payload)
+        switch request {
+        case .resourceReference(let reference), .sessionFile(let reference):
+            if AppRootEnvironment.near(self)?.opener.asksServer(what: reference) == true { return false }
+        default: break
+        }
         guard let file = ChatReaderLinkedFileRouting.target(
             for: request,
             serverID: identity.serverID,

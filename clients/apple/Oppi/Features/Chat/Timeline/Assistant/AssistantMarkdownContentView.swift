@@ -596,9 +596,10 @@ enum MarkdownLinkInteractionSupport {
                 kind: reference.kind,
                 lineAnchor: reference.lineAnchor,
                 headingAnchor: reference.headingAnchor,
-                visibleLabel: reference.visibleLabel
+                visibleLabel: reference.visibleLabel,
+                isWrittenPath: reference.isWrittenPath
             )
-            if routesFileReferencesThroughSession,
+            if routesFileReferencesThroughSession, !pinned.isWrittenFolder,
                SessionOriginLinkedFileRouting.routesThroughSessionRaw(
                    kind: reference.kind,
                    workspaceRuntime: workspaceRuntime,
