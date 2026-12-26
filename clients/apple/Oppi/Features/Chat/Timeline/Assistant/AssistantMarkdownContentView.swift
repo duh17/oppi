@@ -259,7 +259,8 @@ final class AssistantMarkdownContentView: UIView {
                 workspaceID: identity?.workspaceID,
                 sessionID: identity?.sessionID,
                 routesFileReferencesThroughSession: identity?.routesFileReferencesThroughSession ?? false,
-                workspaceRuntime: identity?.workspaceRuntime
+                workspaceRuntime: identity?.workspaceRuntime,
+                hostFolder: identity?.hostFolder(ofFilePath: self.currentConfig?.sourceFilePath)
             )
         },
         shareWebLink: { normalizedURL, sourceView in
@@ -555,14 +556,16 @@ final class AssistantMarkdownContentView: UIView {
 @MainActor
 // Apple: replace UITextView's external default action here; AppOpener owns modal Safari presentation (https://developer.apple.com/documentation/uikit/uitextviewdelegate/textview(_:primaryactionfor:defaultaction:), https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller).
 enum MarkdownLinkInteractionSupport {
-    /// The request a tapped link makes, or nil for UIKit's default action.
+    /// The request a tapped link makes, or nil for UIKit's default action. `hostFolder`: the folder on the server's
+    /// computer the document is in too (`MarkdownResourceAccess.Identity.hostFolder`).
     static func classify(
         _ url: URL,
         serverID: String? = nil,
         workspaceID: String?,
         sessionID: String? = nil,
         routesFileReferencesThroughSession: Bool = false,
-        workspaceRuntime: WorkspaceRuntime? = nil
+        workspaceRuntime: WorkspaceRuntime? = nil,
+        hostFolder: String? = nil
     ) -> AppOpenRequest? {
         let normalizedURL = AssistantMarkdownContentView.normalizedInteractionURL(url)
         guard let scheme = normalizedURL.scheme?.lowercased() else {
@@ -584,7 +587,7 @@ enum MarkdownLinkInteractionSupport {
             return .webLink(normalizedURL, sourceServerID: serverID)
         }
         if scheme == ResourceReferenceURL.scheme,
-           let reference = ResourceReferenceURL.parse(normalizedURL),
+           let reference = ResourceReferenceURL.parse(normalizedURL).map({ placed($0, in: hostFolder) }),
            ResourceReferenceTapScope.matches(reference, serverID: serverID, workspaceID: workspaceID) {
             // The mounted chat or reader owns origin. A serialized link supplies a
             // path/anchor, never replacement server, workspace, or session authority.
@@ -599,7 +602,10 @@ enum MarkdownLinkInteractionSupport {
                 headingAnchor: reference.headingAnchor,
                 visibleLabel: reference.visibleLabel,
                 isWrittenPath: reference.isWrittenPath,
-                nearFolders: reference.nearFolders
+                nearFolders: reference.nearFolders,
+                otherPath: reference.kind == .hostFile ? hostFolder.flatMap {
+                    MarkdownWikiLinkRewriter.resolveFileReference(reference.target, sourceDirectory: $0)?.path
+                } : nil
             )
             if routesFileReferencesThroughSession, !pinned.isWrittenFolder,
                SessionOriginLinkedFileRouting.routesThroughSessionRaw(
@@ -624,6 +630,16 @@ enum MarkdownLinkInteractionSupport {
             ))
         }
         return nil
+    }
+
+    /// `reference`, or where it names nothing in the workspace, the file it leads to out of it: from `folder`, where the
+    /// document is on the computer.
+    private static func placed(_ reference: ResourceReference, in folder: String?) -> ResourceReference {
+        guard let folder, reference.fileCandidatePath == nil else { return reference }
+        return MarkdownWikiLinkRewriter.linkReference(
+            reference.target, sourceDirectory: folder, serverID: reference.sourceServerID,
+            workspaceID: reference.workspaceID, sessionID: reference.sourceSessionID
+        ) ?? reference
     }
 
     /// What a link in a row without a chat's context (tool output, thinking,

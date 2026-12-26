@@ -76,12 +76,17 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let sessionStore: SessionStore?
         /// The server's pins, where it takes the route, for the … menu's Pin.
         var pins: @MainActor (PaneRoute) -> PinStore?
+        /// The folder a workspace is mounted at on the server's computer.
+        var hostMount: @MainActor (String) -> String? = { _ in nil }
 
         init(connection: ServerConnection) {
             apiClient = { connection.apiClient }
             audioPlayer = connection.audioPlayer
             sessionStore = connection.sessionStore
             pins = { connection.takesPin($0) ? connection.pins : nil }
+            hostMount = { id in
+                connection.workspaceStore.workspaces.first { $0.id == id && $0.runtime != .sandbox }?.hostMount
+            }
         }
 
         init(
@@ -140,7 +145,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     private(set) var configuration: Configuration
     let bar = FileViewerBar()
-    private let services: Services
+    let services: Services
 
     var onNavigationSelectionChange: ((FileBrowserSelection) -> Void)?
     /// Back from the reader's chevron or a swipe. Nil closes this screen.
@@ -298,8 +303,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         if loadedTextPath != nil { loadedTextPath = fileName }
         if isOnScreen { startLoad() }
     }
-
-    var fileAccess: FileViewerFileAccess { configuration.fileAccess }
 
     var findableContent: (any FindableContent)? { pageView.findableContent }
 
@@ -933,7 +936,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             return .file(.workspace(id: configuration.workspaceId, worktree: nil), path: path, line: nil)
         case .hostFile where path.hasPrefix("~/"):
             return .file(.host, path: path, line: nil)
-        case .item(let id, _):
+        case .item(let id, _, _):
             return .thing(id)
         default:
             return nil
@@ -1312,18 +1315,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             return String(data: data, encoding: .utf8)
         }
         return editedText ?? String(data: data, encoding: .utf8)
-    }
-
-    /// Reader content with the file's origin, for relative images, media,
-    /// 3D scenes, HTML sibling assets, and captions.
-    func fullScreenContent(text: String) -> FullScreenCodeContent {
-        fileAccess.fullScreenContent(
-            text: text,
-            sourcePath: loadedHostFilePath ?? currentFilePath,
-            pagePath: currentFilePath,
-            api: loadedApiClient ?? services.apiClient(),
-            audioPlayer: services.audioPlayer
-        )
     }
 
     func isCurrentFile(_ requestedPath: String) -> Bool {

@@ -199,6 +199,23 @@ extension APIClient {
         )
     }
 
+    /// Folder `path` as `~/…`, the only computer-wide folders a server lists. A full path is one when the server lists
+    /// it: the home folder is then the first folder on the way to it that the server lists.
+    func hostHomePath(_ path: String) async -> String? {
+        guard path.hasPrefix("/") else { return path == "~" || path.hasPrefix("~/") ? path : nil }
+        func lists(_ folder: String) async -> Bool {
+            // One segment: the server reads its slashes as the full path they are.
+            guard let url = try? makeURL(pathSegments: ["host", "contents", folder], trailingSlash: true) else { return false }
+            return (try? await get(url: url, as: DirectoryListingResponse.self)) != nil
+        }
+        guard await lists(path) else { return nil }
+        let names = path.split(separator: "/")
+        for count in 1 ... max(1, names.count) where await lists("/" + names.prefix(count).joined(separator: "/")) {
+            return (["~"] + names.dropFirst(count).map(String.init)).joined(separator: "/")
+        }
+        return nil
+    }
+
     /// Fetch the complete file index for client-side fuzzy search.
     ///
     /// Returns all workspace-relative file paths in a single response, with

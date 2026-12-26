@@ -40,6 +40,7 @@ import { agentsFilesAt, isCommand, isMentionable, type Look, type Looked, offere
 import { fileName, inTime, itemOf, Late, named, opens, READ_TRIES, type Roam, wordOf } from "./items.ts";
 import { openPlaces, placesOf } from "./places.ts";
 import { count, FULL, PART, plain, SHORT, words } from "./rows.ts";
+import { skillFolder } from "./skill-files.ts";
 
 /** What these pages need beside the registries: this computer's own folders, for the rule on credentials. */
 export type Texts = Roam & { readonly local: () => LocalMachine };
@@ -393,6 +394,8 @@ async function openFiles(held: Held, part: FilePart, reach: boolean, ctx: Ctx, t
   const list = at?.at && away === undefined ? await openFound(held, part, at.at, ctx) : undefined;
   const switches = () => (shown && values ? switchesOf(shown.kind, values.values()) : undefined);
   return {
+    /** Where its agents work. */
+    machine: at?.at?.machine as string | undefined,
     sources: [...(values?.sources ?? []), ...(at?.defaults ?? []), ...(list?.sources ?? [])],
     moved: () => (at?.moved() || list?.moved?.()) ?? false,
     looked: list?.looked,
@@ -405,6 +408,15 @@ async function openFiles(held: Held, part: FilePart, reach: boolean, ctx: Ctx, t
       return list ? list.found(Object.fromEntries(on.switches.map(({ name, on }) => [name, on]))) : { status: "denied", ...NOTHING };
     },
   };
+}
+
+/** The folders of the skills that place `id`'s Settings list for this person, on the machine its agents work on (`skill-files.ts`). */
+export async function skillFolders(ctx: Ctx, id: string, roam: Texts): Promise<{ readonly machine: string; readonly folders: readonly string[] } | undefined> {
+  const files = await openFiles(await hold(ctx, id, roam), "skills", false, ctx, READ_TRIES);
+  if (files.looked) await inTime(ctx, files.looked);
+  const { home } = roam.local();
+  const folders = (files.found()?.entries ?? []).flatMap(({ path }) => skillFolder(path, home) ?? []);
+  return files.machine === undefined ? undefined : { machine: files.machine, folders };
 }
 
 const SAYS: Readonly<Record<string, (files: string) => string>> = {
@@ -765,7 +777,8 @@ export function settingsScreen(name: string, roam: Texts): Page | undefined {
 }
 
 
-type Text = { readonly title: string; readonly text?: string; readonly message?: string };
+/** `path`: where it is, for what it links to beside it. */
+type Text = { readonly title: string; readonly text?: string; readonly message?: string; readonly path?: string };
 const NOT_NOW = "It can't be read now.";
 
 /** What a skill's and a prompt's file begins with: its name and description, which its row says. The app's reader would draw them as headings. */
@@ -826,7 +839,8 @@ async function openText(id: string, roam: Texts, ctx: Ctx, tries: number): Promi
       if (entry) title = plain(entry.title);
       // Its machine is away, or not reached yet: the file may still be there.
       else if (found && found.status !== "found") return { title, message: NOT_NOW };
-      return entry && textOf({ ...entry, title }, part === "instructions", held, ctx);
+      const text = entry && (await textOf({ ...entry, title }, part === "instructions", held, ctx));
+      return text?.text !== undefined && entry?.machine === files.machine ? { ...text, path: entry!.path } : text;
     },
   };
 }
@@ -845,7 +859,7 @@ export const textPage = (id: string, draws: readonly unknown[], roam: Texts): Pa
           const said = { title: text.title, pinnable: false };
           if (text.text === undefined || !draws.includes("file")) return { ...said, show: "elsewhere", message: text.message ?? "Open it in Pi Roam on your computer." };
           const bytes = Buffer.from(text.text);
-          return { ...said, show: "file", name: fileName(text.title, "md"), rev: createHash("sha256").update(bytes).digest("base64url").slice(0, 16), bytes: bytes.length };
+          return { ...said, show: "file", name: fileName(text.title, "md"), rev: createHash("sha256").update(bytes).digest("base64url").slice(0, 16), bytes: bytes.length, ...(text.path ? { path: text.path } : {}) };
         }, tell);
       }
     : undefined;

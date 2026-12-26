@@ -129,7 +129,7 @@ extension AppOpener {
             return await handleResourceReference(reference, generation: generation)
         }
         guard let target = Self.sessionFileTarget(for: reference) else {
-            toast("Could not open this session file")
+            brief("Could not open this session file")
             return .finished
         }
         guard await scopedLock.authorize(
@@ -185,23 +185,19 @@ extension AppOpener {
             fileLookup: fileLookup
         ) {
         case .refused(let reason):
-            toast(reason)
-        case .unavailable where reference.isWrittenPath:
-            toast(String(localized: "Could not look for \(reference.target) right now"))
+            brief(reason)
         case .unavailable:
-            toast("Could not resolve [[\(reference.target)]] right now")
+            brief(String(localized: "Could not look for \(reference.shownTarget) right now"))
         case .authorizationFailed:
-            toast("Could not authorize host file [[\(reference.target)]]")
-        case .resolution(.unresolved(let target)):
+            brief(String(localized: "This device may not open \(reference.shownTarget)"))
+        case .resolution(.unresolved):
             // No file by that name: a folder opens in the File Browser.
             if let folder = await folderTarget(for: reference) {
                 guard isCurrent(generation) else { return .finished }
                 return await openFolder(folder, generation: generation)
             }
             guard isCurrent(generation) else { return .finished }
-            toast(reference.isWrittenPath
-                ? String(localized: "\(target) was not found")
-                : "Could not resolve [[\(target)]]")
+            brief(String(localized: "\(reference.shownTarget) was not found"))
         case .resolution(.resolved(let match)):
             return await openResourceReferenceMatch(
                 match,
@@ -263,7 +259,9 @@ extension AppOpener {
                 let answer = try await api.namedPath(path, near: reference.nearFolders, workspaceId: workspaceID, sessionId: reference.sourceSessionID)
                 try Task.checkCancellation()
                 if answer.outside == true {
-                    return .refused(String(localized: "On your computer, outside this chat\u{2019}s folders: \(reference.target)"))
+                    return .refused(reference.sourceSessionID?.isEmpty == false
+                        ? String(localized: "On your computer, outside this chat\u{2019}s folders: \(reference.shownTarget)")
+                        : String(localized: "On your computer, outside this project\u{2019}s folder: \(reference.shownTarget)"))
                 }
                 guard !answer.matches.isEmpty else { continue }
                 return .complete(answer.matches.map { match in
@@ -542,7 +540,7 @@ extension AppOpener {
             }
             guard let connection = coordinator.connection(for: session.serverID) else {
                 guard isCurrent(generation) else { return .finished }
-                toast("Could not open session \(session.sessionID)")
+                brief("Could not open session \(session.sessionID)")
                 return .finished
             }
             guard await scopedLock.authorize(
@@ -573,7 +571,7 @@ extension AppOpener {
             guard let connection = coordinator.connection(for: file.serverID),
                   connection.hasPlaces || connection.workspaceStore.workspaces.contains(where: { $0.id == file.workspaceID }) else {
                 guard isCurrent(generation) else { return .finished }
-                toast("Could not open file \(file.path)")
+                brief("Could not open file \(file.path)")
                 return .finished
             }
             guard await scopedLock.authorize(
@@ -595,7 +593,7 @@ extension AppOpener {
         case .hostFile(let file):
             guard coordinator.connection(for: file.serverID) != nil else {
                 guard isCurrent(generation) else { return .finished }
-                toast("Could not open file \(file.path)")
+                brief("Could not open file \(file.path)")
                 return .finished
             }
             guard await scopedLock.authorize(.server(file.serverID)),
@@ -790,7 +788,7 @@ extension AppOpener {
         generation: UInt64
     ) async -> AppOpenOutcome {
         guard let target = resolveFileLink(payload) else {
-            toast("Could not open this file link")
+            brief("Could not open this file link")
             return .finished
         }
         guard await scopedLock.authorize(
@@ -851,8 +849,8 @@ extension AppOpener {
               !connection.names(reference) else { return nil }
         switch ResourceReferenceFileLookupPolicy.kind(for: reference) {
         case .hostFile:
-            guard connection.offersHostFiles, path == "~" || path.hasPrefix("~/") else { return nil }
-            let folder = FileBrowserHostHomePath.directoryPath(rawPath: path)
+            guard connection.offersHostFiles, let written = await api.hostHomePath(path) else { return nil }
+            let folder = FileBrowserHostHomePath.directoryPath(rawPath: written)
             guard (try? await api.listHostDirectory(path: folder)) != nil else { return nil }
             return FileBrowserNavTarget(serverId: serverID, scope: .hostHome, path: folder)
         case .workspaceFile:

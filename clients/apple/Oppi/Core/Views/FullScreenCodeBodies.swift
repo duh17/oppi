@@ -2750,7 +2750,8 @@ extension NativeFullScreenMarkdownBody: UITextViewDelegate {
             workspaceID: identity.workspaceID,
             sessionID: identity.sessionID,
             routesFileReferencesThroughSession: identity.routesFileReferencesThroughSession,
-            workspaceRuntime: identity.workspaceRuntime
+            workspaceRuntime: identity.workspaceRuntime,
+            hostFolder: identity.hostFolder(ofFilePath: sourceFilePath)
         )
     }
 

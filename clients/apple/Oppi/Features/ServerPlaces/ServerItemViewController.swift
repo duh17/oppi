@@ -147,12 +147,12 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
         switch (page.step, content) {
         case let (.file(name, rev, bytes), viewer as FileViewerViewController)
             where (viewer.currentFilePath as NSString).pathExtension == (name as NSString).pathExtension:
-            viewer.update(source: .item(id: itemId, rev: rev), fileName: name, title: page.title, fileSize: bytes)
+            viewer.update(source: .item(id: itemId, rev: rev, path: page.documentPath), fileName: name, title: page.title, fileSize: bytes)
         case let (.file(name, rev, bytes), _):
             let viewer = FileViewerViewController(
                 configuration: .init(
                     workspaceId: place.placeId, serverId: place.serverId, filePath: name, fileName: name, title: page.title,
-                    source: .item(id: itemId, rev: rev), fileSize: bytes
+                    source: .item(id: itemId, rev: rev, path: page.documentPath), fileSize: bytes
                 ),
                 services: readerServices(connection)
             )

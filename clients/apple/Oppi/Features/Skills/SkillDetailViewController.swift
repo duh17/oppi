@@ -275,7 +275,9 @@ final class SkillDetailViewController: UIViewController {
                 content: detail.content,
                 isStreaming: false,
                 themeID: themeID,
-                reviewCommentSelectionRouter: reviewCommentSelectionScope?.router
+                reviewCommentSelectionRouter: reviewCommentSelectionScope?.router,
+                resourceAccess: resourceAccess,
+                sourceFilePath: skillFilePath(detail)
             ))
         }
 
@@ -289,6 +291,20 @@ final class SkillDetailViewController: UIViewController {
             }
         }
         filesHeader.textColor = palette.ui.fg
+    }
+
+    /// The SKILL.md the page shows, on the server's computer: its links and pictures are beside it.
+    private func skillFilePath(_ detail: SkillDetail) -> String {
+        let path = detail.skill.path
+        return path.hasSuffix(".md") ? path : (path as NSString).appendingPathComponent("SKILL.md")
+    }
+
+    private var resourceAccess: MarkdownResourceAccess {
+        guard let api = connection.apiClient else { return .empty }
+        return FileViewerFileAccess(
+            source: .hostFile, serverId: connection.currentServerId, workspaceId: "", worktreeId: nil,
+            sessionId: sourceSessionId, workspaceRuntime: nil
+        ).markdownResourceAccess(api: api, audioPlayer: connection.audioPlayer)
     }
 
     private func fileRow(_ file: String, palette: ThemePalette) -> UIButton {

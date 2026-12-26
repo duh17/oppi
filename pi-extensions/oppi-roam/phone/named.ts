@@ -30,6 +30,7 @@ const ENTRIES_MAX = 2000;
 const TEXT_MAX = 16 * 1024;
 /** The largest file read from outside the folders: as large as one the phone may attach. */
 export const NAMED_MAX = 100 * 1024 * 1024;
+export const TOO_BIG = "This file is over 100 MB, so it opens only on your computer.";
 /** How long the computer may take: the app gives a request up after 15 seconds, and then has no words. */
 const ANSWER_MS = 8000;
 export const NO_ANSWER = "Your computer didn't answer in time. macOS may be asking there whether Pi may open this folder: answer that, then try again.";
@@ -239,7 +240,7 @@ async function openNamed(ctx: Ctx, chat: string, path: string, local: LocalMachi
     const info = await work.files.info({ path }, ctx);
     if (info.kind !== "file") throw refuse();
     if (secretOutside(path, info)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-    if (info.size > NAMED_MAX) throw new BrowseFailure(413, "This file is over 100 MB, so it opens only on your computer.");
+    if (info.size > NAMED_MAX) throw new BrowseFailure(413, TOO_BIG);
     // Where it really is: from here on the rules for a file in a folder hold, credentials and links that move included.
     folder = parentPath(info.path) ?? "";
     name = lastName(info.path);

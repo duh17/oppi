@@ -102,6 +102,7 @@ export interface SessionGitCapability {
  * `{ matches: [{ origin: "session" | "workspace", path, kind: "file" | "directory" }], outside?, partial? }`: one is what
  * it names, several are a choice, none a miss. `path` is below the origin's folder; a file outside both folders that a
  * message of the chat names has its full path, and `GET /files/current?origin=session` reads it, that file alone.
+ * So does one the host opens beside a document it shows (`PlaceItemPage.path`); without a chat it is `origin=workspace`.
  * `outside`: it is on the computer, and isn't opened here. `partial`: the search was cut short. Without `sessionId` the
  * path is read in the project's folder. `near=<folder>`, up to three times, nearest first: a folder the message names
  * near the path, where a relative one is looked for too.

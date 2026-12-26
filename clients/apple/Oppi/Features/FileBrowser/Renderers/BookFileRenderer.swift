@@ -38,7 +38,7 @@ final class BookFileRenderer: FileRenderer {
         case .sessionFile(let sessionId): "session:\(sessionId)"
         case .hostFile: "host"
         case .sessionTouched(let origin): "session:\(origin.sessionId)"
-        case .item(let id, _): "item:\(id)"
+        case .item(let id, _, _): "item:\(id)"
         }
     }
 

@@ -16,8 +16,9 @@ enum FileBrowserContentSource: Equatable {
     /// `SessionTouchedFileLoadRoute` decides, and so do its resources.
     case sessionTouched(SessionTouchedFileOrigin)
     /// The file an item of the server's shows as, at `rev` (`ServerItemViewController`): one file with
-    /// nothing beside it, read-only, shown again in place when `rev` changes.
-    case item(id: String, rev: String)
+    /// nothing beside it, read-only, shown again in place when `rev` changes. One that is a document on the server's
+    /// computer has its `path` there, and the files beside it.
+    case item(id: String, rev: String, path: String? = nil)
 
     var isItem: Bool {
         if case .item = self { return true }

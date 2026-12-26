@@ -406,6 +406,14 @@ function placesContract() {
   };
   const items: Record<string, PlaceItemPage> = {
     file: { title: "Vent Schedule", show: "file", name: "Vent Schedule.md", rev: "7", bytes: 412 },
+    document: {
+      title: "prune",
+      show: "file",
+      name: "prune.md",
+      rev: "3",
+      bytes: 88,
+      path: "/srv/skills/prune/SKILL.md",
+    },
     unpinnable: {
       title: "House rules",
       show: "file",

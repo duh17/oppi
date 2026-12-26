@@ -129,6 +129,9 @@ actor APIClient: ClientLogUploading {
     /// Whether this server holds an HTML page's reads to its own folder (`pageRoot`).
     var readsHTMLPageFolders: Bool { htmlPageFolders?.version ?? 0 >= 1 }
 
+    /// Whether this server serves computer-wide files (`origin=host`); one that has not said so does.
+    private(set) var readsHostFiles = true
+
     /// `tunnelRoute` nil takes the host's route (`TunnelRoute.Snapshot.forHost`).
     init(
         environment: OppiClientEnvironment,
@@ -304,6 +307,7 @@ actor APIClient: ClientLogUploading {
         oppiFileEditing = info.capabilities?.oppiFileEditing
         fileEditOrigins = info.capabilities?.fileEditOrigins
         htmlPageFolders = info.capabilities?.htmlPageFolders
+        readsHostFiles = info.capabilities?.offersHostFiles ?? true
         return info
     }
 

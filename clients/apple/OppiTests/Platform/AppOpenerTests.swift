@@ -2323,7 +2323,7 @@ struct AppOpenerTests {
         await harness.settle()
 
         #expect(harness.navigation.workspaceStackRouteElements == before)
-        #expect(harness.connection("server-a").extensionToast == "Could not resolve [[notes/missing]]")
+        #expect(harness.connection("server-a").extensionToast == "notes/missing was not found")
     }
 
     /// A git-ignored folder exists only on the main checkout, exactly as such a
@@ -2537,6 +2537,56 @@ struct AppOpenerTests {
         await harness.settle()
         #expect(harness.connection("server-a").extensionToast == ".gitignore was not found")
         #expect(harness.namedPathRequests.withLock { $0 } == [])
+    }
+
+    /// A host document's link to a folder opens it in the home folder's File Browser: its full path, as the reader has
+    /// it, is one the server lists below its home.
+    @Test func aHostDocumentsFolderOpensInTheFileBrowser() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.listings.withLock {
+            for folder in ["/Users/ann", "/Users/ann/skills/prune/references", "skills/prune/references"] {
+                $0["/host/contents/" + folder] = contentsListing([])
+            }
+        }
+        harness.refusedListings.withLock { $0 = ["/host/contents//Users": "Path is outside the home folder"] }
+        harness.missingListings.withLock {
+            $0 = Set(["", ".md"].map { "/files/current?path=/Users/ann/skills/prune/references" + $0 })
+        }
+        harness.opener.follow(.resourceReference(ResourceReference(
+            target: "references/", sourceServerID: "server-a", workspaceID: "", sourceSessionID: nil,
+            fileCandidatePath: "/Users/ann/skills/prune/references", kind: .hostFile
+        )))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.last == .fileBrowser(
+            FileBrowserNavTarget(serverId: "server-a", scope: .hostHome, path: "skills/prune/references/")
+        ), "not answered: \(harness.contentsRequests.withLock { $0 })")
+    }
+
+    /// The file beside a skill of a Pi Roam's project: the server says it is there, by its full path, and it opens there
+    /// once the project's lock allows. Without a chat, the words name none.
+    @Test func aFileBesideASkillOpensByItsFullPath() async throws {
+        let path = "/Users/ann/skills/prune/references/read-only.md"
+        let harness = await namedPathHarness([
+            path: #"{"matches":[{"origin":"workspace","path":"\#(path)","kind":"file"}]}"#,
+            "/etc/hosts": #"{"matches":[],"outside":true}"#,
+        ], authOutcomes: [.cancelled, .success])
+        harness.scopedLock.lock(.workspace(serverId: "server-a", workspaceId: "w1"))
+        func reference(_ target: String, _ path: String) -> ResourceReference {
+            ResourceReference(
+                target: target, sourceServerID: "server-a", workspaceID: "w1", sourceSessionID: nil,
+                fileCandidatePath: path, kind: .hostFile
+            )
+        }
+        harness.opener.follow(.resourceReference(reference("references/read-only.md", path)))
+        await harness.settle()
+        #expect(harness.navigation.workspaceStackRouteElements.isEmpty)
+        harness.opener.follow(.resourceReference(reference("references/read-only.md", path)))
+        await harness.settle()
+        #expect(harness.openedWorkspaceFilePath == path)
+
+        harness.opener.follow(.resourceReference(reference("../my%20hosts", "/etc/hosts")))
+        await harness.settle()
+        #expect(harness.connection("server-a").extensionToast == "On your computer, outside this project\u{2019}s folder: ../my hosts")
     }
 
     private func namedPathHarness(

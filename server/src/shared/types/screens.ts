@@ -768,9 +768,10 @@ export type PlaceItemPage = PlaceItemShown & {
 type PlaceItemShown =
   /**
    * The app's own reader, by the file's name, over `GET /items/<id>/content?rev=`. The app reads
-   * it again when `rev` changes. `bytes` is its size.
+   * it again when `rev` changes. `bytes` is its size. `path`: where the document is on the host's
+   * computer; the app reads its relative links and pictures beside it, as it does any full path.
    */
-  | { title: string; show: "file"; name: string; rev: string; bytes: number }
+  | { title: string; show: "file"; name: string; rev: string; bytes: number; path?: string }
   | { title: string; show: "page"; page: ScreenPage }
   /**
    * The thing's own page on the host, drawn as a part of the app: the app says its title, menu and main

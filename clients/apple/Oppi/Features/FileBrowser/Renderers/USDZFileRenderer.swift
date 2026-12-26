@@ -39,7 +39,7 @@ final class USDZFileRenderer: FileRenderer {
 
     /// A version of its own per revision and per item, whose files only share a name.
     private static func storedPath(of file: FileRenderInput) -> String {
-        if case .item(let id, let rev) = file.access.source { return "\(id):\(rev):\(file.path)" }
+        if case .item(let id, let rev, _) = file.access.source { return "\(id):\(rev):\(file.path)" }
         return file.access.revision.map { "\($0):\(file.path)" } ?? file.path
     }
 

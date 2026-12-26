@@ -201,6 +201,8 @@ struct ResourceReference: Hashable, Sendable {
     let isWrittenPath: Bool
     /// The folders its message names near it (`NearFolders`), where a server that is asked looks too.
     let nearFolders: [String]
+    /// The same link from the other folder its document is in, tried where `fileCandidatePath` names nothing.
+    let otherPath: String?
 
     init(
         target: String,
@@ -213,7 +215,8 @@ struct ResourceReference: Hashable, Sendable {
         headingAnchor: ReaderHeadingAnchor? = nil,
         visibleLabel: String? = nil,
         isWrittenPath: Bool = false,
-        nearFolders: [String] = []
+        nearFolders: [String] = [],
+        otherPath: String? = nil
     ) {
         self.target = target
         self.sourceServerID = sourceServerID
@@ -226,6 +229,7 @@ struct ResourceReference: Hashable, Sendable {
         self.visibleLabel = visibleLabel
         self.isWrittenPath = isWrittenPath
         self.nearFolders = nearFolders
+        self.otherPath = otherPath == fileCandidatePath ? nil : otherPath
     }
 
     /// A folder by its slash (`docs/`): no reader opens it.
@@ -234,8 +238,15 @@ struct ResourceReference: Hashable, Sendable {
     /// The paths a tap looks for, in order.
     var candidatePaths: [String] {
         guard let fileCandidatePath else { return [] }
-        return isWrittenPath ? [fileCandidatePath] : WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
+        return [fileCandidatePath, otherPath].compactMap(\.self).flatMap {
+            isWrittenPath ? [$0] : WikiLinkFileCandidatePolicy.paths(for: $0)
+        }
     }
+}
+
+extension ResourceReference {
+    /// What a person reads of it when it doesn't open: the path as written, without its encoding.
+    var shownTarget: String { target.removingPercentEncoding ?? target }
 }
 
 /// Authenticated file reference carried by a native Markdown video segment.

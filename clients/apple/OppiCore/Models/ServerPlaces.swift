@@ -212,6 +212,8 @@ struct PlaceItemPage: Decodable, Equatable, Sendable {
 
     let title: String
     let step: Step
+    /// Where the document of a `file` step is on the server's computer: what it links to and shows is beside it.
+    let documentPath: String?
     /// Whether the server takes a pin of it: all but those it says it doesn't.
     let isPinnable: Bool
 
@@ -221,7 +223,9 @@ struct PlaceItemPage: Decodable, Equatable, Sendable {
         let item = try decoder.container(keyedBy: CodingKeys.self)
         title = try item.decode(String.self, forKey: .title)
         isPinnable = try item.decodeIfPresent(Bool.self, forKey: .pinnable) ?? true
-        step = switch try item.decode(String.self, forKey: .show) {
+        let show = try item.decode(String.self, forKey: .show)
+        documentPath = show == "file" ? try item.decodeIfPresent(String.self, forKey: .path) : nil
+        step = switch show {
         case "file": .file(
             name: try item.decode(String.self, forKey: .name),
             rev: try item.decode(String.self, forKey: .rev),

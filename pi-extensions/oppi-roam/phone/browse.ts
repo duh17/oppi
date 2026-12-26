@@ -609,7 +609,7 @@ type ParsedCurrentQuery =
   | { readonly ok: true; readonly origin: "session"; readonly sessionId: string; readonly path: string }
   | { readonly ok: false; readonly response: HttpResponse };
 
-/** `fullToo`: a session's file may have a full path, which stays as it is. */
+/** `fullToo`: a file may have a full path, which stays as it is. */
 export function parseCurrentQuery(request: HttpRequest, fullToo = false): ParsedCurrentQuery {
   const params = request.query;
   for (const key of new Set(params.keys())) {
@@ -635,7 +635,7 @@ export function parseCurrentQuery(request: HttpRequest, fullToo = false): Parsed
     return { ok: false, response: errorResponse(400, "Invalid origin") };
   }
   const parsed =
-    fullToo && origin === "session" && isFullPath(rawPath) ? { ok: true as const, normalized: rawPath } : parseSafeRelativePath(rawPath, { allowEmpty: false });
+    fullToo && isFullPath(rawPath) ? { ok: true as const, normalized: rawPath } : parseSafeRelativePath(rawPath, { allowEmpty: false });
   if (!parsed.ok) return { ok: false, response: errorResponse(parsed.status, parsed.error) };
 
   if (origin === "workspace") {
@@ -650,8 +650,8 @@ export function parseCurrentQuery(request: HttpRequest, fullToo = false): Parsed
   return { ok: true, origin: "session", sessionId, path: parsed.normalized };
 }
 
-/** Opens a file outside a chat's folders, or refuses (`named.ts`). */
-type OpenOutside = (ctx: Ctx, chat: string, path: string, local: LocalMachine) => Promise<{ readonly opened: OpenedRoot; readonly lexicalPath: string; readonly info: RoamFileEntry }>;
+/** Opens a file outside the folders of chat or project `id`, or refuses (`named.ts`, `skill-files.ts`). */
+type OpenOutside = (ctx: Ctx, id: string, path: string, local: LocalMachine) => Promise<{ readonly opened: OpenedRoot; readonly lexicalPath: string; readonly info: RoamFileEntry }>;
 
 async function resolveCurrent(
   request: HttpRequest,
@@ -664,7 +664,7 @@ async function resolveCurrent(
 > {
   const parsed = parseCurrentQuery(request, outside !== undefined);
   if (!parsed.ok) return parsed;
-  if (outside && parsed.origin === "session" && isFullPath(parsed.path)) return { ok: true, ...(await outside(ctx, parsed.sessionId, parsed.path, local)) };
+  if (outside && isFullPath(parsed.path)) return { ok: true, ...(await outside(ctx, parsed.origin === "session" ? parsed.sessionId : parsed.workspaceId, parsed.path, local)) };
   const root =
     parsed.origin === "workspace"
       ? await resolveProjectRoot(ctx, parsed.workspaceId)
@@ -766,7 +766,7 @@ async function projectText(
   }
 }
 
-/** `GET` and `HEAD` `/files/current` for `origin=workspace` and `origin=session`. `outside` opens a full path of a session's. */
+/** `GET` and `HEAD` `/files/current` for `origin=workspace` and `origin=session`. `outside` opens a full path. */
 export async function currentFile(
   request: HttpRequest,
   port: number,

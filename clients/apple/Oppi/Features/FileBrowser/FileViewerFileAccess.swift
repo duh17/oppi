@@ -14,6 +14,8 @@ struct FileViewerFileAccess {
     /// Reads the file as Git stores it at this revision (a commit, its parent,
     /// or HEAD) in the workspace checkout, not the working tree.
     var revision: String? = nil
+    /// The folder the workspace is mounted at on the server's computer, where that is known.
+    var hostMount: String? = nil
 
     /// The file at `path` through this viewer's origin, for a reader that keeps no copy.
     func browseFile(api: APIClient, path: String) async throws -> Data {
@@ -46,7 +48,7 @@ struct FileViewerFileAccess {
         case .hostFile, .sessionTouched: .host
         case .sessionFile(let sessionId): .session(sessionId: sessionId)
         case .workspaceFile: .workspace(workspaceId: workspaceId, worktreeId: worktreeId)
-        case .item(let id, let rev): .item(id: id, rev: rev)
+        case .item(let id, let rev, _): .item(id: id, rev: rev)
         }
     }
 
@@ -171,6 +173,8 @@ struct FileViewerFileAccess {
         audioPlayer: AudioPlayerService?
     ) -> FullScreenCodeContent {
         let base: FullScreenCodeContent
+        var sourcePath = sourcePath
+        if case .item(_, _, let path?) = source { sourcePath = path }
         if let api {
             if case .sessionTouched(let origin) = source {
                 base = origin.fullScreenContent(
@@ -181,7 +185,9 @@ struct FileViewerFileAccess {
                     audioPlayer: audioPlayer
                 )
             } else {
-                base = .fromText(text, filePath: sourcePath, resourceAccess: markdownResourceAccess(api: api, audioPlayer: audioPlayer))
+                base = .fromText(text, filePath: sourcePath, resourceAccess: markdownResourceAccess(
+                    api: api, audioPlayer: audioPlayer, openedAt: source == .hostFile ? pagePath : nil
+                ))
             }
         } else {
             base = .fromText(text, filePath: sourcePath)
@@ -282,10 +288,13 @@ struct FileViewerFileAccess {
 
     /// The reads a Markdown document from this origin makes: its data, images, media, 3D
     /// scenes, and captions, resolved where the file lives. A touched file routes per path
-    /// through its own origin (`fullScreenContent`).
-    func markdownResourceAccess(api: APIClient, audioPlayer: AudioPlayerService?) -> MarkdownResourceAccess {
-        // An item has nothing beside it: its links and images name no file of this server's.
-        if source.isItem { return .empty }
+    /// through its own origin (`fullScreenContent`). `openedAt`: the path a host file was opened by, which may be a link
+    /// to where it really is.
+    func markdownResourceAccess(
+        api: APIClient, audioPlayer: AudioPlayerService?, openedAt: String? = nil
+    ) -> MarkdownResourceAccess {
+        // An item without a path has nothing beside it: its links and images name no file of this server's.
+        if case .item(_, _, nil) = source { return .empty }
         let access = self
         return MarkdownResourceAccess(
             identity: MarkdownResourceAccess.Identity(
@@ -295,6 +304,8 @@ struct FileViewerFileAccess {
                 sessionID: sessionId,
                 workspaceRuntime: workspaceRuntime,
                 serverBaseURL: api.baseURL,
+                hostMount: hostMount,
+                openedFolder: openedAt.map { ($0 as NSString).deletingLastPathComponent },
                 routesFileReferencesThroughSession: source.routesFileReferencesThroughSession
             ),
             fetchWorkspaceFile: { wsID, filePath, held in
@@ -327,7 +338,7 @@ struct FileViewerFileAccess {
                     workspaceRuntime: access.workspaceRuntime
                 )
                 guard let route else { throw CocoaError(.fileNoSuchFile) }
-                return try await route.read(api: api, holding: held)
+                return try await access.served(route, by: api).read(api: api, holding: held)
             },
             // A `datasource:` path reads this file's server, whatever folder the file is in.
             fetchSource: { path, defaults, held in
@@ -390,13 +401,14 @@ struct FileViewerFileAccess {
                 path: path
             )
         }
-        guard let route = MarkdownVideoMediaSourceRoute.resolve(
+        guard let written = MarkdownVideoMediaSourceRoute.resolve(
             embed: embed,
             workspaceID: workspaceId,
             sessionID: sessionId,
             worktreeID: worktreeId,
             workspaceRuntime: workspaceRuntime
         ) else { throw LivePageError.notFound }
+        let route = await served(written, by: api)
         let origin: FileBrowserContentSource = switch route {
         case .host: .hostFile
         case .session(_, let sessionID, _): .sessionFile(sessionId: sessionID)
@@ -407,6 +419,12 @@ struct FileViewerFileAccess {
             context: reading(origin).makeHTMLPageContext(sourcePath: route.path, api: api),
             path: route.path
         )
+    }
+
+    /// `route` as `api`'s server serves it: one without computer-wide files finds a full path itself, for the workspace.
+    private func served(_ route: MarkdownVideoMediaSourceRoute, by api: APIClient) async -> MarkdownVideoMediaSourceRoute {
+        guard case .host(let path) = route, !workspaceId.isEmpty, await !api.readsHostFiles else { return route }
+        return .workspace(workspaceID: workspaceId, path: path, worktreeID: nil)
     }
 
     private func markdownUSDZFile(
@@ -427,7 +445,7 @@ struct FileViewerFileAccess {
             ) else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            data = try await route.data(api: api)
+            data = try await served(route, by: api).data(api: api)
         }
         let key = USDZLocalFileStore.cacheKey(
             kind: embed.reference.kind,
@@ -458,7 +476,7 @@ struct FileViewerFileAccess {
                 sourceFileExtension: pathExtension
             )
         }
-        guard let route = MarkdownVideoMediaSourceRoute.resolve(
+        guard let written = MarkdownVideoMediaSourceRoute.resolve(
             filePath: path,
             kind: reference.kind,
             referenceWorkspaceID: reference.workspaceID,
@@ -469,6 +487,7 @@ struct FileViewerFileAccess {
         ) else {
             throw CocoaError(.fileNoSuchFile)
         }
+        let route = await served(written, by: api)
         let pathExtension = (route.path as NSString).pathExtension
         let contentType = mimeType(pathExtension)
         switch route {

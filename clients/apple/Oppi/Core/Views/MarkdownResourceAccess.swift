@@ -87,6 +87,8 @@ struct MarkdownResourceAccess {
         /// the path it read, often an absolute one, so this is what tells a document
         /// inside the workspace from a document on the host (`documentFolder`).
         let hostMount: String?
+        /// The folder a host document was opened from, where the document may be a link to a file elsewhere.
+        let openedFolder: String?
         /// Reader-only: links inside the document keep the exact source-session file route
         /// instead of being reclassified against the active workspace.
         let routesFileReferencesThroughSession: Bool
@@ -107,6 +109,7 @@ struct MarkdownResourceAccess {
             workspaceRuntime: WorkspaceRuntime? = nil,
             serverBaseURL: URL? = nil,
             hostMount: String? = nil,
+            openedFolder: String? = nil,
             routesFileReferencesThroughSession: Bool = false
         ) {
             self.serverID = serverID
@@ -116,6 +119,7 @@ struct MarkdownResourceAccess {
             self.workspaceRuntime = workspaceRuntime
             self.serverBaseURL = serverBaseURL
             self.hostMount = hostMount
+            self.openedFolder = openedFolder
             self.routesFileReferencesThroughSession = routesFileReferencesThroughSession
         }
 
@@ -155,6 +159,15 @@ struct MarkdownResourceAccess {
             let document = expanded.workspaceRelativePath(serverHomeMount: hostMount) ?? expanded
             let folder = (document as NSString).deletingLastPathComponent
             return folder.isEmpty || folder == "." ? nil : folder
+        }
+
+        /// The folder on the server's computer a link of the document at `filePath` is tried from too, when it leads
+        /// out of the workspace or names nothing beside the file itself (`MarkdownLinkInteractionSupport.classify`).
+        func hostFolder(ofFilePath filePath: String?) -> String? {
+            if let openedFolder { return openedFolder }
+            guard filePath != nil, worktreeId == nil, let hostMount, !hostMount.isEmpty else { return nil }
+            guard let folder = documentFolder(fromFilePath: filePath) else { return hostMount }
+            return folder.hasPrefix("/") || folder.hasPrefix("~") ? nil : hostMount + "/" + folder
         }
     }
 

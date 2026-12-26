@@ -62,7 +62,6 @@ import { chooseIcon, pictureOf } from "./icons.ts";
 import { FROM, type Gate, isItemAddress, isPagePath, makeGate } from "./gate.ts";
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
-import { namedPath, namedPaths, readNamed } from "./named.ts";
 import type { McpApps } from "../mcp-apps/server.ts";
 import { mcpAppRoutes } from "./mcp-apps.ts";
 import { type News, newDevicesView } from "./new-devices.ts";
@@ -79,7 +78,7 @@ import { Checking } from "../pairing/reach.ts";
 import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
 import { Views } from "../contract.ts";
-import { textContent } from "./project-settings.ts";
+import { skillFolders, textContent } from "./project-settings.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeSide, composeStreams, type GateNow, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities, PhoneSide } from "./phones.ts";
 import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
@@ -89,6 +88,7 @@ import { allowed, answeringModels, archive, type AsServer, createSession, type M
 import { Shares } from "./share.ts";
 import { requireAllowed, requireAnswerAllowed, serveRecipients, sharingOf } from "./sharing.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
+import { manyOrInSkill, namedOrInSkill, readFull } from "./skill-files.ts";
 import { subagentsView } from "./subagents.ts";
 import { mended } from "./text.ts";
 import { sessionChanges, sessionDiff } from "./touched.ts";
@@ -678,6 +678,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     const pairGlobalTries = new SourceRateLimiter(MINUTE_MS, PAIRS_GLOBAL_A_MINUTE);
     const askedReads = new AskedReads(fileReads);
     const localMachine = () => ({ home: runtime.value.home, dataDir: runtime.value.dataDir, stateDir: runtime.value.stateDir });
+    const withSkills = () => ({ local: localMachine(), skills: (ctx: Ctx, place: WorkspaceId) => skillFolders(ctx, place, screens) });
     const machines = own.registry(MachineConnections);
     /** For every part that works on a computer itself. */
     const computers: Computers = {
@@ -1013,17 +1014,17 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", "/workspaces/:workspace/contents/*")]: route(async (request, ctx) =>
           (await askedFolder(request, { local: localMachine(), port: port() }, ctx)) ?? listContents(request, ctx, placeIn(request), localMachine()),
         ),
-        [at("GET", "/workspaces/:workspace/named-path")]: route((request, ctx) => namedPath(request, ctx, placeIn(request), localMachine())),
-        [at("POST", "/workspaces/:workspace/named-paths")]: route((request, ctx) => namedPaths(request, ctx, placeIn(request), localMachine())),
+        [at("GET", "/workspaces/:workspace/named-path")]: route((request, ctx) => namedOrInSkill(request, ctx, placeIn(request), withSkills())),
+        [at("POST", "/workspaces/:workspace/named-paths")]: route((request, ctx) => manyOrInSkill(request, ctx, placeIn(request), withSkills())),
         [at("GET", "/workspaces/:workspace/paths")]: route((request, ctx) => filePaths(request, ctx, placeIn(request), computers)),
         [at("GET", "/files/current")]: route(async (request, ctx) =>
           (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ??
-          (await readNamed(request, port(), ctx, localMachine(), fileReads)) ??
+          (await readFull(request, port(), ctx, withSkills(), fileReads)) ??
           currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
         [at("HEAD", "/files/current")]: route(async (request, ctx) =>
           (await askedFile(request, { local: localMachine(), port: port() }, askedReads, ctx)) ??
-          (await readNamed(request, port(), ctx, localMachine(), fileReads)) ??
+          (await readFull(request, port(), ctx, withSkills(), fileReads)) ??
           currentFile(request, port(), ctx, localMachine(), fileReads),
         ),
         [at("PUT", "/files/current")]: route((request, ctx) => saveText(request, ctx, computers)),

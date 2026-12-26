@@ -321,6 +321,7 @@ final class AppOpener {
     /// A `[[link]]` that matched more than one resource. The root asks which.
     var pendingResourceReferenceChoice: PendingResourceReferenceChoice?
     let outsideQuestion = OutsideQuestion()
+    private let briefNotice = BriefNoticePresenter()
 
     @ObservationIgnored private var hasFinishedLaunch = false
     /// The one parked request: App Lock, launch, an invite bootstrap, or an
@@ -1513,6 +1514,12 @@ final class AppOpener {
 
     func toast(_ message: String) {
         activeConnection.extensionToast = message
+    }
+
+    /// Why a tapped file link opened nothing: a few words that go by themselves, over the page the link is on.
+    func brief(_ message: String) {
+        guard let window = navigation.window else { return toast(message) }
+        briefNotice.show(message, in: window)
     }
 
     /// A request that stays parked says it once: retries on the next

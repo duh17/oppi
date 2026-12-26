@@ -38,6 +38,15 @@ struct WrittenPath: Equatable, Sendable {
         path = String(text)
     }
 
+    /// `path` without the `:12`, `:12:3` or `:12-20` at its end, and the lines those name.
+    static func splittingLine(_ path: String) -> (path: String, anchor: SourceLineAnchor?) {
+        var scalars = Array(path.unicodeScalars)
+        let line = trailingLine(in: scalars)
+        guard line.length > 0, line.length < scalars.count, scalars[scalars.count - line.length] == ":" else { return (path, nil) }
+        scalars.removeLast(line.length)
+        return (String(String.UnicodeScalarView(scalars)), line.anchor)
+    }
+
     // MARK: - Form
 
     private static func isPath(_ bare: [Unicode.Scalar], isAddress: Bool) -> Bool {

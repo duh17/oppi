@@ -20,7 +20,8 @@ import Foundation
 /// file, its `.md` note, or a folder).
 ///
 /// Standard Markdown `[label](path)` destinations reuse the same unresolved
-/// resource-reference URLs. Those paths do not gain `.md`. When a source
+/// resource-reference URLs. Those paths do not gain `.md`; they are read as
+/// written in a URL (`my%20file.md`), and `x.md:12` names a line. When a source
 /// directory is known they join against it; otherwise they stay workspace-root
 /// relative. `http`, `https`, `mailto`, `oppi`, `oppi-session-file`, and already
 /// rewritten resource-reference destinations stay unchanged.
@@ -795,7 +796,13 @@ enum MarkdownWikiLinkRewriter {
             rawDestination,
             sourceDirectory: context.sourceDirectory
         ) else {
-            return rfc3986Scheme(of: rawDestination) == nil ? passthrough : children
+            guard rfc3986Scheme(of: rawDestination) == nil else { return children }
+            // It leads out of the workspace, or is no path at all: the tap says which.
+            guard let reference = linkReference(
+                rawDestination, sourceDirectory: nil,
+                serverID: context.serverID, workspaceID: context.workspaceID, sessionID: context.sessionID
+            ), context.serverID != nil, let url = ResourceReferenceURL.make(reference) else { return passthrough }
+            return [.link(children: children, destination: url.absoluteString)]
         }
 
         let workspaceID = context.workspaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -840,6 +847,30 @@ enum MarkdownWikiLinkRewriter {
             return nil
         }
         return classifyMarkdownLinkTarget(destination, sourceDirectory: sourceDirectory).map { ($0.kind, $0.path) }
+    }
+
+    /// What the Markdown link `[label](destination)` of a document in `sourceDirectory` names, with no path where it
+    /// names none there. Nil for an anchor and for a URL.
+    static func linkReference(
+        _ destination: String,
+        sourceDirectory: String?,
+        serverID: String?,
+        workspaceID: String?,
+        sessionID: String?
+    ) -> ResourceReference? {
+        guard !destination.isEmpty, !destination.hasPrefix("#"), !isRFC3986NetworkPath(destination),
+              rfc3986Scheme(of: destination) == nil else { return nil }
+        let place = sourceDirectory.flatMap { classifyMarkdownLinkTarget(destination, sourceDirectory: $0) }
+        return ResourceReference(
+            target: destination,
+            sourceServerID: serverID,
+            workspaceID: workspaceID,
+            sourceSessionID: sessionID,
+            fileCandidatePath: place?.path,
+            kind: place?.kind ?? .workspaceFile,
+            lineAnchor: place?.parsed.lineAnchor,
+            headingAnchor: place?.parsed.headingAnchor
+        )
     }
 
     /// Markdown file links always join against the source directory when it is
@@ -910,10 +941,11 @@ enum MarkdownWikiLinkRewriter {
         guard !target.isEmpty else { return nil }
 
         guard let hash = target.firstIndex(of: "#") else {
-            return ParsedWikiTarget(path: target, lineAnchor: nil)
+            let (path, lines) = WrittenPath.splittingLine(target)
+            return ParsedWikiTarget(path: decoded(path), lineAnchor: lines)
         }
 
-        let path = String(target[..<hash]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = decoded(String(target[..<hash]).trimmingCharacters(in: .whitespacesAndNewlines))
         guard !path.isEmpty else { return nil }
 
         let fragment = String(target[hash...])
@@ -921,6 +953,12 @@ enum MarkdownWikiLinkRewriter {
             return ParsedWikiTarget(path: path, lineAnchor: lineAnchor)
         }
         return ParsedWikiTarget(path: path, lineAnchor: nil, headingAnchor: ReaderHeadingAnchor(fragment: String(fragment.dropFirst())))
+    }
+
+    /// A link's path is written as a URL's: `my%20file.md` is `my file.md`. A `file:` address is decoded as one.
+    private static func decoded(_ path: String) -> String {
+        guard contains("%", in: path), !path.lowercased().hasPrefix("file:") else { return path }
+        return path.removingPercentEncoding ?? path
     }
 
     /// RFC 3986 network-path reference. Not a POSIX file and must not become
@@ -943,6 +981,8 @@ enum MarkdownWikiLinkRewriter {
             )
         }
         guard scheme.allSatisfy(isSchemeCharacter) else { return nil }
+        // `notes.md:12` is a file and its line, `example.com:8080` is none.
+        if ContentFormat(path: String(scheme)).kind != .plain, scheme.contains("."), WrittenPath.splittingLine(destination).path == scheme { return nil }
         return scheme.lowercased()
     }
 
