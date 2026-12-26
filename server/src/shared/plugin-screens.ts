@@ -1,5 +1,5 @@
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
-import { validateIconChoice } from "./shared/icon-choice.js";
+import { validateIconChoice } from "./icon-choice.js";
 import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
 import type {
   ScreenMenuEntry,
@@ -61,11 +61,14 @@ export function screenPageIdProblem(page: string): string | undefined {
  * ids unique in the page, an item's detail rows included), each row of a kind that `sendsFloor`
  * and has no `fallback` given its text floor, then budgeted as sent, floors and the author's
  * fallbacks included. A page that fails is refused whole with the reason, never repaired.
+ *
+ * `tileLinkProblem` says why a tile's link is none this host's app can open, by default the pin rules.
  */
 export function screenPageToSend(
   value: unknown,
+  tileLinkProblem: (link: string) => string | undefined = pinLinkProblem,
 ): { page: ScreenPage; problem?: undefined } | { problem: string } {
-  const problem = checkScreenVocabulary(value);
+  const problem = checkScreenVocabulary(value, tileLinkProblem);
   if (problem) return { problem };
   const page = value as unknown as ScreenPage;
   const sent: ScreenPage = {
@@ -94,7 +97,10 @@ function budgetProblem(value: unknown): string | undefined {
     : undefined;
 }
 
-function checkScreenVocabulary(value: unknown): string | undefined {
+function checkScreenVocabulary(
+  value: unknown,
+  tileLinkProblem: (link: string) => string | undefined,
+): string | undefined {
   if (!isObject(value)) return "the page is not an object";
   if (typeof value.title !== "string") return "the page has no title";
   if (value.fallback !== undefined && !isString(value.fallback))
@@ -168,7 +174,7 @@ function checkScreenVocabulary(value: unknown): string | undefined {
     if (!isObject(section)) return "a section is not an object";
     const problem = unique(section.id, "section");
     if (problem) return problem;
-    const collection = collectionProblem(section, value.edit !== undefined);
+    const collection = collectionProblem(section, value.edit !== undefined, tileLinkProblem);
     if (collection) return collection;
     if (!Array.isArray(section.rows)) return `section ${section.id as string} has no rows`;
     // Rows inside a row count toward its section's budget: the app draws them in it.
@@ -523,9 +529,13 @@ function countsProblem(row: Record<string, unknown>, rows: RowFields["rows"]): s
  * Why a section's collection fields are wrong, or undefined: a `layout`, a header `menu` (only on
  * a section with a layout and a header), and `reorderable` (only items, only with the page's
  * `edit`). A tile draws its item's link as a pin's preview, which the app reads as it shows, so a
- * tiles section's links follow the pin rules (`pinLinkProblem`).
+ * tiles section's links follow the pin rules (`pinLinkProblem`), or those of the host that asks.
  */
-function collectionProblem(section: Record<string, unknown>, edits: boolean): string | undefined {
+function collectionProblem(
+  section: Record<string, unknown>,
+  edits: boolean,
+  tileLinkProblem: (link: string) => string | undefined,
+): string | undefined {
   const id = JSON.stringify(section.id);
   const { layout, menu, reorderable } = section;
   if (layout !== undefined && layout !== "rows" && layout !== "tiles")
@@ -549,7 +559,7 @@ function collectionProblem(section: Record<string, unknown>, edits: boolean): st
     return `reorderable section ${id} goes on on another page`;
   if (layout === "tiles")
     for (const row of rows as Record<string, unknown>[]) {
-      const problem = typeof row.link === "string" ? pinLinkProblem(row.link) : undefined;
+      const problem = typeof row.link === "string" ? tileLinkProblem(row.link) : undefined;
       if (problem) return `tile ${JSON.stringify(row.id)} ${problem}`;
     }
   return undefined;

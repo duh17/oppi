@@ -19,7 +19,8 @@ final class ChatViewIndex {
         if index == nil {
             self.sessionId = sessionId
             index = ScreenWatch(
-                entry: ChatViews.indexEntry, scope: ChatViews.scope(sessionId: sessionId), page: ChatViews.indexPage, connection: connection
+                entry: ChatViews.indexEntry, scope: ChatViews.scope(sessionId: sessionId), page: ChatViews.indexPage,
+                draws: { _ in ChatViews.draws }, connection: connection
             )
         }
         index?.resume()

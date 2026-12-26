@@ -9,6 +9,8 @@ enum ChatViews {
     /// The index's entry and page, watched on `WS /screens/stream` in the chat's scope.
     static let indexEntry = "oppi.chat"
     static let indexPage = "list"
+    /// What a chat's own screen says it draws of the index. A list of chats watches it for tallies alone.
+    static let draws = ["pills"]
 
     /// The screens scope of one chat: its index and each of its views are watched in it.
     static func scope(sessionId: String) -> String { "session:\(sessionId)" }
@@ -90,5 +92,31 @@ enum ChatViewSize: String, Sendable {
 
     init(_ raw: String?) {
         self = raw.flatMap(Self.init(rawValue:)) ?? .regular
+    }
+}
+
+/// What stands beside the rows of views in the sidebar: an index of its own, watched while the sidebar shows.
+enum SidebarLive {
+    static let entry = "oppi.sidebar"
+    static let page = "list"
+
+    /// A number at the end of a row, or a few words under its title, and all of it as VoiceOver says it.
+    struct Mark: Equatable, Sendable {
+        let text: String
+        let isNumber: Bool
+        let spoken: String
+        var tone: String?
+    }
+
+    /// The marks of `page`, by the views' ids; a view with nothing to say has none.
+    static func marks(in page: PluginScreenPage) -> [String: Mark] {
+        let marks = page.sections.flatMap(\.rows).compactMap { row -> (String, Mark)? in
+            if let tally = row.tallies?.first(where: { $0.value > 0 }) {
+                return (row.id, Mark(text: "\(tally.value)", isNumber: true, spoken: "\(tally.value) \(tally.title)", tone: tally.tone))
+            }
+            guard let status = row.status, !status.text.isEmpty else { return nil }
+            return (row.id, Mark(text: status.text, isNumber: Int(status.text) != nil, spoken: status.text, tone: status.tone))
+        }
+        return Dictionary(marks, uniquingKeysWith: { first, _ in first })
     }
 }

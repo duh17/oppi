@@ -392,7 +392,7 @@ enum SettingsPrivacyCopy {
         canAuthenticate: Bool
     ) -> String {
         guard isOn else {
-            return "New and changed servers are trusted without device authentication."
+            return "New and changed servers are trusted without device authentication. A pairing link still asks."
         }
         guard canAuthenticate else {
             return "Asks you to confirm in Oppi before it trusts a new server or a server whose identity changed, because this \(deviceName) has no passcode."

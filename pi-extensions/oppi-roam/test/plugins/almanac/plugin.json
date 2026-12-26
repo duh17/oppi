@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "acme.almanac",
+  "version": "0.1.0",
+  "title": "Almanac",
+  "description": "A made-up plugin for Oppi's tests: adds views to the app, good ones and bad ones."
+}

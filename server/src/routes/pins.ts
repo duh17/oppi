@@ -1,7 +1,7 @@
 import { isRecord } from "../shared/json-shape.js";
 import { isRevision } from "../settings/revision.js";
 import { validateSetting } from "../settings/registry.js";
-import { PinsError } from "../storage/pins-store.js";
+import { PinsError } from "../shared/pin-route.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 

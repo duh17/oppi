@@ -426,15 +426,16 @@ final class ChatBarItems {
     }
 
     /// The actions without a button (turned off, or crowded out of a narrow
-    /// bar), in the user's order, for the … menu. An
+    /// bar), in the user's order, then the views the server lists there
+    /// (`menuChatViews`), for the … menu. An
     /// inline submenu is what draws the separator above Customize; with nothing
     /// hidden the menu holds Customize alone. Terminal while the experiment is
     /// off is not in here either: it cannot be drawn, so it belongs to the
     /// setting, not to a chat's menu.
-    private func hiddenTopBarItems() -> [UIMenuElement] {
+    func hiddenTopBarItems() -> [UIMenuElement] {
         guard let chat else { return [] }
         let filesOpen = chat.model.panel == .files
-        let items = placement(of: chat).menu.map { action in
+        let own = placement(of: chat).menu.map { action in
             let item = UIAction(
                 title: Self.menuTitle(action.menuTitle(filesOpen: filesOpen), detail: menuDetail(for: action, chat: chat)),
                 // The menu sizes unconfigured symbols itself; `nil` gives it
@@ -444,6 +445,14 @@ final class ChatBarItems {
             item.accessibilityIdentifier = action.menuIdentifier
             return item
         }
+        let views = chat.menuChatViews.map { view in
+            let item = UIAction(
+                title: view.title, image: UIImage(systemName: view.icon) ?? .icon(.entityPlugin)
+            ) { [weak chat] _ in chat?.openMenuChatView(view) }
+            item.accessibilityIdentifier = "chat.toolbar.menu.view.\(view.id)"
+            return item
+        }
+        let items = own + views
         return items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)]
     }
 

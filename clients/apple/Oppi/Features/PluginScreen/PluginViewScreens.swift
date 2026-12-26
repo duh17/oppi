@@ -14,10 +14,13 @@ enum PluginViewScreens {
               connection.offersPluginScreens else { return nil }
         let capabilities = connection.serverCapabilities
         let listed = [capabilities?.pluginSidebar, capabilities?.pluginServerMenu].compactMap(\.self).flatMap(\.self)
-        return PluginScreenViewController(
+        let screen = PluginScreenViewController(
             entry: id, scope: workspace.map { "workspace:\($0)" } ?? "server", page: page ?? "list",
             title: listed.first { $0.id == id }?.title ?? "", root: root, connection: connection,
             onClose: close, showsClose: close != nil
         )
+        // The opener asked for the unlock; the page goes behind it again when the lock falls.
+        if workspace != nil { screen.locks.about = PaneEntries.lockTarget(entry) }
+        return screen
     }
 }

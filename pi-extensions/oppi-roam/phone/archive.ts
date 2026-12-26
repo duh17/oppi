@@ -7,7 +7,7 @@ import { owns } from "../archived/rights.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { oppiMobile } from "../plugin.ts";
 import { Gone, keep, type Page, refused } from "./follow.ts";
-import type { Act, Acted } from "./part-pages.ts";
+import type { Act, Acted } from "./views.ts";
 import { chatLink } from "./link-to.ts";
 import { allowed } from "./session.ts";
 

@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
-import { decodePaneLink } from "../pane-link.js";
+import { decodePaneLink } from "../shared/pane-link.js";
 import type { PinRoute } from "../types.js";
 
 /**

@@ -3,7 +3,7 @@ import Foundation
 // Plugin screens: the views a server's built-in plugins add, listed at their placement (the
 // sidebar, Settings, the server menu) and each drawn by the app's one generic list screen from a
 // page the server watches for it (`WS /screens/stream`).
-// Mirrors `server/src/types/screens.ts`; contract `protocol/screens.json`
+// Mirrors `server/src/shared/types/screens.ts`; contract `protocol/screens.json`
 // (`PluginScreenProtocolTests`). The vocabulary is open and additive: the row kinds this app
 // draws and a page around them, versioned as one integer.
 
@@ -67,6 +67,13 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     var pinnable: Bool?
     /// A chat view's: its summary's `tallies` stand on the chat's row in session lists. Absent is off.
     var inLists: Bool?
+    /// A chat view's: it belongs to every chat of its server and stands in the chat's … menu. Absent is off. The chat's
+    /// index says whether the chat has a pill of it, too or instead.
+    var inMenu: Bool?
+    /// A sidebar view's: a number or a few words can stand beside its row (`SidebarLive`).
+    var live: Bool?
+    /// A chat view's: behind the lock of its chat its page goes whole. Absent is off: its rows' titles stay.
+    var lockedWhole: Bool?
     /// A `place` view's: the app place whose screen it is (`pinned`), which opens it from that
     /// place's own row, command and links (`WorkspaceUtilityNavTarget.appPlace`).
     var place: String?
@@ -412,6 +419,14 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var place: String?
     var placeItem: String?
     var opensPlace: Bool { place != nil && placeItem == nil }
+    /// An item that leads to another page, which an arrow at its end says: one of its own view, a place's, or
+    /// a view's a link names. A chat, a file or a web page has none, as in the app's own lists.
+    var opensPage: Bool {
+        if push != nil || opensPlace { return true }
+        guard let link, let url = URL(string: link), case .success(let decoded)? = PaneLinkCodec.decode(url),
+              case .panel = decoded.route else { return false }
+        return true
+    }
     /// When an item last did something, in epoch milliseconds: the app words it and keeps it current.
     var at: Double?
     /// A session's one mark, in the wire's word (`SessionMark`); one this app does not know is none.

@@ -195,7 +195,7 @@ extension AppOpener {
             },
             confirmTrust: { [self] request in
                 let screen = navigation.window.flatMap { Router.focusedScreen(in: $0) ?? $0.rootViewController }
-                return await BiometricService.shared.confirmTrust(request, from: screen)
+                return await BiometricService.shared.confirmTrust(request, fromLink: true, from: screen)
             }
         )
     }

@@ -1,6 +1,9 @@
-import { LIVE_STREAM_NAME_PATTERN } from "./live-streams/store.js";
-import { isPinnableURL, validatePinRoute } from "./storage/pins-store.js";
-import type { PinRoute } from "./types.js";
+import {
+  isPinnableURL,
+  LIVE_STREAM_NAME_PATTERN,
+  type PinRoute,
+  validatePinRoute,
+} from "./pin-route.js";
 
 /**
  * `oppi://` pane links, decoded by the rules of `protocol/links.json` (version 1), the same rules

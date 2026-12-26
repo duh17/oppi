@@ -96,27 +96,99 @@ function saidIn(entry: Entry): string[] {
   );
 }
 
-type Page = (bounds: { readonly maxEntry?: never; readonly order: "descending"; readonly limit: number }) => Promise<{ readonly items: readonly unknown[]; readonly more: boolean }>;
+type Bounds = { readonly order: "ascending"; readonly minEntry: never; readonly limit: number } | { readonly order: "descending"; readonly maxEntry?: never; readonly limit: number };
+type Page = (bounds: Bounds) => Promise<{ readonly items: readonly unknown[]; readonly more: boolean }>;
 
 /** The turn asked for last, by any search: one message is looked into at a time, and all else in Pi Roam runs before the next. */
 let turn: Promise<unknown> = Promise.resolve();
+const nextTurn = () => (turn = turn.then(() => setImmediate()));
 
-/** Whether one of the newest messages `read` gives names `path`; false after `ms`, when nobody waits for it any more. */
-export async function named(read: Page, path: string, place: (written: string) => string | undefined, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  let before: number | undefined;
-  for (let seen = 0; seen < ENTRIES_MAX; seen += READ) {
-    const page = await read({ ...(before === undefined ? {} : { maxEntry: (before - 1) as never }), order: "descending", limit: READ });
-    const entries = page.items as Entry[];
-    for (const entry of entries) {
-      await (turn = turn.then(() => setImmediate()));
-      if (Date.now() > end) return false;
-      if (saidIn(entry).some((text) => namesPath(text, path, place))) return true;
-    }
-    before = Math.min(...entries.map(({ id }) => id));
-    if (!page.more || entries.length === 0 || before <= 1) return false;
+/** What the newest messages of a chat say, as far as it was read: a page full of files asks for each, and it is read once. */
+export class Said {
+  /** Texts that can name a file: from the first one read backwards, and those that came since. */
+  readonly #older: string[] = [];
+  readonly #newer: string[] = [];
+  #newest: number | undefined;
+  #before: number | undefined;
+  #seen = 0;
+  #more = true;
+  #reading: Promise<void> = Promise.resolve();
+
+  /** Reads by `read`, once those before are done, each of which may fail for itself. */
+  #next(read: () => Promise<void>): Promise<void> {
+    return (this.#reading = this.#reading.catch(() => {}).then(read));
   }
-  return false;
+
+  #back = async (read: Page): Promise<void> => {
+    const page = await read({ order: "descending", limit: READ, ...(this.#before === undefined ? {} : { maxEntry: (this.#before - 1) as never }) });
+    const entries = page.items as Entry[];
+    this.#older.push(...entries.flatMap(mayName));
+    this.#newest ??= Math.max(0, ...entries.map(({ id }) => id));
+    this.#before = Math.min(...entries.map(({ id }) => id));
+    this.#seen += READ;
+    this.#more = page.more && entries.length > 0 && this.#before > 1 && this.#seen < ENTRIES_MAX;
+  };
+
+  #on = async (read: Page): Promise<void> => {
+    for (let more = this.#newest !== undefined; more; ) {
+      const page = await read({ order: "ascending", minEntry: (this.#newest! + 1) as never, limit: READ });
+      const entries = page.items as Entry[];
+      this.#newer.push(...entries.flatMap(mayName));
+      this.#newest = Math.max(this.#newest!, ...entries.map(({ id }) => id));
+      more = page.more && entries.length > 0;
+    }
+  };
+
+  /** Whether one of them names `path`; false after `ms`, when nobody waits for it any more. */
+  async names(read: Page, path: string, place: (written: string) => string | undefined, ms: number): Promise<boolean> {
+    const end = Date.now() + ms;
+    const name = lastName(path);
+    const isIn = async (texts: readonly string[], from: number): Promise<boolean | undefined> => {
+      for (let at = from; at < texts.length; at += 1) {
+        const text = texts[at]!;
+        const mayBe = text.includes(name) || text.includes("file://");
+        if (mayBe || at % READ === 0) await nextTurn();
+        if (Date.now() > end) return undefined;
+        if (mayBe && namesPath(text, path, place)) return true;
+      }
+      return false;
+    };
+    await this.#next(() => this.#on(read));
+    const since = await isIn(this.#newer, 0);
+    if (since !== false) return since ?? false;
+    for (let from = 0; ; ) {
+      const to = this.#older.length;
+      const found = await isIn(this.#older, from);
+      if (found !== false) return found ?? false;
+      from = to;
+      // Another search may have read on meanwhile.
+      if (this.#older.length === to) {
+        if (!this.#more || Date.now() > end) return false;
+        await this.#next(async () => {
+          if (this.#older.length === to && this.#more) await this.#back(read);
+        });
+      }
+    }
+  }
+}
+const mayName = (entry: Entry): string[] => saidIn(entry).filter((text) => text.length <= TEXT_MAX && text.includes("`"));
+
+/** By chat, for a while after it was asked last. Never who may read the chat. */
+const said = new Map<string, { readonly said: Said; timer?: NodeJS.Timeout }>();
+const SAID_MS = 30_000;
+const CHATS_MAX = 4;
+function saidOf(chat: string): Said {
+  const kept = said.get(chat) ?? { said: new Said() };
+  clearTimeout(kept.timer);
+  said.delete(chat);
+  for (const [oldest, { timer }] of said)
+    if (said.size >= CHATS_MAX) {
+      clearTimeout(timer);
+      said.delete(oldest);
+    }
+  said.set(chat, kept);
+  kept.timer = setTimeout(() => said.delete(chat), SAID_MS).unref();
+  return kept.said;
 }
 
 /** What was found named, by chat and path: it stays so, and the app reads a clip piece by piece. Never who may read the chat. */
@@ -128,7 +200,7 @@ async function chatNames(ctx: Ctx, chat: string, path: string, place: (written: 
   const read = allowed(withTicks((await openSession(ctx, chat)).feed, "read"), "read it");
   const key = `${chat}\n${path}`;
   if (known.has(key)) return true;
-  if (!(await named((bounds) => read.entries(bounds, ctx), path, place, ANSWER_MS))) return false;
+  if (!(await saidOf(chat).names((bounds) => read.entries(bounds, ctx), path, place, ANSWER_MS))) return false;
   for (const oldest of known) if (known.size >= KNOWN_MAX) known.delete(oldest);
   known.add(key);
   return true;

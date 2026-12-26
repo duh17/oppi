@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodePaneLink, pinLinkProblem } from "../src/pane-link.js";
+import { decodePaneLink, pinLinkProblem } from "../src/shared/pane-link.js";
 
 type Vector = {
   name: string;

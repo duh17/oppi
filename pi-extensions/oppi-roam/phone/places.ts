@@ -29,11 +29,12 @@ import { archivedIn, openFoot } from "./archive.ts";
 import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
 import { lastTotals } from "./context.ts";
-import { Gone, isGone, keep, orRefused, type Page, picked, refused } from "./follow.ts";
+import { followed, Gone, isGone, keep, orRefused, type Page, picked, refused } from "./follow.ts";
 import { type Item, itemOf, type Roam } from "./items.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, parseChatId, sessionAt, subagentName } from "./session.ts";
 import { lastTouched } from "./touched.ts";
+import { byOrder, type Checked, viewsFor, type ViewsNow } from "./views.ts";
 
 /** The sessions a person sees at a place and below it, and right in it: the 50 most recently used of each. */
 export const Sessions = oppiMobile.selection("sessions", {
@@ -478,13 +479,24 @@ type Held = {
   readonly drawn: boolean;
   /** The sessions that work now, here and in the places inside; none told to someone only on their way. */
   readonly working: readonly SelectionRow[];
+  /** Other plugins' views of a project. */
+  readonly views: readonly Checked[];
   /** The page's last rows: its Archive, its name. */
   readonly foot: readonly JsonRecord[];
 };
 
+/** Place `id` as `ctx`'s person is let in there now, and what tells when they aren't any more; throws `Gone` for one they aren't. */
+export async function placeFor(id: string, ctx: Ctx): Promise<{ readonly source: NativeWatchable<unknown>; readonly still: () => boolean }> {
+  const list = await followed(await openPlaces(ctx), ctx);
+  await until(list, () => true, ctx);
+  const still = () => placesOf(list.value.rows).get(id)?.here === true;
+  if (!still()) throw new Gone();
+  return { source: list, still };
+}
+
 /** Place `id`, kept as what is right in it changes; `draw` makes the page of it, with sessions from `pages` of Roam's. `drawn`: for an app that draws icons. */
 const holding =
-  (id: string, kinds: Roam, pages: number, draw: (held: Held, ctx: Ctx) => JsonRecord, drawn = false): Page =>
+  (id: string, kinds: Roam & { readonly views?: ViewsNow }, pages: number, draw: (held: Held, ctx: Ctx) => JsonRecord, drawn = false): Page =>
   async (ctx, tell) => {
     const list = await openPlaces(ctx);
     const held = placesOf((await until(list, () => true, ctx)).rows).get(id);
@@ -497,7 +509,9 @@ const holding =
         ])
       : [];
     const [inbox, foot] = await Promise.all([openInbox(ctx), draw === pageOf ? openFoot(ctx, id) : undefined]);
-    await keep([list, inbox.revision, ...(foot ? [foot.list] : []), kinds.kinds, kinds.displays, kinds.settings, kinds.icons, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
+    const { views } = draw === pageOf && held.here ? kinds : {};
+    const viewsHere = async () => (views ? (await viewsFor(views, [...views.value.values()].filter(({ places }) => places.has("project")), ctx)).sort(byOrder) : []);
+    await keep([list, inbox.revision, ...(views ? [views] : []), ...(foot ? [foot.list] : []), kinds.kinds, kinds.displays, kinds.settings, kinds.icons, ...(things ? [things] : []), ...(sessions ? [sessions] : []), ...(busy ? [busy] : [])], ctx, async () => {
       const needing = await sessionsAsking(inbox, ctx);
       const places = placesOf(list.value.rows);
       const place = places.get(id);
@@ -506,7 +520,7 @@ const holding =
       const items = here.flatMap((row) => itemOf(row, kinds) ?? []);
       const settings = here.filter((row) => row.kind !== SessionDefaultsKind.name && itemOf(row, kinds, true)).length;
       const waiting = new Set(list.value.rows.filter(({ workspace }) => needing.has(workspace)).flatMap(({ path }) => path.map((each) => each.workspace as string)));
-      return draw({ place, places, items, settings, sessions: await explained(sessions?.value.rows ?? [], ctx), older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], foot: (await foot?.rows()) ?? [] }, ctx);
+      return draw({ place, places, items, settings, sessions: await explained(sessions?.value.rows ?? [], ctx), older: Boolean(sessions?.value.moreAfter), needing, waiting, icons: kinds.icons.value, drawn, working: busy?.value.rows ?? [], views: await viewsHere(), foot: (await foot?.rows()) ?? [] }, ctx);
     }, tell);
   };
 
@@ -526,7 +540,7 @@ export const placePage = (id: string, kinds: Roam): Page =>
 /** Shown before a tap shows more: things, and sessions without a mark. */
 const FIRST_THINGS = 4;
 const FIRST_SESSIONS = 5;
-/** Rows of a list on the place's page, and on each part after it: `server/src/plugin-screens.ts` allows 200 and 64 KB a page. */
+/** Rows of a list on the place's page, and on each part after it: `server/src/shared/plugin-screens.ts` allows 200 and 64 KB a page. */
 const FIRST_PART = 50;
 const PART = 100;
 /** Roam's selection page size, and the most session pages `oppi.place.page` loads. */
@@ -535,10 +549,10 @@ const MAX_SESSION_PAGES = 20;
 const MAX_SESSIONS = MAX_SESSION_PAGES * ROAM_PAGE;
 
 /**
- * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/types/screens.ts`). `page` is the place's id,
+ * Entry `oppi.place.page`: the same in Oppi's page vocabulary (`server/src/shared/types/screens.ts`). `page` is the place's id,
  * `<id>/things/<from>` or `<id>/sessions/<from>`: the part of that list from there on.
  */
-export function placeRows(page: string, kinds: Roam, draws: readonly unknown[] = []): Page | undefined {
+export function placeRows(page: string, kinds: Roam & { readonly views?: ViewsNow }, draws: readonly unknown[] = []): Page | undefined {
   const [id = "", list, from] = page.split("/");
   if (list === undefined) return holding(id, kinds, Math.ceil(FIRST_PART / ROAM_PAGE), pageOf, draws.includes(DRAWS_ICONS));
   const at = Number(from);
@@ -621,6 +635,9 @@ function pageOf(held: Held): JsonRecord {
         more: more(sessions.all.filter(({ mark }) => mark).length + FIRST_SESSIONS, "Load more", sessions.next),
       },
       ...(projects.length ? [{ id: "projects", header: "Projects", rows: projects }] : []),
+      ...(held.views.length
+        ? [{ id: "views", rows: held.views.map(({ id, title, icon }) => ({ kind: "item", id: `view:${id}`, title, symbol: icon, link: `oppi://panel?workspace=${encodeURIComponent(held.place.id)}&id=${encodeURIComponent(id)}` })) }]
+        : []),
       ...(held.foot.length ? [{ id: "foot", rows: held.foot }] : []),
       ...(held.place.here
         ? [{ id: SETTINGS, rows: [{ kind: "item", id: SETTINGS, title: "Settings", subtitle: ["What agents here get", ...(held.settings ? [`${held.settings} set here`] : [])].join(" · "), symbol: "list.bullet", push: `${held.place.id}/settings` }] }]

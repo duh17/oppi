@@ -21,10 +21,10 @@
 // each opens in. Chat views need a durable session: a Classic chat's index is empty, and a
 // server from before chat views ends that watch `gone`, so the chat has none either way.
 
-import type { ServerFeature } from "./config.js";
-import type { IconChoice } from "../shared/types/icon.js";
-import type { AiSharing, AiSharingRecipient, ConversationDocOp } from "../shared/types/protocol.js";
-import type { SessionSummary } from "../shared/types/session.js";
+import type { ServerFeature } from "./capabilities.js";
+import type { IconChoice } from "./icon.js";
+import type { AiSharing, AiSharingRecipient, ConversationDocOp } from "./protocol.js";
+import type { SessionSummary } from "./session.js";
 
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
 export type ScreenTone = "secondary" | "accent" | "success" | "warning" | "danger";
@@ -634,6 +634,22 @@ export interface ScreenSidebarEntry {
    * watches the chat's index for each row on screen, and lets go as the row leaves it. Absent is off.
    */
   inLists?: true;
+  /**
+   * A chat view's: it belongs to every chat of this server and stands in the chat's … menu, by `title` and
+   * `icon`. Absent: the chat's index says which chats have it, by its pill. A view may have both. Only a Pi Roam sends it; an Oppi server's views stay with their pills.
+   */
+  inMenu?: true;
+  /**
+   * A sidebar view's: something can stand beside its row, a number or a few words. The app watches entry
+   * `oppi.sidebar` (scope `server`, page `list`) while its sidebar shows: a `ScreenPage` whose items, by the views' ids,
+   * have it as `tallies` or `status`. Only a Pi Roam sends it.
+   */
+  live?: true;
+  /**
+   * A chat view's: behind the lock of its chat its page goes whole, titles too. Absent: the titles of what it lists
+   * stay, as a list of subagents by their names does.
+   */
+  lockedWhole?: true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -732,6 +748,12 @@ export type PlaceDraws = "icon";
 export type PageDraws = "cards";
 
 /**
+ * What an app draws of a chat's index (`watch.draws`): `pills`, on the chat's own screen. A list of chats watches the
+ * index for its `tallies` alone and says nothing; a host then need not look for what only a pill shows.
+ */
+export type IndexDraws = "pills";
+
+/**
  * Entry `oppi.item`, page the item's id: the best step of `watch.draws` the host can offer.
  * An item may change step while it is watched; the app follows. A `show` the app does not know
  * reads as `elsewhere`.
@@ -784,7 +806,7 @@ export type ScreensClientMessage =
        * rows that open one (`ScreenItemRow.icon` beside its `symbol`). On any other page: `cards` from an
        * app that draws them, to which a host need not send what only stands in for them.
        */
-      draws?: PlaceItemStep[] | PlaceDraws[] | PageDraws[];
+      draws?: PlaceItemStep[] | PlaceDraws[] | PageDraws[] | IndexDraws[];
     }
   | { type: "unwatch"; watch: string }
   | {

@@ -4,7 +4,8 @@ import UIKit
 // (`ChatViewIndex`), in the strip beside the extension surfaces' pills. A pill's drawer hosts the
 // view's real page (`PluginScreenViewController` in `session:<id>`); a view listed `opens: pane`
 // opens beside the chat instead, where the chat has a pane. Every path reads the index and
-// `/server/info` `chat`, never a view's id.
+// `/server/info` `chat`, never a view's id. A view its server lists `inMenu` is every chat's and stands in the
+// … menu, where nothing of it is asked for before it opens; it has a pill too only where the index lists it.
 extension ChatViewController {
     /// Watches this chat's index while it shows a durable session on a server that lists chat views
     /// (`/server/info` `chat`); a Classic chat has no views.
@@ -16,6 +17,21 @@ extension ChatViewController {
     /// The server's listing of a chat view (`/server/info` `chat`): what it opens in, its size.
     func chatViewListing(_ id: String) -> PluginScreenSidebarEntry? {
         connection.serverCapabilities?.pluginChat?.first { $0.id == id }
+    }
+
+    /// The views that stand in this chat's … menu, in the server's order.
+    var menuChatViews: [PluginScreenSidebarEntry] {
+        guard session?.engine == .durable else { return [] }
+        return connection.serverCapabilities?.pluginChat?.filter { $0.inMenu == true } ?? []
+    }
+
+    /// Opens `view` from the … menu: beside this chat when it says so and there is room, else over it.
+    func openMenuChatView(_ view: PluginScreenSidebarEntry) {
+        if view.opens == "pane" || !opensPanelsBeside {
+            openExtensionPanel(view.id)
+        } else {
+            Router.push(makePanelScreen(view.id, page: nil, closes: false), from: self)
+        }
     }
 
     /// Whether `id` names one of this chat's views rather than an extension surface: the chat's
@@ -49,11 +65,20 @@ extension ChatViewController {
                 pins: connection.pins, api: api, view: view
             ).action]
         } : nil
-        return PluginScreenViewController(
+        let screen = PluginScreenViewController(
             entry: id, scope: ChatViews.scope(sessionId: sessionId), page: page ?? ChatViews.indexPage,
             title: title, root: root, connection: connection,
             onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil, showsClose: closes, pinMenu: pinMenu
         )
+        holdWhole(screen)
+        return screen
+    }
+
+    /// Has the chat's lock hold all of `page`, and each page opened from it, unless its server lists the view as one
+    /// whose titles stay. One the server doesn't list yet, whose pill came first, is held.
+    private func holdWhole(_ page: PluginScreenViewController) {
+        if let listing = chatViewListing(page.entry), listing.lockedWhole != true { return }
+        page.locks.about = page.scopedChatLockTarget
     }
 
     /// What a chat view's drawer hosts: the view's page as this chat's child, at most as tall as
@@ -70,6 +95,7 @@ extension ChatViewController {
                 // The drawer's glass shows behind the page's cards; the drawer puts its open
                 // button on the page's first header line (`ChatViewDrawerBody`).
                 page.paintsBackground = false
+                holdWhole(page)
                 return page
             },
             maxHeight: { [weak self] pill in

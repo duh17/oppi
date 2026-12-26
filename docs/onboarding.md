@@ -124,7 +124,7 @@ Current limits:
    - **I Have an Oppi Server → Scan QR Code** reads the code. **Scan the Code from Pi Roam** opens the same scanner and reads it too. A device that can't scan shows neither.
    - **More Ways to Connect → Enter manually** has two methods. **Link** is what `oppi pair` gives: paste the QR code's contents, the `oppi://connect` link, or the output of `oppi pair --json`. **Code** is for a code minted with `oppi pair --code` ([Pair by code](#pair-by-code)).
    - **I Have an Oppi Server → Set Up a Computer** signs in to Oppi's in-app Tailscale connection and pairs over SSH. It does not install the Tailscale VPN app.
-3. Confirm that you trust the server. With **Settings → Privacy & Security → Confirm New Servers** on, iOS asks for Face ID, Touch ID, or the passcode first. On a device with no passcode, Oppi asks in the app instead.
+3. Confirm that you trust the server. With **Settings → Privacy & Security → Confirm New Servers** on, iOS asks for Face ID, Touch ID, or the passcode first. On a device with no passcode, Oppi asks in the app instead. A tapped `oppi://connect` link always asks, also with the setting off.
 
 Oppi then opens **All Sessions**. A server with no workspaces opens **Create Workspace**. Next: [Sessions](sessions.md).
 

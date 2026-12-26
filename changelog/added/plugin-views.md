@@ -1,0 +1,1 @@
+- **Client:** With a Pi Roam, its plugins can put pages of their own into the app: a chat's **…** menu, a pill above the message field, the sidebar with a number, a project's page and the server's settings.

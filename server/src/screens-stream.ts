@@ -33,7 +33,7 @@ import type { WebSocket } from "ws";
 import { isRecord } from "./shared/json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./plugin-screens.js";
+import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./shared/plugin-screens.js";
 import {
   CHAT_INDEX_ID,
   sessionSelectsNamedView,

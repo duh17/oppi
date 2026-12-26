@@ -401,5 +401,17 @@ export declare class HttpStatusError extends Error {
 }
 export declare function isOneEmoji(text: string): boolean;
 
+/** The SF Symbols a page and what lists it may name. */
+export declare const EXTENSION_UI_SURFACE_ICON_NAMES: readonly string[];
+type PaneRoute = { readonly kind: string; readonly origin?: string; readonly path?: string | null };
+/** An `oppi://` pane link; undefined for another link. */
+export declare function decodePaneLink(link: string): { ok: true; link: { server: string | null; route: PaneRoute } } | { ok: false } | undefined;
+/** Why `link` is not a place a pin could name. */
+export declare function pinLinkProblem(link: string): string | undefined;
+/** Why `page` is no page's id: a path of one to three steps. */
+export declare function screenPageIdProblem(page: string): string | undefined;
+/** `value` as the app gets it, or the rule of Oppi's page vocabulary it breaks. */
+export declare function screenPageToSend(value: unknown, tileLinkProblem?: (link: string) => string | undefined): { page: JsonRecord; problem?: undefined } | { problem: string };
+
 export declare const oppiVersion: string;
 export declare function fileType(name: string): string;

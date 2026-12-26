@@ -65,7 +65,7 @@ import { FROM, type Gate, isItemAddress, isPagePath, makeGate } from "./gate.ts"
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
 import { namedPath, readNamed } from "./named.ts";
-import { type News, newDevicesEntry } from "./new-devices.ts";
+import { type News, newDevicesView } from "./new-devices.ts";
 import { ChatOffers, composeOffers, offerRoutes } from "./offers.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
@@ -78,7 +78,7 @@ import { DRAWS_ICONS, placesNow, Sessions, SessionsHere, SessionsWorking, sessio
 import { Checking } from "../pairing/reach.ts";
 import { type PhoneSettings, Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
-import { composeEntries, listed, PhoneEntries } from "./part-pages.ts";
+import { Views } from "../contract.ts";
 import { textContent } from "./project-settings.ts";
 import { answers, AppStreams, composeCapabilities, composePairings, composePhones, composeSide, composeStreams, type GateNow, type OpenSocket, PairedPhones, type PairedPhone, type Pairings, PairingNews, PhoneCapabilities, PhoneSide } from "./phones.ts";
 import { composeSenders, PhoneSenders, pluginsOf } from "./plugin-senders.ts";
@@ -88,10 +88,11 @@ import { searchSessions } from "./search.ts";
 import { allowed, answeringModels, archive, type AsServer, createSession, type Model, type ModelChoice, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
 import { requireAllowed, requireAnswerAllowed, serveRecipients } from "./sharing.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
-import { subagentsEntry } from "./subagents.ts";
+import { subagentsView } from "./subagents.ts";
 import { mended } from "./text.ts";
 import { sessionChanges, sessionDiff } from "./touched.ts";
 import { usageNow } from "./usage.ts";
+import { composeViews, listed, viewsFor, viewsNow } from "./views.ts";
 import { addFile, prepareAdd, saveText, WRITING } from "./write.ts";
 import { writtenOnPhone } from "./writing.ts";
 
@@ -191,7 +192,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   servePinStore(host);
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
-  host.serve(PhoneEntries, { compose: composeEntries });
+  host.serve(Views, { compose: composeViews });
   host.serve(Fingerprint, { compose: (table) => table[0]?.value });
   host.serve(PairedPhones, { compose: composePhones });
   host.serve(PhoneCapabilities, { compose: composeCapabilities });
@@ -204,10 +205,10 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   host.serve(PhoneSide, { compose: composeSide });
   serveRecipients(host);
   const running: { news?: News } = {};
-  contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(PhoneEntries, newDevicesEntry(() => running.news)));
+  contribute(host, oppiMobile.id("new-devices"), (own) => own.contribute(Views, newDevicesView(() => running.news)));
   contribute(host, oppiMobile.id("subagents"), (own) => {
     const fingerprint = own.registry(Fingerprint);
-    own.contribute(PhoneEntries, subagentsEntry(() => fingerprint.value));
+    own.contribute(Views, subagentsView(() => fingerprint.value));
   });
   contribute(host, REPORTER, (own) => {
     const runtime = own.registry(ServerRuntime);
@@ -306,7 +307,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     let providerSignIns: ProviderSignIns | undefined;
     let pagesOrigin: string | undefined;
     const mark = randomBytes(32).toString("hex");
-    const parts = own.registry(PhoneEntries);
+    // Also once somebody has a view they hadn't, or the reverse.
+    const views = viewsNow(own.registry(Views), runtime, () => tellApps({ type: "features_changed" }));
     const others = own.registry(PhoneRoutes);
     const offers = own.registry(ChatOffers);
     const icons = own.registry(Chosen);
@@ -328,6 +330,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       if (now === offered) return;
       offered = now;
       // What it can use, such as projects' icons, which can be switched off.
+      tellApps({ type: "features_changed" });
+    });
+    let stood = "";
+    own.on(own.registry(Views), () => {
+      const now = JSON.stringify([...views.value.values()].map(({ places, live, isFor, ...view }) => ({ ...view, places: [...places], live: live !== undefined, isFor: isFor !== undefined })));
+      if (now === stood) return;
+      stood = now;
+      // An open chat's menu, the sidebar.
       tellApps({ type: "features_changed" });
     });
     let address: string | undefined;
@@ -365,7 +375,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       settings,
       webPages: () => pagesOf(settings.value) !== undefined,
       host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
-      entries: () => parts.value,
+      views,
       server: () => devices?.identity.fingerprint,
       local: () => localMachine(),
     };
@@ -871,8 +881,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           name: (ctx.principal as { name?: string } | undefined)?.name ?? "",
         })),
         [at("GET", "/server/info")]: route(async (_request, ctx) => {
-          const [places, sessions] = await Promise.all([placesNow(ctx), sessionsNow(ctx)]);
-          const entries = listed(parts.value, ctx);
+          const [places, sessions, shown] = await Promise.all([placesNow(ctx), sessionsNow(ctx), viewsFor(views, views.value.values(), ctx)]);
+          const entries = listed(shown);
           return {
             name: "Pi Roam",
             version: oppiVersion,

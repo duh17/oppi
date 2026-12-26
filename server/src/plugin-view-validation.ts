@@ -1,4 +1,4 @@
-import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
+import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./shared/extension-surface-icons.js";
 import { isServerFeature } from "./server-features.js";
 
 /** The action the app sends to read a page again: a pull to refresh, and Retry on a failed page. */

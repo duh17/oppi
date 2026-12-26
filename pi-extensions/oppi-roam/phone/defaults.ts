@@ -26,7 +26,7 @@ import { messageKeyOf } from "./browse.ts";
 import { tellDefault } from "./consent.ts";
 import { inFull } from "./folders.ts";
 import { followed, Gone, isGone, keep, type Page, refused } from "./follow.ts";
-import type { Act, Acted } from "./part-pages.ts";
+import type { Act, Acted } from "./views.ts";
 import { openPlaces, placesOf, placeRows, SETTINGS } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";

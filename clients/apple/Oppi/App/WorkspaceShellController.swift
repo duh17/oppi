@@ -412,7 +412,7 @@ final class WorkspaceDrawerController: UIViewController, UIGestureRecognizerDele
     /// over both.
     private var area: WorkspacePaneArea?
     private var stack: ShellNavigationController? { area?.stack }
-    private let sidebar: UIViewController
+    private let sidebar: WorkspaceSidebarViewController
     /// Carries the shadow; the pane host's view inside it carries the rounded mask.
     private let foreground = UIView()
     private let scrim = UIView()
@@ -553,6 +553,7 @@ final class WorkspaceDrawerController: UIViewController, UIGestureRecognizerDele
         // Only while the sidebar intercepts (open or mid-drag), so it never
         // steals taps from the session surface.
         scrim.isHidden = !(isOpen || progress > 0)
+        sidebar.isCovered = scrim.isHidden
         // No list scroll or indicator on the peeking sliver.
         host?.isUserInteractionEnabled = progress == 0
     }

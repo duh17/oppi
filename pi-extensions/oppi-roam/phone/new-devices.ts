@@ -2,10 +2,11 @@
 // no push relay, and one phone's OK counts for that phone alone, so a stranger's device can't hide itself.
 
 import type { Ctx, NativeWatchable, SignInId } from "@earendil-works/pi-roam/v1";
+import type { View } from "../contract.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import type { PairedDevice } from "./devices.ts";
 import { keep } from "./follow.ts";
-import type { PhoneEntry } from "./part-pages.ts";
+import { ours, paged } from "./views.ts";
 
 /** A device's time as people read it, on this computer's clock. */
 export const timeOf = (at: number) => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -36,19 +37,23 @@ const draw = (devices: readonly PairedDevice[]): JsonRecord => ({
     : [],
 });
 
-export const newDevicesEntry = (news: () => News | undefined): PhoneEntry => ({
+export const newDevicesView = (news: () => News | undefined): View => ours({
   id: "oppi.new-devices",
   title: "New Device Paired",
   icon: "exclamationmark.triangle",
+  places: ["sidebar"],
   order: -10,
-  inSidebar: (ctx) => (news()?.unseen(signInOf(ctx)).length ?? 0) > 0,
-  page: (name) =>
+  page: paged((name) =>
     name === "list"
       ? async (ctx, tell) => {
           const now = news();
-          if (now) await keep([now.changed], ctx, () => draw(now.unseen(signInOf(ctx))), tell);
+          if (now === undefined) throw new Error("Not ready yet.");
+          await keep([now.changed], ctx, () => draw(now.unseen(signInOf(ctx))), tell);
         }
       : undefined,
+  ),
+  isFor: async (ctx) => (news()?.unseen(signInOf(ctx)).length ?? 0) > 0,
+}, {
   act: async ({ action, row }, ctx) => {
     if (action !== "seen" || !/^\d+$/.test(row ?? "")) throw new Error("There is no such button.");
     news()?.seen(signInOf(ctx), Number(row));

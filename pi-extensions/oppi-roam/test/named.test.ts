@@ -15,7 +15,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { currentFile, currentFileMediaInfo, currentFileSidecars, resolveSessionRoot } from "../phone/browse.ts";
-import { codeSpans, named, NAMED_MAX, namedPath, namesPath, NO_ANSWER, NOT_NAMED, placedPath, readNamed, writtenPath } from "../phone/named.ts";
+import { codeSpans, NAMED_MAX, namedPath, namesPath, NO_ANSWER, NOT_NAMED, placedPath, readNamed, Said, writtenPath } from "../phone/named.ts";
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { saveText } from "../phone/write.ts";
@@ -85,12 +85,39 @@ it("looks into one message at a time, however many ask, with a turn for everybod
   };
   const turns = setInterval(turn, 1);
   // Each has a page that takes far longer than anybody waits.
-  const asked = Array.from({ length: 20 }, () => named(read, "/etc/hosts", (written) => written, 1500));
+  const asked = Array.from({ length: 20 }, () => new Said().names(read, "/etc/hosts", (written) => written, 1500));
   const said = await Promise.all(asked).finally(() => clearInterval(turns));
   turn();
   assert.deepEqual(new Set(said), new Set([false]));
   // One of these takes a twentieth of a second, and twenty at once a second.
   assert.ok(longest < 500, `the most done without a turn for others: ${longest} ms`);
+});
+
+it("reads a chat once for however many files, and what came since", async () => {
+  const say = (id: number, text: string) => ({ id, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text }] }] });
+  const entries = Array.from({ length: 5000 }, (_, at) => say(at + 1, `Step ${at + 1}: \`/tmp/${at + 1}.png\`.`));
+  let reads = 0;
+  const read = async ({ order, limit, ...bounds }: { order: string; limit: number; minEntry?: number; maxEntry?: number }) => {
+    reads += 1;
+    const { minEntry = 0, maxEntry = Infinity } = bounds;
+    const all = entries.filter(({ id }) => id >= minEntry && id <= maxEntry);
+    if (order === "descending") all.reverse();
+    return { items: all.slice(0, limit), more: all.length > limit };
+  };
+  const said = new Said();
+  const names = (path: string) => said.names(read as never, path, (written) => written, 20_000);
+  // The first is among the newest: no more is read for it.
+  assert.deepEqual([await names("/tmp/4990.png"), reads], [true, 1]);
+  const all = await Promise.all(Array.from({ length: 100 }, (_, at) => names(`/tmp/none-${at}.png`)));
+  assert.deepEqual(new Set(all), new Set([false]));
+  // The 2,000 newest once, and for each whether something came.
+  assert.ok(reads <= 1 + 19 + 100, String(reads));
+  assert.deepEqual([await names("/tmp/3001.png"), await names("/tmp/3000.png")], [true, false]);
+  entries.push(say(5001, "Now `/tmp/none-7.png`."));
+  assert.equal(await names("/tmp/none-7.png"), true);
+  // One phone's read that fails is not the next one's.
+  await assert.rejects(new Promise((resolve, reject) => void said.names(async () => Promise.reject(new Error("left")), "/tmp/x.png", (written) => written, 1000).then(resolve, reject)), /left/);
+  assert.equal(await names("/tmp/4000.png"), true);
 });
 
 describe("a path tapped on the phone", () => {

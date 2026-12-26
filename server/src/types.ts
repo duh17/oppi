@@ -15,7 +15,6 @@ export * from "./types/telemetry.js";
 export * from "./types/server-update.js";
 export type * from "./types/invite.js";
 export type * from "./types/mcp.js";
-export type * from "./types/screens.js";
 export type * from "./types/pins.js";
 export type * from "./types/live-streams.js";
 export type * from "./types/sources.js";

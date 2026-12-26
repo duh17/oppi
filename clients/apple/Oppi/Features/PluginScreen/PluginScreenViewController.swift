@@ -1307,7 +1307,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let chevron = hasDetail ? detailButton(row, identifier: id, style: style) : nil
         if let chevron {
             controls.append(chevron)
-        } else if row.push != nil || row.opensPlace {
+        } else if row.opensPage {
             accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: style.value)))
         }
         if moves { accessories.append(.reorder(displayed: .always)) }

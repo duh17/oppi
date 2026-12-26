@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { isPinnableURL } from "../src/storage/pins-store.js";
+import { isPinnableURL } from "../src/shared/pin-route.js";
 
 interface LinkVector {
   name: string;

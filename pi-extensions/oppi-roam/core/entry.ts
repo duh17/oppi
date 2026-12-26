@@ -33,6 +33,9 @@ export {
   toolCallsOf,
 } from "../../../server/src/shared/durable-conversation-view.ts";
 export { deviceKeyThumbprint, DevicePairing, pairingApprovalMessage } from "../../../server/src/shared/device-pairing.ts";
+export { EXTENSION_UI_SURFACE_ICON_NAMES } from "../../../server/src/shared/extension-surface-icons.ts";
+export { decodePaneLink, pinLinkProblem } from "../../../server/src/shared/pane-link.ts";
+export { screenPageIdProblem, screenPageToSend } from "../../../server/src/shared/plugin-screens.ts";
 export { MobileRendererRegistry } from "../../../server/src/shared/mobile-renderer.ts";
 export { localClientLabel, PhoneRelay } from "../../../server/src/shared/phone-relay.ts";
 export { fitPushBody } from "../../../server/src/shared/push/envelope.ts";

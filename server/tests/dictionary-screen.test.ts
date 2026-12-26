@@ -11,7 +11,7 @@ import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import { DictationDictionaryStore } from "../src/storage/dictation-dictionary-store.js";
 import type { ScreenPage, ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
-import { screenPageToSend } from "../src/plugin-screens.js";
+import { screenPageToSend } from "../src/shared/plugin-screens.js";
 import { listPage, phrasePath } from "../plugins/dictionary-screen/pages.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 

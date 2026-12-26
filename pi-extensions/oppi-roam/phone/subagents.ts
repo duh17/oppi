@@ -20,13 +20,14 @@ import {
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentKind, type RunState, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { archivedCrew } from "../archived/chat.ts";
+import type { View } from "../contract.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import { openInbox, questionOf, waitingNow } from "../inbox/requests.ts";
 import { Gone, isGone, keep, type Pace, type Page, refused } from "./follow.ts";
 import { chatLink } from "./link-to.ts";
-import type { Act, Acted, PhoneEntry } from "./part-pages.ts";
 import { failureWords } from "./places.ts";
 import { allowed, openSession, sessionAt } from "./session.ts";
+import { type Act, type Acted, ours, paged } from "./views.ts";
 
 export const SUBAGENTS = "oppi.subagents";
 
@@ -413,23 +414,22 @@ function statePage(sessionId: string, server: string | undefined, state: Subagen
 }
 
 /** `server`: this Pi's fingerprint, for the links. */
-export function subagentsEntry(server: () => string | undefined = () => undefined): PhoneEntry {
-  return {
+export function subagentsView(server: () => string | undefined = () => undefined): View {
+  return ours({
     id: SUBAGENTS,
     title: "Subagents",
     icon: "person.2",
+    places: ["chat.pill"],
     order: 0,
-    at: "chat",
-    opens: "drawer",
-    size: "regular",
-    inLists: true,
-    page: (name, session) => {
+    page: paged((name, session) => {
       if (!session) return undefined;
       if (name === "list") return listPage(session, server(), SUBAGENT_PACE);
       const parsed = parseSubPage(name);
       if (parsed === undefined) return undefined;
       return statePage(session, server(), parsed.state, parsed.from, SUBAGENT_PACE);
-    },
+    }),
+  }, {
+    inLists: true,
     act: async ({ action, session, row, values }: Act, ctx): Promise<Acted | undefined> => {
       if (!session) throw new Error("No session.");
       if (action !== "archive" && action !== "restore") throw new Error("There is no such action.");
@@ -444,5 +444,5 @@ export function subagentsEntry(server: () => string | undefined = () => undefine
       );
       return undefined;
     },
-  };
+  });
 }

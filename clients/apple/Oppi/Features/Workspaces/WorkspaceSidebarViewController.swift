@@ -49,6 +49,15 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     /// The window's server's tree, watched while the sidebar shows it.
     private var placeTree: ScreenWatch<PlaceTree>?
+    /// What stands beside the server's own rows (`SidebarLive`), watched only while they can be seen.
+    private var live: ScreenWatch<PluginScreenPage>?
+    private var hasAppeared = false {
+        didSet { if hasAppeared != oldValue { setNeedsUpdateProperties() } }
+    }
+    /// The drawer that holds the sidebar is shut.
+    var isCovered = false {
+        didSet { if isCovered != oldValue { setNeedsUpdateProperties() } }
+    }
     private let folds = PluginScreenDeviceMemory()
     /// By server.
     private var projectFolds: [String: ProjectFolds] = [:]
@@ -97,6 +106,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     private struct PlaceRow: Equatable {
         let item: WorkspaceSidebarPlace
         let isSelected: Bool
+        var mark: SidebarLive.Mark?
     }
 
     private struct WorkspaceRow: Equatable {
@@ -176,6 +186,18 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.updateNavigationBar(for: self, animated: false)
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        hasAppeared = true
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        hasAppeared = false
+        // Out of its window it has no pass that would.
+        live?.pause()
     }
 
     override func viewDidLoad() {
@@ -331,8 +353,11 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             offersAgents: connection?.offersAgents ?? true,
             offersExtensions: connection?.offersExtensions ?? true
         ) { connection?.offers($0) ?? true }
+        let marks = liveMarks(of: plugins, on: connection)
         for item in items {
-            model.places[item.place] = PlaceRow(item: item, isSelected: item.place == currentPlace)
+            var row = PlaceRow(item: item, isSelected: item.place == currentPlace)
+            if case .utility(.pluginScreen(let id)) = item.place { row.mark = marks[id] }
+            model.places[item.place] = row
             model.mainItems.append(.place(item.place))
         }
         let showsTree = connection?.offersPlaces == true
@@ -401,6 +426,19 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         model.places[appSettings.place] = PlaceRow(item: appSettings, isSelected: appSettings.place == currentPlace)
         model.footerItems.append(.place(appSettings.place))
         return model
+    }
+
+    /// What stands beside the rows of `plugins`, while they can be seen; the last of it stays until they can be again.
+    private func liveMarks(of plugins: [PluginScreenSidebarEntry], on connection: ServerConnection?) -> [String: SidebarLive.Mark] {
+        guard let connection, plugins.contains(where: { $0.live == true && $0.placement == "sidebar" }) else {
+            live = nil
+            return [:]
+        }
+        if live?.connection !== connection {
+            live = ScreenWatch(entry: SidebarLive.entry, page: SidebarLive.page, connection: connection)
+        }
+        if hasAppeared, !isCovered { live?.resume() } else { live?.pause() }
+        return live?.value.map(SidebarLive.marks(in:)) ?? [:]
     }
 
     /// The server's places under their heading, the archived ones folded at the end; the last tree
@@ -649,11 +687,26 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         content.textProperties.font = Self.font(.body, .semibold)
         content.textProperties.color = tint
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+        let markColor = row.mark.flatMap { PluginScreenStyle.tone($0.tone, palette: palette) } ?? palette.ui.comment
+        if let mark = row.mark, !mark.isNumber {
+            content.secondaryText = mark.text
+            content.secondaryTextProperties.font = Self.font(.footnote, .regular)
+            content.secondaryTextProperties.color = markColor
+            content.textToSecondaryTextVerticalPadding = 2
+        }
         cell.contentConfiguration = content
         cell.element.accessibilityIdentifier = item.accessibilityIdentifier
         cell.element.accessibilityLabel = item.accessibilityLabel
         cell.element.accessibilityHint = item.accessibilityHint ?? "Opens \(item.title.lowercased()) management"
         if row.isSelected { cell.element.accessibilityTraits.insert(.selected) }
+        cell.element.accessibilityValue = row.mark?.spoken
+        guard let mark = row.mark, mark.isNumber else { return }
+        let label = UILabel()
+        label.text = mark.text
+        label.font = Self.font(.subheadline, .semibold)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = markColor
+        cell.accessories = [.customView(configuration: .init(customView: label, placement: .trailing()))]
     }
 
     private func configureDisclosure(_ cell: SidebarListCell, palette: ThemePalette) {

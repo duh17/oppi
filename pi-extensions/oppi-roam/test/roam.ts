@@ -10,14 +10,15 @@ import { BACKGROUND_CONTEXT as context, type Context, type Ctx, isChordError, ty
 import { ServerRuntime, ThingKinds } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
+import { type View, Views } from "../contract.ts";
 import { Chosen } from "../icons/chosen.ts";
 import { Extras } from "../pairing/extras.ts";
 import type { Agents } from "../phone/agents.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { Fingerprint } from "../phone/links.ts";
-import { PhoneEntries } from "../phone/part-pages.ts";
 import { PhoneSide } from "../phone/phones.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
+import { type Checked, composeViews, viewsNow } from "../phone/views.ts";
 import { openGate } from "./port.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -46,6 +47,8 @@ export function changing<T>(value: T) {
   return source;
 }
 type Switch = ReturnType<typeof changing<boolean>>;
+/** A view of ours as the parts of this plugin get it. */
+export const checkedView = (value: View): Checked => composeViews([{ plugin: "oppi", value }] as never, { report: ({ message }) => assert.fail(message) })[0]!.view;
 
 /** Makes a stopped Pi's data that of a version from before the ticks for agents' questions and project icons. */
 export function beforeTicks(dataDir: string): void {
@@ -93,7 +96,7 @@ async function start(plugins: readonly string[], shared: boolean, prepare: (fold
         await extras.decide({ before: true }, ctx);
       }, context),
     /** `displays` stand in for what plugins contribute. */
-    phone: async (principal: PiRoamPrincipal, { displays = [], ...options }: { webPages?: Switch; displays?: Display[] } = {}) => {
+    phone: async (principal: PiRoamPrincipal, { displays = [], ...options }: { webPages?: Switch; displays?: Display[]; kept?: number } = {}) => {
       const stand = {
         get value() {
           return new Map([...kinds.displays.value, ...displays.map((each) => [each.kind, { value: each, plugin: "test" as string }] as const)]);
@@ -176,7 +179,7 @@ export type Place = {
 };
 
 /** One phone's screens socket: `watch` answers the newest frame of a page once `is` holds for it. */
-async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, principal: PiRoamPrincipal, { webPages = changing(false) }) {
+async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, principal: PiRoamPrincipal, { webPages = changing(false), kept }: { webPages?: Switch; kept?: number }) {
   const frames: JsonRecord[] = [];
   const told = new EventEmitter();
   const socket = Object.assign(new EventEmitter(), {
@@ -194,7 +197,7 @@ async function phone(server: TestServer, kinds: Kinds & Pick<Items, "icons">, pr
     settings: webPages,
     webPages: () => webPages.value,
     host: server.host,
-    entries: () => server.host.usableRegistry(PhoneEntries)?.value ?? [],
+    views: viewsNow(server.host.usableRegistry(Views)!, server.host.usableRegistry(ServerRuntime)!, undefined, kept),
     server: () => server.host.usableRegistry(Fingerprint)?.value,
     local: () => ({ home: server.home, dataDir: server.dataDir }),
   };

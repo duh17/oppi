@@ -185,6 +185,37 @@ struct PluginScreenLocksTests {
         #expect(await screen.shows { fixture.hides() }, "\(fixture.words)")
     }
 
+    /// Where a plugin's view is opened: on a project's page, and in a chat whose server says that it goes whole.
+    enum ViewOf: String, CaseIterable { case project, chat }
+
+    @Test("a plugin's view goes behind the lock of its project or chat whole, titles too, each time the lock falls", arguments: ViewOf.allCases)
+    func aPluginsView(of place: ViewOf) async throws {
+        let fixture = try await Fixture([.success], scope: place == .project ? "workspace:w1" : "session:s1")
+        let screen = fixture.screen
+        defer { hideTestWindow(screen.window) }
+        if place == .project {
+            let entry = PaneStackEntry(serverId: fixture.serverId, route: .panel(session: nil, id: "acme.harvest", workspace: "w1", page: nil))
+            let opened = try #require(PluginViewScreens.screen(for: entry, root: fixture.root, close: nil) as? PluginScreenViewController)
+            #expect(opened.scope == screen.page.scope)
+            screen.page.locks.about = opened.locks.about
+        } else {
+            screen.page.locks.about = screen.page.scopedChatLockTarget
+        }
+        try await screen.draw(Self.page([.object(["id": .string("a"), "header": .string("Shed › Tools"), "rows": .array([
+            .object(["kind": .string("text"), "id": .string("words"), "text": .string("It is grey.")]),
+            Self.item("one", "Paint the shed?", ["push": .string("month")]),
+        ])])], ["note": .string("Waiting")]))
+        #expect(fixture.words.contains("Paint the shed?"))
+        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w1"))
+        #expect(await screen.shows { fixture.hides() }, "\(fixture.words)")
+        #expect(screen.page.shownItems == [PluginScreenViewController.lockedRow])
+        screen.page.uncover(PluginScreenViewController.lockedRow)
+        #expect(await screen.shows { fixture.words.contains("Paint the shed?") && fixture.words.contains("It is grey.") })
+        fixture.appLock.appDidEnterBackground()
+        #expect(await screen.shows { fixture.hides() }, "\(fixture.words)")
+        #expect(screen.page.title != "Inbox")
+    }
+
     /// A page about what is open, while one project is locked elsewhere.
     enum Open: CaseIterable {
         case subagents, subagentsOfAnUnlistedChat, archive, inbox

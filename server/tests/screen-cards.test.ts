@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screenPageToSend } from "../src/plugin-screens.js";
+import { screenPageToSend } from "../src/shared/plugin-screens.js";
 import { buildScreensFixture } from "./screens-fixtures.js";
 
 const { cards, cardQuestion, cardApproval } = buildScreensFixture().pages;

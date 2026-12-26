@@ -11,7 +11,7 @@ import {
   type OppiSkillsHost,
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
-import { screenPageToSend } from "../src/plugin-screens.js";
+import { screenPageToSend } from "../src/shared/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { ServerResourceNotFoundError } from "../src/server-resource-service.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";

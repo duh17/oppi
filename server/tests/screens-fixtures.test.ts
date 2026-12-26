@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodePaneLink } from "../src/pane-link.js";
-import { screenPageToSend } from "../src/plugin-screens.js";
+import { decodePaneLink } from "../src/shared/pane-link.js";
+import { screenPageToSend } from "../src/shared/plugin-screens.js";
 import {
   buildScreensFixture,
   SCREENS_SNAPSHOT_FILE,

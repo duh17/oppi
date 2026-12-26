@@ -480,7 +480,7 @@ export type {
   ScreenValueRow,
   ScreensClientMessage,
   ScreensServerMessage,
-} from "./types/screens.js";
+} from "./shared/types/screens.js";
 /** Data sources: named read-only reads a document charts, maps or plays by a `datasource:` path. */
 export {
   defineDataSource,

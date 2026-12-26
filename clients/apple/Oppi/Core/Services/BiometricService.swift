@@ -6,7 +6,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Biom
 
 /// What confirming a new server asks for on this device.
 enum ServerTrustConfirmation: Equatable, Sendable {
-    /// Confirm New Servers is off, so Oppi trusts without asking.
+    /// Confirm New Servers is off, so Oppi trusts a server the person scanned or typed without asking.
     case allowed
     /// Face ID, Touch ID, or the device passcode.
     case deviceOwner
@@ -16,12 +16,15 @@ enum ServerTrustConfirmation: Equatable, Sendable {
 
     /// The one decision. A device with no passcode fails
     /// `.deviceOwnerAuthentication` with `passcodeNotSet` before any prompt, so
-    /// the person gives the answer in Oppi itself.
+    /// the person gives the answer in Oppi itself. `fromLink`: a tap on a link
+    /// asked for it, which anybody may have written, so Oppi asks whatever the
+    /// setting says.
     static func decision(
         confirmNewServers: Bool,
+        fromLink: Bool = false,
         availability: DeviceOwnerAuthentication.Availability
     ) -> Self {
-        guard confirmNewServers else { return .allowed }
+        guard confirmNewServers else { return fromLink ? .inApp : .allowed }
         return availability == .noPasscode ? .inApp : .deviceOwner
     }
 }
@@ -65,10 +68,11 @@ final class BiometricService {
 
     /// Confirms trust for a new server, or a changed server identity, as this
     /// device allows. `presenter` shows the in-app confirmation that stands in
-    /// on a device with no passcode.
-    func confirmTrust(_ request: ServerTrustRequest, from presenter: UIViewController?) async -> Bool {
+    /// on a device with no passcode, and for a link while Confirm New Servers is off.
+    func confirmTrust(_ request: ServerTrustRequest, fromLink: Bool = false, from presenter: UIViewController?) async -> Bool {
         switch ServerTrustConfirmation.decision(
             confirmNewServers: isEnabled,
+            fromLink: fromLink,
             availability: DeviceOwnerAuthentication.availability()
         ) {
         case .allowed:

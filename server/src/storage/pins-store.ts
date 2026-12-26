@@ -2,19 +2,13 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { HttpStatusError } from "../shared/http-status-error.js";
 import { isRecord } from "../shared/json-shape.js";
-import { LIVE_STREAM_NAME_PATTERN } from "../live-streams/store.js";
-import type { Pin, PinRoute } from "../types.js";
+import { PinsError, type PinRoute, validatePinRoute } from "../shared/pin-route.js";
+import type { Pin } from "../types.js";
 import { writeFileAtomic } from "./atomic-file.js";
-
-export class PinsError extends HttpStatusError {}
 
 export const MAX_PINS = 50;
 export const MAX_PIN_LABEL_CHARACTERS = 40;
-const MAX_PIN_PATH_BYTES = 1024;
-const MAX_PIN_NAME_BYTES = 256;
-const MAX_PIN_URL_BYTES = 2048;
 const PIN_ID = /^pin_[A-Za-z0-9_-]{12}$/;
 /**
  * Route kinds an earlier server pinned that this one does not: Git and commit routes (links only
@@ -47,44 +41,6 @@ export interface PinsChange {
 }
 
 /**
- * A relative path of plain segments: no `.` or `..`, no empty segment, no controls, at most 1 KiB.
- * A trailing `/` is dropped. This is what keeps a pin inside its root before anything is read.
- */
-export function plainRelativePath(path: string): string | null {
-  const trimmed = path.endsWith("/") ? path.slice(0, -1) : path;
-  if (!trimmed) return "";
-  if (Buffer.byteLength(trimmed, "utf8") > MAX_PIN_PATH_BYTES) return null;
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  const segments = trimmed.split("/");
-  if (segments.some((segment) => !segment || segment === "." || segment === "..")) return null;
-  return trimmed;
-}
-
-/** A home path as stored: `~` for the home folder itself, else `~/` and a plain relative path. */
-function homePath(path: string): string | null {
-  if (path === "~" || path === "~/") return "~";
-  const rest = path.startsWith("~/") ? plainRelativePath(path.slice(2)) : null;
-  return rest ? `~/${rest}` : null;
-}
-
-/** A session, workspace, worktree, or panel id: plain characters, at most 256 bytes. */
-function isName(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    Buffer.byteLength(value, "utf8") <= MAX_PIN_NAME_BYTES &&
-    // eslint-disable-next-line no-control-regex
-    !/[\u0000-\u001f\u007f]/.test(value)
-  );
-}
-
-/** An internal URL a viewer pin may name (`proc://bash-3`): a scheme and an id, at most 256 bytes. */
-function isInternalURL(value: unknown): value is string {
-  return isName(value) && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(value);
-}
-
-/**
  * A label as it is shown: control and bidirectional formatting characters removed, line breaks
  * and tabs as spaces, trimmed. One line of plain text, never Markdown.
  */
@@ -98,166 +54,6 @@ function cleanLabel(text: string): string {
       .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
       .trim()
   );
-}
-
-/** Loopback as a URL parser leaves it: `localhost`, `*.localhost`, 127.0.0.0/8, `[::1]`. */
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-  if (host === "[::1]") return true;
-  // IPv4-mapped IPv6 of 127.0.0.0/8, which the parser writes in hex: [::ffff:7f00:1].
-  return /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
-}
-
-/**
- * A web page a pin may name, by the rules a browser link follows (the app's `PaneWebAddress`):
- * http or https, no user name or password, at most 2 KiB, and not loopback, which is a different
- * machine on each device.
- */
-export function isPinnableURL(value: unknown): value is string {
-  if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > MAX_PIN_URL_BYTES) {
-    return false;
-  }
-  try {
-    const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      !url.username &&
-      !url.password &&
-      !isLoopbackHost(url.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The route a pin may store, in its one canonical form, or a 400. Every field of the kind must be
- * present (`null` where the link leaves it out) and no other. Paths stay inside their root: a
- * workspace or session path is plain and relative, a home path is `~` or `~/…` (never absolute).
- */
-export function validatePinRoute(value: unknown): PinRoute {
-  const bad = (what: string): never => {
-    throw new PinsError(400, `A ${what}`);
-  };
-  if (!isRecord(value) || typeof value.kind !== "string") return bad("pin names a pane route");
-  const v = value;
-  const has = (...keys: string[]): boolean => {
-    const own = Object.keys(v);
-    return own.length === keys.length + 1 && keys.every((key) => key in v);
-  };
-  const nullable = (field: unknown): field is string | null => field === null || isName(field);
-  const line = (field: unknown): field is number | null =>
-    field === null || (Number.isSafeInteger(field) && (field as number) > 0);
-  const relative = (field: unknown): string | null =>
-    typeof field === "string" && !field.startsWith("~") ? plainRelativePath(field) : null;
-  switch (v.kind) {
-    case "sessions":
-      if (!has("workspace") || !nullable(v.workspace))
-        bad("sessions pin names a workspace or null");
-      return { kind: "sessions", workspace: v.workspace as string | null };
-    case "session":
-    case "thread":
-      if (!has("id") || !isName(v.id)) bad(`${v.kind} pin names a session id`);
-      return { kind: v.kind, id: v.id as string };
-    case "file": {
-      if (!line(v.line)) bad("file pin's line is a positive number or null");
-      const ln = v.line as number | null;
-      if (v.origin === "workspace") {
-        const path = relative(v.path);
-        if (
-          !has("origin", "workspace", "worktree", "path", "line") ||
-          !isName(v.workspace) ||
-          !nullable(v.worktree) ||
-          !path
-        ) {
-          bad("workspace file pin names a path inside the checkout");
-        }
-        return {
-          kind: "file",
-          origin: "workspace",
-          workspace: v.workspace as string,
-          worktree: v.worktree as string | null,
-          path: path as string,
-          line: ln,
-        };
-      }
-      if (v.origin === "host") {
-        const path = typeof v.path === "string" ? homePath(v.path) : null;
-        if (!has("origin", "path", "line") || !path || path === "~") {
-          bad("Home file pin names a path inside ~/");
-        }
-        return { kind: "file", origin: "host", path: path as string, line: ln };
-      }
-      if (v.origin === "session") {
-        const path = relative(v.path);
-        if (!has("origin", "session", "path", "line") || !isName(v.session) || !path) {
-          bad("session file pin names a path inside the session's copy");
-        }
-        return {
-          kind: "file",
-          origin: "session",
-          session: v.session as string,
-          path: path as string,
-          line: ln,
-        };
-      }
-      return bad("file pin's origin is workspace, host, or session");
-    }
-    case "files": {
-      if ("origin" in v) {
-        const path = v.path === null ? "~" : typeof v.path === "string" ? homePath(v.path) : null;
-        if (!has("origin", "path") || v.origin !== "host" || !path) {
-          bad("Home folder pin names ~ or a path inside ~/");
-        }
-        return { kind: "files", origin: "host", path: path === "~" ? null : (path as string) };
-      }
-      const path = v.path === null ? "" : relative(v.path);
-      if (!has("workspace", "path") || !isName(v.workspace) || path === null) {
-        bad("workspace folder pin names a path inside the workspace");
-      }
-      return { kind: "files", workspace: v.workspace as string, path: path || null };
-    }
-    case "panel": {
-      // An app from before view links sends, and a list written then holds, `session` and `id`
-      // alone. A pin names a session's panel or view: an app from before view links fails the
-      // whole list on a panel pin without one.
-      const legacy = has("session", "id");
-      if (
-        (!legacy && !has("session", "workspace", "id", "page")) ||
-        !isName(v.session) ||
-        !isName(v.id) ||
-        (!legacy && (v.workspace !== null || !nullable(v.page)))
-      ) {
-        bad("panel pin names a session and a panel or view id");
-      }
-      return {
-        kind: "panel",
-        session: v.session as string,
-        workspace: null,
-        id: v.id as string,
-        page: legacy ? null : (v.page as string | null),
-      };
-    }
-    case "read":
-      if (!has("session", "url") || !isName(v.session) || !isInternalURL(v.url)) {
-        bad("read pin names a session and an internal URL");
-      }
-      return { kind: "read", session: v.session as string, url: v.url as string };
-    case "browser":
-      if (!has("url") || !isPinnableURL(v.url)) {
-        bad("web page pin names an http or https URL that is not loopback, at most 2 KiB");
-      }
-      return { kind: "browser", url: v.url as string };
-    case "stream":
-      if (!has("name") || typeof v.name !== "string" || !LIVE_STREAM_NAME_PATTERN.test(v.name)) {
-        bad("live stream pin names a stream: 1–32 lowercase letters, digits and hyphens");
-      }
-      return { kind: "stream", name: v.name as string };
-    default:
-      return bad("pin names a pane route");
-  }
 }
 
 /** A label as it is stored: cleaned, 1–40 characters, or undefined for none. */

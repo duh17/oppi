@@ -63,8 +63,15 @@ extension PluginScreenViewController {
     }
 
     /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.
+    /// A link to a message of the chat this page lies over goes back to that chat, which then shows it.
     func openLink(_ text: String) {
         guard let url = URL(string: text), url.scheme?.lowercased() == "oppi" else { return }
+        if case .success(let link)? = PaneLinkCodec.decode(url), let entry = link.at, case .session(let session) = link.route,
+           scope == ChatViews.scope(sessionId: session), let below = ChatBelow(self), below.chat.sessionId == session {
+            root.navigation.panes.openChat(session, at: entry)
+            navigationController?.popToViewController(below.screen, animated: true)
+            return
+        }
         root.opener.follow(AppOpenRequest(url: url, origin: .link, sourceServerID: connection?.currentServerId))
     }
 }

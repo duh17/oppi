@@ -5,13 +5,8 @@ import { join } from "node:path";
 import { resolveContainedPath } from "./directory-listing.js";
 import { isRecord } from "./shared/json-shape.js";
 import { workspaceMountRoot } from "./session-work-root.js";
-import {
-  PinsError,
-  PinsStore,
-  validatePinLabel,
-  validatePinRoute,
-  type PinOrderEntry,
-} from "./storage/pins-store.js";
+import { PinsError, validatePinRoute } from "./shared/pin-route.js";
+import { PinsStore, validatePinLabel, type PinOrderEntry } from "./storage/pins-store.js";
 import type { Storage } from "./storage.js";
 import type {
   Pin,

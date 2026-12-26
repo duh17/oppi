@@ -109,7 +109,7 @@ enum ShellRouteScreens {
     }
 
     /// The workspace list beneath the compact stack.
-    static func drawerSidebar(root: AppRootEnvironment, onSelect: @escaping () -> Void) -> UIViewController {
+    static func drawerSidebar(root: AppRootEnvironment, onSelect: @escaping () -> Void) -> WorkspaceSidebarViewController {
         WorkspaceSidebarViewController(root: root, onSelect: onSelect)
     }
 

@@ -220,3 +220,9 @@ export interface ChatOffersCapability {
 export interface ProviderSignInCapability {
   version: 1;
 }
+
+/**
+ * Server behaviour the owner turns off for every device. The list with its order is
+ * `SERVER_FEATURES`.
+ */
+export type ServerFeature = "schedules" | "mcp" | "liveStreams" | "providerAuth";

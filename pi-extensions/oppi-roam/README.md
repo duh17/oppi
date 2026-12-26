@@ -410,7 +410,7 @@ A person's message that mentions a thing has a block `{ "type": "thing", "thing"
 
 ### What you can rely on
 
-The registries `displays`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers`, `chat-offers` and `page-parts` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
+The registries `displays`, `views`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers`, `chat-offers` and `page-parts` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
 
 ### Show your plugin's things natively
 
@@ -470,6 +470,82 @@ self.contribute(ChatOffers, [{ id: "acme.recipes.shopping", title: "Shopping Lis
 `open` finds your thing in chat `session` or makes it there, with a `ctx` that acts as the phone's person, and answers its id within 15 seconds. It is called once at a time for a chat, so look for the thing before you make one, and wait until Pi Roam lists it. The words of what it throws show in the app. `kind` is the kind of what it opens: who may neither make one in the chat nor see one there isn't offered it. `id` is lowercase and your plugin's own; `symbol` is an SF Symbol.
 
 [oppi-canvas](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-canvas) uses both registries, and nothing else of this plugin.
+
+### Add a view to the app
+
+Describe a page once and say where it can be opened: contribute to the registry `oppi.mobile.views`. The app draws it with its own parts, and knows no plugin. As above, yours needs neither Oppi's code nor Oppi installed. One view in all five places:
+
+```ts
+const Views = plugin("oppi.mobile").registry<object, unknown>("views", { version: 1 });
+self.contribute(Views, {
+  id: "acme.recipes.cooked",
+  title: "Recipes",
+  icon: "calendar",
+  places: ["chat.menu", "chat.pill", "sidebar", "project", "settings"],
+  // `session` in a chat, `project` on a project's page, neither in the sidebar and the settings.
+  page: async ({ session, project, page }, tell, ctx) => {
+    if (page !== "list") return;
+    for await (const recipes of recipesOf(session ?? project, ctx))
+      tell({ title: "Recipes", sections: [{ id: "all", rows: recipes.map(({ id, name }) => ({ kind: "item", id, title: name, link: `oppi://thing/${id}` })) }] });
+  },
+  live: async ({ session }, tell, ctx) => {
+    for await (const recipes of recipesOf(session, ctx)) tell(recipes.length ? { count: recipes.length, text: "recipes" } : null);
+  },
+});
+```
+
+| Place | In the app | About |
+| --- | --- | --- |
+| `chat.menu` | A row in the … menu of every chat, after Files, Git and Outline | `session`, and `conversation` in a subagent's chat |
+| `chat.pill` | A pill above the message field, as Subagents has, with what `live` tells. Without anything to tell there is none | The same |
+| `sidebar` | A row beside Inbox, Agents and Schedules, with what `live` tells | Nothing |
+| `project` | A row on the page of every project, and of Global | `project` |
+| `settings` | A row in the app's settings of this Pi | Nothing |
+
+If you know Pi Roam's own page: `chat.menu` is like its `sidePart`, `chat.pill` like `composerPart`, `sidebar` like `CodingRailSections` and `settings` like `PiSettings`. These are Pi Roam's names, and no part of this promise.
+
+A view that names both `chat.menu` and `chat.pill` stands in both. On an iPad a view opens beside the chat where there is room, on an iPhone over it.
+
+| Field | What |
+| --- | --- |
+| `id` | Your plugin's name as in `plugin.json`, or one that begins with it and a dot. `oppi` and `oppi.…` are this plugin's and the app's own |
+| `title` | One line, at most 40 characters, none of them hidden |
+| `icon` | One of the names in Oppi's [`extension-surface-icons.ts`](https://github.com/duh17/oppi/blob/main/server/src/shared/extension-surface-icons.ts). A chat draws its icons itself, so on a pill these have one of their own and any other shows a wrench: `arrow.triangle.2.circlepath`, `bell`, `calendar`, `checkmark`, `checkmark.circle.fill`, `circle.fill`, `clock`, `doc.text`, `exclamationmark.triangle.fill`, `folder`, `globe`, `list.bullet`, `magnifyingglass`, `pencil`, `person.2`, `photo`, `terminal`, `tray`, `xmark.circle.fill` |
+| `places` | Where it stands. One this Pi doesn't know is left out |
+| `order` | A number: the smallest stands first. 100 without it, and then by `id`. In the sidebar the app's own have 0 to 62 |
+| `size` | How wide it opens beside a chat: `narrow`, `regular` (without it) or `wide` |
+| `page` | Tells a page, now and whenever it is another |
+| `live` | For `chat.pill` and `sidebar`: tells `{ count, text, tone }`, now and whenever it is another, each as you like, or null for nothing. `text` is one line of at most 40 characters, `tone` is `secondary`, `accent`, `success`, `warning` or `danger`. In the sidebar a `count` stands alone at the end of the row, and VoiceOver reads both; words without one stand under the title |
+| `isFor` | Whether this person has the view at all |
+
+Contribute an array for up to eight views, and another value when they change: open apps follow, and an open page goes on as long as its own object is still among them. A wrong view is left out, the others stay, and Pi Roam says what is wrong with it.
+
+**Who sees it.** `ctx` acts as the person whose phone it is: read with it, and you show nobody more than Pi Roam does. In a chat a view is there only for those who may read the chat, on a project's page only for those who are let in there, and both end when that does. In the sidebar and the settings it is there for everybody with a phone paired to this Pi. To hide it from somebody, in every place, answer false in `isFor`: `isFor: async (ctx) => (await mayCook(ctx))`. It is asked when an app reads what there is, and before a page or `live` runs. Answer quickly: nobody waits long, and until you answer the view isn't there. A page and `live` wait for your answer. One is kept for half a minute, and then stands until the next one comes, which open apps are told of; while a page or `live` runs you are asked again each half minute, and a no ends it. An error, or no answer within ten seconds, is a no for five minutes.
+
+**Locks.** Behind the lock of a chat or project in the app, its view goes whole. A page in the sidebar or the settings belongs to none: there a row is held only by the lock of what its `link` opens, or of what its `home` names (`{ session, workspace }`, with a project's id as `workspace`). So give each row that tells of a chat or project one of these. What `live` tells in the sidebar is never held: put no words of a chat there.
+
+**A page** is data in Oppi's page vocabulary: [Views](https://github.com/duh17/oppi/blob/main/docs/extensions/views.md) describes it, and `ScreenPage` in [`screens.ts`](https://github.com/duh17/oppi/blob/main/server/src/shared/types/screens.ts) has all of it. At most 200 rows in a section and 64 KB in all; for more, `more` on a section names the page the next rows are on. In a `tiles` section a link may lead to a thing, a message (`oppi://session/<id>?at=<entry>`) or a file of a chat (`oppi://file?session=<id>&path=…`). Files are read as ever: one outside the chat's folder opens only when [a message names it](#paths-in-messages).
+
+- **Nothing runs that nobody sees.** `page` runs only while somebody has the page open, `live` only while a phone shows that chat or the sidebar, each once for each phone. `ctx` ends when the person leaves, when they may not read the chat or project any more, and when you contribute another object for the view. One that never changes may return after it told.
+- **`page`** is `list` at first, then what your own pages name. Return without telling anything for one you don't have. `draws` has what the app draws besides what every app does, such as `cards`.
+- **What the app couldn't draw isn't sent.** The page before it stays, and the log says why. When you throw, the page also stays, and yours is run again after 2 seconds, later each time. With no page yet, the app says that it can't be shown.
+- Tell as often as you like: an app gets four pages a second at most, and one `live` a second, and always the last.
+- **When `live` returns or throws,** what it told last stays. After an error it is run again, after 2 seconds, later each time.
+
+**What a page may hold in version 1.** The kinds and fields named here, and nothing else. The rest is left out of the page, and Pi Roam's log tells you of each once.
+
+| Part | Fields |
+| --- | --- |
+| Page | `title`, `note`, `noteCount`, `state`, `search`, `switcher`, `bar`, `sections` |
+| Section | `id`, `header`, `footer`, `rows`, `collapsed`, `more`, `layout`, `card`, `menu` |
+| Every row | `kind`, `id`, `fallback` |
+| `item` | `title`, `titleFromLink`, `gone`, `subtitle`, `symbol`, `status`, `state`, `from`, `at`, `since`, `progress`, `detail`, `menu`, `home`, `artifacts`, and one of `push`, `link`, `url`, `place` (with `placeItem`) |
+| `value`, `text` | `label`, `value`, `mono`; `text`, `style`, `mono`, `tone`, `selectable` |
+| `button` | `title`, `as`, `symbol`, `disabled`, and `url`, without which there is none |
+| `markdown` | `markdown` |
+| `counts` | `counts`, `closed` |
+
+A `link` opens a chat, a thing, a file, a folder, a project's sessions or Git, a web page or a view: `oppi://session`, `sessions`, `thread`, `thing`, `file`, `files`, `git`, `browser` and `panel`. Bar and menu entries lead to pages (`push`, `present`). Markdown, at most 64 KB a row, is words: a link in it does what one in a chat does, and the app asks before it pairs. So a page opens things and changes nothing: no actions, swipes, switches, fields or forms, no pairing and no request to answer, and no file by its path on the computer alone (`file`, `oppi://file?host=1`, a preview without `session`). An archived chat has no views: its page says so, and that a restore brings them.
 
 ### Give the app's screens your plugin's data
 

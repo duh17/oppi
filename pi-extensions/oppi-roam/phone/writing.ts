@@ -5,11 +5,12 @@
 
 import { allow, awaitWithContext, bool, constant, contribute, type Ctx, deny, eq, type FacetHost, method, obj, type PiRoamPrincipal, queries, query, reportError, SessionId, str, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { Views } from "../contract.ts";
 import { oppiMobile } from "../plugin.ts";
 import { keep } from "./follow.ts";
-import { PhoneEntries, type PhoneEntry } from "./part-pages.ts";
 import type { AsServer, OpenSession } from "./session.ts";
 import { ChatWriting, WritingHeard } from "./writing-contract.ts";
+import { ours, paged } from "./views.ts";
 import { WRITING_GUIDE } from "./writing-guide.ts";
 
 /** Written whole each time: it is one field. */
@@ -70,7 +71,7 @@ export function writing(host: FacetHost<PiRoamPrincipal>): void {
     { admit: ({ session }, principal) => constant(principal.kind === "worker" && principal.session === session ? allow({}) : deny("oppi.mobile: a session's own agents only")) },
   );
 
-  contribute(host, oppiMobile.id("phone-writing-row"), (own) => own.contribute(PhoneEntries, ENTRY));
+  contribute(host, oppiMobile.id("phone-writing-row"), (own) => own.contribute(Views, VIEW));
 }
 
 /** How long a message waits for all of it at most. A worker that sleeps starts for it, as for the message. */
@@ -98,13 +99,13 @@ export async function writtenOnPhone(asServer: AsServer, { session, conversation
 }
 
 /** The switch in the app, where it shows this server's settings, with the text below it. */
-const ENTRY: PhoneEntry = {
+const VIEW = ours({
   id: "oppi.writing",
   title: "Write for the Phone",
   icon: "doc.text",
+  places: ["settings"],
   order: 50,
-  at: "settings",
-  page: (name) =>
+  page: paged((name) =>
     name === "list"
       ? async (ctx, tell) => {
           const { on } = await ctx.get(Writing, {});
@@ -121,9 +122,11 @@ const ENTRY: PhoneEntry = {
           }), tell);
         }
       : undefined,
+  ),
+}, {
   act: async ({ action, values }, ctx) => {
     if (action !== "switch" || typeof values.on !== "boolean") throw new Error("There is no such button.");
     await (await ctx.get(Writing, {})).choose({ on: values.on }, ctx);
     return undefined;
   },
-};
+});

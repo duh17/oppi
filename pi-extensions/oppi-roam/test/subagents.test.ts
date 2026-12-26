@@ -9,13 +9,13 @@ import type { JsonRecord } from "../core/oppi.js";
 import { answerCard, cardsNow } from "../inbox/asks.ts";
 import { createUpload } from "../phone/files.ts";
 import { isGone, keep } from "../phone/follow.ts";
-import { CHAT_INDEX_ID, listed, type PhoneEntry } from "../phone/part-pages.ts";
+import { CHAT_INDEX_ID, listed, ours, paged } from "../phone/views.ts";
 import { placesNow, sessionNow } from "../phone/places.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
 import { archive, openSession, parseChatId, rename } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
-import { buildListPage, buildStatePage, SUBAGENT_PACE, SUBAGENTS, subagentsEntry } from "../phone/subagents.ts";
-import { changing, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
+import { buildListPage, buildStatePage, SUBAGENT_PACE, SUBAGENTS, subagentsView } from "../phone/subagents.ts";
+import { changing, checkedView, GLOBAL, heldRun, LOCAL, type Roam, roam } from "./roam.ts";
 
 const makeRow = (id: string, overrides: Partial<SubagentRow> = {}): SubagentRow => ({
   conversation: id as never,
@@ -212,8 +212,7 @@ describe("oppi.subagents page layout and classification", () => {
   });
 
   it("lists oppi.subagents under chat in /server/info and includes oppi.chat in capabilities", () => {
-    const entry = subagentsEntry();
-    const info = listed([entry], context as Ctx);
+    const info = listed([checkedView(subagentsView())]);
     assert.deepEqual(info.sidebar, []);
     assert.deepEqual(info.chat, [
       {
@@ -286,31 +285,32 @@ describe("oppi.subagents page layout and classification", () => {
       terminate: mock.fn(),
       send: (words: string) => void frames.push(JSON.parse(words) as JsonRecord),
     });
-    const sidebarEntry: PhoneEntry = {
+    const sidebarEntry = checkedView(ours({
       id: "oppi.notes",
       title: "Notes",
       icon: "doc",
+      places: ["sidebar"],
       order: 1,
-      page: () => async (_ctx, tell) => tell({ title: "Notes", sections: [] }),
-    };
-    const chatEntry: PhoneEntry = {
+      page: paged(() => async (_ctx, tell) => tell({ title: "Notes", sections: [] })),
+    }));
+    const chatEntry = checkedView(ours({
       id: SUBAGENTS,
       title: "Subagents",
       icon: "person.2",
       order: 0,
-      at: "chat",
-      page: (_name, session) =>
+      places: ["chat.pill"],
+      page: paged((_name, session) =>
         session === "s-ok"
           ? async (_ctx, tell) => tell({ title: "Subagents", summary: { title: "Subagents", symbol: "person.2" }, sections: [] })
-          : undefined,
-    };
+          : undefined),
+    }));
     const screens = {
       kinds: changing(new Map()),
       displays: changing(new Map()),
       settings: changing(false),
       webPages: () => false,
       host: { root: async (work: (ctx: never) => Promise<unknown>) => work(context as never) },
-      entries: () => [sidebarEntry, chatEntry],
+      views: Object.assign(changing(new Map([sidebarEntry, chatEntry].map((view) => [view.id, view]))), { has: async () => true, hasNow: async () => true, askedEvery: 30_000 }),
     } as unknown as Screens;
 
     await screensSocket(socket as never, undefined as never, context as never, screens);

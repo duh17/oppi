@@ -4,7 +4,7 @@ import Testing
 
 /// `protocol/screens.json`: the plugin screen vocabulary and `WS /screens/stream`, from the
 /// server's real MCP pages. Server `screens-fixtures.test.ts` holds the committed bytes to
-/// `server/src/types/screens.ts`; this side decodes every page and frame from the same bytes,
+/// `server/src/shared/types/screens.ts`; this side decodes every page and frame from the same bytes,
 /// applies one watch's frames in order, and encodes what the app sends.
 @Suite("Plugin screen protocol contract")
 struct PluginScreenProtocolTests {

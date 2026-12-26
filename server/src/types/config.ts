@@ -7,6 +7,7 @@ import type {
   PairingTokenOrigin,
 } from "../shared/types/device.js";
 import type { PushConfig, PushRegistration } from "../shared/types/push.js";
+import type { ServerFeature } from "../shared/types/capabilities.js";
 
 /** Live Voice's backends (`asr.liveVoiceBackend`). */
 export const LIVE_VOICE_BACKENDS = ["yuwp", "fish-realtime", "grok-voice", "openrouter"] as const;
@@ -75,12 +76,6 @@ export interface DurableExtensionSwitches {
    */
   pluginExtensions?: Record<string, string>;
 }
-
-/**
- * Server behaviour the owner turns off for every device. The list with its order is
- * `SERVER_FEATURES`.
- */
-export type ServerFeature = "schedules" | "mcp" | "liveStreams" | "providerAuth";
 
 /** A narrower server for a deploy that cannot run all of Oppi (`server-profile.ts`). */
 export type ServerProfile = "durable-only";

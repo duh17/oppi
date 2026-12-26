@@ -34,6 +34,7 @@
  */
 import type { WebSocket } from "ws";
 import { isRecord } from "../shared/json-shape.js";
+import { LIVE_STREAM_NAME_PATTERN } from "../shared/pin-route.js";
 import { createLogger } from "../logger.js";
 import { startServerPing } from "../stream.js";
 import {
@@ -57,7 +58,6 @@ import { FlvStreamReader } from "./flv-stream.js";
 import { RtmpIngest } from "./rtmp-ingest.js";
 import { LiveStreamRelay, type PublishSink, type StreamReader } from "./relay.js";
 import {
-  LIVE_STREAM_NAME_PATTERN,
   LiveStreamStore,
   newLiveStream,
   type StoredLiveStream,

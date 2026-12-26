@@ -2,7 +2,7 @@ import Foundation
 
 // A server's tree of places and their items (`capabilities.places`), each watched over
 // `WS /screens/stream` as an entry with a value of its own. Mirrors the Places part of
-// `server/src/types/screens.ts`; contract `protocol/screens.json` `places` (`ServerPlacesTests`).
+// `server/src/shared/types/screens.ts`; contract `protocol/screens.json` `places` (`ServerPlacesTests`).
 // Ids are the server's: handed back, never read.
 
 /// The entries a server with `capabilities.places` answers, scope `server`.

@@ -8,14 +8,14 @@ import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } fro
 import { Settings, type Trouble, Troubles } from "../pairing/settings.ts";
 import { serverOf } from "../phone/defaults.ts";
 import { Fingerprint } from "../phone/links.ts";
-import { PhoneEntries } from "../phone/part-pages.ts";
 import { PairedPhones, PairingNews, PhoneCapabilities, PhoneSide } from "../phone/phones.ts";
 import { BASE, oppiMobile } from "../plugin.ts";
+import { Views } from "../contract.ts";
 import { Chosen } from "../icons/chosen.ts";
 import { Alerts, PACE } from "./alerts.ts";
 import { notices } from "./notice-server.ts";
 import { askers, AskersOf, composeAskers } from "./askers.ts";
-import { inboxEntry } from "./pages.ts";
+import { inboxView } from "./pages.ts";
 import { markReading } from "./reading.ts";
 import { AlertStore } from "./store.ts";
 
@@ -74,7 +74,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         else opened.delete(signIn);
       };
     };
-    own.contribute(PhoneEntries, inboxEntry(() => running.alerts, () => icons.value, seen, (ctx) => serverOf(runtime.value)(ctx), () => fingerprint.value));
+    own.contribute(Views, inboxView(() => running.alerts, () => icons.value, seen, (ctx) => serverOf(runtime.value)(ctx), () => fingerprint.value));
   });
 
   contribute(host, oppiMobile.id("reading"), (own) => {

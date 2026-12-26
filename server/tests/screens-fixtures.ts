@@ -27,7 +27,7 @@ import { board } from "../plugins/example-board/server.js";
 import { shelf } from "../plugins/example-shelf/server.js";
 import { groups, groupsInChat } from "../plugins/example-groups/server.js";
 import { pinned } from "../plugins/pinned/server.js";
-import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
+import { SCREENS_VERSION, screenPageToSend } from "../src/shared/plugin-screens.js";
 import { viewPageLent } from "../src/plugin-view-actions.js";
 import type { ViewConversation } from "../src/plugin-view-conversation.js";
 import {

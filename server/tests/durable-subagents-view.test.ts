@@ -28,7 +28,7 @@ import {
   ViewError,
   type ViewSessionTarget,
 } from "../src/plugin-views.js";
-import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
+import { SCREEN_PAGE_MAX_BYTES } from "../src/shared/plugin-screens.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";

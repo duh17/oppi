@@ -15,7 +15,7 @@ afterAll(() => {
 });
 
 import { PluginHost } from "../src/plugin-host.js";
-import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
+import { SCREEN_PAGE_MAX_BYTES } from "../src/shared/plugin-screens.js";
 import type { ViewConversation } from "../src/plugin-view-conversation.js";
 import {
   announceViewListings,

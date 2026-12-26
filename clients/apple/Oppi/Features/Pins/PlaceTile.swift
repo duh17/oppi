@@ -14,11 +14,16 @@ struct PlaceTile: Equatable {
     /// Its sender says the place is not there any more; `subtitle` says why.
     var isGone = false
 
-    /// The route the link names; nil for a newer server's route this build does not open.
-    var route: PaneRoute? {
+    private var decoded: PaneLink? {
         guard let url = URL(string: link), case .success(let link)? = PaneLinkCodec.decode(url) else { return nil }
-        return link.route
+        return link
     }
+
+    /// The route the link names; nil for a newer server's route this build does not open.
+    var route: PaneRoute? { decoded?.route }
+
+    /// The link leads to one message of a chat (`at=`), so the tile is about what stands there, not about the chat.
+    var isMessage: Bool { decoded?.at != nil }
 
     /// The tile as the Pinned screen would show a pin of the same place: the tile's words over the
     /// place's own, why it cannot open over both.

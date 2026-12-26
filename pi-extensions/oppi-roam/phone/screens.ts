@@ -9,12 +9,13 @@ import { AiSharingRequiredError, type JsonRecord, sharingRefusal } from "../core
 import { accessScreen } from "./access.ts";
 import { archiveAct, archiveScreen } from "./archive.ts";
 import { placeAct, placeScreen } from "./defaults.ts";
-import { CHAT_INDEX_ID, type PhoneEntry } from "./part-pages.ts";
 import { isGone, type Page } from "./follow.ts";
 import { itemPage } from "./items.ts";
 import { placePage, treePage } from "./places.ts";
 import { settingsScreen, textPage, type Texts } from "./project-settings.ts";
 import { renewalOf, sendFrame } from "./socket.ts";
+import { followLive, ownPage, viewPage } from "./view-pages.ts";
+import { byOrder, CHAT_INDEX_ID, type Checked, DRAWS_PILLS, isInChat, type Own, SIDEBAR_INDEX_ID, viewsFor, type ViewsNow } from "./views.ts";
 
 const VERSION = 1;
 /** A long list open to its end is a watch for each part of it. */
@@ -25,76 +26,123 @@ const RARELY_MS = 30_000;
 /** Runs that told nothing before the app hears of it. */
 const FAILED_TRIES = 8;
 /** Built-in entries that only ever serve `scope: "server"`. */
-const SERVER_ONLY: ReadonlySet<unknown> = new Set(["oppi.places", "oppi.place", "oppi.place.page", "oppi.item"]);
+const SERVER_ONLY: ReadonlySet<unknown> = new Set(["oppi.places", "oppi.place", "oppi.place.page", "oppi.item", SIDEBAR_INDEX_ID]);
 
 /** What the pages need of the plugin. */
 export type Screens = Texts & {
   readonly host: Pick<Host<PiRoamPrincipal>, "root">;
-  readonly entries: () => readonly PhoneEntry[];
+  readonly views: ViewsNow;
   /** This Pi's fingerprint, for its links. */
   readonly server: () => string | undefined;
 };
 
 type Resolved = { readonly page: Page; readonly session?: string } | { readonly ended: "gone" | "unsupported" };
 
-/** The chat index (`oppi.chat`) for `session`: each live chat entry's summary as an item row opening it. */
-function chatIndexPage(session: string, entries: readonly PhoneEntry[]): Page {
-  const ordered = [...entries].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  return async (ctx, tell, tries) => {
+/** How long an index waits for what a plugin tells first, so that its rows come at once. */
+const FIRST_MS = 1_000;
+
+/**
+ * An index the app watches where the rows or pills of views stand: an item for each view of `place` that has something to
+ * say, `chat`'s or the sidebar's. `live`: with other plugins'. It goes on while views change, and starts anew with ours.
+ */
+function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, live: boolean, screens: Screens): Page {
+  const here = () => [...screens.views.value.values()].filter(({ places, own }) => places.has(place) && (own ? chat !== undefined : live)).sort(byOrder);
+  return async (ctx, tell) => {
+    const over = new AbortController();
+    const running = AbortSignal.any([over.signal, ...(ctx.abortSignal ? [ctx.abortSignal] : [])]);
     const items = new Map<string, JsonRecord | undefined>();
-    const emit = () => {
-      if (items.size < ordered.length) return;
-      const rows = ordered.flatMap((entry) => {
-        const item = items.get(entry.id);
-        return item ? [item] : [];
-      });
-      tell({ title: "Chat", sections: [{ id: "views", rows }] });
-    };
-    const runs = ordered.map((entry) => {
-      const first = entry.page("list", session);
-      if (first === undefined) {
-        items.set(entry.id, undefined);
-        return Promise.resolve();
-      }
-      return first(
-        ctx,
-        (value) => {
-          const summary = value.summary as JsonRecord | undefined;
-          items.set(
-            entry.id,
-            summary === undefined
-              ? undefined
-              : {
-                  kind: "item",
-                  id: entry.id,
-                  title: summary.title ?? entry.title,
-                  ...(summary.subtitle !== undefined ? { subtitle: summary.subtitle } : {}),
-                  symbol: summary.symbol ?? entry.icon,
-                  ...(summary.status !== undefined ? { status: summary.status } : {}),
-                  ...(summary.since !== undefined ? { since: summary.since } : {}),
-                  ...(summary.progress !== undefined ? { progress: summary.progress } : {}),
-                  ...(summary.tallies !== undefined ? { tallies: summary.tallies } : {}),
-                  // Without `server`: an app takes such a link for a view of this chat only as long as it names none.
-                  link: `oppi://panel?session=${encodeURIComponent(session)}&id=${encodeURIComponent(entry.id)}`,
-                },
-          );
-          emit();
-        },
-        tries,
-      );
+    const awaited = new Set<string>();
+    const others = new Map<string, { readonly view: Checked; readonly end: AbortController }>();
+    const itemOf = (view: Checked, more: JsonRecord): JsonRecord => ({
+      title: view.title,
+      symbol: view.icon,
+      ...more,
+      kind: "item",
+      id: view.id,
+      // Without `server`: an app takes such a link for a view of this chat only as long as it names none.
+      ...(chat === undefined ? {} : { link: `oppi://panel?session=${encodeURIComponent(chat)}&id=${encodeURIComponent(view.id)}` }),
     });
-    emit();
-    await Promise.all(runs);
+    const emit = () => {
+      if (awaited.size > 0) return;
+      tell({ title: chat === undefined ? "Sidebar" : "Chat", sections: [{ id: "views", rows: here().flatMap(({ id }) => items.get(id) ?? []) }] });
+    };
+    const told = (view: Checked, item: JsonRecord | undefined) => {
+      items.set(view.id, item);
+      awaited.delete(view.id);
+      emit();
+    };
+    let asking: NodeJS.Timeout | undefined;
+    let turn = 0;
+    /** Starts what is new and ends what is gone or no more this person's. The item of one that is another stays until that has told. */
+    const sync = async () => {
+      const mine = (turn += 1);
+      const now = await viewsFor(screens.views, here().filter(({ own }) => !own), ctx);
+      // Changed again meanwhile.
+      if (mine !== turn || running.aborted) return;
+      awaited.delete("");
+      for (const [id, { view, end }] of others) {
+        if (now.includes(view)) continue;
+        end.abort();
+        others.delete(id);
+        awaited.delete(id);
+        if (!now.some((each) => each.id === id)) items.delete(id);
+      }
+      for (const view of now) {
+        if (others.has(view.id)) continue;
+        const end = new AbortController();
+        others.set(view.id, { view, end });
+        if (view.live === undefined) {
+          items.set(view.id, itemOf(view, {}));
+          continue;
+        }
+        awaited.add(view.id);
+        void followLive(view, chat, screens, ctx.principal as PiRoamPrincipal, withAbortSignal(AbortSignal.any([end.signal, running]), ctx), (live) => told(view, live === null ? undefined : itemOf(view, live as JsonRecord)));
+      }
+      emit();
+      setTimeout(() => {
+        if (running.aborted || awaited.size === 0) return;
+        awaited.clear();
+        emit();
+      }, FIRST_MS).unref();
+    };
+    try {
+      const left = new Promise<void>((resolve) => running.addEventListener("abort", () => resolve(), { once: true }));
+      const mine = here().flatMap((view) => {
+        if (!view.own) return [];
+        awaited.add(view.id);
+        return [ownPage(view, "list", [], chat)(ctx, ({ summary }) => told(view, summary === undefined ? undefined : itemOf(view, summary as JsonRecord)), 0)];
+      });
+      const watch = await screens.views.watch(ctx);
+      const trouble = (error: unknown) => {
+        if (!running.aborted) reportError("oppi.mobile: an index of views", error, ctx);
+      };
+      // Until it is known which there are for them.
+      awaited.add("");
+      watch.start(async () => void sync().catch(trouble));
+      void sync().catch(trouble);
+      // Whom one is for may be another without a word.
+      asking = setInterval(() => here().some(({ own, isFor }) => !own && isFor) && void sync().catch(trouble), screens.views.askedEvery);
+      await Promise.race([...mine, left]);
+    } finally {
+      clearInterval(asking);
+      over.abort();
+    }
   };
 }
+
+/** Whether `view` can be opened in `scope`. */
+const opensIn = ({ places }: Checked, scope: string): boolean =>
+  scope === "server" ? places.has("sidebar") || places.has("settings") : scope.startsWith("workspace:") ? places.has("project") : isInChat({ places });
 
 function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
   const scope = typeof frame.scope === "string" ? frame.scope : "";
   const entryId = String(frame.entry ?? "");
   const page = String(frame.page ?? "");
   const draws: readonly unknown[] = Array.isArray(frame.draws) ? frame.draws : [];
-  const entries = screens.entries();
-  if (scope === "server") {
+  const isServer = scope === "server";
+  const session = scope.startsWith("session:") ? scope.slice("session:".length) : undefined;
+  const project = scope.startsWith("workspace:") ? scope.slice("workspace:".length) : undefined;
+  if (isServer) {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
@@ -103,28 +151,19 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     }
     if (entryId === "oppi.item") return { page: textPage(page, draws, screens) ?? itemPage(page, draws, screens) };
     if (entryId === CHAT_INDEX_ID) return { ended: "unsupported" };
-    const entry = entries.find(({ id }) => id === entryId);
-    if (entry === undefined) return { ended: "gone" };
-    if (entry.at === "chat") return { ended: "unsupported" };
-    const found = entry.page(page, undefined, draws);
-    return found ? { page: found } : { ended: "gone" };
-  }
-  if (scope.startsWith("session:")) {
-    const session = scope.slice("session:".length);
+    if (entryId === SIDEBAR_INDEX_ID) return page === "list" ? { page: indexPage("sidebar", undefined, true, screens) } : { ended: "gone" };
+  } else if (project === undefined) {
+    if (session === undefined) return { ended: "unsupported" };
     if (!session) return { ended: "gone" };
     if (SERVER_ONLY.has(entryId)) return { ended: "unsupported" };
-    const chatEntries = entries.filter(({ at }) => at === "chat");
     if (entryId === CHAT_INDEX_ID) {
-      if (chatEntries.length === 0 || page !== "list") return { ended: "gone" };
-      return { page: chatIndexPage(session, chatEntries), session };
+      return page === "list" ? { page: indexPage("chat.pill", session, draws.includes(DRAWS_PILLS), screens), session } : { ended: "gone" };
     }
-    const entry = entries.find(({ id }) => id === entryId);
-    if (entry === undefined) return { ended: "gone" };
-    if (entry.at !== "chat") return { ended: "unsupported" };
-    const found = entry.page(page, session, draws);
-    return found ? { page: found, session } : { ended: "gone" };
   }
-  return { ended: "unsupported" };
+  const view = screens.views.value.get(entryId);
+  if (view !== undefined && !opensIn(view, scope)) return { ended: "unsupported" };
+  const found = viewPage(entryId, page, draws, screens.views, { ...(session === undefined ? {} : { chat: session }), ...(project === undefined ? {} : { project }) });
+  return found ? { page: found, ...(session ? { session } : {}) } : { ended: "gone" };
 }
 
 type Action = { readonly id: string; readonly values?: JsonRecord };
@@ -181,7 +220,7 @@ export async function screensSocket(socket: WebSocketHandle, _request: HttpReque
     }
   };
   /** Runs a tap on a page the phone has open. */
-  const act = async (frame: JsonRecord, open: Watch, run: NonNullable<PhoneEntry["act"]>): Promise<JsonRecord> => {
+  const act = async (frame: JsonRecord, open: Watch, run: NonNullable<Own["act"]>): Promise<JsonRecord> => {
     const fields = Array.isArray(frame.values) ? (frame.values as { field: string; value: unknown }[]) : [];
     const typed = Object.fromEntries(fields.map(({ field, value }) => [String(field), value]));
     const action = String(frame.action);
@@ -210,7 +249,7 @@ export async function screensSocket(socket: WebSocketHandle, _request: HttpReque
     if (frame.type === "act") {
       const call = String(frame.call);
       const open = watches.get(watch);
-      const run = open?.entry === "oppi.place.page" ? (archiveAct(open.page) ?? placeAct(open.page, screens)) : screens.entries().find(({ id }) => id === open?.entry)?.act;
+      const run = open?.entry === "oppi.place.page" ? (archiveAct(open.page) ?? placeAct(open.page, screens)) : screens.views.value.get(open?.entry ?? "")?.own?.act;
       // A pull asks to read the source again. A page here is what Roam says now, and tells each change by itself.
       if (open !== undefined && frame.action === "refresh") return send({ type: "result", call, ok: true });
       if (open === undefined || run === undefined) return send({ type: "result", call, ok: false, message: "This page is read-only." });

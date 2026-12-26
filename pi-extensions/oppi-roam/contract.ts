@@ -1,7 +1,7 @@
-// What other plugins may use of this one, on Pi Roam's server: the chats of the person they act for (README, "For other
-// plugins"). Another plugin declares `Chats` again by name, to the letter. Data only.
+// What other plugins may use of this one, on Pi Roam's server: the chats of the person they act for, and a view of their
+// own in the app's chats (README, "What you can rely on"). Another plugin declares them again by name. Data only.
 
-import { arr, bool, EpochMs, int, method, obj, oneOf, opt, PersonId, Server, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, type Ctx, EpochMs, int, method, obj, oneOf, opt, PersonId, Server, type Static, str } from "@earendil-works/pi-roam/v1";
 import { oppiMobile } from "./plugin.ts";
 
 /** Made here and only passed back: a message of one chat, or where a part of one ended. */
@@ -85,3 +85,67 @@ export const Chats = oppiMobile.remote("chats", {
   admission: obj({ person: PersonId }),
   methods: { search: method(Search, Result), list: method(List, arr(Listed)), read: method(Read, Part) },
 });
+
+/** Where in the app a view can be opened. */
+export type ViewPlace = "chat.menu" | "chat.pill" | "sidebar" | "project" | "settings";
+/** What a view is about where it was opened: a chat, a project, or neither. */
+export type ViewScope = {
+  /** The session whose chat is open in the app. */
+  readonly session?: string;
+  /** The subagent whose chat it is; left out for the session's own. */
+  readonly conversation?: string;
+  /** The project whose page it was opened from. */
+  readonly project?: string;
+};
+export type ViewAt = ViewScope & {
+  /** `list`, the view's first page, or one that a page before it named. */
+  readonly page: string;
+  /** What the app says it draws besides what every app does, such as `cards`. */
+  readonly draws: readonly string[];
+};
+/** What a pill or a row in the sidebar says beside its title: a number, a few words, or both. */
+export type ViewLive = {
+  /** 0 isn't shown. */
+  readonly count?: number;
+  /** One line, at most 40 characters: what is counted, or how it stands. */
+  readonly text?: string;
+  readonly tone?: "secondary" | "accent" | "success" | "warning" | "danger";
+};
+/** Pages of a plugin's own in the app, opened from one place or several. */
+export type View = {
+  /** The plugin's name, as its `plugin.json` has it, or a name that begins with it and a dot. `oppi` and `oppi.…` are taken. */
+  readonly id: string;
+  /** A word or two on one line, at most 40 characters. */
+  readonly title: string;
+  /** An SF Symbol, of the names in Oppi's `extension-surface-icons.ts`. */
+  readonly icon: string;
+  /** A place this Pi doesn't know is left out; a view needs one that it does. */
+  readonly places: readonly ViewPlace[];
+  /** Its place among the views of all plugins, the smallest first; 100 without it, and then by `id`. */
+  readonly order?: number;
+  /** How wide it opens beside a chat, where there is room; `regular` without it. */
+  readonly size?: "narrow" | "regular" | "wide";
+  /**
+   * Tells page `at.page` now and whenever it is another, until `ctx` ends: then the person has left it, may not read the
+   * chat or project any more, or the view was contributed anew. Runs only while the page is open, as its person; `ctx`
+   * holds and calls as them. Returned without telling anything: there is no such page, or not for them. A page that never
+   * changes may return after one. What it throws is no page; it is run again later. A page holds what the README names for
+   * version 1; the rest is left out and told once.
+   */
+  readonly page: (at: ViewAt, tell: (page: object) => void, ctx: Ctx) => Promise<void>;
+  /**
+   * Tells what stands beside the title now and whenever it is another; null for nothing. In `chat.pill` the pill is there
+   * only while there is something, in `sidebar` the row always is. Runs only while a phone shows that chat or the sidebar,
+   * as its person, like `page`. What it told last stays when it returns, and when it throws, after which it is run again.
+   * The other places don't ask for it. Without it a pill is in every chat, with its title.
+   */
+  readonly live?: (at: ViewScope, tell: (live: ViewLive | null) => void, ctx: Ctx) => Promise<void>;
+  /**
+   * Whether the person `ctx` acts as has the view at all; everybody does without it. Asked when their app reads what there
+   * is, and before a page or `live` runs. Until it answers the view isn't there. Asked again each half minute while
+   * one of them runs, which a no ends; an error, or none within ten seconds, is a no for five.
+   */
+  readonly isFor?: (ctx: Ctx) => Promise<boolean>;
+};
+/** Contribute one `View`, or an array of at most eight. A wrong one is left out and reported. Read by this plugin alone. */
+export const Views = oppiMobile.registry<View | readonly View[], unknown>("views", { version: 1 });

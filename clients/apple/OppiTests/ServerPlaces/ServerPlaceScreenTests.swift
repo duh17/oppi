@@ -120,6 +120,55 @@ struct ServerPlaceScreenTests {
         #expect(await eventually { shown() == ["Orchard", "Greenhouse", "Vents", "Website", "Barn", "Loft"] })
     }
 
+    /// A view's number stands beside its row, asked for only while the sidebar can be seen.
+    @Test func aViewsNumberStandsBesideItsRowWhileTheSidebarShows() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let connection = try #require(fixture.root.coordinator.connection(for: Self.serverId))
+        func list(_ json: String) throws {
+            connection.serverCapabilities?.pluginSidebar = try JSONDecoder().decode([PluginScreenSidebarEntry].self, from: Data(json.utf8))
+        }
+        let quiet = #"{"id":"acme.tides","title":"Tides","icon":"clock","order":1,"scopes":["server"],"at":"sidebar"}"#
+        let almanac = #"{"id":"acme.almanac","title":"Almanac","icon":"calendar","order":2,"scopes":["server"],"at":"sidebar","live":true}"#
+        let index = "\(SidebarLive.entry)/\(SidebarLive.page)"
+        func marks(_ live: String) throws { try fixture.places.set(SidebarLive.entry, SidebarLive.page, #"{"title":"Sidebar","sections":[{"id":"views","rows":[\#(live)]}]}"#) }
+        try marks(#"{"kind":"item","id":"acme.almanac","title":"Almanac","tallies":[{"title":"new","value":3,"tone":"accent"}]}"#)
+        try list("[\(quiet)]")
+        let sidebar = WorkspaceSidebarViewController(root: fixture.root)
+        sidebar.isCovered = true
+        fixture.show(sidebar)
+        func value(_ id: String) -> String? { row("workspace.plugin.\(id).open", in: fixture)?.accessibilityValue }
+        #expect(await eventually { row("workspace.plugin.acme.tides.open", in: fixture) != nil })
+        sidebar.isCovered = false
+        sidebar.updatePropertiesIfNeeded()
+        #expect(!fixture.places.watched.contains(index), "no view has anything to say")
+
+        sidebar.isCovered = true
+        try list("[\(quiet),\(almanac)]")
+        #expect(await eventually { row("workspace.plugin.acme.almanac.open", in: fixture) != nil })
+        #expect(!fixture.places.watched.contains(index), "the drawer is shut")
+        sidebar.isCovered = false
+        #expect(await eventually { value("acme.almanac") == "3 new" })
+        #expect(value("acme.tides") == nil)
+        #expect(Self.views(in: fixture.window).contains { ($0 as? UILabel)?.text == "3" })
+        try marks(#"{"kind":"item","id":"acme.almanac","title":"Almanac","status":{"text":"Full moon"}}"#)
+        #expect(await eventually { value("acme.almanac") == "Full moon" })
+        // Words stand under the title, whose width they leave to it; only a number stands at the end.
+        let content = Self.views(in: fixture.window).compactMap { ($0 as? SidebarListCell)?.contentConfiguration as? UIListContentConfiguration }
+        #expect(content.first { $0.text == "Almanac" }?.secondaryText == "Full moon")
+        #expect(content.first { $0.text == "Tides" }?.secondaryText == nil)
+        // Shut again: nobody asks, and the last stays for the next look.
+        sidebar.isCovered = true
+        #expect(await eventually { !fixture.places.watched.contains(index) })
+        #expect(value("acme.almanac") == "Full moon")
+        sidebar.isCovered = false
+        #expect(await eventually { fixture.places.watched.contains(index) })
+        try marks("")
+        #expect(await eventually { value("acme.almanac") == nil })
+        fixture.window.rootViewController = UIViewController()
+        #expect(await eventually { !fixture.places.watched.contains(index) })
+    }
+
     @Test func thePersonsFoldWinsOverThePathAndHoldsTheOpenProject() async throws {
         let fixture = try await open()
         defer { fixture.end() }

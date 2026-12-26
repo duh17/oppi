@@ -168,14 +168,22 @@ extension PluginScreenViewController {
         return [drag]
     }
 
-    /// What an item of a tiles section draws: a chat this device has as its session card; a place
+    /// What an item of a tiles section draws: a chat this device has as its session card (a link to one
+    /// message of a chat is a tile of the item's own words); a place
     /// a pin could name as that pin's tile, with what its preview has read; anything else as a
     /// tile of its symbol and words. A gone item's place draws dimmed, its preview unread.
     func tileDrawing(_ row: PluginScreenRow) -> PluginScreenTileDrawing {
         let palette = ThemeRuntimeState.currentPalette()
         let cover = locks.covers[row.id]
+        let gone = row.gone == true
+        let place = row.link.map {
+            PlaceTile(
+                id: row.id, link: $0, title: row.title, subtitle: row.subtitle, titleFromLink: row.titleFromLink == true,
+                isGone: gone
+            )
+        }
         // A chat this device has is its session card, which keeps to the lock as in the lists.
-        if let id = cover?.target.sessionId, let connection, cover?.target.serverId == connection.currentServerId,
+        if place?.isMessage != true, let id = cover?.target.sessionId, let connection, cover?.target.serverId == connection.currentServerId,
            let content = sessionContent(id, connection: connection) {
             return .session(content)
         }
@@ -190,14 +198,7 @@ extension PluginScreenViewController {
                 title: redacted.title ?? "", detail: nil, children: [], isDimmed: redacted.gone == true, isLocked: true
             ))
         }
-        let gone = row.gone == true
-        let place = row.link.map {
-            PlaceTile(
-                id: row.id, link: $0, title: row.title, subtitle: row.subtitle, titleFromLink: row.titleFromLink == true,
-                isGone: gone
-            )
-        }
-        guard let place, let route = place.route, let kind = PinKind(route) else {
+        guard let place, !place.isMessage, let route = place.route, let kind = PinKind(route) else {
             let tint = palette.ui.blue
             return .tile(PinTileView.Content(
                 artwork: PinArtwork(

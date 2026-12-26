@@ -61,6 +61,7 @@ export const EXTENSION_UI_SURFACE_ICON_NAMES = [
   "pencil",
   "person",
   "person.2",
+  "photo",
   "pin",
   "pin.slash",
   "play",

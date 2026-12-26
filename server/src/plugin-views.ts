@@ -8,7 +8,7 @@ import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-sch
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
-import { screenPageToSend } from "./plugin-screens.js";
+import { screenPageToSend } from "./shared/plugin-screens.js";
 import { bindViewSender, type ViewConversation } from "./plugin-view-conversation.js";
 import { VIEW_REFRESH_ACTION, type AppPlace } from "./plugin-view-validation.js";
 import {
@@ -23,7 +23,7 @@ import {
   viewPageLent,
 } from "./plugin-view-actions.js";
 import type { ServerFeatureSwitches } from "./server-features.js";
-import type { ServerFeature } from "./types/config.js";
+import type { ServerFeature } from "./shared/types/capabilities.js";
 import type {
   ScreenButtonRow,
   ScreenCount,
@@ -42,7 +42,7 @@ import type {
   ScreenSidebarEntry,
   ScreenSummary,
   ScreenValue,
-} from "./types/screens.js";
+} from "./shared/types/screens.js";
 
 /**
  * Views, the author's side (`oppi/v1`): a page of rows a plugin computes from plain functions,

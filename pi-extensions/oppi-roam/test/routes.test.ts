@@ -59,7 +59,7 @@ const reports = () =>
   });
 
 before(async () => {
-  pi = await roam("wall");
+  pi = await roam("wall", "almanac");
   await pi.ranBefore();
   // Installed as a person does it: one that a test server starts with has no switch.
   cpSync(join(import.meta.dirname, "plugins/shelf"), join(pi.server.userRoot, "shelf"), { recursive: true });
@@ -335,6 +335,45 @@ it("gives a route to the plugin whose part of the app it is in, whichever comes 
     assert.deepEqual(served.filter(({ steps }) => steps[1] === "agents").map(({ plugin }) => plugin), ["crew"]);
     assert.deepEqual([features, said], [new Set(["agents", "schedules"]), []]);
   }
+});
+
+it("tells an open app of each change of a view, one that only begins to have a number too, and lists it without waiting", async () => {
+  const app = new WebSocket(`ws://127.0.0.1:${gate}/app/events/stream`, { headers: { authorization: `Bearer ${token}` } } as never);
+  let changes = 0;
+  app.addEventListener("message", ({ data }) => {
+    if (JSON.parse(String(data)).type === "features_changed") changes += 1;
+  });
+  await new Promise((resolve, reject) => {
+    app.addEventListener("open", resolve);
+    app.addEventListener("error", reject);
+  });
+  const world = (globalThis as unknown as { almanac: { views: unknown; changed: () => void } }).almanac;
+  const base = { id: "acme.almanac", title: "Almanac", icon: "calendar", places: ["sidebar"], page: async () => {} };
+  const listed = async () => (await get("/server/info")).json.sidebar.find(({ id }: { id: string }) => id === base.id);
+  /** How often the app is told by a while after the plugin gives `view`. */
+  const give = async (view: object) => {
+    changes = 0;
+    world.views = view;
+    world.changed();
+    await wait(600);
+    return changes;
+  };
+  assert.deepEqual([await give(base), (await listed()).live], [1, undefined]);
+  assert.deepEqual([await give({ ...base }), await give({ ...base, live: async () => {} }), (await listed()).live], [0, 1, true]);
+  // Whoever doesn't say for whom it is holds nobody up, and a late yes brings it.
+  let answer = (_is: boolean) => {};
+  assert.equal(await give({ ...base, isFor: () => new Promise<boolean>((resolve) => (answer = resolve)) }), 1);
+  for (let n = 0; n < 2; n += 1) {
+    const start = performance.now();
+    assert.equal(await listed(), undefined);
+    assert.ok(performance.now() - start < 1500);
+  }
+  changes = 0;
+  answer(true);
+  await until("the news", () => changes === 1);
+  assert.equal((await listed()).id, base.id);
+  assert.equal(await give([] as never), 1);
+  app.close();
 });
 
 it("serves pins to a phone alone, with the answers the app knows", async () => {

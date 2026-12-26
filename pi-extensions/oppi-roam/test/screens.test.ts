@@ -3,9 +3,9 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, it, mock } from "node:test";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { JsonRecord } from "../core/oppi.js";
-import type { Act, PhoneEntry } from "../phone/part-pages.ts";
+import { type Act, type Checked, ours, paged } from "../phone/views.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
-import { changing } from "./roam.ts";
+import { changing, checkedView } from "./roam.ts";
 
 beforeEach(() => mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 }));
 afterEach(() => mock.timers.reset());
@@ -19,7 +19,7 @@ const pass = async (ms: number) => {
 };
 
 /** A phone watching a thing no plugin draws, on a Pi that can `break`. */
-async function watching(ctx: unknown = context, entries: readonly PhoneEntry[] = []) {
+async function watching(ctx: unknown = context, views: readonly Checked[] = []) {
   const frames: JsonRecord[] = [];
   const socket = Object.assign(new EventEmitter(), {
     OPEN: 1,
@@ -40,7 +40,7 @@ async function watching(ctx: unknown = context, entries: readonly PhoneEntry[] =
       return work({ get: async () => ({ things }) } as never);
     },
   };
-  const screens = { kinds: changing(new Map()), displays: changing(new Map()), settings, webPages: () => false, host, entries: () => entries } as unknown as Screens;
+  const screens = { kinds: changing(new Map()), displays: changing(new Map()), settings, webPages: () => false, host, views: Object.assign(changing(new Map(views.map((view) => [view.id, view]))), { has: async () => true, hasNow: async () => true, askedEvery: 30_000 }) } as unknown as Screens;
   await screensSocket(socket as never, undefined as never, ctx as never, screens);
   socket.emit("message", JSON.stringify({ type: "watch", watch: "w1", entry: "oppi.item", scope: "server", page: "t", v: 1, draws: [] }));
   await pass(250);
@@ -84,20 +84,23 @@ it("stops with its socket's scope, which Roam ends before the socket closes", as
 it("shows another part's page and runs its buttons with the values the page gave them", async () => {
   const taps: Act[] = [];
   const stop = { id: "stop", title: "Stop", values: { job: "j1" } };
-  const entry: PhoneEntry = {
+  const view = checkedView(ours({
     id: "oppi.builds",
     title: "Builds",
     icon: "hammer",
+    places: ["sidebar"],
     order: 1,
-    page: (name) =>
+    page: paged((name) =>
       name === "list" ? async (_ctx, tell) => tell({ title: "Builds", sections: [{ id: "s", rows: [{ kind: "item", id: "r1", title: "Build", action: stop }] }] }) : undefined,
+    ),
+  }, {
     act: async (tap) => {
       taps.push(tap);
       if (tap.action !== "stop") throw new Error("Unknown button.");
       return { message: "Stopped." };
     },
-  };
-  const { frames, socket } = await watching(context, [entry]);
+  }));
+  const { frames, socket } = await watching(context, [view]);
   const say = (frame: JsonRecord) => socket.emit("message", JSON.stringify(frame));
   say({ type: "watch", watch: "w2", entry: "oppi.builds", scope: "server", page: "list", v: 1 });
   await pass(250);

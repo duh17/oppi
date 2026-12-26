@@ -7,7 +7,7 @@ import {
   screenPageText,
   screenPageToSend,
   screenRowFloor,
-} from "../src/plugin-screens.js";
+} from "../src/shared/plugin-screens.js";
 import type { ScreenPage, ScreenRow } from "../src/types.js";
 
 // The text floor: each row kind's plain text, which an app that does not know the kind draws in

@@ -11,7 +11,7 @@ import {
   type OppiServerMetricsHost,
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
-import { screenPageToSend, SCREENS_VERSION } from "../src/plugin-screens.js";
+import { screenPageToSend, SCREENS_VERSION } from "../src/shared/plugin-screens.js";
 import { CHAT_INDEX_ID, viewListings } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";

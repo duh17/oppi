@@ -38,5 +38,9 @@ struct BiometricServiceTests {
 
     @Test func confirmNewServersOffAsksNothing() {
         #expect(ServerTrustConfirmation.decision(confirmNewServers: false, availability: .noPasscode) == .allowed)
+        for availability in [DeviceOwnerAuthentication.Availability.available, .noPasscode, .unavailable] {
+            #expect(ServerTrustConfirmation.decision(confirmNewServers: false, fromLink: true, availability: availability) == .inApp, "anybody may have written a link")
+        }
+        #expect(ServerTrustConfirmation.decision(confirmNewServers: true, fromLink: true, availability: .available) == .deviceOwner)
     }
 }

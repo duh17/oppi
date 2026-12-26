@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screenPageText, screenPageToSend } from "../src/plugin-screens.js";
+import { screenPageText, screenPageToSend } from "../src/shared/plugin-screens.js";
 import { itemRows, viewPageLent } from "../src/plugin-view-actions.js";
 import { chat, chatIndexItem, defineView, viewEntryInfo } from "../src/plugin-views.js";
 import type { ScreenPage } from "../src/types.js";

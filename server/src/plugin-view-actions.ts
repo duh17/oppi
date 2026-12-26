@@ -7,7 +7,7 @@ import type {
   ScreenOrder,
   ScreenPage,
   ScreenValue,
-} from "./types/screens.js";
+} from "./shared/types/screens.js";
 import type { View, ViewAction, ViewMenuEntry, ViewPage, ViewRow } from "./plugin-views.js";
 
 /**

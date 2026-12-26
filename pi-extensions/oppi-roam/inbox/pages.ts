@@ -6,10 +6,11 @@ import type { Ctx, PiRoamPrincipal, RequestView } from "@earendil-works/pi-roam/
 import { type AskAnswer, type AskInput, answerWords, HEADLINE_MAX } from "../ask/contract.ts";
 import { askCards, askPage, drafted, fitsCard, fitsList, FORM, listRows, tapped } from "../ask/pages.ts";
 import { askOf, hasHeadline, questionRows, textRow, titleOf } from "../ask/phone.ts";
+import type { View } from "../contract.ts";
 import type { JsonRecord } from "../core/oppi.js";
 import type { ChosenIcons } from "../icons/chosen.ts";
 import { keep, type Page } from "../phone/follow.ts";
-import { type Act, type Acted, DRAWS_CARDS, type PhoneEntry } from "../phone/part-pages.ts";
+import { type Act, type Acted, DRAWS_CARDS, ours, paged } from "../phone/views.ts";
 import type { AsServer } from "../phone/session.ts";
 import { requireReplyAllowed } from "../phone/sharing.ts";
 import type { Alerts } from "./alerts.ts";
@@ -338,18 +339,20 @@ const REACH = {
 } as const;
 
 /** `alerts`: undefined while that part isn't running; the Inbox works without it. `icons`: the projects'. `opened`: a person has the list open. `server`: this Pi's fingerprint, for the links. */
-export const inboxEntry = (alerts: () => Alerts | undefined, icons: () => ChosenIcons, opened: (ctx: Ctx) => () => void, asServer: (ctx: Ctx) => AsServer, server: () => string | undefined): PhoneEntry => ({
+export const inboxView = (alerts: () => Alerts | undefined, icons: () => ChosenIcons, opened: (ctx: Ctx) => () => void, asServer: (ctx: Ctx) => AsServer, server: () => string | undefined): View => ours({
   id: INBOX,
   title: "Inbox",
   icon: "tray",
+  places: ["sidebar"],
   order: 0,
-  page: (name, _session, draws = []) => {
+  page: paged((name, _chat, draws) => {
     const cards = draws.includes(DRAWS_CARDS) ? icons : undefined;
     if (name === "list") return listPage(alerts, opened, server(), cards);
     if (name.startsWith("answer:")) return answerPage(name.slice("answer:".length), server(), cards);
     const now = alerts();
     return name === "alerts" && now ? alertsPage(now) : undefined;
-  },
+  }),
+}, {
   act: async ({ page, action, tapped: row = "", values, sharing }: Act, ctx): Promise<Acted | undefined> => {
     if (action === "switch") {
       const [id] = SWITCHES.find(([each]) => each === row) ?? [];

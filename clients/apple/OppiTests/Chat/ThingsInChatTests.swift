@@ -704,7 +704,7 @@ struct ThingsInChatTests {
 
 /// A chat on screen, on a server that answers from `answers` ("GET offers" is this chat's).
 @MainActor
-private final class ChatRig {
+final class ChatRig {
     let root: AppRootEnvironment
     let connection: ServerConnection
     private(set) var chat: ChatViewController
