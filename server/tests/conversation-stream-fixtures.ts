@@ -9,6 +9,7 @@ import type {
   ThingBlock,
 } from "../src/types.js";
 import { previewToolOutput } from "../src/shared/durable-conversation-view.js";
+import { mapRef } from "./mcp-apps-fixtures.js";
 import { serializeProtocolFixture } from "./protocol-fixtures.js";
 
 // Experimental durable conversation stream (capabilities.conversationStream v3).
@@ -441,6 +442,23 @@ const sentFromThingEntry: ConversationEntryView = {
   inputCard: true,
 };
 
+/** A script's result, one of whose calls has a view of its MCP server's. */
+const mcpAppEntry: ConversationEntryView = {
+  id: 32,
+  kind: "pi.tool-result",
+  model: [
+    {
+      role: "toolResult",
+      toolCallId: "call-32",
+      toolName: "codemode",
+      content: [{ type: "text", text: "Fern Hill" }],
+      isError: false,
+      timestamp: 1_791_650_016_000,
+    },
+  ],
+  toolResult: { apps: [mapRef] },
+};
+
 const compactionEntry: ConversationEntryView = {
   id: 20,
   kind: "pi.compaction",
@@ -778,6 +796,12 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     type: "older",
     conversationId: 3,
     entries: [thingMessageEntry, sentFromThingEntry],
+    hasOlder: false,
+  },
+  older_mcp_apps: {
+    type: "older",
+    conversationId: 3,
+    entries: [mcpAppEntry],
     hasOlder: false,
   },
   live_snapshot: {

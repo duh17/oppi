@@ -10,6 +10,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { isOneEmoji, type JsonRecord } from "../core/oppi.js";
 import { lasting } from "../inbox/lasting.ts";
+import { McpAppStore } from "../mcp-apps/store.ts";
 import { messages } from "../phone/messages.ts";
 import { Extras } from "../pairing/extras.ts";
 import { refused } from "../phone/follow.ts";
@@ -44,6 +45,7 @@ export function icons(host: FacetHost<PiRoamPrincipal>): void {
     workspaceGone: async (project, ctx) => {
       await (await ctx.get(IconStore, {})).drop({ project }, ctx);
       await (await ctx.get(Writing, {})).drop({ session: sessionOf(project) }, ctx);
+      await (await ctx.get(McpAppStore, {})).drop({ session: sessionOf(project) }, ctx);
     },
   });
 

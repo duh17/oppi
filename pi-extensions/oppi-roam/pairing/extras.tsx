@@ -1,12 +1,14 @@
-// "Extras": the two parts of this plugin that change Roam for more than the phone, each off until the owner ticks it.
+// "Extras": the parts of this plugin that do something for more than the phone, each off until the owner ticks it.
 
 import { ErrorLine, type Held, RowHeading, RowList, RowNote, SwitchRow, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "../phone/messages.ts";
 import { PhoneExtras } from "./contract.ts";
 import styles from "./pairing.module.css";
 
-const READ = ["questions", "icons"] as const;
-const FILES = { questions: "oppi.mobile.json", icons: "oppi.mobile.icons.json" } as const;
+const READ = ["questions", "icons", "mcpViews"] as const;
+const FILES = { questions: "oppi.mobile.json", icons: "oppi.mobile.icons.json", mcpViews: "oppi.mobile.json" } as const;
+const LABELS = { questions: "extrasQuestions", icons: "extrasIcons", mcpViews: "extrasMcpViews" } as const;
+const WHAT = { questions: "extrasQuestionsWhat", icons: "extrasIconsWhat", mcpViews: "extrasMcpViewsWhat" } as const;
 
 export function ExtrasPart() {
   const { t } = useMessages(messages);
@@ -27,7 +29,7 @@ function Extras({ held }: { readonly held: Held<typeof PhoneExtras, typeof READ>
       <RowList>
         {READ.map((name) => {
           const { on, from, file } = held.data[name];
-          const what = t(name === "questions" ? "extrasQuestionsWhat" : "extrasIconsWhat");
+          const what = t(WHAT[name]);
           return (
             <SwitchRow
               checked={on}
@@ -35,7 +37,7 @@ function Extras({ held }: { readonly held: Held<typeof PhoneExtras, typeof READ>
               description={file === null ? what : <>{what}<br />{t(from === "file" ? "extrasFromFile" : "extrasOverFile", FILES[name], file)}</>}
               disabled={action.pending}
               key={name}
-              label={t(name === "questions" ? "extrasQuestions" : "extrasIcons")}
+              label={t(LABELS[name])}
               onChange={(on) => void action.run((ctx) => held.plain.choose({ name, on }, ctx))}
             />
           );

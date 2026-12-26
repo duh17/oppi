@@ -6,6 +6,7 @@ import { type Entry, type JsonRecord, parseConversationStreamAttach, parseConver
 import { ChatStream, type Frame, Projector } from "../phone/chat.ts";
 import { Gone, isGone } from "../phone/follow.ts";
 import { madeAt } from "../phone/places.ts";
+import { ChatApps } from "../mcp-apps/server.ts";
 import { type Plugins, SenderNames } from "../phone/plugin-senders.ts";
 import { FIRST, type OwnAgents, taskIn } from "../phone/senders.ts";
 import { type ChatTarget, parseChatId } from "../phone/session.ts";
@@ -105,17 +106,19 @@ export class ArchivedChat {
   readonly #send: (frame: JsonRecord | Frame) => void;
   readonly #ctx: Ctx;
   readonly #projector: Projector;
+  readonly #apps: ChatApps;
   readonly #stream: ChatStream;
   #stop: () => void = () => {};
 
-  private constructor(id: string, session: string, conversation: string, part: Part, own: OwnAgents, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx, plugins: Plugins | undefined) {
+  private constructor(id: string, session: string, conversation: string, part: Part, own: OwnAgents, apps: ChatApps, row: () => Promise<JsonRecord>, send: (frame: JsonRecord | Frame) => void, ctx: Ctx, plugins: Plugins | undefined) {
     this.#session = session;
     this.#conversation = conversation;
     this.#row = row;
     this.#send = send;
     this.#ctx = ctx;
     const entries = part.entries as readonly Entry[];
-    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own, new SenderNames(session, plugins, ctx), plugins?.things);
+    this.#projector = new Projector(id, (thing) => thing, undefined, undefined, undefined, own, new SenderNames(session, plugins, ctx), plugins?.things, apps);
+    this.#apps = apps;
     this.#stream = new ChatStream(Number(conversation), { entries, ...(part.more && entries[0] ? { before: entries[0].id } : {}), docs: {} }, this.#projector, send);
   }
 
@@ -133,7 +136,9 @@ export class ArchivedChat {
       const first = target.kind === "subagent" && part !== UNREAD ? await ask("next", { session: target.session, conversation, after: 0, limit: FIRST, bytes: PAGE_BYTES }, ctx) : undefined;
       return { conversation, part, own: { main: name, task: first && taskIn(first.entries as readonly Entry[]) } };
     });
-    const chat = new ArchivedChat(id, target.session, conversation, part, own, row, send, ctx, plugins);
+    const apps = new ChatApps(target.session, plugins?.apps, ctx);
+    await apps.learn(part.entries as readonly Entry[]);
+    const chat = new ArchivedChat(id, target.session, conversation, part, own, apps, row, send, ctx, plugins);
     chat.#stop = await follow(lost);
     return chat;
   }
@@ -182,6 +187,7 @@ export class ArchivedChat {
         const { entries, more } = await guarded(this.#ctx, this.#session, () =>
           ask("page", { session: this.#session, conversation: this.#conversation, before: beforeEntryId, limit: Math.min(limit, PAGE), bytes: PAGE_BYTES }, this.#ctx),
         );
+        await this.#apps.learn(entries as readonly Entry[]);
         const shown = (entries as readonly Entry[]).map((entry) => this.#projector.entry(entry));
         this.#send({ type: "older", conversationId: Number(this.#conversation), entries: shown, hasOlder: more });
         void this.#stream.named(shown);

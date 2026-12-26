@@ -31,8 +31,9 @@ export const AddressFile = defineConfigFile({
     port: opt(int({ min: 1024, max: 65_535 })),
     pages: opt(bool()),
     questions: opt(bool()),
+    mcpViews: opt(bool()),
   }),
-  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value", "/questions": "value" },
+  display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value", "/questions": "value", "/mcpViews": "value" },
   reporters: [APP],
 });
 /** `oppi.mobile.alerts.json`: the push relay alerts go through, an https origin (http on this computer, to test). Without one, none are sent. */

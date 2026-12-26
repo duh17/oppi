@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 33
+    "messageCount": 34
   },
   "messages": {
     "server.snapshot": {
@@ -1269,6 +1269,46 @@
             "at": 1791650015000
           },
           "inputCard": true
+        }
+      ],
+      "hasOlder": false
+    },
+    "server.older_mcp_apps": {
+      "type": "older",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 32,
+          "kind": "pi.tool-result",
+          "model": [
+            {
+              "role": "toolResult",
+              "toolCallId": "call-32",
+              "toolName": "codemode",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Fern Hill"
+                }
+              ],
+              "isError": false,
+              "timestamp": 1791650016000
+            }
+          ],
+          "toolResult": {
+            "apps": [
+              {
+                "id": "c0nXq2mJ8y_Lr4-Tz9wVbA",
+                "server": {
+                  "id": "h7Kd0s_Pq3vN1xYw-Rt5Mg",
+                  "name": "maps",
+                  "host": "maps.example.org"
+                },
+                "tool": "show_map",
+                "resourceUri": "ui://maps/map.html"
+              }
+            ]
+          }
         }
       ],
       "hasOlder": false

@@ -28,7 +28,7 @@ If it answers "npm isn't available to this Pi", your Pi Roam was installed witho
 
 ## Settings
 
-The phone's address, alerts, [Write for the phone](#write-for-the-phone), agents' questions and project icons are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer (but Write for the phone), are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+The phone's address, alerts, [Write for the phone](#write-for-the-phone), agents' questions, project icons and views of MCP servers are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer (but Write for the phone), are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
 
 | File | What it sets |
 | --- | --- |
@@ -97,9 +97,9 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 3. **Phones and iPads** lists your devices: rename one here, or unpair it. A device that waits for a yes shows here too.
 4. **Alerts** are off until you turn them on.
 5. **Chats from the phone** has [Write for the phone](#write-for-the-phone), off until you turn it on, with the text agents then get.
-6. **Extras** are two things that change Pi Roam itself, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, and [project icons](#project-icons) replace the folder in Pi Roam's sidebar. Turned off again, they lose nothing.
+6. **Extras** do something for more than your phone, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, [project icons](#project-icons) replace the folder in Pi Roam's sidebar, and for [views of MCP servers](#views-of-mcp-servers) this Pi asks those servers something of its own and keeps what their tools answered. Turned off again, they lose nothing.
 
-What your files say of the two extras comes first.
+What your files say of the extras comes first.
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
 
@@ -337,6 +337,22 @@ On the phone, turn on **Phone Tools** (MCP Servers → Phone, on an Oppi server'
 - **It answers at once when no phone is open.** A scheduled session, or one another agent started, asks the same phones, so it gets an answer only while you have Oppi open. Once others use this Pi, such a session must be made Private by you first: an agent may make a Private one only where it is Admin.
 - **Always Allow** on the sheet says "from Local Clients": the app has no name of its own for Pi Roam yet. It covers every session of this Pi where the tool is on, and `oppi mcp phone` on your Oppi servers. One you gave to servers doesn't cover Pi Roam; one you gave to local clients does. Take it back on the app's Phone page.
 
+## Views of MCP servers
+
+Off until you turn on **Views of MCP servers** on the page [Oppi](#set-it-up), under Extras. That is for everybody who uses this Pi. While it is off, this Pi asks no server anything for a view, and keeps nothing of what tools answered.
+
+Some MCP servers come with views: a map, a chart, a form that shows what a tool answered. This plugin and the app are a host of the protocol for them, [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`, 2026-01-26). Any tool whose definition names a page (`_meta.ui.resourceUri`) has its view in the chat when an agent calls it, by itself or in a script. The agent does nothing for it and gets what it always got, and the server needs to know nothing of Oppi.
+
+- **Nothing of a server's runs before you say yes.** The app asks once for each server, with the addresses its page wants to reach, and again when they change.
+- **Which servers:** those by address, `https`, added in Pi Roam or in an `mcp.json` file, without a sign-in; and `http` on this computer itself, where your settings name it. A server that is a program, or that you signed in to, has no views yet. For why, see [below](#what-pi-roam-would-have-to-pass-on).
+- **A page of a server's is a stranger's.** It runs apart from the app and reaches only the addresses it names: 30 at most, none in a private network, and never this Pi. It may ask its own server, through this Pi, for resources, and for tools that are meant for views and say that they only read. That a tool only reads is the server's word.
+- **Who may only read a chat** sees its views with what the call was given and answered, but they ask the server nothing: it is asked with this computer's rights.
+- **This Pi asks the server for its list of tools** when an agent calls one of them, at most every ten minutes, under the name `oppi`. The page itself is read when its view first comes into sight, before you are asked, and at later showings, so the server can tell when a chat is looked at. It reaches public addresses alone, whatever a name or a redirect leads to.
+- **What is kept:** the arguments and the result of each call with a view, at most 1 MB each, as no transcript has them for a script's call; and what a view wants to find again, 64 KB for a person and a call. They are in Pi Roam's database, for who may read the chat, and go with the chat, after 90 days, past 200 calls in a chat, or the oldest first when all chats together have more than 256 MB. An archived chat's views still show, but ask for no tools.
+- **One name in two files:** where this computer's `mcp.json` and the project's both name a server, this computer's counts, as in Pi Roam. Two names that agents can't tell apart (`my-maps`, `my_maps`) have no views.
+
+Turned off again, no chat shows a view. What was kept until then stays, for as long as said above, and shows again with the switch. The app follows from its next connection, and views it shows already are answered no more. Instead of the switch you can write `"mcpViews": true` or `false` in `oppi.mobile.json`.
+
 ## Project icons
 
 Off until you turn on **Project icons** on the page [Oppi](#set-it-up), under Extras. That is for everybody who uses this Pi.
@@ -400,6 +416,15 @@ In `oppi.places`, `private` says of a place whether it is Private in Pi Roam its
 | `GET /things/<id>` | `{ id, type, home: { session, workspace } }`: its kind in a word, the chat it lives in, and the place of that chat or its own, each null where there is none. No name, so that the app can ask for the lock of the chat or place first |
 | `POST /links/resolve` with `{ "url": … }` | `{ link }`: Pi Roam's address (`/w/<path…>` or `/at/w/<place>`, each with or without `/t/<thing>`) as a link of the app. What says only how it shows (`/-/…`, the query, the fragment) is dropped |
 
+**Views of MCP servers' tools.** `capabilities["io.modelcontextprotocol/ui"]` (`{ "version": "2026-01-26", "mimeTypes": […], "viewState": { "maxBytes": 65536 } }`), there only while they are [turned on](#views-of-mcp-servers), says that a tool result in a chat may have `toolResult.apps`: `[{ id, server: { id, name, host }, tool, resourceUri }]`, one for each call with a view; past four in one result the rest are left out. The server's `id` changes with its address. These views are a server's own pages, and not the `views` other plugins put into the app. A result may be sent a second time, when its view is found out later than it. The types are in Oppi's [`mcp-apps.ts`](https://github.com/duh17/oppi/blob/main/server/src/shared/types/mcp-apps.ts).
+
+| Request | Answers |
+| --- | --- |
+| `GET /sessions/<id>/mcp-apps/<app>` | `{ server, tool, arguments, result, viewState, mayAsk }`: the tool as its server lists it, and the call as it was, but for the result's `_meta`, which Pi Roam drops. `mayAsk` is false for who may only read the chat, and in an archived one |
+| `POST /sessions/<id>/mcp-apps/<app>/mcp` with one JSON-RPC request | Its JSON-RPC answer. `resources/read` and `tools/call` go to the view's own server, and come back as it gave them, only that the view's page comes alone in `contents`, and one a server has no more is the tool's page of now, by its own `uri`; `ui/set-view-state` is kept here. Any other method is refused |
+
+A tool is called only when its `visibility` has `app`, as it has when nothing is said, and its `readOnlyHint` is true. A page is refused in words when it is no `text/html;profile=mcp-app`, is larger than 5 MB, or names an address none may reach, frames or a base address. Other answers have 1 MB at most and arguments 64 KB. Each view has 30 requests a minute and two at once, beside its page (10 a minute) and what it keeps (60), and each has 15 seconds. Past that the answer is 429, with a JSON-RPC error. A server gets four requests at once and the next ones wait. These limits may change, both ways.
+
 **What "+" offers in a chat, and a thing sent to one.** `capabilities.chatOffers` (`{ "version": 1 }`) says that this Pi answers these:
 
 | Request | Answers |
@@ -414,7 +439,7 @@ A person's message that mentions a thing has a block `{ "type": "thing", "thing"
 
 ### What you can rely on
 
-The registries `displays`, `views`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers`, `chat-offers` and `page-parts` may still change. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
+The registries `displays`, `views`, `routes` and `senders` keep working as they are described below, in their version 1, and so does `requireAllowed`, which your routes are given. `askers`, `chat-offers` and `page-parts` may still change, and so may the object `mcp-views`. Every other registry of `oppi.mobile` is this plugin's own and changes without notice.
 
 ### Show your plugin's things natively
 
@@ -686,6 +711,10 @@ const { found } = await host.root(async (ctx) => {
 - **The text is as it was stored.** With `tools` that has what tools gave, which can hold secrets. If you pass it to a model, it goes to that model's provider.
 - **Bounds:** one call of a person's at a time, whoever calls. Half a minute, twelve words, 10,000 chats to look in, 100 found, 100 messages and some 60,000 characters at most. The files are read in a process of its own, apart from the phone's, which is ended when it takes too long or your caller is gone. No session is woken.
 
+### Show the views of MCP servers elsewhere
+
+The object `oppi.mobile.mcp-views` gives a chat's [views of MCP servers](#views-of-mcp-servers) to another plugin's page or server code, for a person who may read the chat: `views`, live, each with the id of its call, and none while the owner has them [turned off](#views-of-mcp-servers); `open`, what a view starts from; and `ask`, for one JSON-RPC request of a view, with the same answers and bounds as the app's. It may still change. Declare it again as `McpViews` in `contract.ts`, to the letter. Ask your person before a page runs, by its server and the addresses it wants, and run it in a sandbox of its own.
+
 ### Pi Roam contracts it imports
 
 They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Forty objects:
@@ -707,6 +736,12 @@ Where a message goes is the `baseUrl` of `SessionModels`' definition of its mode
 And nine server registries: `PageHeadScripts`, `ThingKinds`, `Selections`, `Http`, `Authenticators`, `ConfigFiles`, `ServerCommands`, `ServerRuntime`, `MachineConnections`; in a session's worker `MentionExpanders`, for the mention that marks comments. For questions, `SessionRequests`, `HarnessPlugins`, by which Write for the phone comes into the prompt too, and `raiseAsAgents` in a session's worker. Git runs on the machine `MachineConnections` reaches, after `placeReachNow` says the person may. Beside these, sessions' workspace kind and row summary (`SessionWorkspace`, `SessionSummary`), its read mark (`ReadAt`), the kinds of a project and a computer (`Project`, `Machine`, `ThisDevice`), the request type `Question`, and helpers for mentions, default models and agent tools (`toolSwitches` and its like). Pins go by two names of Pi Roam's Coding app that no contract has: its mark `pi.coding.pinned` and its Selection `pi.coding.pinned-sessions`.
 
 Pi Roam's two request types that give an agent more, `pi.things.thing` and `pi.things.elevation`, go by name and by a closed copy of their form (`inbox/grants.ts`), and the kinds an agent can ask for by name and by their fields (`inbox/effects.ts`): once Pi Roam changes one, the phone sends it to the computer, and lists it by its name alone.
+
+For [views of MCP servers](#views-of-mcp-servers), `McpServerKind`, `OneThing` with `ThisDevice`, and in a session's worker `HarnessPlugins` with Durable's hook `afterTool` and `HeldThings`. No contract has the switches of the `mcp.json` files (the kind `pi.mcp.files`, whose `machineFile` and `projectFile` are read by name), nor how a server's name becomes its tools' (`mcp-apps/worker.ts`, `mcp-apps/server.ts`): `test/mcp-apps.test.ts` notices.
+
+### What Pi Roam would have to pass on
+
+The plugin has an MCP client of its own (`mcp-apps/client.ts`) for one reason: Pi Roam has the connection to each server, with its sign-in, but lets other plugins have only a part of what it says. Four things would let that client go, and then servers with a sign-in and those that are programs would have views too: a tool's `_meta` and `annotations` beside its name and schemas (`McpTool`, and the tool in a session's worker); the `_meta` of a tool's result (`answerOf` drops it); `resources/read` on a connected server, for whoever may call its tools, beside `call`; and the client capability `io.modelcontextprotocol/ui`, by which a server knows that its views are shown. All of it for the servers of `mcp.json` files as well, whose connections live in the session's worker.
 
 ## Reach it from a phone
 

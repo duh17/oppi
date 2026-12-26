@@ -1,7 +1,8 @@
-// What other plugins may use of this one, on Pi Roam's server: the chats of the person they act for, and a view of their
-// own in the app's chats (README, "What you can rely on"). Another plugin declares them again by name. Data only.
+// What other plugins may use of this one, on Pi Roam's server: the chats of the person they act for, views of their own in
+// the app (`View`), and the views MCP servers have for their tools (`McpView`), which are something else (README, "What you
+// can rely on"). Another plugin declares them again by name, the objects to the letter. Data only.
 
-import { arr, bool, type Ctx, EpochMs, int, method, obj, oneOf, opt, PersonId, Server, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, type Ctx, EpochMs, int, map, method, nul, obj, oneOf, opt, PersonId, Server, SessionId, type Static, str, union, unknown } from "@earendil-works/pi-roam/v1";
 import { oppiMobile } from "./plugin.ts";
 
 /** Made here and only passed back: a message of one chat, or where a part of one ended. */
@@ -149,3 +150,31 @@ export type View = {
 };
 /** Contribute one `View`, or an array of at most eight. A wrong one is left out and reported. Read by this plugin alone. */
 export const Views = oppiMobile.registry<View | readonly View[], unknown>("views", { version: 1 });
+
+/** `name` is only what the settings call it; `host` is of its address, with a port where it has one. */
+const McpServer = obj({ id: str(), name: str(), host: str() });
+/** A call whose tool has a view. `call`: its id in the transcript; `name`: the tool as agents call it; `tool`: as its server does. */
+export const McpView = obj({ id: str(), call: str(), name: str(), server: McpServer, tool: str(), resourceUri: str() });
+export type McpView = Static<typeof McpView>;
+/**
+ * What a view starts from: the tool as its server lists it, and the call as it was. `viewState`: what it had kept for this
+ * person. `mayAsk`: whether `ask` does anything for them but read the page: only for who may write in the chat.
+ */
+export const McpViewOpened = obj({ server: McpServer, tool: map(unknown()), arguments: map(unknown()), result: map(unknown()), viewState: union([map(unknown()), nul()]), mayAsk: bool() });
+
+/**
+ * The views in one chat, for a person who may read it, for as long as they may. `views`: the newest 200, the newest first,
+ * live. `ask` takes one JSON-RPC request of a view and answers its response: what the app gets, and within the same bounds
+ * (README, "Views of MCP servers"). Whoever shows a view asks its person first, and shows its page in a sandbox of its own.
+ */
+export const McpViews = oppiMobile.remote("mcp-views", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: { views: arr(McpView) },
+  methods: {
+    open: method(obj({ id: str({ min: 1, max: 100 }) }), union([McpViewOpened, nul()])),
+    ask: method(obj({ id: str({ min: 1, max: 100 }), request: unknown() }), union([map(unknown()), nul()])),
+  },
+});

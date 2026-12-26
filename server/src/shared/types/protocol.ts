@@ -4,6 +4,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { AskQuestion, ConversationCardAnswer } from "./ask.js";
 import type { PairingMethod } from "./device.js";
+import type { McpAppRef } from "./mcp-apps.js";
 import type { GitStatus } from "./git.js";
 import type { RenderSettledOutcome } from "./render-preview.js";
 import type { Session, SessionSummary } from "./session.js";
@@ -1102,6 +1103,11 @@ export interface ConversationToolResultView {
   outputTruncated?: true;
   /** With `outputTruncated`: UTF-8 bytes of the whole text (text blocks joined by `\n`). */
   outputTotalBytes?: number;
+  /**
+   * The calls of this result that have a view of their MCP server's (`capabilities["io.modelcontextprotocol/ui"]`), the
+   * tool's own or those a script made, in their order and at most 4. An entry may come again with them.
+   */
+  apps?: McpAppRef[];
 }
 
 /** A transcript card, sanitized like trace history (`sanitizeTranscriptCard`). */

@@ -1,0 +1,139 @@
+{
+  "_meta": {
+    "description": "Views of MCP servers' tools (MCP Apps): the capability, what a view starts from (GET /sessions/{id}/mcp-apps/{app}), and its requests with their answers (POST …/mcp) — updated by npm run protocol:fixtures:update"
+  },
+  "examples": {
+    "capability": {
+      "version": "2026-01-26",
+      "mimeTypes": [
+        "text/html;profile=mcp-app"
+      ],
+      "viewState": {
+        "maxBytes": 65536
+      }
+    },
+    "opened": {
+      "server": {
+        "id": "h7Kd0s_Pq3vN1xYw-Rt5Mg",
+        "name": "maps",
+        "host": "maps.example.org"
+      },
+      "tool": {
+        "name": "show_map",
+        "title": "Show a map",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "place": {
+              "type": "string"
+            }
+          }
+        },
+        "_meta": {
+          "ui": {
+            "resourceUri": "ui://maps/map.html"
+          }
+        }
+      },
+      "arguments": {
+        "place": "Fern Hill"
+      },
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Fern Hill"
+          }
+        ],
+        "structuredContent": {
+          "lat": 47.6,
+          "lon": -122.3
+        }
+      },
+      "viewState": {
+        "zoom": 3
+      },
+      "mayAsk": true
+    },
+    "read": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "resources/read",
+      "params": {
+        "uri": "ui://maps/map.html"
+      }
+    },
+    "read_answer": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "contents": [
+          {
+            "uri": "ui://maps/map.html",
+            "mimeType": "text/html;profile=mcp-app",
+            "text": "<!doctype html><title>Map</title><div id=map></div>",
+            "_meta": {
+              "ui": {
+                "csp": {
+                  "connectDomains": [
+                    "https://tiles.example.org"
+                  ],
+                  "resourceDomains": [
+                    "https://*.example.net"
+                  ]
+                },
+                "prefersBorder": false
+              }
+            }
+          }
+        ]
+      }
+    },
+    "call": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/call",
+      "params": {
+        "name": "read_place",
+        "arguments": {
+          "place": "Fern Hill"
+        }
+      }
+    },
+    "call_answer": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "A hill"
+          }
+        ]
+      }
+    },
+    "save": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "ui/set-view-state",
+      "params": {
+        "state": {
+          "zoom": 4
+        }
+      }
+    },
+    "save_answer": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {}
+    },
+    "refusal": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "error": {
+        "code": -32000,
+        "message": "“delete_place” may change something, and a view may only read."
+      }
+    }
+  }
+}

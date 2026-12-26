@@ -7,6 +7,7 @@ import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
 import { FILE_MENTION, isPath, type Placed, type Said, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
 import type { SenderNames } from "./plugin-senders.ts";
 import { NO_ONE_KNOWN, type OwnAgents, sentByAgent, sentByPlugin } from "./senders.ts";
+import type { ChatApps } from "../mcp-apps/server.ts";
 import { type ChatThings, mentionedThings, sentThing } from "./things.ts";
 import { type Entry, type EntryView, fileType, type JsonRecord, type MobileRendererRegistry, projectEntry, PROMPT_CONTEXT_MAX_TEXT, type PromptContextItem, renderToolCall, userInputEntry, withPromptContext } from "../core/oppi.js";
 
@@ -237,8 +238,8 @@ function personEntry(entry: Entry, session: string, things?: ChatThings): Entry 
 /** A failed answer's words after what it had already said: the app shows an entry as a card or as its content, never both. */
 const quoted = (failure: string) => `\n\n${[`**${ANSWER_FAILED}**`, "", ...failure.split("\n")].map((line) => `> ${line}`).join("\n")}`;
 
-/** Committed entry `entry` as the app shows it. `about`: what the requests entries tell of were about; `own`: the session's agents; `names`: who plugins say their messages are from; `things`: what a thing it is about is drawn by. */
-export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry, about: About = () => undefined, own: OwnAgents = NO_ONE_KNOWN, names?: SenderNames, things?: ChatThings): EntryView {
+/** Committed entry `entry` as the app shows it. `about`: what the requests entries tell of were about; `own`: the session's agents; `names`: who plugins say their messages are from; `things`: what a thing it is about is drawn by; `apps`: the views of the calls in it. */
+export function entryView(entry: Entry, session: string, renderers: MobileRendererRegistry, about: About = () => undefined, own: OwnAgents = NO_ONE_KNOWN, names?: SenderNames, things?: ChatThings, apps?: Pick<ChatApps, "of">): EntryView {
   const call = (name: string, args: unknown) => renderToolCall(renderers, name, args);
   const tools = { call, committedCall: () => undefined };
   const sent = sentByAgent(entry, session, own) ?? sentByPlugin(entry, session, names);
@@ -257,7 +258,9 @@ export function entryView(entry: Entry, session: string, renderers: MobileRender
     const media = (content as JsonRecord[]).flatMap((block) => (block.attachment ? [block.attachment] : []));
     return { ...message, content, details: { ...((message.details as JsonRecord | undefined) ?? {}), ...(media.length ? { media } : {}) } };
   });
-  return projectEntry(model ? { ...entry, model } : entry, renderers, tools);
+  const view = projectEntry(model ? { ...entry, model } : entry, renderers, tools);
+  const shown = apps?.of(entry) ?? [];
+  return shown.length === 0 ? view : { ...view, toolResult: { ...(view.toolResult as JsonRecord | undefined), apps: shown } };
 }
 
 /** The entries that couldn't be drawn and were told of, the newest of them. */
@@ -268,9 +271,9 @@ const TOLD_MAX = 1000;
  * `entryView`, or the entry's plain words where that fails: other plugins and other people write what entries hold, and
  * one that can't be drawn must not keep the chat from opening.
  */
-export function shownEntry(entry: Entry, session: string, renderers: MobileRendererRegistry, about?: About, own?: OwnAgents, names?: SenderNames, things?: ChatThings): EntryView {
+export function shownEntry(entry: Entry, session: string, renderers: MobileRendererRegistry, about?: About, own?: OwnAgents, names?: SenderNames, things?: ChatThings, apps?: Pick<ChatApps, "of">): EntryView {
   try {
-    return entryView(entry, session, renderers, about, own, names, things);
+    return entryView(entry, session, renderers, about, own, names, things, apps);
   } catch (error) {
     const key = `${session} ${entry.id}`;
     if (!told.has(key)) {

@@ -124,8 +124,8 @@ export const PhoneAlerts = oppiMobile.remote("phone-alerts", {
 /** Whether an extra is on, what says so, and what its file says of it. */
 export const Extra = obj({ on: bool(), from: From, file: union([bool(), nul()]) });
 export type Extra = Static<typeof Extra>;
-/** Agents' questions (`ask/`), and project icons (`icons/`). */
-export const ExtraName = oneOf("questions", "icons");
+/** Agents' questions (`ask/`), project icons (`icons/`), and views of MCP servers (`mcp-apps/`). */
+export const ExtraName = oneOf("questions", "icons", "mcpViews");
 export type ExtraName = Static<typeof ExtraName>;
 
 export const PhoneExtras = oppiMobile.remote("phone-extras", {
@@ -133,7 +133,7 @@ export const PhoneExtras = oppiMobile.remote("phone-extras", {
   params: {},
   hostAddress: () => Server(),
   admission: obj({}),
-  state: { questions: Extra, icons: Extra },
+  state: { questions: Extra, icons: Extra, mcpViews: Extra },
   methods: { choose: method(obj({ name: ExtraName, on: bool() })) },
 });
 

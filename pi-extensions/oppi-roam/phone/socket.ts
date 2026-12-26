@@ -22,6 +22,7 @@ import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
 import { tellPins } from "./pins.ts";
 import { explained, openPlaces, openSessions, placesOf, sessionNow, sessionReader, sessionView } from "./places.ts";
+import { ChatApps, mcpCallsOf } from "../mcp-apps/server.ts";
 import { type Plugins, SenderNames } from "./plugin-senders.ts";
 import { SaidPaths } from "./said-paths.ts";
 import { ownAgents, type OwnAgents } from "./senders.ts";
@@ -310,6 +311,7 @@ export class Chat {
   readonly #stream: ChatStream;
   readonly #paths: SaidPaths;
   readonly #settled: Settled;
+  readonly #apps: ChatApps;
   #view: View;
   #running: boolean;
   #context: number | undefined;
@@ -329,6 +331,7 @@ export class Chat {
     open: OpenSession,
     view: View,
     settled: Settled,
+    apps: ChatApps,
     own: OwnAgents,
     models: Model[],
     send: (frame: JsonRecord | Frame) => void,
@@ -341,6 +344,7 @@ export class Chat {
     plugins: Plugins | undefined,
   ) {
     this.#settled = settled;
+    this.#apps = apps;
     this.#open = open;
     this.#send = send;
     this.#ctx = ctx;
@@ -365,6 +369,7 @@ export class Chat {
       own,
       new SenderNames(open.session, plugins, ctx),
       plugins?.things,
+      apps,
     );
     this.#things = plugins?.things;
     this.#paths = SaidPaths.of(ctx, open.id, local);
@@ -400,8 +405,13 @@ export class Chat {
     ]);
     const view = (watch.value as View | null) ?? { entries: [], docs: {} };
     const settled = new Settled();
-    await settled.learn(view.entries, ctx);
-    const chat = new Chat(open, view, settled, own, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs, plugins);
+    const apps = new ChatApps(open.session, plugins?.apps, ctx);
+    /** Heard from before the first are read, so that none is missed. */
+    const late = { heard: (_call: string) => {} };
+    const deaf = apps.hear((call) => late.heard(call));
+    ctx.abortSignal?.addEventListener("abort", deaf, { once: true });
+    await Promise.all([settled.learn(view.entries, ctx), apps.learn(view.entries)]);
+    const chat = new Chat(open, view, settled, apps, own, models, send, onLost, ctx, asServer, local, modelsWaitMs, queueWaitMs, plugins);
     chat.#folders = await folders;
     if (!complete) {
       void asServer((root) => modelsWhenComplete(root, open.session, "own", chat.#stopModels.signal))
@@ -422,7 +432,11 @@ export class Chat {
       void chat.close();
       onLost();
     });
-    chat.stop = async () => void (await watch.stop());
+    late.heard = (call) => void chat.#appCame(call);
+    chat.stop = async () => {
+      deaf();
+      await watch.stop();
+    };
     return chat;
   }
 
@@ -454,13 +468,21 @@ export class Chat {
     await this.stop();
   }
 
+  /** A call's view is found out while the chat goes on: the result it is in may be on the phone already. */
+  async #appCame(call: string): Promise<void> {
+    const entry = this.#view.entries.findLast((each) => mcpCallsOf(each).includes(call));
+    if (entry === undefined) return;
+    await this.#apps.learn([entry]);
+    if (!this.#closed) this.#stream.again(entry);
+  }
+
   async #advance(view: View): Promise<void> {
     // Streamed words change no entry.
     const fresh = view.entries !== this.#view.entries;
     const context = fresh ? contextTokens(view) : this.#context;
     const model = modelOf(view);
     this.#view = view;
-    if (fresh) await this.#settled.learn(view.entries, this.#ctx);
+    if (fresh) await Promise.all([this.#settled.learn(view.entries, this.#ctx), this.#apps.learn(view.entries)]);
     // A newer one came while this one's questions were read.
     if (this.#view !== view) return;
     keepLedger(this.#ctx, this.#open.id, view);
@@ -724,7 +746,7 @@ export class Chat {
     // A page somebody scrolls to has its outputs whole; one of the long pages of a jump is mostly passed by.
     const previewBytes = Number(frame.limit) > READ ? this.#stream.previewBytes : undefined;
     const show = async (entries: View["entries"]) => {
-      await this.#settled.learn(entries, this.#ctx);
+      await Promise.all([this.#settled.learn(entries, this.#ctx), this.#apps.learn(entries)]);
       return entries.map((entry) => this.#projector.entry(entry, previewBytes));
     };
     const { entries, more } = await historyPage(this.#open.feed, frame, { longest: previewBytes === undefined ? READ : PAGE_MAX, show }, this.#ctx);

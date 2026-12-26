@@ -266,9 +266,11 @@ export const messages = oppiMobile.messages({
     extrasQuestionsWhat: "Agents can ask with pictures, files and a reason for each answer, here and in the app. It adds two more tools and a line to every agent's prompt. A chat follows a change from its next turn.",
     extrasIcons: "Project icons",
     extrasIconsWhat: "Icons of your choice for your projects. They replace the folder in Pi Roam's sidebar, for everybody who uses this Pi, and show in the app from its next connection.",
+    extrasMcpViews: "Views of MCP servers",
+    extrasMcpViewsWhat: "Some MCP servers have a view for what a tool answered, such as a map, and the app can show it in the chat. For that, this Pi asks a server for its list of tools when an agent calls one of them, and keeps what a call with a view was given and answered. Only for servers by address, without a sign-in.",
     extrasFromFile: (file: string, on: boolean) => `${on ? "On" : "Off"} by your file ${file}, until you choose here.`,
     extrasOverFile: (file: string, on: boolean) => `Chosen here. Your file ${file} says ${on ? "on" : "off"}. What is chosen here counts until that changes in the file.`,
-    extrasKept: "Turned off, nothing is lost: chosen icons come back with the switch, and questions already asked can still be answered.",
+    extrasKept: "Turned off, nothing is lost: chosen icons and the views a chat had come back with the switch, and questions already asked can still be answered.",
     save: "Save",
     cancel: "Cancel",
     /** The same for an agent that helps. */

@@ -1,6 +1,6 @@
-// The two extras of this plugin, agents' questions (`ask/`) and project icons (`icons/`): the one place that says whether
-// each is on. Both are off until the owner ticks them on the page "Oppi", and on where this plugin ran before it had these
-// ticks, so that nobody loses what they have. As with the other settings (`settings.ts`), a file that says on or off
+// The extras of this plugin, agents' questions (`ask/`), project icons (`icons/`) and views of MCP servers (`mcp-apps/`): the
+// one place that says whether each is on. All are off until the owner ticks them on the page "Oppi". The first two are on
+// where this plugin ran before it had these ticks, so that nobody loses what they have; the views are younger than the ticks. As with the other settings (`settings.ts`), a file that says on or off
 // applies until the owner chooses on the page, and again once it says something else.
 
 import { bool, type Ctx, contribute, eq, type FacetHost, method, obj, opt, type PiRoamPrincipal, query, type RequestId, RequestInbox, type StoreSelf, str, until, untilAborted } from "@earendil-works/pi-roam/v1";
@@ -38,16 +38,16 @@ const BEFORE = "before";
 type Row = { readonly name: string; readonly on: boolean; readonly file: string };
 /** What the files say, by extra. */
 type Filed = { readonly [name in ExtraName]: boolean | undefined };
-const NAMES = ["questions", "icons"] as const;
+const NAMES = ["questions", "icons", "mcpViews"] as const;
 const asText = (on: boolean | undefined) => (on === undefined ? "" : String(on));
 
-/** Whether `name` is on. While it isn't known whether the plugin ran before, it is: nothing that was there goes missing. */
+/** Whether `name` is on. While it isn't known whether the plugin ran before, what was there before the ticks is: nothing goes missing. */
 function inForce(name: ExtraName, filed: Filed, rows: readonly Row[]): Extra {
   const row = rows.find((each) => each.name === name);
   const file = filed[name];
   if (row !== undefined && stands(row.file, asText(file))) return { on: row.on, from: "page", file: file ?? null };
   if (file !== undefined) return { on: file, from: "file", file };
-  return { on: rows.find((each) => each.name === BEFORE)?.on ?? true, from: "none", file: null };
+  return { on: name !== "mcpViews" && (rows.find((each) => each.name === BEFORE)?.on ?? true), from: "none", file: null };
 }
 
 /** Whoever reads it waits until the files and the choices were read. Checks no caller. */
@@ -57,6 +57,7 @@ export const Extras = oppiMobile.local("extras-store", {
   members: {
     questions: Extra,
     icons: Extra,
+    mcpViews: Extra,
     /** Whether it is decided if this plugin ran here before. Until then no phone is let in. */
     decided: bool(),
     choose: method(obj({ name: ExtraName, on: bool() })),
@@ -73,12 +74,14 @@ export function extras(host: FacetHost<PiRoamPrincipal>): void {
     const files = { app: self.follow(configFile(self, AddressFile).attach), icons: self.follow(configFile(self, IconsFile).attach) };
     const filed = (): Filed => {
       const off = valueOf(files.icons.value)?.off;
-      return { questions: valueOf(files.app.value)?.questions, icons: off === undefined ? undefined : !off };
+      const { questions, mcpViews } = valueOf(files.app.value) ?? {};
+      return { questions, icons: off === undefined ? undefined : !off, mcpViews };
     };
     const now = (name: ExtraName) => self.derive([rows, files.app, files.icons], ([all]) => inForce(name, filed(), all));
     return {
       questions: now("questions"),
       icons: now("icons"),
+      mcpViews: now("mcpViews"),
       decided: self.derive([rows], ([all]) => all.some(({ name }) => name === BEFORE)),
       choose: ({ name, on }, ctx) =>
         self.tx(async (tx) => {
@@ -171,7 +174,7 @@ export function extras(host: FacetHost<PiRoamPrincipal>): void {
 
 type OwnBrowser = (self: Pick<StoreSelf<PiRoamPrincipal>, "get" | "liveQuery">) => (ctx: { readonly principal: unknown }) => void;
 
-/** The two ticks of the page. `ownBrowser`: refuses whoever isn't the machine's owner in a browser of their own. */
+/** The ticks of the page. `ownBrowser`: refuses whoever isn't the machine's owner in a browser of their own. */
 export function phoneExtras(host: FacetHost<PiRoamPrincipal>, ownBrowser: OwnBrowser): void {
   host.serve(PhoneExtras, (_params, _principal, _admitted, self) => {
     const mine = ownBrowser(self);
@@ -179,6 +182,7 @@ export function phoneExtras(host: FacetHost<PiRoamPrincipal>, ownBrowser: OwnBro
     return {
       questions: self.derive([store.questions], ([now]) => now),
       icons: self.derive([store.icons], ([now]) => now),
+      mcpViews: self.derive([store.mcpViews], ([now]) => now),
       choose: async (choice, ctx) => {
         mine(ctx);
         await store.choose(choice, ctx);

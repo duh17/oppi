@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { MCP_HTTP_SNAPSHOT_FILE, serializeMcpHttpFixture } from "../tests/mcp-protocol-fixtures.js";
+import { MCP_APPS_SNAPSHOT_FILE, serializeMcpAppsFixture } from "../tests/mcp-apps-fixtures.js";
 import {
   CONVERSATION_STREAM_SNAPSHOT_FILE,
   serializeConversationStreamFixture,
@@ -94,6 +95,8 @@ const fixtures = [
   { path: PINS_HTTP_SNAPSHOT_FILE, content: serializePinsHttpFixture() },
   // The live stream bodies, control frames, and real media frames the app decodes.
   { path: LIVE_STREAMS_SNAPSHOT_FILE, content: serializeLiveStreamsFixture() },
+  // The views of MCP servers' tools.
+  { path: MCP_APPS_SNAPSHOT_FILE, content: serializeMcpAppsFixture() },
   // The source: path grammar, limits, error reasons, and sample source answers.
   { path: LIVE_DOCUMENTS_SNAPSHOT_FILE, content: await serializeLiveDocumentsFixture() },
   // What `oppi render --json` prints, from the real checker, and what a device uploads.

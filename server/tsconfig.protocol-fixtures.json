@@ -10,6 +10,7 @@
     "tests/screens-fixtures.ts",
     "tests/live-streams-fixtures.ts",
     "tests/conversation-stream-fixtures.ts",
+    "tests/mcp-apps-fixtures.ts",
     "tests/conversation-stream-golden.ts",
     "tests/session-lifecycle-wire.ts",
     "scripts/update-protocol-fixtures.ts"

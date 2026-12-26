@@ -141,7 +141,7 @@ const STATES: Record<string, State> = {
   "42-alerts-on": { before: async (look) => { await withPhones(look); await look.pi.page(({ alerts, ctx }) => alerts.choose({ relay: "https://push.oppi.chaosdonkey.dev" }, ctx)); }, shows: "One thing is left" },
   "43-own-relay": { before: withPhones, see: async ({ page }) => page.click("[data-oppi-own-relay]"), shows: "you built and signed yourself" },
   "44-extras-off": { before: withPhones, shows: "They replace the folder" },
-  "45-extras-on": { before: async (look) => { await withPhones(look); for (const name of ["questions", "icons"]) await extra(look, name, true); }, shows: "nothing is lost" },
+  "45-extras-on": { before: async (look) => { await withPhones(look); for (const name of ["questions", "icons", "mcpViews"]) await extra(look, name, true); }, shows: "nothing is lost" },
   "46-extras-by-files": { files: { mobile: { questions: false } }, before: async (look) => { await look.pi.write("oppi.mobile.icons.json", { off: true }); await extra(look, "questions", true); }, shows: "What is chosen here counts until that changes in the file" },
   "47-sidebar-icons-off": { before: gardens(false), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },
   "48-sidebar-icons-on": { before: gardens(true), path: "/?app=pi.coding.app", see: sidebar, shows: "Greenhouse" },

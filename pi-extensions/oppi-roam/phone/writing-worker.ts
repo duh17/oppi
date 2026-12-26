@@ -1,7 +1,7 @@
 // "Write for the phone" in a session's worker: the guide as a section of the prompt, in the one conversation the server
 // names. In any other, and while the switch is off, there is no section, and the prompt is what it was without this.
 
-import { allow, awaitWithContext, type Context, constant, contribute, deny, type FacetHost, type FacetSelf, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { allow, awaitWithContext, collect, type Context, constant, contribute, deny, type FacetHost, type FacetSelf, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { defineExtension, section, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, shownText } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -17,7 +17,7 @@ export function writingWorker(host: FacetHost<PiRoamPrincipal>, self: FacetSelf)
   let changed = Promise.withResolvers<void>();
 
   // There from the start: one that came later would take the section away and bring it back, and with it the whole prompt.
-  self.contribute(HarnessPlugins, [
+  collect(self, HarnessPlugins, [
     defineExtension({
       name: oppiMobile.id("phone-writing"),
       sections: [

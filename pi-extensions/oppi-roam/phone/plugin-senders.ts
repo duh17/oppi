@@ -9,6 +9,7 @@ import { PlainIcon } from "../icons/contract.ts";
 import { unseenInName } from "../inbox/seen.ts";
 import { oppiMobile } from "../plugin.ts";
 import type { PluginWords } from "./cards.ts";
+import type { McpApps } from "../mcp-apps/server.ts";
 import type { ChatThings } from "./things.ts";
 import { cut } from "./text.ts";
 
@@ -40,9 +41,11 @@ export type Plugins = {
   readonly host: Pick<Host<PiRoamPrincipal>, "root">;
   /** What their things are drawn by in a chat. */
   readonly things?: ChatThings;
+  /** The views of the MCP servers' tools in a chat. */
+  readonly apps?: McpApps;
 };
 
-export function pluginsOf(runtime: { readonly value: ServerRuntime }, senders: { readonly value: ReadonlyMap<string, SendersOf> }, things?: ChatThings): Plugins {
+export function pluginsOf(runtime: { readonly value: ServerRuntime }, senders: { readonly value: ReadonlyMap<string, SendersOf> }, things?: ChatThings, apps?: McpApps): Plugins {
   return {
     of: (name) => {
       const row = runtime.value.plugins.rows().byName(name as PluginName);
@@ -50,6 +53,7 @@ export function pluginsOf(runtime: { readonly value: ServerRuntime }, senders: {
     },
     host: { root: (work, ctx, options) => runtime.value.host.root(work, ctx, options) },
     ...(things ? { things } : {}),
+    ...(apps ? { apps } : {}),
   };
 }
 

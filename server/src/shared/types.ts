@@ -9,6 +9,7 @@ export type * from "./types/shared.js";
 export type * from "./types/git.js";
 export type * from "./types/capabilities.js";
 export type * from "./types/protocol.js";
+export type * from "./types/mcp-apps.js";
 export type * from "./types/stream-auth-renewal.js";
 export type * from "./types/push.js";
 export type * from "./types/render-preview.js";

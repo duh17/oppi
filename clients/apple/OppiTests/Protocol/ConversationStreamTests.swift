@@ -19,7 +19,7 @@ struct ConversationStreamTests {
     /// Frames of a socket that attached with `previewBytes`, outside both sequences.
     private static let previewFrames = ["older_preview"]
     /// Of a chat whose server has things, outside them too.
-    private static let thingFrames = ["older_things"]
+    private static let thingFrames = ["older_things", "older_mcp_apps"]
     /// Pi Roam's own, with what a message's paths name (`NamedPathsTests`).
     private static let pathFrames = ["update_paths"]
 

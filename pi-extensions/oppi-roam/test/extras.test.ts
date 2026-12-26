@@ -15,7 +15,8 @@ import { beforeTicks, GLOBAL } from "./roam.ts";
 import { freePort } from "./port.ts";
 import { oppiPair, otherAdmin, otherOwner, type Pi, pi, scripted, until, wait } from "./setup.ts";
 
-// Agents' questions and project icons: off on a new install, on where the plugin ran before it had their ticks.
+// Agents' questions and project icons: off on a new install, on where the plugin ran before it had their ticks. Views of MCP
+// servers, which are younger than the ticks: off on both.
 
 const SEED = { kind: "emoji", value: "🌱" } as const;
 const ON = { questions: true, icons: true };
@@ -78,6 +79,11 @@ it("keeps both on where a phone was paired before, and a tick taken away stays s
   await updated(its);
   await settled(its);
   assert.deepEqual(await now(its), ON);
+  const views = () => its.page(async ({ extras }) => extras.mcpViews.value);
+  assert.deepEqual(await views(), { on: false, from: "none", file: null });
+  await choose(its, "mcpViews", true);
+  assert.deepEqual(await views(), { on: true, from: "page", file: null });
+  await choose(its, "mcpViews", false);
   await its.roam.restart();
   assert.deepEqual(await now(its), ON);
   await choose(its, "questions", false);

@@ -25,6 +25,7 @@ import { failureWords } from "./places.ts";
 import type { SenderNames } from "./plugin-senders.ts";
 import { type OwnAgents, RoamRenderers } from "./senders.ts";
 import type { SaidPaths } from "./said-paths.ts";
+import type { ChatApps } from "../mcp-apps/server.ts";
 import type { ChatThings } from "./things.ts";
 
 /** Durable's conversation view as Roam sends it. */
@@ -152,6 +153,7 @@ export class Projector {
   readonly #own: OwnAgents | undefined;
   readonly #names: SenderNames | undefined;
   readonly #things: ChatThings | undefined;
+  readonly #apps: ChatApps | undefined;
   /** The entries drawn with a sender a plugin may name. */
   readonly #signed = new Map<number, Entry>();
 
@@ -164,6 +166,7 @@ export class Projector {
     own?: OwnAgents,
     names?: SenderNames,
     things?: ChatThings,
+    apps?: ChatApps,
   ) {
     this.#session = session;
     this.#providerName = providerName;
@@ -173,12 +176,13 @@ export class Projector {
     this.#own = own;
     this.#names = names;
     this.#things = things;
+    this.#apps = apps;
   }
 
   entry(entry: Entry, previewBytes?: number): EntryView {
     let view = this.#views.get(entry);
     if (view === undefined) {
-      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own, this.#names, this.#things), OUTPUT_MAX);
+      view = previewToolOutput(shownEntry(entry, this.#session, this.#renderers, this.#about, this.#own, this.#names, this.#things, this.#apps), OUTPUT_MAX);
       this.#views.set(entry, view);
       if ((view.origin as { source?: string } | undefined)?.source !== undefined) this.#signed.set(entry.id, entry);
     }
@@ -205,6 +209,12 @@ export class Projector {
       this.#views.delete(entry);
       return [this.entry(entry)];
     });
+  }
+
+  /** Entry `entry` drawn anew: something it shows came after it. */
+  again(entry: Entry): EntryView {
+    this.#views.delete(entry);
+    return this.entry(entry);
   }
 
   docs(view: View): Map<string, JsonRecord> {
@@ -343,6 +353,14 @@ export class ChatStream {
       this.detach();
       this.#onError?.(error);
     }
+  }
+
+  /** Sends entry `entry` once more, drawn anew, if the app holds it. One it gets later is drawn so anyway. */
+  again(entry: Entry): void {
+    const view = this.#projector.again(entry);
+    if (this.#attached === undefined || this.#attached.mode === "live" || entry.id > this.#sentTip) return;
+    if (!activeEntries(this.#view).entries.some(({ id }) => id === entry.id)) return;
+    this.#emit({ type: "update", conversationId: this.#conversation, entries: [previewToolOutput(view, this.#attached.previewBytes ?? OUTPUT_MAX)] });
   }
 
   /** The conversation's next view. */

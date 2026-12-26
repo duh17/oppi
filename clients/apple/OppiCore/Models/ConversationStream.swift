@@ -27,6 +27,8 @@ struct ConversationToolResultView: Codable, Equatable, Sendable {
     var outputTruncated: Bool?
     /// With `outputTruncated`: UTF-8 bytes of the whole text.
     var outputTotalBytes: Int?
+    /// The calls of this result that have a view, in their order; an entry may come again with them.
+    var apps: [McpAppRef]?
 }
 
 /// A transcript card, sanitized by the server like trace history.

@@ -63,6 +63,8 @@ import { FROM, type Gate, isItemAddress, isPagePath, makeGate } from "./gate.ts"
 import { composeDisplays, Displays, itemContent, ROAM_DISPLAYS } from "./items.ts";
 import { Fingerprint, linkRoutes, originsOf } from "./links.ts";
 import { namedPath, namedPaths, readNamed } from "./named.ts";
+import type { McpApps } from "../mcp-apps/server.ts";
+import { mcpAppRoutes } from "./mcp-apps.ts";
 import { type News, newDevicesView } from "./new-devices.ts";
 import { ChatOffers, composeOffers, offerRoutes } from "./offers.ts";
 import { type Kept, once } from "./once.ts";
@@ -184,8 +186,8 @@ export function closeSocket(
   handle.once("close", () => clearTimeout(force));
 }
 
-/** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. `fileReads`: how many files one phone may read at a time. */
-export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileReads: FileReadLimiter): void {
+/** The part's one entry. It only declares: what can fail runs in an object of its own (`contribute`) and fails alone. `fileReads`: how many files one phone may read at a time; `mcp`: the views of MCP servers' tools. */
+export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileReads: FileReadLimiter, mcp: McpApps): void {
   serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
   serveMarks(host, [PinPlace]);
   servePinStore(host);
@@ -379,7 +381,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       server: () => devices?.identity.fingerprint,
       local: () => localMachine(),
     };
-    const plugins = pluginsOf(runtime, own.registry(PhoneSenders), screens);
+    const plugins = pluginsOf(runtime, own.registry(PhoneSenders), screens, mcp);
 
     /** Whether the Roam sign-in behind paired phone `device` still exists, read from Roam at the moment of asking. */
     const alive = async (device: string, ctx: Context) => {
@@ -724,6 +726,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     };
 
     const origins = () => originsOf(settings.value?.address?.url, runtime.value.listening()?.port);
+    // What a stranger's page must not reach: the names of this Pi and of the computer it runs on.
+    mcp.own = () => [...origins().map((origin) => new URL(origin).hostname), hostname().toLowerCase()];
     const open = (handler: HttpRoute): HttpRouteOptions => ({ handler, public: true });
     const at = (method: string, path: string) => `${method} ${BASE}${path}`;
     const session = "/workspaces/:workspace/sessions/:session";
@@ -959,6 +963,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         ...Object.fromEntries(
           Object.entries(offerRoutes({ offers: () => offers.value, pages: screens.webPages, server: screens.server, host: screens.host })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
         ),
+        ...Object.fromEntries(Object.entries(mcpAppRoutes(mcp)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route(async (request, ctx) => {
           const item = request.params.item ?? "";
           return (await textContent(item, screens, ctx)) ?? itemContent(item, screens, ctx);
