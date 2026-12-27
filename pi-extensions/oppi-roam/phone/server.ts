@@ -67,6 +67,7 @@ import type { McpApps } from "../mcp-apps/server.ts";
 import { mcpAppRoutes } from "./mcp-apps.ts";
 import { type News, newDevicesView } from "./new-devices.ts";
 import { ChatOffers, composeOffers, offerRoutes } from "./offers.ts";
+import { madeRoutes } from "./made.ts";
 import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { CHALLENGE_MS, cookieOf, GRACE_MS, linkPage, pageLines, Pages } from "./pages.ts";
@@ -1005,6 +1006,9 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         ...Object.fromEntries(Object.entries(linkRoutes(screens, origins, screens.server)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         ...Object.fromEntries(
           Object.entries(offerRoutes({ offers: () => offers.value, pages: screens.webPages, server: screens.server, host: screens.host })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
+        ),
+        ...Object.fromEntries(
+          Object.entries(madeRoutes({ things: screens, pages: screens.webPages })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
         ),
         ...Object.fromEntries(Object.entries(mcpAppRoutes(mcp)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route(async (request, ctx) => {

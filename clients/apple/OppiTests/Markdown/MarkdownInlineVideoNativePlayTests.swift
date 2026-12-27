@@ -313,7 +313,8 @@ struct MarkdownInlineVideoNativePlayTests {
             #expect(!video.debugHasPlayerForTesting, "scroll left a player mounted before any tap")
             #expect(video.debugPlaybackModelForTesting.player == nil, "scroll built an AVPlayer before any tap")
         }
-        // One generation per video identity across every re-entry.
+        // One generation per video identity across every re-entry; on a busy Mac the last of them start late.
+        _ = await waitUntil(timeout: .seconds(8)) { store.debugGenerationCountForTesting >= videoCount }
         #expect(store.debugGenerationCountForTesting == videoCount)
 
         let visible = sampleVideos().filter { $0.window != nil && timelineViewIsVisible($0) }

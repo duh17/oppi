@@ -35,6 +35,13 @@ extension APIClient {
         return try JSONDecoder().decode(Response.self, from: data).link
     }
 
+    /// `GET /sessions/<id>/things`: what that chat itself has made, of every kind the server knows, as the app lists
+    /// it. A chat the person may not read answers as a refusal, and without Roam's pages the list is empty.
+    func chatThings(_ sessionId: String) async throws -> [ThingCard] {
+        struct Response: Decodable { let things: [ThingCard] }
+        return try await get("/sessions/\(try percentEncodePathSegment(sessionId))/things", as: Response.self).things
+    }
+
     /// `GET /things/<id>/mention`: the thing as a chip for a message to chat `sessionId`, else to the one it lives in.
     /// A 400 says in words why that chat's agents get nothing of it.
     func thingChip(_ id: String, for sessionId: String?) async throws -> ThingCard {

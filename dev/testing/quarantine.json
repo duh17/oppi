@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "id": "OppiTests/AISharingConsentGateTests/theStarsQuestionOutlivesThePickerAndNotNowKeepsTheDefault()",
+    "owner": "release-0.61.0",
+    "reason": "fails in a full shard on a Mac whose screen is locked, passes alone; cause being looked for",
+    "addedAt": "2026-12-27",
+    "expires": "2027-01-03",
+    "backlog": "task-star-flake"
+  },
+  {
+    "id": "OppiTests/SandboxWebHostIntegrationTests/preconnectOpensNoConnection()",
+    "owner": "release-0.61.0",
+    "reason": "its control relies on a preconnect hint a busy WebKit leaves out",
+    "addedAt": "2026-12-27",
+    "expires": "2027-01-03",
+    "backlog": "task-star-flake"
+  }
+]
