@@ -33,7 +33,7 @@ import { AgentsFilesLists, served, SkillsLists, TemplatesLists } from "../phone/
 import { placesNow } from "../phone/places.ts";
 import { plain } from "../phone/rows.ts";
 import { inEffect, reachOf, settingsScreen, stateOf, textContent, textPage, type Texts } from "../phone/project-settings.ts";
-import { watchReally } from "../../no-watch.mts";
+import { changed } from "../../no-watch.mts";
 import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
 
 const CODING = "pi.tools.coding";
@@ -94,8 +94,6 @@ async function firstOf(who: PagePerson, name: string, over: Partial<Texts>): Pro
 
 before(async () => {
   pi = await roam("recipes", "plants", "hives");
-  // A skill written while its page is open shows there by itself.
-  watchReally(pi.server.home);
   ann = await owner(pi.server, context);
   folder = realpathSync(mkdtempSync(join(tmpdir(), "oppi-orchard-")));
   const glass = join(folder, "glass");
@@ -504,7 +502,9 @@ it("follows changes while it is open", async () => {
     await held.switchTool({ tool: "bash", on: false }, ctx);
   });
   await page.until((value: Page) => linesIn(value, "tools")[0] === "Shop tools | 3 of 4 on · Set here");
-  write(join(pi.server.home, ".pi/skills/sell/SKILL.md"), skill("sell", "Sell the pears.", "By weight."));
+  const sell = join(pi.server.home, ".pi/skills/sell/SKILL.md");
+  write(sell, skill("sell", "Sell the pears.", "By weight."));
+  changed(sell);
   await page.until((value: Page) => linesIn(value, "skills").includes("sell | Sell the pears. / On · From the project's folder"));
   await pi.at(ann, shop, (held, ctx) => held.removeThing({ thing: tool }, ctx));
   await page.until((value: Page) => !linesIn(value, "tools").some((line) => line.startsWith("Shop tools")));
