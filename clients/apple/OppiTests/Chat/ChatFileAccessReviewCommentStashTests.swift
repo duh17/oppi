@@ -388,24 +388,6 @@ func makeIsolatedReviewComments(stagedCount: Int) throws -> ChatReviewCommentsCo
     return comments
 }
 
-/// Waits until the handler answered `path`, in main-actor turns and with no turn
-/// budget: the test's `.timeLimit` bounds an answer that never comes, and its
-/// cancellation ends the wait with an error rather than leaving it spinning. `layout`
-/// runs each turn, as `waitForMainActorCondition` does, so a screen mounted
-/// while the test waits gets the layout pass that makes it appear and ask.
-@MainActor
-private func waitForAnswer(
-    _ answer: RouteAnswer,
-    toPathEndingIn path: String,
-    layout: () -> Void
-) async throws {
-    while !answer.hasAnswered(pathEndingIn: path) {
-        layout()
-        await Task.yield()
-        try await Task.sleep(for: .milliseconds(20))
-    }
-}
-
 /// Holds a route's answers for `delay` from its first ask: the gate's loaded
 /// host started the File tab's read long after the tab asked, and a test that
 /// gives the bar a turn budget fails while that read is in flight. The delay

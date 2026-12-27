@@ -884,11 +884,14 @@ struct AISharingConsentGateTests {
 
     /// The star saves the default, closes the picker and switches the chat: the switch's question
     /// must not close with the picker, and Not Now leaves the default saved.
-    @Test func theStarsQuestionOutlivesThePickerAndNotNowKeepsTheDefault() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func theStarsQuestionOutlivesThePickerAndNotNowKeepsTheDefault() async throws {
         let fixture = try await ConsentChat()
         defer { fixture.close() }
         let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let answers = RouteAnswer()
         let routes = TestURLProtocol.routeScope { request in
+            answers.answered(request)
             let route = "\(request.httpMethod ?? "GET") \(request.url?.lastPathComponent ?? "")"
             requests.withLock { $0.append(route) }
             let json = switch route {
@@ -920,6 +923,11 @@ struct AISharingConsentGateTests {
         _ = try #require(await window.presented(ModelPickerViewController.self))
         try #require(await window.view(UIButton.self, "model.picker.star.lab/m")).sendActions(for: .primaryActionTriggered)
 
+        // The star saves the default, reads the catalog and switches the model; each
+        // answer is work URLSession starts on its own queue, which a loaded gate can
+        // delay past the sheet's turn budget. Wait for those answers, then for the sheet.
+        try await waitForAnswer(answers, toPathEndingIn: "/server/resources/pi/default-model")
+        try await waitForAnswer(answers, toPathEndingIn: "/sessions/\(fixture.sessionId)/command")
         let sheet = try #require(await window.consentSheet())
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { window.presentedConsentSheet != nil })
         sheet.answer(.notNow)

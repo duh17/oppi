@@ -97,3 +97,21 @@ func waitForMainActorConditionToStayTrue(
 func waitUntilOnMain(_ predicate: () -> Bool) async -> Bool {
     await waitForMainActorCondition(timeout: .seconds(5), poll: .milliseconds(2), predicate)
 }
+
+/// Waits until the handler answered `path`, in main-actor turns and with no turn
+/// budget: the test's `.timeLimit` bounds an answer that never comes, and its
+/// cancellation ends the wait with an error rather than leaving it spinning. `layout`
+/// runs each turn, as `waitForMainActorCondition` does, so a screen mounted
+/// while the test waits gets the layout pass that makes it appear and ask.
+@MainActor
+func waitForAnswer(
+    _ answer: RouteAnswer,
+    toPathEndingIn path: String,
+    layout: () -> Void = {}
+) async throws {
+    while !answer.hasAnswered(pathEndingIn: path) {
+        layout()
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
