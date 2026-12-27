@@ -1,5 +1,7 @@
 # Attachments
 
+> **For an Oppi server.** What it says about tool results is about that server. [Markdown embeds](#markdown-embeds) work in a Pi Roam chat too. For a Pi Roam plugin: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 How to show images, audio, and video from a tool result or in a reply. For extension authors and prompt authors.
 
 | You want to show | Use |

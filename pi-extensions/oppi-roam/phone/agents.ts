@@ -1,4 +1,4 @@
-// Saved agents another plugin has (`README.md`, "Saved agents"): which of the sessions a phone lists each of them works in,
+// Saved agents another plugin has (`docs/plugins.md`, "Saved agents"): which of the sessions a phone lists each of them works in,
 // and their pictures. A list never waits for it: its rows go out as they are, and those an agent works in are sent once
 // more when that plugin has said so. What it says is asked for as the phone's person, and nothing of it is taken on trust.
 

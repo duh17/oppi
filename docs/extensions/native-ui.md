@@ -1,5 +1,7 @@
 # Native UI
 
+> **For an Oppi server.** Nothing on this page loads in Pi Roam, which has plugins of its own: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 Reference for how Oppi turns Pi's extension UI into native iPhone and iPad UI. There are two kinds:
 
 | Kind | Defined by | Shows as |

@@ -1,6 +1,6 @@
 # Support and contact
 
-_Last updated: 2026-12-24_
+_Last updated: 2026-12-26_
 
 Oppi is an app for a program that runs on your own computer: [Pi Roam](pi-roam.md) with Oppi's plugin, which needs version 1.3.0 or newer of the app, or an Oppi server, for which 1.3.0 is the last version of the app. There is no hosted Oppi account service. This page does not promise a response time.
 

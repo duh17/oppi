@@ -38,7 +38,7 @@ Nothing runs from then on. Your schedules and their history stay in Pi Roam's da
 
 ## Run as a saved agent
 
-With the plugin Agents ([`oppi-agents`](../oppi-agents/README.md)) beside this one, a schedule's form has the row **Agent**: None, or one of the agents you may start in that project. Each run is then a session of that agent, with its role text, model, thinking level and tools as they are saved at that time, started in your name. The agent brings its own model, so the schedule has none.
+With the plugin Agents ([`oppi-agents`](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/README.md)) beside this one, a schedule's form has the row **Agent**: None, or one of the agents you may start in that project. Each run is then a session of that agent, with its role text, model, thinking level and tools as they are saved at that time, started in your name. The agent brings its own model, so the schedule has none.
 
 - **You choose the agent and the AI provider it runs on.** The schedule keeps that provider. If the agent, or a provider nearer to the project, later leads somewhere else, its runs don't start until you open the schedule and save it again. Another model of the same provider runs. A save on the phone allows nothing: it leaves the agent and its provider as you chose them.
 - **It runs as the agent or not at all.** When the agent is gone, isn't offered, can't start or may not work in that project, or when Agents is off, the run fails, no session stays behind, the history says why, and you are asked as about any failed run. The schedule's page says so beforehand.
@@ -112,7 +112,7 @@ An agent is chosen on the computer, where you see which AI provider it runs on. 
 
 The app gives up on an answer that takes long, though the schedule may have been made. So asking again for the same schedule within five minutes answers with the one you have, unless it was changed, paused, renamed, moved or removed since. A change you ask for twice is made once.
 
-**Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](../../docs/privacy.md)). If the schedule's model, its agent's, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.
+**Run Now**, and **Run again** in the question about a failed run, go only to an AI provider, at an address, that you allowed in the app ([the limits](https://github.com/duh17/oppi/blob/main/docs/privacy.md#ai-sharing-consent)). If the schedule's model, its agent's, or else the project's, would send anywhere else at that moment, nothing is started, and the app asks you first. The run then uses exactly the model that was checked, also if the schedule or the project gets another one meanwhile, or Pi Roam restarts. This needs a current app and the Oppi plugin of the same version or newer. Runs at their own times ask nobody.
 
 **Restore and Activate** brings an archived schedule back switched on, as Resume does: in your name, from its next time on. Times that passed meanwhile are not made up for.
 

@@ -1,5 +1,7 @@
 # Sandbox workspaces
 
+> **With an Oppi server.** On Pi Roam: not there yet.
+
 A sandbox workspace runs an agent's file tools and shell commands in a local [Gondolin](https://github.com/earendil-works/gondolin) Linux micro-VM. The agent can read and change one project folder without access to the rest of the host's files or its environment. The model loop, provider credentials, and session storage stay on the host.
 
 ## Set up

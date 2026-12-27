@@ -6,11 +6,11 @@
 
 <p align="center">
   <a href="https://pi.dev/roam">Pi Roam</a> on your iPhone and iPad.<br />
-  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Demo</a>
+  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Pictures</a>
 </p>
 
 <p align="center">
-  <a href="docs/demo/oppi-tour.mp4"><img src="docs/demo/oppi-tour.webp" width="520" alt="On-device dictation in English and Chinese with the final pass's corrections, then a diff, chart, math, map, 3D model and video drawn natively, split panes with live status pills, Claude Code, agy, Codex and pi in Rex panes, and a terminal pi session mirrored as a native chat." /></a>
+  <a href="docs/demo/"><img src="docs/demo/oppi-on-pi-roam.webp" width="720" alt="Oppi on an iPhone and an iPad mini, with Pi Roam: a chat with a chart, an agent's question with three pictures to choose from, and a board shared with the agent." /></a>
 </p>
 
 Oppi is the iPhone and iPad app for [Pi Roam](https://pi.dev/roam). It is an independent open-source project, not made by Earendil, the maker of Pi and Pi Roam. There are many clankers, and this one is mine.
@@ -74,7 +74,7 @@ oppi uninstall                               # remove Oppi and everything it add
 
 ## Docs
 
-[docs/index.md](docs/index.md) lists every page. Start with [Oppi for Pi Roam](docs/pi-roam.md), or with [Get started](docs/onboarding.md) for an Oppi server. Most other pages describe the app with an Oppi server. [Sessions](docs/sessions.md): start a session from the app, Control Center, the Action Button, Spotlight, Siri, Shortcuts, or the share sheet, steer it while it works, and review what it changed. [Settings](docs/settings.md) lists every screen, including [Edit with Oppi](docs/settings.md#edit-with-oppi): describe a change to an Agent, schedule, workspace, or theme, and a session makes it. [Extensions in Oppi](docs/extensions/index.md) is for extension authors.
+[docs/index.md](docs/index.md) lists every page. With Pi Roam: [set it up](docs/pi-roam.md), [use it](docs/using-pi-roam.md), [how the plugin behaves](pi-extensions/oppi-roam/README.md), and [your own plugin in the app](pi-extensions/oppi-roam/docs/plugins.md). With an Oppi server: [Get started](docs/onboarding.md); most other pages describe that. [Sessions](docs/sessions.md): start a session from the app, Control Center, the Action Button, Spotlight, Siri, Shortcuts, or the share sheet, steer it while it works, and review what it changed. [Settings](docs/settings.md) lists every screen, including [Edit with Oppi](docs/settings.md#edit-with-oppi): describe a change to an Agent, schedule, workspace, or theme, and a session makes it. [Extensions in Oppi](docs/extensions/index.md) is for authors of extensions for an Oppi server.
 
 ## Contributing
 

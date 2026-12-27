@@ -1,8 +1,8 @@
 # Sessions
 
-A session is one conversation with an agent inside a workspace (a folder on your server). To pair a server first, see [Get started](onboarding.md).
+> **With an Oppi server.** On Pi Roam: [Using Oppi with Pi Roam](using-pi-roam.md).
 
-![Session and search](demo/session-combined.webp)
+A session is one conversation with an agent inside a workspace (a folder on your server). To pair a server first, see [Get started](onboarding.md).
 
 ## The session list
 

@@ -1,5 +1,7 @@
 # Plugins
 
+> **For an Oppi server.** Nothing on this page loads in Pi Roam, which has plugins of its own: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 A plugin is an extension for [durable sessions](../sessions.md#durable-sessions). Classic sessions and terminal Pi run a package's classic `index.ts` and ignore plugins.
 
 Plugin code runs in the Oppi server process with your user permissions. It is **not** sandboxed, even when called from a sandbox session.

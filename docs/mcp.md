@@ -1,5 +1,7 @@
 # MCP servers
 
+> **With an Oppi server.** Pi Roam has MCP servers of its own, which you set up there. [Their views](#views-in-the-chat) can show in the app.
+
 Oppi sessions use the MCP servers Pi is configured with, and the app manages them from the phone.
 
 ## Where servers come from

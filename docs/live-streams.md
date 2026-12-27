@@ -1,5 +1,7 @@
 # Live streams
 
+> **With an Oppi server.** On Pi Roam: not there yet.
+
 Watch live video and audio from the server's Mac in Oppi: the iOS Simulator, a headless browser, the screen, an app that draws its own frames (such as Blender), or any RTMP publisher. Live streams are view-only; local programs on the Mac can also [read a stream](#read-a-stream) to record or grab frames.
 
 ## Turn it on

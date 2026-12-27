@@ -1,6 +1,6 @@
 # Plugin screens
 
-Direction: the page vocabulary, `/screens/stream`, and the app's drawing stay. In Pi Roam, `oppi-roam` serves the stream, and other plugins reach the app through its registries ([README](../../pi-extensions/oppi-roam/README.md#show-your-plugins-things-natively)). `defineView` and the built-in pages belong to the Oppi server alone.
+Direction: the page vocabulary, `/screens/stream`, and the app's drawing stay. In Pi Roam, `oppi-roam` serves the stream, and other plugins reach the app through its registries ([README](../../pi-extensions/oppi-roam/docs/plugins.md#show-your-plugins-things-natively)). `defineView` and the built-in pages belong to the Oppi server alone.
 
 Built-in and owner plugins contribute views the app renders natively at its placements (sidebar, Settings, server menu, chat, app place). Built-ins include server pages (`mcp`, `skills`, `dictionary`, `metrics`, `usage`, `pinned`) and durable chat views (`background-jobs`, `subagents`, `live-streams`).
 

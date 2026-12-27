@@ -43,5 +43,5 @@ rm -r ~/recipes-pi
 
 ## What it relies on
 
-- **From Oppi, two registries of the plugin `oppi.mobile`, version 1:** `displays` says how a kind of thing shows, and `senders` says whose name a message carries. They are held by name. If Oppi isn't there, Pi Roam notes in its log that nobody declares them, and the plugin works all the same. Their shapes are in the [README of `oppi-roam`](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#show-your-plugins-things-natively).
+- **From Oppi, two registries of the plugin `oppi.mobile`, version 1:** `displays` says how a kind of thing shows, and `senders` says whose name a message carries. They are held by name. If Oppi isn't there, Pi Roam notes in its log that nobody declares them, and the plugin works all the same. Their shapes are in the [README of `oppi-roam`](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/plugins.md#show-your-plugins-things-natively).
 - **From Pi Roam:** `thingServer`, `SessionWorkspace` and `SessionControl`, all public, tried with 1.10.0 and 1.11.0.

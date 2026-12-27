@@ -1,5 +1,5 @@
 // What is left of the model providers' limits, for the app's Providers page and its model picker: read as the person whose
-// phone it is from whichever plugin serves the two contracts below (README, "Say what is left of the model limits"). It
+// phone it is from whichever plugin serves the two contracts below (docs/plugins.md, "Say what is left of the model limits"). It
 // may be missing, switched off or reloaded at any moment.
 
 import { arr, type Ctx, type Host, int, map, method, obj, PI_WORKSPACE, type PiRoamPrincipal, plugin, Server, unknown, withAbortSignal } from "@earendil-works/pi-roam/v1";
@@ -9,7 +9,7 @@ import { type AsServer, providersIn } from "./session.ts";
 const usage = plugin("oppi.usage");
 /** Declared for as long as such a plugin runs: Pi Roam would wait for one that isn't there. */
 const Reporters = usage.registry<readonly unknown[], unknown>("reporters", { version: 1 });
-/** Written in the README, to the letter: one that differs in anything is not served. */
+/** Written in docs/plugins.md, to the letter: one that differs in anything is not served. */
 const PhoneUsage = usage.remote("phone", {
   version: 1,
   params: {},

@@ -1,5 +1,7 @@
 # Oppi Mirror
 
+> **With an Oppi server.** On Pi Roam: [Using Oppi with Pi Roam](using-pi-roam.md); Pi Roam has no terminal Pi to mirror.
+
 Oppi Mirror shows an interactive terminal `pi` session in Oppi as a live session. The terminal keeps running the session; from Oppi you can watch it, send prompts, steer, queue follow-ups, answer prompts, and stop.
 
 Mirror works only with interactive terminal Pi, not `pi -p`, JSON mode, or RPC mode.

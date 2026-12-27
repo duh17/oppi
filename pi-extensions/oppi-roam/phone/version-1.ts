@@ -1,4 +1,4 @@
-// What a page of another plugin's may hold in version 1 of `Views` (README, "Add a view to the app"): what is named here,
+// What a page of another plugin's may hold in version 1 of `Views` (docs/plugins.md, "Add a view to the app"): what is named here,
 // and nothing else. The rest is left out, so what the app learns to draw or do later opens in no plugin's page by itself.
 
 import { decodePaneLink, type JsonRecord, pinLinkProblem } from "../core/oppi.js";

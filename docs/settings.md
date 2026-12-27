@@ -1,5 +1,7 @@
 # Settings
 
+> **With an Oppi server.** App Settings are the same on Pi Roam; the rest differs: [Using Oppi with Pi Roam](using-pi-roam.md).
+
 Oppi has three settings screens:
 
 | Screen | Applies to | Open from |

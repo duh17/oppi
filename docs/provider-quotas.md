@@ -1,5 +1,7 @@
 # Provider quotas
 
+> **With an Oppi server.** On Pi Roam: [what the app shows](../pi-extensions/oppi-roam/docs/plugins.md#say-what-is-left-of-the-model-limits).
+
 Oppi shows how much of each model provider's usage window remains, and whether you are spending it faster than the window allows.
 
 ## Where to look

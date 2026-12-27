@@ -1,4 +1,4 @@
-// Routes another plugin gives the phone, so the app's own screens show its things (`README.md`, "Give the app's screens
+// Routes another plugin gives the phone, so the app's own screens show its things (`docs/plugins.md`, "Give the app's screens
 // your plugin's data"). They are asked only where this plugin has no route, as the person whose phone it is.
 
 import { type ComposeContext, type Ctx, type Host, type PiRoamPrincipal, type RegistryTable, withAbortSignal } from "@earendil-works/pi-roam/v1";

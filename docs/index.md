@@ -6,16 +6,25 @@ For an Oppi server, Pi owns the coding-agent manual: slash commands, skills, com
 
 ## Start here
 
-- **You have Pi Roam, or neither yet:** [Oppi for Pi Roam](pi-roam.md): one sentence in a chat, then scan a code. It also has [a part for agents](pi-roam.md#for-agents).
+| You | Read |
+|---|---|
+| Have Pi Roam, or neither yet | [Oppi for Pi Roam](pi-roam.md): one sentence in a chat, then scan a code |
+| Have paired your phone and want to know your way around | [Using Oppi with Pi Roam](using-pi-roam.md) |
+| Own the Pi and ask what the plugin does there | [How it behaves](../pi-extensions/oppi-roam/README.md): what it changes, what leaves the computer, what agents may do. Then the [reference](../pi-extensions/oppi-roam/docs/reference.md) and [Privacy](privacy.md#pi-roam) |
+| Write Pi Roam plugins | [Your plugin in the Oppi app](../pi-extensions/oppi-roam/docs/plugins.md) |
+| Are an agent that sets this up | [For agents](pi-roam.md#for-agents) |
+
+With an Oppi server:
+
 - **You have an Oppi server:** [what this means for you](pi-roam.md#i-have-an-oppi-server). It keeps working; 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it.
 - **You want to set up an Oppi server anyway:** [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
 
 Then:
 
 - [Sessions](sessions.md): start one, steer it while it works, stop it, review what it changed.
-- [Notifications](notifications.md): hear when a session needs you.
+- [Notifications](notifications.md): hear when a session needs you, also [on Pi Roam](notifications.md#on-pi-roam).
 
-Except for Oppi for Pi Roam, these pages describe the app with an Oppi server unless they say otherwise. On Pi Roam, the app leaves out what isn't there.
+Except for the pages in the table above, everything here describes the app with an Oppi server unless it says otherwise. On Pi Roam, the app leaves out what isn't there.
 
 ## Find a setting
 
@@ -34,9 +43,9 @@ Except for Oppi for Pi Roam, these pages describe the app with an Oppi server un
 - [Oppi Mirror](oppi-mirror.md): show a terminal Pi session in Oppi
 - [Running the server](server-admin.md): config, models for each job, voice backends, reverse proxy, updates, uninstall
 
-## Build an extension
+## Build an extension for an Oppi server
 
-Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds:
+These don't load in Pi Roam: for that, see [Your plugin in the Oppi app](../pi-extensions/oppi-roam/docs/plugins.md). Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds:
 
 - [Extensions in Oppi](extensions/index.md): what loads, tool output, and making an extension work on a phone
 - [Native UI](extensions/native-ui.md): prompts and Pi widgets

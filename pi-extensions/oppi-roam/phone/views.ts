@@ -1,5 +1,5 @@
 // Views: pages in Oppi's page vocabulary (`server/src/shared/types/screens.ts`, `protocol/screens.json`) that this plugin and
-// others put in places of the app, all by one registry (`Views` in `../contract.ts`; README, "Add a view to the app"). What
+// others put in places of the app, all by one registry (`Views` in `../contract.ts`; docs/plugins.md, "Add a view to the app"). What
 // another plugin gives comes unchecked: a wrong view takes only itself away. `view-pages.ts` runs their pages.
 
 import { type ComposeContext, type Ctx, type NativeWatchable, type RegistryTable, reportError } from "@earendil-works/pi-roam/v1";

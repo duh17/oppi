@@ -1,5 +1,7 @@
 # Custom themes
 
+> **With an Oppi server.** On Pi Roam: not there yet.
+
 An Oppi theme is one JSON file of color tokens. The app ships Dark, OLED, Light, and Night. Custom themes live on your server; you import and apply them in **Settings → Appearance**.
 
 ## Create or change a theme

@@ -1,5 +1,7 @@
 # Views
 
+> **For an Oppi server.** Nothing on this page loads in Pi Roam, which has plugins of its own: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 A view is a page a [plugin](plugins.md) defines with plain functions. The app renders every view in its native Settings style—cards under section headers, with aligned counts, progress bars, and action buttons—without an app update.
 
 Built-in pages such as **Pinned**, **MCP Servers**, **Skills**, **Dictation Dictionary**, **Usage**, and **Server Metrics**, as well as the durable chat's **Jobs**, **Subagents**, and **Live** drawers, are all views.

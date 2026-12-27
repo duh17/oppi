@@ -4,7 +4,7 @@ Use your [Pi Roam](https://pi.dev/roam) from your iPhone or iPad: your projects 
 
 Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not make it.
 
-- [Set it up](#set-it-up)
+- [Set it up](#set-it-up), then see [how to use it](using-pi-roam.md)
 - [Schedules](#schedules)
 - [Saved agents and other chats](#saved-agents-and-other-chats)
 - [Canvas](#canvas)
@@ -21,7 +21,7 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
 ## Set it up
 
-1. In a chat in your Pi Roam, on a computer where its agent may work, write:
+1. In a chat in your Pi Roam, write:
 
    ```text
    Install the plugin npm:oppi-roam and set up Oppi on my phone.
@@ -31,7 +31,7 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
    This sentence is your yes to the installation: Pi Roam does not ask again when an agent installs a plugin for you. Like every Pi Roam plugin, `oppi-roam` then runs on this computer with access to all of your Pi's data.
 
-2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. The agent can take [the download](#when-pi-roam-has-no-npm) instead.
+2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. Send the agent this link, and it can install the download instead: `https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm`.
 
 3. The agent looks what is missing, says the one next step and offers to run the command if one is missing. Then it opens a card in the chat. If the card asks, press **Use this address**. Then press **Show code** and scan the code in the Oppi app or with your phone's camera. Only you see the code: the agent doesn't, nor does anybody else who reads the chat.
 
@@ -67,7 +67,7 @@ Once the page says that your phone is paired, your projects and chats are in the
 
 Each newly paired device also stands in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out a browser doesn't unpair a device. A device that was not used for 30 days must pair again.
 
-The plugin's [README](../pi-extensions/oppi-roam/README.md) describes everything it does.
+[Using Oppi with Pi Roam](using-pi-roam.md) goes through the app. [How the plugin behaves](../pi-extensions/oppi-roam/README.md) says what it changes in Pi Roam, what leaves your computer and what agents may do.
 
 ## Schedules
 
@@ -114,7 +114,7 @@ It is off until you turn it on in a place's **Settings**, under **Agent tools â†
 pi-roam plugin install npm:oppi-canvas
 ```
 
-The board opens as Pi Roam's own page in the app, so it shows only with [`"pages": true`](../pi-extensions/oppi-roam/README.md#pi-roams-own-pages-in-the-app), which is off at first. [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says where to write that and what you allow with it: such a page can do in Pi Roam what you can. Nothing changes on your computer.
+The board opens as Pi Roam's own page in the app, so it shows only with [`"pages": true`](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app), which is off at first. [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says where to write that and what you allow with it: such a page can do in Pi Roam what you can. In Pi Roam itself, boards look and work as before.
 
 ## Update
 
@@ -168,11 +168,11 @@ If you made an address for the phone, turn it off where you made it, for example
 An Oppi server has these. Pi Roam with the plugins does not:
 
 - Cost and usage over time.
-- What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/README.md#say-what-is-left-of-the-model-limits).
+- What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/docs/plugins.md#say-what-is-left-of-the-model-limits).
 - Live streams of the Simulator, a browser or the screen, and Live Activities.
 - Dictation through the computer, read aloud, and Live Voice. Dictation on the device works, and so does [a dictation server of your own choice](settings.md#dictation-server).
 - Changing a project's settings, except its name, its icon and what its new chats start with. The app shows the others to read, on the last row of the project's page. Change them in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
-- Incognito chats and sandbox workspaces.
+- Incognito chats, sandbox workspaces and custom themes from the computer.
 
 The list of all chats holds the 50 used last; search finds the others. Files that aren't text can be read and not changed.
 

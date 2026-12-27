@@ -1,5 +1,5 @@
 // Between a session's worker and Pi Roam's server: each call of an MCP server's tool as it ends, for the views some have
-// (`README.md`, "Views of MCP servers"). Both load this file, so it holds data only.
+// (`docs/reference.md`, "Views of MCP servers"). Both load this file, so it holds data only.
 
 import { bool, int, lit, map, method, nul, obj, Server, SessionId, type Static, str, ThingId, union, unknown, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";

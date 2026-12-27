@@ -1,5 +1,7 @@
 # Extensions in Oppi
 
+> **For an Oppi server.** Nothing on this page loads in Pi Roam, which has plugins of its own: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 How to make a Pi extension work well in Oppi. For the extension API itself (package layout, hooks, tools, TUI rendering), read Pi's docs: [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) and [Pi packages](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
 
 - [Native UI](native-ui.md): prompts and Pi widgets

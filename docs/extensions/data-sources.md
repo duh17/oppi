@@ -1,5 +1,7 @@
 # Data sources
 
+> **For an Oppi server.** Nothing on this page loads in Pi Roam, which has plugins of its own: [Your plugin in the Oppi app](../../pi-extensions/oppi-roam/docs/plugins.md).
+
 A data source is a named, read-only query that a [plugin](plugins.md) exposes to Markdown documents. Charts, tables, maps, and audio cards address it with a `datasource:` path:
 
 ````markdown

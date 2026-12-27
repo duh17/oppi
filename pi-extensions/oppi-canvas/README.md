@@ -34,7 +34,7 @@ The canvas is a page of Pi Roam's own, and `oppi-roam` shows those in the app on
 
 If you have one, add `"pages": true` to what stands there. The address of your paired phone stays as it is. Pi Roam reads the file as you save it. If **Canvas** isn't behind **+** then, leave the chat and open it again.
 
-**What you allow with it:** more than a canvas. Such a page is signed in as you and can do in Pi Roam what you can do on this computer. It opens only for a phone you paired. [What it keeps out, and what not](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#pi-roams-own-pages-in-the-app).
+**What you allow with it:** more than a canvas. Such a page is signed in as you and can do in Pi Roam what you can do on this computer. It opens only for a phone you paired. [What it keeps out, and what not](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app).
 
 ## In a chat
 
@@ -79,7 +79,7 @@ The boards are Pi Roam's and stay, with all that is on them. In the app they ope
 
 ## For developers
 
-It is an ordinary plugin: it uses two public registries of `oppi-roam`, [`chat-offers`](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#offer-something-in-a-chat) and [`page-parts`](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam#add-to-a-things-page-in-the-app), and Pi Roam's public API to find and make boards.
+It is an ordinary plugin: it uses two public registries of `oppi-roam`, [`chat-offers`](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/plugins.md#offer-something-in-a-chat) and [`page-parts`](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/plugins.md#add-to-a-things-page-in-the-app), and Pi Roam's public API to find and make boards.
 
 **Pi Roam promises plugins nothing about how its board takes a pen.** All that this plugin knows of that is in one file, `board.ts`:
 

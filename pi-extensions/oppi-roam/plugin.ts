@@ -3,5 +3,5 @@ import { plugin } from "@earendil-works/pi-roam/v1";
 
 export const oppiMobile = plugin("oppi.mobile");
 
-/** Where every route and socket lives. The paired address must lead here (README, "Reach it from a phone"). */
+/** Where every route and socket lives. The paired address must lead here (docs/reference.md, "Reach it from a phone"). */
 export const BASE = "/x/oppi.mobile";

@@ -1,5 +1,5 @@
 // A small MCP client of the plugin's own, for servers by address without a sign-in: Pi Roam's keeps from other plugins what
-// a tool says of its view (`_meta`), and gives no way to read a resource (README, "What Pi Roam would have to pass on").
+// a tool says of its view (`_meta`), and gives no way to read a resource (DEVELOP.md, "What Pi Roam would have to pass on").
 // Each errand is a connection of its own, bounded in time and size. All a server answers is a stranger's.
 
 import { McpAuthRequiredError, McpClient, McpError, StreamableHttpTransport } from "@earendil-works/pi-roam/v1/server";

@@ -1,5 +1,5 @@
 // What other plugins may use of this one, on Pi Roam's server: the chats of the person they act for, views of their own in
-// the app (`View`), and the views MCP servers have for their tools (`McpView`), which are something else (README, "What you
+// the app (`View`), and the views MCP servers have for their tools (`McpView`), which are something else (docs/plugins.md, "What you
 // can rely on"). Another plugin declares them again by name, the objects to the letter. Data only.
 
 import { arr, bool, type Ctx, EpochMs, int, map, method, nul, obj, oneOf, opt, PersonId, Server, SessionId, type Static, str, union, unknown } from "@earendil-works/pi-roam/v1";
@@ -130,7 +130,7 @@ export type View = {
    * Tells page `at.page` now and whenever it is another, until `ctx` ends: then the person has left it, may not read the
    * chat or project any more, or the view was contributed anew. Runs only while the page is open, as its person; `ctx`
    * holds and calls as them. Returned without telling anything: there is no such page, or not for them. A page that never
-   * changes may return after one. What it throws is no page; it is run again later. A page holds what the README names for
+   * changes may return after one. What it throws is no page; it is run again later. A page holds what docs/plugins.md names for
    * version 1; the rest is left out and told once.
    */
   readonly page: (at: ViewAt, tell: (page: object) => void, ctx: Ctx) => Promise<void>;
@@ -165,7 +165,7 @@ export const McpViewOpened = obj({ server: McpServer, tool: map(unknown()), argu
 /**
  * The views in one chat, for a person who may read it, for as long as they may. `views`: the newest 200, the newest first,
  * live. `ask` takes one JSON-RPC request of a view and answers its response: what the app gets, and within the same bounds
- * (README, "Views of MCP servers"). Whoever shows a view asks its person first, and shows its page in a sandbox of its own.
+ * (docs/reference.md, "Views of MCP servers"). Whoever shows a view asks its person first, and shows its page in a sandbox of its own.
  */
 export const McpViews = oppiMobile.remote("mcp-views", {
   version: 1,

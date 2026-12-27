@@ -1,4 +1,4 @@
-// What other plugins add to a thing's page in the app, by its kind (`README.md`, "Add to a thing's page in the app"). A
+// What other plugins add to a thing's page in the app, by its kind (`docs/plugins.md`, "Add to a thing's page in the app"). A
 // component of theirs, which draws what it likes or nothing, and a stylesheet. Both are there only while such a thing shows
 // in the app's page: in a browser, or an app of Roam's own, nobody renders the one or adds the other.
 

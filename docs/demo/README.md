@@ -1,65 +1,19 @@
-# Demo
+# Oppi on Pi Roam, in pictures
 
-## Clips
+The Oppi app 1.3.0 on an iPhone and an iPad mini, with Pi Roam and its plugins. The orchard is made up. [Using Oppi with Pi Roam](../using-pi-roam.md) says what each screen does.
 
-Each clip is one completed action. Mirror clips put the terminal on the left and the iPhone on the right.
+## Projects
 
-[![Dictate on device, see it drawn natively, work in panes, and run other agents in Rex.](oppi-tour.webp)](oppi-tour.mp4)
+![The sidebar with projects inside projects, and the page of the project Orchard](projects.webp)
 
-![Tap the spec link in the reply and the markdown viewer opens.](document.webp)
+## A chat, and what waits for you
 
-![Queue a steer on the phone while the terminal is still running.](mirror-queue.webp)
+![A chat with a chart and a table, the Inbox with two questions, and a question with three pictures to choose from](chat-inbox.webp)
 
-![Answer the terminal's confirm from the phone.](mirror-confirm.webp)
+## Changes, schedules, agents
 
-![Ask for three reviews and the session lists them as working.](subagents-extension.webp)
+![A diff with a comment on a line, the list of schedules, and three saved agents](git-schedules.webp)
 
-## Screenshots
+## A canvas shared with the agent
 
-### Session with file context and fuzzy search
-
-![Session and search](session-combined.webp)
-
-### Session timeline and files
-
-![Timeline and files](timeline-combined.webp)
-
-### Markdown with Mermaid and ANSI terminal output
-
-![Markdown and bash](markdown-bash-combined.webp)
-
-### Edit and file diff
-
-![Diff](diff-combined.webp)
-
-### Ask tool
-
-![Ask](ask-combined.webp)
-
-### Extension UI support
-
-![Extension UI support](extension-ui-support-combined.webp)
-
-### Workspace editor and context inspector
-
-![Workspace and context](workspace-context-combined.webp)
-
-### Git context bar and commit detail
-
-![Context bar and commit](context-commit-combined.webp)
-
-### Model providers with quota windows, and the model picker
-
-![Model providers and model picker](server-combined.webp)
-
-### HTML and markdown rendering
-
-![Rendering](rendering-combined.webp)
-
-### Rex Panes: agents in terminal panes, with live status
-
-![Rex Panes](rex-panes-combined.webp)
-
-### Native charts: a training dashboard
-
-![Training dashboard](charts-combined.webp)
+![On an iPad mini, a chat above and the board the agent drew below](canvas.webp)

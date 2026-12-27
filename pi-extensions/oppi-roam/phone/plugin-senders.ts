@@ -1,4 +1,4 @@
-// Who a plugin's message is from, as the app's card names it (`README.md`, "Name who your plugin's messages are from"). Roam
+// Who a plugin's message is from, as the app's card names it (`docs/plugins.md`, "Name who your plugin's messages are from"). Roam
 // stores the name a plugin signs with, and the model reads it; a plugin may have the phone show another one, which no model
 // gets to read. A chat never waits for it: it is drawn with the stored name, and again once the plugin has said.
 

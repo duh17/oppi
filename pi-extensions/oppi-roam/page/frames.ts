@@ -15,7 +15,7 @@ const FRAMES = `iframe[src*="/x/pi.html-widgets/"]`;
 /** The page shows a frame once it has this mark (`page.css`). */
 const DRESSED = "data-oppi-dressed";
 
-/** The look's names for a widget's own rules. In the README, so they stay. */
+/** The look's names for a widget's own rules. In docs/plugins.md, so they stay. */
 const NAMES = { background: "--app-background", surface: "--app-surface", text: "--app-text", secondaryText: "--app-secondary-text", tint: "--app-tint", onTint: "--app-on-tint", fill: "--app-fill", separator: "--app-separator" } as const;
 
 /**

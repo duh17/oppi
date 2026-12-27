@@ -1,4 +1,4 @@
-// Says what a test tells it, by the contract's names alone, as in the README ("Say what is left of the model limits").
+// Says what a test tells it, by the contract's names alone, as in docs/plugins.md ("Say what is left of the model limits").
 import { allow, arr, constant, defineFacet, deny, int, map, method, obj, plugin, Server, unknown } from "@earendil-works/pi-roam/v1";
 
 const usage = plugin("oppi.usage");

@@ -1,5 +1,7 @@
 # Running the server
 
+> **With an Oppi server.** On Pi Roam: [Oppi for Pi Roam](pi-roam.md).
+
 For the person who operates an Oppi server: configuration, restarts and updates, voice backends, push, the auth module, a reverse proxy, and uninstalling. To install, see [Get started](onboarding.md). 0.61.0 is the server's last planned version, and app 1.3.0 is the last that works with it: [what this means for you](pi-roam.md#i-have-an-oppi-server).
 
 - Config file: `~/.config/oppi/config.json`

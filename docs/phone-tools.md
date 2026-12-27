@@ -58,7 +58,7 @@ Then add it to the client's MCP servers, with the name the iPhone should show fo
 {"mcpServers": {"oppi-phone": {"command": "oppi", "args": ["mcp", "phone", "--client", "Pi Roam"]}}}
 ```
 
-In Pi Roam you don't need this: the [Oppi plugin](../pi-extensions/oppi-roam/README.md#your-phone-for-agents) has a tool of its own that asks your phone, without an Oppi server. The iPhone shows its calls as a local MCP client's too.
+In Pi Roam you don't need this: the [Oppi plugin](../pi-extensions/oppi-roam/docs/reference.md#your-phone-for-agents) has a tool of its own that asks your phone, without an Oppi server. The iPhone shows its calls as a local MCP client's too.
 
 The label can also come from the `OPPI_MCP_CLIENT` environment variable. The client calls the tools by their own names (`calendar_events` and so on).
 
