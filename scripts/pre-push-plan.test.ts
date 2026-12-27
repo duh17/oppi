@@ -135,6 +135,7 @@ describe("pre-push gate planning", () => {
     ["an extension that is no Roam plugin", ["pi-extensions/garden-shed/index.ts"], []],
     ["text for people alone", ["pi-extensions/garden/README.md", "pi-extensions/garden/CHANGELOG.md", "pi-extensions/garden/LICENSE"], []],
     ["a README beside code", ["pi-extensions/garden/README.md", "pi-extensions/garden/web.tsx"], ["garden"]],
+    ["what every plugin's tests load first", ["pi-extensions/no-watch.mts"], plugins],
     ["shared server code", ["server/src/shared/push/hpke.ts"], plugins],
     ["file formats the build bakes in", ["protocol/formats.json"], plugins],
     ["the server's version and packages", ["server/package-lock.json"], plugins],

@@ -33,6 +33,7 @@ import { AgentsFilesLists, served, SkillsLists, TemplatesLists } from "../phone/
 import { placesNow } from "../phone/places.ts";
 import { plain } from "../phone/rows.ts";
 import { inEffect, reachOf, settingsScreen, stateOf, textContent, textPage, type Texts } from "../phone/project-settings.ts";
+import { watchReally } from "../../no-watch.mts";
 import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
 
 const CODING = "pi.tools.coding";
@@ -93,6 +94,8 @@ async function firstOf(who: PagePerson, name: string, over: Partial<Texts>): Pro
 
 before(async () => {
   pi = await roam("recipes", "plants", "hives");
+  // A skill written while its page is open shows there by itself.
+  watchReally(pi.server.home);
   ann = await owner(pi.server, context);
   folder = realpathSync(mkdtempSync(join(tmpdir(), "oppi-orchard-")));
   const glass = join(folder, "glass");

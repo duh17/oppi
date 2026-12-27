@@ -50,8 +50,8 @@
 
 The `roam-plugins` lane (`scripts/roam-plugins.ts`; its header has the variables) runs `npm run check` of each touched Pi Roam plugin: a folder of `pi-extensions/` with a `plugin.json` and a peer dependency on `@earendil-works/pi-roam`.
 
-- **Touched:** a file in its folder. The shared server code, protocol and server packages touch every plugin. Markdown and `LICENSE` alone touch none. A plugin whose tests load another (`oppi-schedule` loads `oppi-roam`) is not touched by it.
-- **How:** one after another in the `server-full` slot, on Pi Roam's own Node, page tests in Google Chrome.
+- **Touched:** a file in its folder. `no-watch.mts`, shared server code, protocol and server packages touch every plugin. Markdown and `LICENSE` alone touch none. A plugin whose tests load another (`oppi-schedule` loads `oppi-roam`) is not touched by it.
+- **How:** one after another in the `server-full` slot, on Pi Roam's own Node, page tests in Google Chrome, `fs.watch` silent (`pi-extensions/no-watch.mts`).
 - **Red:** a failed check, one that has tests and ran none, or one not over after 15 minutes; then it names the test files still running and ends every process the check started.
 - **`NOT RUN`:** no such Node, a failed `npm install`, no Chrome. The gate passes, says so at its end, does not cache it, and the queue records it. No later run makes up for it.
 

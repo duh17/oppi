@@ -736,12 +736,15 @@ it("takes the tools away by the setting, and gives them back", async () => {
   const file = join(pi.server.dataDir, "oppi.mobile.json");
   const looks = callAnswer("codemode", { code: 'return await api("oppi__question")' });
   const has = async () => !(await hears(await working(looks, "Looked."), /oppi__question/)).includes("no namespace or tool");
+  const { config } = (await pi.server.host.registry(ServerRuntime, context)).value;
   assert.equal(await has(), true);
   writeFileSync(file, JSON.stringify({ questions: false }), { mode: 0o600 });
   try {
+    await config.check(context);
     await wait("no tools", async () => ((await has()) ? undefined : true));
   } finally {
     rmSync(file);
+    await config.check(context);
   }
   await wait("the tools", async () => (await has()) || undefined);
 });

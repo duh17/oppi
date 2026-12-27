@@ -42,7 +42,7 @@ let page: Awaited<ReturnType<typeof signIn>> | undefined;
 /** Starts the Pi in the foreground, at any port, and signs in by the owner's link it prints. */
 async function start() {
   const main = realpathSync(join(ROOT, "node_modules/@earendil-works/pi-roam/dist/pi-roam.js"));
-  roam = spawn(process.execPath, [main, "server", "--dir", data, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: join(dir, "home") } });
+  roam = spawn(process.execPath, [main, "server", "--dir", data, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, HOME: join(dir, "home"), NODE_OPTIONS: process.env.NODE_OPTIONS } });
   let said = "";
   for (const stream of [roam.stdout!, roam.stderr!]) stream.on("data", (chunk) => (said += chunk));
   page = await signIn(await eventually("the owner's link", () => (roam!.exitCode === null ? /http:\S+#\S+/.exec(said)?.[0] : assert.fail(said))));

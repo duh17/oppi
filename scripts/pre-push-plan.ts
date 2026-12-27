@@ -176,10 +176,10 @@ export function roamPlugins(root = join(import.meta.dir, "..")): string[] {
   }).sort();
 }
 
-// What the plugins' builds and tests read outside pi-extensions/: the shared server code they bundle (it imports nothing
-// of server/src outside itself: architecture-layer-rules.mjs), the file formats and push vectors, and the server's version
-// and packages. Any of it touches every plugin, whether or not that one bundles it today.
-const ROAM_PLUGIN_INPUT = /^(?:server\/src\/shared\/|protocol\/|server\/package(?:-lock)?\.json$)/;
+// What the plugins' builds and tests read outside their folders: what their tests load first, the shared server code
+// they bundle (it imports nothing of server/src outside itself: architecture-layer-rules.mjs), the file formats and push
+// vectors, and the server's version and packages. Any of it touches every plugin, whether or not that one bundles it today.
+const ROAM_PLUGIN_INPUT = /^(?:pi-extensions\/no-watch\.mts$|server\/src\/shared\/|protocol\/|server\/package(?:-lock)?\.json$)/;
 
 /** Those of `plugins` that `path` touches. Text for people (Markdown, a license) is no input of a check. */
 function touchedRoamPlugins(path: string, plugins: readonly string[]): readonly string[] {
