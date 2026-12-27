@@ -5,6 +5,7 @@ protocol WorkspaceFileIndexFetching: Sendable {
     func fetchFileIndex(
         workspaceId: String,
         worktreeId: String?,
+        sessionId: String?,
         holding: FileVersion?
     ) async throws -> VersionedRead<FileIndexResponse>
 }
@@ -68,6 +69,9 @@ final class FileIndexStore {
     /// The optional worktree ID this store is tracking.
     private(set) var worktreeId: String?
 
+    /// The optional chat session this store is tracking.
+    private(set) var sessionId: String?
+
     private var loadTask: Task<Void, Never>?
     private var dirty = false
     /// The version of `paths` as the server last named it.
@@ -85,10 +89,14 @@ final class FileIndexStore {
     func ensureLoaded(
         workspaceId: String,
         worktreeId: String? = nil,
+        sessionId: String? = nil,
         apiClient: any WorkspaceFileIndexFetching
     ) {
         let normalizedWorktreeId = normalizeWorktreeId(worktreeId)
-        let sameIndex = self.workspaceId == workspaceId && self.worktreeId == normalizedWorktreeId
+        let normalizedSessionId = normalizeWorktreeId(sessionId)
+        let sameIndex = self.workspaceId == workspaceId
+            && self.worktreeId == normalizedWorktreeId
+            && self.sessionId == normalizedSessionId
         if sameIndex, isLoading || isRevalidating, !dirty {
             return
         }
@@ -101,7 +109,13 @@ final class FileIndexStore {
         }
         self.workspaceId = workspaceId
         self.worktreeId = normalizedWorktreeId
-        load(workspaceId: workspaceId, worktreeId: normalizedWorktreeId, apiClient: apiClient)
+        self.sessionId = normalizedSessionId
+        load(
+            workspaceId: workspaceId,
+            worktreeId: normalizedWorktreeId,
+            sessionId: normalizedSessionId,
+            apiClient: apiClient
+        )
     }
 
     /// Mark the index as dirty. Next `ensureLoaded` call will re-fetch.
@@ -132,11 +146,12 @@ final class FileIndexStore {
     private func load(
         workspaceId: String,
         worktreeId: String?,
+        sessionId: String?,
         apiClient: any WorkspaceFileIndexFetching
     ) {
         loadTask?.cancel()
         dirty = false
-        let key = cacheKey(workspaceId: workspaceId, worktreeId: worktreeId)
+        let key = cacheKey(workspaceId: workspaceId, worktreeId: worktreeId, sessionId: sessionId)
 
         // Show disk-cached index immediately while fetching fresh
         if paths == nil {
@@ -146,7 +161,10 @@ final class FileIndexStore {
                     let index = await Task.detached(priority: .userInitiated) {
                         FileSuggestionIndex(paths: cached)
                     }.value
-                    if self.workspaceId == workspaceId, self.worktreeId == worktreeId, self.paths == nil {
+                    if self.workspaceId == workspaceId,
+                       self.worktreeId == worktreeId,
+                       self.sessionId == sessionId,
+                       self.paths == nil {
                         self.applyPaths(cached, index: index)
                         self.isLoading = false
                         self.environment.logDebug("File index loaded from cache: \(cached.count) paths")
@@ -166,12 +184,14 @@ final class FileIndexStore {
                 let read = try await apiClient.fetchFileIndex(
                     workspaceId: workspaceId,
                     worktreeId: worktreeId,
+                    sessionId: sessionId,
                     holding: held
                 )
                 guard let self,
                       !Task.isCancelled,
                       self.workspaceId == workspaceId,
-                      self.worktreeId == worktreeId
+                      self.worktreeId == worktreeId,
+                      self.sessionId == sessionId
                 else { return }
                 guard case .modified(let response, let version) = read else {
                     self.isLoading = false
@@ -183,7 +203,8 @@ final class FileIndexStore {
                 }.value
                 guard !Task.isCancelled,
                       self.workspaceId == workspaceId,
-                      self.worktreeId == worktreeId
+                      self.worktreeId == worktreeId,
+                      self.sessionId == sessionId
                 else { return }
                 self.applyPaths(response.paths, index: index)
                 self.isLoading = false
@@ -194,7 +215,8 @@ final class FileIndexStore {
                 guard let self,
                       !Task.isCancelled,
                       self.workspaceId == workspaceId,
-                      self.worktreeId == worktreeId
+                      self.worktreeId == worktreeId,
+                      self.sessionId == sessionId
                 else { return }
                 if self.paths == nil {
                     self.applyPaths([], index: FileSuggestionIndex(paths: []))
@@ -217,8 +239,10 @@ final class FileIndexStore {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func cacheKey(workspaceId: String, worktreeId: String?) -> String {
-        guard let worktreeId else { return workspaceId }
-        return "\(workspaceId):\(worktreeId)"
+    private func cacheKey(workspaceId: String, worktreeId: String?, sessionId: String?) -> String {
+        var key = workspaceId
+        if let worktreeId { key += ":\(worktreeId)" }
+        if let sessionId { key += ":session:\(sessionId)" }
+        return key
     }
 }

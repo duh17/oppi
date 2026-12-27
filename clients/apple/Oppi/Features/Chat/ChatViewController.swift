@@ -114,12 +114,16 @@ final class ChatScreenModel {
 final class ChatViewController: UIViewController {
     /// A command the composer runs itself instead of sending it as a prompt.
     enum LocalSlashCommand: Equatable {
-        case compact, reload, share, reviewComments
+        case compact(customInstructions: String?)
+        case reload, share, reviewComments
 
         /// Only `/compact` reaches the session's model provider (the model summarizes the
         /// conversation). Reloading resources, sharing a session, and the review-comments
         /// note send nothing to a model, so they need no AI sharing consent.
-        var reachesModelProvider: Bool { self == .compact }
+        var reachesModelProvider: Bool {
+            if case .compact = self { return true }
+            return false
+        }
     }
 
     let sessionId: String

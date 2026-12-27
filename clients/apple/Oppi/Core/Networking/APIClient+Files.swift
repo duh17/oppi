@@ -224,11 +224,13 @@ extension APIClient {
     func fetchFileIndex(
         workspaceId: String,
         worktreeId: String? = nil,
+        sessionId: String? = nil,
         holding held: FileVersion? = nil
     ) async throws -> VersionedRead<FileIndexResponse> {
+        let sessionItems = sessionId.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "sessionId", value: $0)] } ?? []
         let url = try makeURL(
             pathSegments: ["workspaces", workspaceId, "paths"],
-            queryItems: workspaceWorktreeQueryItems(worktreeId)
+            queryItems: workspaceWorktreeQueryItems(worktreeId) + sessionItems
         )
         return try await versionedRead(url, holding: held) { try JSONDecoder().decode(FileIndexResponse.self, from: $0) }
     }

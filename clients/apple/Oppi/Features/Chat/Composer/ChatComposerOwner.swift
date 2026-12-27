@@ -13,6 +13,8 @@ protocol ChatComposerSource: AnyObject {
     var composerContent: ComposerBarContent { get }
     var composerDraftStore: ComposerDraftStore? { get }
     var composerMediaImportGate: ComposerMediaImportGate? { get }
+    /// A picked file stays `@path` words rather than a pill (outside message mode).
+    var composerFilePicksAsWords: Bool { get }
 
     func composerSetText(_ text: String)
     func composerSetTextBeforeRecording(_ value: String?)
@@ -55,6 +57,7 @@ protocol ChatComposerSource: AnyObject {
 
 extension ChatComposerSource {
     var composerAskAutoAdvanceController: AskInlineAutoAdvanceController? { nil }
+    var composerFilePicksAsWords: Bool { false }
     func composerInputFocusDidChange(_ focused: Bool) {}
     func composerAskCollapsedDidChange(_ collapsed: Bool) {}
     func composerAskDraftDidChange(_ draft: AskDraft?, for requestID: String) {}
@@ -578,7 +581,8 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             getText: textAccess.get,
             setText: textAccess.set,
             getPointers: pointersAccess.get,
-            setPointers: pointersAccess.set
+            setPointers: pointersAccess.set,
+            insertsWords: source?.composerFilePicksAsWords == true
         )
     }
 

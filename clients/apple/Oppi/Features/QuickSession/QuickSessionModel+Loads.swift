@@ -256,7 +256,8 @@ extension QuickSessionModel {
               // An index loaded before the workspace locked stays unused.
               !ScopedLockService.shared.isLocked(.workspace(serverId: serverId, workspaceId: workspaceId)),
               connection.fileIndexStore.workspaceId == workspaceId,
-              connection.fileIndexStore.worktreeId == key.worktreeId else {
+              connection.fileIndexStore.worktreeId == key.worktreeId,
+              connection.fileIndexStore.sessionId == nil else {
             connection.clearFileSuggestions()
             return
         }

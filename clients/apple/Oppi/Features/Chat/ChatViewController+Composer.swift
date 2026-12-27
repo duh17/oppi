@@ -48,10 +48,27 @@ extension ChatViewController {
 
     static func localSlashCommand(for text: String) -> LocalSlashCommand? {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let compact = compactSlashCommand(in: normalized) {
+            return compact
+        }
         let commands: [(String, LocalSlashCommand)] = [
-            ("/compact", .compact), ("/reload", .reload), ("/share", .share), ("/review-comments", .reviewComments),
+            ("/reload", .reload), ("/share", .share), ("/review-comments", .reviewComments),
         ]
         return commands.first { normalized.caseInsensitiveCompare($0.0) == .orderedSame }?.1
+    }
+
+    /// `/compact` alone, or `/compact <instructions>`: the rest of the first word must be
+    /// whitespace or the end, so `/compaction` and `/compact` mid-text stay messages.
+    private static func compactSlashCommand(in normalized: String) -> LocalSlashCommand? {
+        let name = "/compact"
+        guard normalized.count >= name.count,
+              String(normalized.prefix(name.count)).caseInsensitiveCompare(name) == .orderedSame else {
+            return nil
+        }
+        let rest = normalized.dropFirst(name.count)
+        guard rest.isEmpty || rest.first?.isWhitespace == true else { return nil }
+        let instructions = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .compact(customInstructions: instructions.isEmpty ? nil : instructions)
     }
 
     /// The server's commands, and the built-in `/compact` while the host compacts (`hostCompacts`).
@@ -1274,11 +1291,12 @@ extension ChatViewController {
 
         let rawTrimmedInput = composerDraftController.text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch Self.localSlashCommand(for: rawTrimmedInput) {
-        case .compact:
+        case .compact(let customInstructions):
             guard hostRuns("compact", typed: "/compact") else { return }
             guard let submission = beginComposerSubmission(draftClearance: draftClearance) else { return }
             model.composerTextBeforeRecording = nil
             actionHandler.compact(
+                customInstructions: customInstructions,
                 connection: connection,
                 reducer: reducer,
                 sessionId: sessionId,

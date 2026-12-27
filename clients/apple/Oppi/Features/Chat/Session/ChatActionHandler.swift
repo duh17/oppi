@@ -499,6 +499,7 @@ final class ChatActionHandler {
     }
 
     func compact(
+        customInstructions: String? = nil,
         connection: ServerConnection,
         reducer: TimelineReducer,
         sessionId: String,
@@ -509,7 +510,7 @@ final class ChatActionHandler {
             // Show immediate "Compacting context..." indicator before the server responds.
             reducer.process(.compactionStart(sessionId: sessionId, reason: "manual"))
             do {
-                try await connection.compact()
+                try await connection.compact(instructions: customInstructions)
                 onSendSucceeded?()
                 try? await connection.requestState()
             } catch {

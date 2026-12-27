@@ -482,6 +482,7 @@ extension ChatViewController: ChatComposerSource {
     var composerMediaImportGate: ComposerMediaImportGate? { composerDraftController.mediaImportGate }
 
     func composerSetText(_ text: String) { setComposerText(text) }
+    var composerFilePicksAsWords: Bool { composerDraftController.mode != .message }
     func composerSetTextBeforeRecording(_ value: String?) { model.composerTextBeforeRecording = value }
     func composerSetPendingAttachments(_ value: [PendingAttachment]) { setComposerPendingAttachments(value) }
     func composerSetPendingRepoPointers(_ value: [PendingFileReference]) {
@@ -571,6 +572,7 @@ extension ChatViewController: ChatComposerSource {
             textBeforeRecording: model.composerTextBeforeRecording,
             pendingAttachments: composerVisibleAttachments,
             pendingRepoPointers: composerDraftController.repoPointers,
+            filePicksAsWords: composerDraftController.mode != .message,
             isBusy: sessionManager.isBusy,
             busyStreamingBehavior: model.busyStreamingBehavior,
             busyWords: busySendWords,

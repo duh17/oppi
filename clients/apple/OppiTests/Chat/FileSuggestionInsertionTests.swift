@@ -311,6 +311,76 @@ struct FileSuggestionInsertionTests {
         })
     }
 
+
+    // MARK: - ComposerShared.insertFileSuggestion
+
+    @Test func insertFileSuggestionOutsideMessageModeReplacesAtTokenWithPathWords() {
+        var text = "look at @Gui"
+        var pointers: [PendingFileReference] = []
+
+        ComposerShared.insertFileSuggestion(
+            FileSuggestion(path: "Docs/Guide.md", isDirectory: false),
+            getText: { text },
+            setText: { text = $0 },
+            getPointers: { pointers },
+            setPointers: { pointers = $0 },
+            insertsWords: true
+        )
+
+        #expect(text == "look at @Docs/Guide.md ")
+        #expect(pointers.isEmpty)
+    }
+
+    @Test func insertFileSuggestionOutsideMessageModeWritesPathAtEmptyField() {
+        var text = ""
+        var pointers: [PendingFileReference] = []
+
+        ComposerShared.insertFileSuggestion(
+            FileSuggestion(path: "Docs/Guide.md", isDirectory: false),
+            getText: { text },
+            setText: { text = $0 },
+            getPointers: { pointers },
+            setPointers: { pointers = $0 },
+            insertsWords: true
+        )
+
+        #expect(text == "@Docs/Guide.md ")
+        #expect(pointers.isEmpty)
+    }
+
+    @Test func insertFileSuggestionOutsideMessageModeKeepsDirectoryAsWords() {
+        var text = "see @sr"
+        var pointers: [PendingFileReference] = []
+
+        ComposerShared.insertFileSuggestion(
+            FileSuggestion(path: "src/", isDirectory: true),
+            getText: { text },
+            setText: { text = $0 },
+            getPointers: { pointers },
+            setPointers: { pointers = $0 },
+            insertsWords: true
+        )
+
+        #expect(text == "see @src/ ")
+        #expect(pointers.isEmpty)
+    }
+
+    @Test func insertFileSuggestionInMessageModeStillAddsPill() {
+        var text = "look at @Gui"
+        var pointers: [PendingFileReference] = []
+
+        ComposerShared.insertFileSuggestion(
+            FileSuggestion(path: "Docs/Guide.md", isDirectory: false),
+            getText: { text },
+            setText: { text = $0 },
+            getPointers: { pointers },
+            setPointers: { pointers = $0 }
+        )
+
+        #expect(text == "look at ")
+        #expect(pointers.map(\.path) == ["Docs/Guide.md"])
+    }
+
     @Test func invalidateMarksIndexDirty() async {
         let (conn, _) = await makeTestConnection()
         conn.fileIndexStore.setPathsForTesting(["README.md"])

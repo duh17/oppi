@@ -81,6 +81,31 @@ struct ChatActionHandlerTests {
         #expect(!failed)
     }
 
+    @Test func compactSendsCustomInstructions() async {
+        let handler = ChatActionHandler()
+        let reducer = TimelineReducer()
+        let connection = ServerConnection()
+        var sent: [ClientMessage] = []
+        connection._sendMessageForTesting = { sent.append($0) }
+        var succeeded = false
+
+        handler.compact(
+            customInstructions: "keep recent work",
+            connection: connection,
+            reducer: reducer,
+            sessionId: "s1",
+            onSendSucceeded: { succeeded = true }
+        )
+
+        #expect(await waitForTestCondition { await MainActor.run { succeeded } })
+        guard let compact = sent.first(where: { if case .compact = $0 { true } else { false } }),
+              case .compact(let instructions, _) = compact else {
+            Issue.record("Expected compact client message, got \(sent)")
+            return
+        }
+        #expect(instructions == "keep recent work")
+    }
+
     @Test func compactReportsDispatchFailureForDraftRestoration() async {
         enum ExpectedError: Error {
             case failed

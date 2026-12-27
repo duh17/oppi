@@ -572,7 +572,7 @@ extension ChatViewController {
         if let wsId = session?.workspaceId, let api = connection.apiClient {
             loadGitStatus()
             // Pre-load file index for @file fuzzy search
-            connection.fileIndexStore.ensureLoaded(workspaceId: wsId, apiClient: api)
+            connection.fileIndexStore.ensureLoaded(workspaceId: wsId, sessionId: sessionId, apiClient: api)
         }
     }
 

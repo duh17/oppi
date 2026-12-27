@@ -1,0 +1,1 @@
+- **Client:** A file picked with @ in an Ask answer or review comment now stays as its `@path` in the text you send instead of disappearing as a pill.

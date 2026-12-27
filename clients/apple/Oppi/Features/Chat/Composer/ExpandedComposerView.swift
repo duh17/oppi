@@ -11,6 +11,8 @@ struct ExpandedComposerLiveState {
     var textBeforeRecording: String?
     var pendingAttachments: [PendingAttachment] = []
     var pendingRepoPointers: [PendingFileReference] = []
+    /// A picked file stays `@path` words rather than a pill (outside message mode).
+    var filePicksAsWords = false
     var isBusy = false
     var busyStreamingBehavior: StreamingBehavior = .followUp
     /// What this chat's server calls the busy send modes.
@@ -317,7 +319,8 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 getText: { self.live.text },
                 setText: { self.setComposerText($0) },
                 getPointers: { self.live.pendingRepoPointers },
-                setPointers: { self.setPointers($0) }
+                setPointers: { self.setPointers($0) },
+                insertsWords: self.live.filePicksAsWords
             )
         }
         suggestionStack.axis = .vertical

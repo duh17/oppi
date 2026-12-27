@@ -38,7 +38,16 @@ final class ChatComposerDraftController {
 
     var repoPointers: [PendingFileReference] {
         didSet {
-            guard !isApplyingVisiblePayload, mode == .message else { return }
+            guard !isApplyingVisiblePayload else { return }
+            guard mode == .message else {
+                guard !repoPointers.isEmpty else { return }
+                let pointers = repoPointers
+                isApplyingVisiblePayload = true
+                repoPointers = []
+                isApplyingVisiblePayload = false
+                appendPointersAsWords(pointers)
+                return
+            }
             messagePayload.repoPointers = repoPointers.map(\.composerDraftPointer)
             persistMessagePayload()
         }
@@ -706,6 +715,22 @@ final class ChatComposerDraftController {
                 store?.deleteImportedAttachmentFile(url)
             }
         }
+    }
+
+    /// A pill added outside message mode has no pill bar to live in: keep it as
+    /// `@path ` words in the field that carries the answer or comment.
+    private func appendPointersAsWords(_ pointers: [PendingFileReference]) {
+        guard !pointers.isEmpty else { return }
+        var next = text
+        for pointer in pointers {
+            let mention = "@\(pointer.path) "
+            if next.isEmpty || next.last?.isWhitespace == true {
+                next += mention
+            } else {
+                next += " " + mention
+            }
+        }
+        text = next
     }
 
     private func applyVisiblePayload(_ payload: ComposerDraftPayload) {

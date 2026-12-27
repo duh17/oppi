@@ -45,6 +45,22 @@ struct ChatViewLifecycleTests {
         connection.disconnectStream()
     }
 
+    @Test func chatLoadsFileIndexForItsSession() async {
+        let sessionId = "chat-files-\(UUID().uuidString)"
+        let (connection, _) = await makeTestConnection(sessionId: sessionId)
+        connection.sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: "w1", status: .ready))
+
+        let host = makeHost(connection: connection, sessionId: sessionId)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            connection.fileIndexStore.sessionId == sessionId
+                && connection.fileIndexStore.workspaceId == "w1"
+        })
+        host.teardown()
+        connection.disconnectSession()
+        connection.disconnectStream()
+    }
+
     @Test func stoppedSessionBecomingBusyReconnectsFocusedStream() async {
         let sessionId = "parent-\(UUID().uuidString)"
         let workspaceId = "w1"

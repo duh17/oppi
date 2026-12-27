@@ -586,9 +586,22 @@ enum ComposerShared {
         getText: @escaping () -> String,
         setText: @escaping (String) -> Void,
         getPointers: @escaping () -> [PendingFileReference],
-        setPointers: @escaping ([PendingFileReference]) -> Void
+        setPointers: @escaping ([PendingFileReference]) -> Void,
+        insertsWords: Bool = false
     ) {
         var text = getText()
+        let mention = "@\(suggestion.path) "
+        if insertsWords {
+            if let tokenRange = ComposerAutocomplete.activeAtTokenRange(in: text) {
+                text.replaceSubrange(tokenRange, with: mention)
+            } else if text.isEmpty || text.last?.isWhitespace == true {
+                text += mention
+            } else {
+                text += " " + mention
+            }
+            setText(text)
+            return
+        }
         if let tokenRange = ComposerAutocomplete.activeAtTokenRange(in: text) {
             text.replaceSubrange(tokenRange, with: "")
             setText(text)

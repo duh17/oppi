@@ -1601,6 +1601,28 @@ struct APIClientTests {
         #expect(step == 3)
     }
 
+    @Test func fileIndexSendsSessionIdWhenProvidedAndOmitsItWhenNil() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+        var queries: [[String: String]] = []
+
+        MockURLProtocol.handler = { request in
+            let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+            let items = components?.queryItems ?? []
+            queries.append(Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") }))
+            return self.mockResponse(json: "{\"paths\":[],\"truncated\":false}")
+        }
+
+        _ = try await client.fetchFileIndex(workspaceId: "w1", worktreeId: "wt_feature", sessionId: "session-a")
+        _ = try await client.fetchFileIndex(workspaceId: "w1")
+
+        #expect(queries.count == 2)
+        #expect(queries[0]["worktreeId"] == "wt_feature")
+        #expect(queries[0]["sessionId"] == "session-a")
+        #expect(queries[1]["worktreeId"] == nil)
+        #expect(queries[1]["sessionId"] == nil)
+    }
+
     @Test func workspaceMediaSourceUsesEncodedPathSegmentsAndBearerAuth() async throws {
         let client = makeClient()
         let source = try await client.makeWorkspaceMediaSource(

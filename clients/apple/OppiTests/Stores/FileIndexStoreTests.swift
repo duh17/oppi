@@ -8,6 +8,7 @@ private actor FileIndexFetcherStub: WorkspaceFileIndexFetching {
     var paths: [String]
     private(set) var requestedWorkspaceIds: [String] = []
     private(set) var requestedWorktreeIds: [String?] = []
+    private(set) var requestedSessionIds: [String?] = []
     private(set) var heldVersions: [FileVersion?] = []
 
     init(paths: [String]) {
@@ -19,10 +20,12 @@ private actor FileIndexFetcherStub: WorkspaceFileIndexFetching {
     func fetchFileIndex(
         workspaceId: String,
         worktreeId: String?,
+        sessionId: String?,
         holding held: FileVersion?
     ) async throws -> VersionedRead<FileIndexResponse> {
         requestedWorkspaceIds.append(workspaceId)
         requestedWorktreeIds.append(worktreeId)
+        requestedSessionIds.append(sessionId)
         heldVersions.append(held)
         let version = FileVersion(location: "paths:\(workspaceId)", etag: paths.joined(separator: "|"))
         if held == version { return .notModified(version) }
@@ -89,6 +92,37 @@ struct FileIndexStoreTests {
         #expect(await fetcher.requestedWorkspaceIds == ["ws-1"])
         #expect(await fetcher.requestedWorktreeIds == ["wt-feature"])
         #expect(cache.values.map(\.workspaceId) == ["ws-1:wt-feature"])
+    }
+
+    @Test func ensureLoadedPassesSessionIdAndCachesSeparately() async {
+        let fetcher = FileIndexFetcherStub(paths: ["Chat.swift"])
+        let cache = FileIndexCacheRecorder()
+        let store = FileIndexStore(environment: FileIndexStoreEnvironment(
+            cacheFileIndex: { paths, workspaceId in
+                cache.append(paths: paths, workspaceId: workspaceId)
+            }
+        ))
+
+        store.ensureLoaded(workspaceId: "ws-1", sessionId: "session-a", apiClient: fetcher)
+
+        #expect(await waitForMainActorCondition {
+            store.paths == ["Chat.swift"] && !store.isLoading
+        })
+        #expect(await fetcher.requestedSessionIds == ["session-a"])
+        #expect(store.sessionId == "session-a")
+        #expect(cache.values.map(\.workspaceId) == ["ws-1:session:session-a"])
+
+        store.ensureLoaded(workspaceId: "ws-1", sessionId: "session-b", apiClient: fetcher)
+
+        var sessions: [String?] = []
+        for _ in 0..<100 {
+            sessions = await fetcher.requestedSessionIds
+            if sessions == ["session-a", "session-b"], !store.isLoading { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(sessions == ["session-a", "session-b"])
+        #expect(store.sessionId == "session-b")
+        #expect(cache.values.map(\.workspaceId) == ["ws-1:session:session-a", "ws-1:session:session-b"])
     }
 
     @Test func cachedPathsDisplayBeforeNetworkFetchCompletes() async {

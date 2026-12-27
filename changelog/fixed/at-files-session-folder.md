@@ -1,0 +1,1 @@
+- **Client:** The @ file list in a chat now asks for that chat's session and caches it per chat, so a chat working in another folder can list its own files.

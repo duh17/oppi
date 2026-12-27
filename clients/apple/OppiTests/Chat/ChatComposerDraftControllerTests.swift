@@ -35,10 +35,44 @@ struct ChatComposerDraftControllerTests {
     }
 
     @Test func exactCompactSlashCommandUsesTheLocalCompactAction() {
-        #expect(ChatViewController.localSlashCommand(for: "/compact") == .compact)
-        #expect(ChatViewController.localSlashCommand(for: "  /COMPACT\n") == .compact)
-        #expect(ChatViewController.localSlashCommand(for: "/compact keep recent work") == nil)
+        #expect(ChatViewController.localSlashCommand(for: "/compact") == .compact(customInstructions: nil))
+        #expect(ChatViewController.localSlashCommand(for: "  /COMPACT\n") == .compact(customInstructions: nil))
+        #expect(ChatViewController.localSlashCommand(for: "/compact keep recent work") == .compact(customInstructions: "keep recent work"))
+        #expect(ChatViewController.localSlashCommand(for: "  /COMPACT  keep recent work \n") == .compact(customInstructions: "keep recent work"))
+        #expect(ChatViewController.localSlashCommand(for: "/compaction") == nil)
+        #expect(ChatViewController.localSlashCommand(for: "/compactx") == nil)
         #expect(ChatViewController.localSlashCommand(for: "please /compact") == nil)
+    }
+
+    @Test func filePickedInNonMessageModeBecomesWordsNotAPill() {
+        let controller = ChatComposerDraftController()
+        controller.setMode(.ask)
+        controller.text = "see "
+        controller.repoPointers = [
+            PendingFileReference(path: "Sources/App.swift", isDirectory: false),
+        ]
+
+        #expect(controller.repoPointers.isEmpty)
+        #expect(controller.text == "see @Sources/App.swift ")
+    }
+
+    @Test func messagePillSurvivesAskAndReviewCommentModes() {
+        let controller = ChatComposerDraftController(
+            initialText: "fix",
+            initialRepoPointers: [
+                PendingFileReference(path: "Sources/App.swift", isDirectory: false),
+            ]
+        )
+        controller.setMode(.ask)
+        #expect(controller.repoPointers.isEmpty)
+        controller.text = "yes"
+
+        controller.setMode(.reviewComment)
+        controller.text = "comment"
+
+        controller.setMode(.message)
+        #expect(controller.text == "fix")
+        #expect(controller.repoPointers.map(\.path) == ["Sources/App.swift"])
     }
 
     @Test func endingReviewModeReturnsToPendingAskBeforeMessageMode() {
