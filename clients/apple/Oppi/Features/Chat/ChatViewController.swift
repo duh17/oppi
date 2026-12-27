@@ -137,8 +137,13 @@ final class ChatViewController: UIViewController {
     /// Presenter-local values: this chat's server, its API client, and the
     /// navigation it reports to (the chat commit viewer has its own, so its
     /// chat cannot take the app's pending quick-session message).
+    ///
+    /// A restored chat is built while its server is still connecting, before
+    /// the connection has a client: read the connection's current client
+    /// rather than keeping the nil the chat was made with.
     let connection: ServerConnection
-    let apiClient: APIClient?
+    private let apiClientOverride: APIClient?
+    var apiClient: APIClient? { apiClientOverride ?? connection.apiClient }
     let appNavigation: SceneNavigation
 
     let sessionManager: ChatSessionManager
@@ -247,7 +252,7 @@ final class ChatViewController: UIViewController {
         sessionId: String,
         connection: ServerConnection,
         navigation: SceneNavigation,
-        apiClient: APIClient?? = nil,
+        apiClient: APIClient? = nil,
         serverIdHint: String? = nil,
         workspaceIdHint: String? = nil,
         routeScope: SessionRouteScope? = nil,
@@ -259,7 +264,7 @@ final class ChatViewController: UIViewController {
         self.sessionId = sessionId
         self.voiceInputManager = voiceInputManager
         self.connection = connection
-        self.apiClient = apiClient ?? connection.apiClient
+        self.apiClientOverride = apiClient
         self.appNavigation = navigation
         self.serverIdHint = serverIdHint
         self.workspaceIdHint = workspaceIdHint

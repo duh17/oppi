@@ -11,14 +11,12 @@ struct ChatFilePanelInputs {
     /// Where a selected-text comment from a file opened here goes.
     let reviewCommentSelectionScope: ReviewCommentSelectionScope?
     let connection: ServerConnection
-    let apiClient: APIClient?
     let fileIndexStore: FileIndexStore
     let navigation: SceneNavigation
 
     var browserServices: FileBrowserServices {
         FileBrowserServices(
             connection: connection,
-            apiClient: apiClient,
             fileIndexStore: fileIndexStore,
             navigation: navigation,
             reviewCommentSelectionScope: reviewCommentSelectionScope

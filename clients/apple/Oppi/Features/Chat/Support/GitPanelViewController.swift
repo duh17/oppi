@@ -37,7 +37,6 @@ final class GitPanelViewController: UIViewController {
         context: @escaping () -> WorkspaceContextBarView.Context?,
         options: WorkspaceContextBarView.Options,
         connection: ServerConnection,
-        apiClient: APIClient?,
         navigation: SceneNavigation,
         lockTarget: ScopedLockTarget? = nil,
         onClose: @escaping () -> Void
@@ -51,7 +50,6 @@ final class GitPanelViewController: UIViewController {
             context: (locked ? nil : context()) ?? WorkspaceContextBarView.Context(),
             options: options,
             connection: connection,
-            apiClient: apiClient,
             navigation: navigation
         )
         self.connection = connection

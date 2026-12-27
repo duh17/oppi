@@ -1,0 +1,1 @@
+- **Client:** Files in a chat restored when Oppi starts now loads once the server connects, and Retry works instead of saying "Not connected" for ever.

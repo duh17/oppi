@@ -123,7 +123,6 @@ extension ChatViewController {
         let current = session?.model
         let agentId = session?.launch?.agentId
         let chatState = chatState
-        let apiClient = apiClient
         let hostDisplayName = connection.shownServerName
         let onSetDefault: ((ModelInfo) async throws -> Void)? = canPersistSessionDefaults ? { [weak self] model in
             guard let self else { return }
@@ -140,7 +139,7 @@ extension ChatViewController {
             ModelPickerViewController(
                 currentModel: current,
                 chatState: chatState,
-                apiClient: apiClient,
+                apiClient: { [weak self] in self?.connection.apiClient },
                 hostDisplayName: hostDisplayName,
                 defaultAgentId: agentId,
                 onSelect: { self?.handleModelSelection($0) },

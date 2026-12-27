@@ -55,7 +55,6 @@ struct ChatTimelineDestinationPresenter {
                 closeAccessibilityIdentifier: "chat.commit-detail.dismiss"
             ),
             connection: connection,
-            apiClient: connection.apiClient,
             navigation: SceneNavigation()
         )
         viewer.onClose = { [weak viewer] in
@@ -99,7 +98,6 @@ struct ChatTimelineDestinationPresenter {
                     closeAccessibilityIdentifier: "chat.commit-detail.dismiss"
                 ),
                 connection: connection,
-                apiClient: connection.apiClient,
                 navigation: navigation,
                 hostedInPanel: true,
                 pushChat: pushChat

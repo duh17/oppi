@@ -59,7 +59,10 @@ final class CommitDetailViewController: UIViewController {
     private let pushChat: ((ChatViewController) -> Void)?
 
     private let connection: ServerConnection
-    private let apiClient: APIClient?
+    /// Read from the connection at each load, so a commit opened while the
+    /// server is still connecting loads once its client arrives.
+    private var apiClient: APIClient? { connection.apiClient }
+    private var detailFailedWithoutClient = false
     private let appNavigation: SceneNavigation
     /// A commit pane's workspace lock: while it is locked the lock cover
     /// shows and nothing loads, as Files does. Nil where the opener's own
@@ -127,7 +130,6 @@ final class CommitDetailViewController: UIViewController {
     init(
         configuration: Configuration,
         connection: ServerConnection,
-        apiClient: APIClient?,
         navigation: SceneNavigation,
         hostedInPanel: Bool = false,
         lockTarget: ScopedLockTarget? = nil,
@@ -135,7 +137,6 @@ final class CommitDetailViewController: UIViewController {
     ) {
         self.configuration = configuration
         self.connection = connection
-        self.apiClient = apiClient
         self.appNavigation = navigation
         self.hostedInPanel = hostedInPanel
         self.lockTarget = lockTarget
@@ -206,6 +207,7 @@ final class CommitDetailViewController: UIViewController {
         quickActionTask?.cancel()
         quickActionTask = nil
         quickActionOptions = []
+        detailFailedWithoutClient = false
         if detail != nil { detail = nil }
         if error != nil { error = nil }
         if selectedFile != nil { selectedFile = nil }
@@ -239,6 +241,8 @@ final class CommitDetailViewController: UIViewController {
         let themeID = root?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bgDark
+        // Observed: the connection's client arriving re-runs this pass.
+        let client = connection.apiClient
         let locked = isLocked
         if locked { dropContentForLock() }
         reconcileContent()
@@ -253,6 +257,10 @@ final class CommitDetailViewController: UIViewController {
                 lockCover, locked: locked, over: self, target: lockTarget, title: title ?? ""
             )
             navigationItem.additionalOverflowItems = locked ? nil : actionMenu
+        }
+        if !locked, client != nil, detailFailedWithoutClient, viewIfLoaded?.window != nil {
+            detailFailedWithoutClient = false
+            load()
         }
         // Hosted SwiftUI bars tint their items with the root's `.themeBlue`.
         closeItem.tintColor = palette.ui.blue
@@ -364,13 +372,10 @@ final class CommitDetailViewController: UIViewController {
             reviewCommentSelectionScope: self.configuration.reviewCommentSelectionScope,
             sharedReview: connection.sharedReview(self.configuration.gitSessionId)
         )
-        let apiClient = apiClient
-        let audioPlayer = connection.audioPlayer
-        return { [weak self] in
+        return { [weak self, connection = connection] in
             let diff = CommitFileDiffViewController(
                 configuration: configuration,
-                apiClient: apiClient,
-                audioPlayer: audioPlayer,
+                connection: connection,
                 hostedInPanel: pushed
             )
             // Pushed, the navigation controller's own back button leads back
@@ -444,9 +449,11 @@ final class CommitDetailViewController: UIViewController {
 
     private func loadDetail() async {
         guard let api = apiClient else {
+            detailFailedWithoutClient = true
             error = "Server is offline."
             return
         }
+        detailFailedWithoutClient = false
         do {
             let loaded = try await api.getCommitDetail(
                 workspaceId: configuration.workspaceId, sha: configuration.sha, selectedSessionId: configuration.gitSessionId
@@ -674,8 +681,11 @@ final class CommitFileDiffViewController: UIViewController {
     /// that navigation's native back button leads back to the commit.
     private let hostedInPanel: Bool
 
-    private let apiClient: APIClient?
-    private let audioPlayer: AudioPlayerService?
+    private let connection: ServerConnection
+    /// Read from the connection at each load, so a diff opened while the
+    /// server is still connecting loads once its client arrives.
+    private var apiClient: APIClient? { connection.apiClient }
+    private var diffFailedWithoutClient = false
     private var diff: WorkspaceReviewDiffResponse? {
         didSet { setNeedsUpdateProperties() }
     }
@@ -694,13 +704,11 @@ final class CommitFileDiffViewController: UIViewController {
 
     init(
         configuration: Configuration,
-        apiClient: APIClient?,
-        audioPlayer: AudioPlayerService? = nil,
+        connection: ServerConnection,
         hostedInPanel: Bool = false
     ) {
         self.configuration = configuration
-        self.apiClient = apiClient
-        self.audioPlayer = audioPlayer
+        self.connection = connection
         self.hostedInPanel = hostedInPanel
         super.init(nibName: nil, bundle: nil)
         title = configuration.file.path.lastPathComponentForDisplay
@@ -753,6 +761,13 @@ final class CommitFileDiffViewController: UIViewController {
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bgDark
+        // Observed: the connection's client arriving re-runs this pass.
+        let client = connection.apiClient
+        if client != nil, diffFailedWithoutClient, viewIfLoaded?.window != nil {
+            diffFailedWithoutClient = false
+            loadTask?.cancel()
+            loadTask = Task { [weak self] in await self?.loadDiff() }
+        }
         let file = configuration.file
         summary.apply(
             ReviewFileSummaryBarView.Values(
@@ -849,15 +864,17 @@ final class CommitFileDiffViewController: UIViewController {
                 source: configuration.gitSessionId.map { .sessionFile(sessionId: $0) } ?? .workspaceFile,
                 reviewCommentSelectionScope: configuration.reviewCommentSelectionScope
             ),
-            services: .init(apiClient: apiClient, audioPlayer: audioPlayer)
+            services: .init(connection: connection)
         )
     }
 
     private func loadDiff() async {
         guard let api = apiClient else {
+            diffFailedWithoutClient = true
             error = "Server is offline."
             return
         }
+        diffFailedWithoutClient = false
         do {
             let loaded = try await api.getCommitFileDiff(
                 workspaceId: configuration.workspaceId,

@@ -93,6 +93,9 @@ final class WorkspaceFileEditSession {
     @ObservationIgnored private var textProvider: (() -> String)?
     @ObservationIgnored private var showEditorText: ((String) -> Void)?
     @ObservationIgnored private var onEditorReplaced: (() -> Void)?
+    /// Reads and writes the bytes. For a workspace file its closures ask the
+    /// connection for its current client, so a session opened before a route
+    /// change reads and saves through the client the route installed.
     @ObservationIgnored private let transport: WorkspaceFileEditTransport
     /// The write in flight, the save queued behind it, and the retry and
     /// verify timers. It reports; this session decides.

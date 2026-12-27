@@ -28,7 +28,6 @@ enum PaneGitScreens {
             let commit = CommitDetailViewController(
                 configuration: .init(workspaceId: workspaceId, sha: sha, closeAccessibilityIdentifier: "git.commit.close"),
                 connection: connection,
-                apiClient: connection.apiClient,
                 navigation: root.navigation,
                 hostedInPanel: inPane,
                 lockTarget: PaneEntries.lockTarget(entry)
@@ -69,7 +68,6 @@ enum PaneGitScreens {
             // this list, never a sheet over every pane.
             options: .init(hostedInPanel: true),
             connection: connection,
-            apiClient: connection.apiClient,
             navigation: root.navigation,
             lockTarget: lockTarget,
             onClose: close

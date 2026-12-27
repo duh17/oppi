@@ -35,7 +35,6 @@ extension ChatViewController {
             sessionId: sessionId,
             connection: connection,
             navigation: appNavigation,
-            apiClient: apiClient,
             workspaceIdHint: workspaceId
         )
         chat.traitOverrides.appRootEnvironment = root

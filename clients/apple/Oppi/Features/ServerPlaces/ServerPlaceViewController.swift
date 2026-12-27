@@ -287,7 +287,6 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
                 }
             ),
             connection: connection,
-            apiClient: connection.apiClient,
             navigation: root.navigation,
             lockTarget: place.lockTarget,
             onClose: { [weak self] in

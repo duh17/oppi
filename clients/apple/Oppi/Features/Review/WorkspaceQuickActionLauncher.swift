@@ -71,7 +71,6 @@ struct WorkspaceQuickActionLauncher {
             sessionId: destination.id,
             connection: connection,
             navigation: navigation,
-            apiClient: apiClient,
             workspaceIdHint: workspaceId,
             initialInputText: destination.inputText,
             initialPendingFiles: destination.pendingFileReferences

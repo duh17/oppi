@@ -1,20 +1,21 @@
 import UIKit
 
 /// What the browser lists and searches with, and what a reader it opens
-/// reads: the server's connection, the API client it lists with, the file
-/// index it searches, the app navigation, and the review-comment scope of
-/// the screen that shows it.
+/// reads: the server's connection, the file index it searches, the app
+/// navigation, and the review-comment scope of the screen that shows it.
+/// The API client is asked of the connection at each load, so a panel made
+/// while its chat's server is still connecting lists once the client arrives.
 @MainActor
 struct FileBrowserServices {
     let connection: ServerConnection
-    let apiClient: APIClient?
     let fileIndexStore: FileIndexStore
     let navigation: SceneNavigation
     let reviewCommentSelectionScope: ReviewCommentSelectionScope?
 
+    var apiClient: APIClient? { connection.apiClient }
+
     func isSame(as other: Self) -> Bool {
         connection === other.connection
-            && apiClient === other.apiClient
             && fileIndexStore === other.fileIndexStore
             && navigation === other.navigation
     }
@@ -104,6 +105,9 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     /// The content's appearance work ran (SwiftUI `.task`s); ends when the
     /// screen leaves or locks.
     private var contentIsLive = false
+    /// The connection client the last directory load used (nil without one),
+    /// so a client arriving later reloads by itself.
+    private var directoryLoadClient: ObjectIdentifier?
     /// Between `viewIsAppearing` and `viewDidDisappear`. A covered screen
     /// neither renders nor reacts, the way a hosted SwiftUI screen stops.
     private var isOnScreen = false
@@ -358,6 +362,8 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         show(.content)
         if !contentIsLive {
             beginContent(services)
+        } else {
+            reloadWhenClientChanges(services)
         }
 
         arrangement = viewOptions.options
@@ -458,7 +464,6 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             guard let connection = coordinator.connection(for: serverId) else { return }
             let next = FileBrowserServices(
                 connection: connection,
-                apiClient: connection.apiClient,
                 fileIndexStore: connection.fileIndexStore,
                 navigation: root.navigation,
                 reviewCommentSelectionScope: nil
@@ -474,6 +479,27 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     private func beginContent(_ services: FileBrowserServices) {
         contentIsLive = true
         startDirectoryLoad()
+        ensureFileIndex(services)
+    }
+
+    /// The connection's client arriving (or changing) after the content
+    /// mounted: list again with it only while the folder has nothing shown or
+    /// still wants its next page, keeping what is on screen while the new
+    /// client's listing is read. A finished listing stays as it is, so a
+    /// scrolled folder keeps its place; a server that is really away never
+    /// gets a client, so its failure stays on screen without retrying on its
+    /// own.
+    private func reloadWhenClientChanges(_ services: FileBrowserServices) {
+        guard let client = services.apiClient.map(ObjectIdentifier.init) else {
+            directoryLoadClient = nil
+            return
+        }
+        guard client != directoryLoadClient else { return }
+        if state.listing == nil || state.listing?.next != nil {
+            startDirectoryLoad(keepingShown: state.listing != nil)
+        } else {
+            directoryLoadClient = client
+        }
         ensureFileIndex(services)
     }
 
@@ -739,16 +765,18 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
 
     // MARK: Loading
 
-    private func startDirectoryLoad() {
+    private func startDirectoryLoad(keepingShown: Bool = false) {
         loadTask?.cancel()
+        directoryLoadClient = services?.apiClient.map(ObjectIdentifier.init)
         let path = currentDirectoryPath
         loadTask = Task { [weak self] in
-            await self?.loadDirectory(path: path)
+            await self?.loadDirectory(path: path, keepingShown: keepingShown)
         }
     }
 
-    private func loadDirectory(path: String) async {
+    private func loadDirectory(path: String, keepingShown: Bool = false) async {
         guard let api = services?.apiClient else {
+            directoryLoadClient = nil
             state.error = "Not connected"
             ClientLog.error("FileBrowser", "Directory load failed", metadata: [
                 "workspaceId": workspaceId,
@@ -758,6 +786,11 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             ])
             return
         }
+        directoryLoadClient = ObjectIdentifier(api)
+        // A client change while rows are already shown stages every page
+        // first: the shown rows stay (and the scroll keeps its place) until
+        // the whole replacement listing is ready.
+        let stagesShown = keepingShown && state.listing != nil && path == currentDirectoryPath
         do {
             // The server lists a folder a page at a time. The first page shows
             // at once; each later one joins it as it arrives, until the folder
@@ -788,10 +821,12 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
                 guard !Task.isCancelled, path == currentDirectoryPath else { return }
                 let whole = listing?.appending(page) ?? page
                 listing = whole
-                var next = state
-                next.listing = whole
-                next.error = nil
-                state = next
+                if !stagesShown || page.next == nil {
+                    var next = state
+                    next.listing = whole
+                    next.error = nil
+                    state = next
+                }
                 after = page.next
             } while after != nil
         } catch {
@@ -1815,10 +1850,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             closeReader()
             return
         }
-        let server = ReaderServer(
-            connection: ObjectIdentifier(services.connection),
-            apiClient: services.apiClient.map(ObjectIdentifier.init)
-        )
+        let server = ReaderServer(connection: ObjectIdentifier(services.connection))
         let context: FileBrowserNavigationContext? = if let shows = readerShows, shows.selection == selection,
                                                          shows.context != nil {
             shows.context
@@ -2075,10 +2107,11 @@ private extension FileBrowserViewController {
         case empty
     }
 
-    /// The server stores a reader reads with: one reader per server.
+    /// The server stores a reader reads with: one reader per server. The
+    /// reader reads the connection's current client itself, so a client
+    /// route change never replaces it.
     struct ReaderServer: Hashable {
         let connection: ObjectIdentifier
-        let apiClient: ObjectIdentifier?
     }
 
     /// What the reader was last told to show.

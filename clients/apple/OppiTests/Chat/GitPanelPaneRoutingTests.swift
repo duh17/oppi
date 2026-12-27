@@ -38,6 +38,31 @@ struct GitPanelPaneRoutingTests {
         #expect(fixture.navigationController.topViewController === fixture.screen, "Back must return to the Git panel")
     }
 
+    /// A graph already loaded stays on screen when the connection loses its
+    /// client: only loading the graph needs a client.
+    @Test func loadedGraphStaysWhenTheClientGoesAway() async throws {
+        let fixture = GitPanelPushFixture()
+        defer { fixture.tearDown() }
+
+        let table = try #require(fixture.bar.allSubviews(of: UITableView.self).first)
+        let graphShown = await waitForMainActorCondition(timeout: .seconds(10)) {
+            fixture.bar.updatePropertiesIfNeeded()
+            fixture.screen.view.layoutIfNeeded()
+            return table.numberOfRows(inSection: 0) == 1
+        }
+        _ = await fixture.routes.settle(timeout: .seconds(10))
+        #expect(graphShown, "the Git panel never drew the graph's commit row")
+        fixture.connection.setAPIClientForTesting(nil)
+        fixture.bar.setNeedsUpdateProperties()
+        fixture.bar.updatePropertiesIfNeeded()
+        fixture.screen.view.layoutIfNeeded()
+
+        #expect(
+            table.numberOfRows(inSection: 0) == 1,
+            "a loaded graph vanished when the connection's client became nil"
+        )
+    }
+
     @Test func fileReviewTapPushesIntoThePanelsOwnNavigation() async throws {
         let fixture = GitPanelPushFixture()
         defer { fixture.tearDown() }
@@ -90,6 +115,7 @@ private final class GitPanelPushFixture {
     let bar: WorkspaceContextBarView
     let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 900))
     let routes: TestURLProtocol.RouteScope
+    let connection = ServerConnection()
 
     init() {
         routes = TestURLProtocol.routeScope { request in
@@ -139,13 +165,12 @@ private final class GitPanelPushFixture {
             }
         }
 
-        let connection = ServerConnection()
         connection.sessionStore.switchServer(to: "srv1")
+        connection.setAPIClientForTesting(makeTestURLProtocolClient())
         bar = WorkspaceContextBarView(
             context: .init(gitStatus: Self.makeGitStatus(), workspaceId: "w1"),
             options: .init(hostedInPanel: true),
             connection: connection,
-            apiClient: makeTestURLProtocolClient(),
             navigation: SceneNavigation()
         )
         bar.presenter = screen

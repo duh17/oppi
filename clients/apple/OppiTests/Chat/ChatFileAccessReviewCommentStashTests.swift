@@ -231,7 +231,7 @@ struct ChatFileAccessReviewCommentStashTests {
                 ),
                 reviewCommentSelectionScope: .activeSession(router)
             ),
-            apiClient: nil
+            connection: ServerConnection()
         ))
         let window = present(host)
         defer { window.isHidden = true }
@@ -321,6 +321,8 @@ private func makeReviewDetailFixture(
         addedLines: 340,
         removedLines: 0
     ).toReviewFile()
+    let connection = ServerConnection()
+    connection.setAPIClientForTesting(apiClient)
     let detail = WorkspaceReviewFileDetailViewController(
         configuration: .init(
             workspaceId: "w1",
@@ -329,8 +331,7 @@ private func makeReviewDetailFixture(
             reviewCommentSelectionScope: .activeSession(router),
             navigationFiles: navigationFiles
         ),
-        connection: ServerConnection(),
-        apiClient: apiClient,
+        connection: connection,
         navigation: SceneNavigation()
     )
     let host = UINavigationController(rootViewController: detail)

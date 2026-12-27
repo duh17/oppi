@@ -78,7 +78,7 @@ final class ReadmeDemoPreviewController: PreviewRootController {
                     ModelPickerViewController(
                         currentModel: "google-ai-ultra/gemini-4-neon",
                         chatState: conn.chatState,
-                        apiClient: client,
+                        apiClient: { conn.apiClient },
                         onSelect: { _ in },
                         onSetDefault: { _ in }
                     )

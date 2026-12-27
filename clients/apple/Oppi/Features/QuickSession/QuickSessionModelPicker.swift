@@ -9,7 +9,6 @@ extension QuickSessionModel {
         let current = displayedModelId
         let chatState = selectedChatState
         let connection = selectedServerConnection()
-        let apiClient = connection?.apiClient
         let hostDisplayName = connection?.shownServerName
         let agentId = selectedAgentId
         let savesDefault = connection?.offersServerSettings ?? true
@@ -17,7 +16,7 @@ extension QuickSessionModel {
             ModelPickerViewController(
                 currentModel: current,
                 chatState: chatState,
-                apiClient: apiClient,
+                apiClient: { [weak self] in self?.selectedServerConnection()?.apiClient },
                 hostDisplayName: hostDisplayName,
                 defaultAgentId: agentId,
                 onSelect: { self?.selectModel($0) },

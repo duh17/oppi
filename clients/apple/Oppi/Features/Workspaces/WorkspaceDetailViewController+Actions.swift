@@ -326,7 +326,6 @@ extension WorkspaceDetailViewController {
                 }
             ),
             connection: connection,
-            apiClient: connection.apiClient,
             navigation: navigation,
             onClose: { [weak self] in
                 guard let gitPanel = self?.gitPanel else { return }

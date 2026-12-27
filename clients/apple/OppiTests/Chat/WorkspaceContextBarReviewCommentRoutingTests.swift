@@ -127,7 +127,6 @@ private struct ContextBarFixture {
             context: context,
             options: .init(),
             connection: connection,
-            apiClient: nil,
             navigation: SceneNavigation()
         )
         bar.presenter = screen

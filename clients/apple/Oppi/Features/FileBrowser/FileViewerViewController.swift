@@ -196,6 +196,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     }
     /// The API client of the last load, for reader resources and the editor.
     var loadedApiClient: APIClient?
+    /// The last load found no client; the next pass that sees one loads the file again.
+    private(set) var loadFailedWithoutClient = false
     /// The tagged read of the displayed bytes, the open editor, and the edit
     /// entry's bar items. One owner decides all three.
     private lazy var editOwner = makeEditOwner()
@@ -397,6 +399,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bg
+        // Observed: the connection's client arriving re-runs this pass.
+        reloadAfterMissingClient()
         reconcileContent(palette: palette)
         updateMountedContent(palette: palette)
         updateFloatingControls(themeID: themeID)
@@ -469,8 +473,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             subject: .snapshot,
             agentAction: configuration.agentEdit,
             backend: { [weak self] in
-                guard let self, let api = loadedApiClient ?? services.apiClient() else { return nil }
-                return .api(api)
+                guard let self, loadedApiClient != nil || services.apiClient() != nil else { return nil }
+                // The current client, so a session opened before a route change saves through the new one.
+                return .api(current: services.apiClient)
             },
             reviewCommentSelectionScope: configuration.reviewCommentSelectionScope,
             handlers: .init(
@@ -1064,7 +1069,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// Threshold for showing a file size warning (1 MB).
     private static let sizeWarningThreshold = 1_024 * 1_024
 
-    private func startLoad(force: Bool = false) {
+    func startLoad(force: Bool = false) {
         loadTask?.cancel()
         loadTask = Task { [weak self] in await self?.loadContent(force: force) }
     }
@@ -1077,9 +1082,11 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             }
         }
         guard let api = services.apiClient() else {
+            loadFailedWithoutClient = true
             content = .error(String(localized: "Not connected"), retry: true)
             return
         }
+        loadFailedWithoutClient = false
         // Reappearing over an open editor must not reload over the buffer (subjects, not the canonical identity).
         if editOwner.isEditing, editOwner.identity != nil,
            editOwner.subject == editSubject(for: currentSelection.path) {
@@ -1484,12 +1491,7 @@ enum FileBrowserViewerFactory {
         let services = request.services
         let viewer = FileViewerViewController(
             configuration: configuration(request, chromeMode: chromeMode),
-            services: .init(
-                apiClient: services.apiClient,
-                audioPlayer: services.connection.audioPlayer,
-                sessionStore: services.connection.sessionStore,
-                pins: { [connection = services.connection] in connection.takesPin($0) ? connection.pins : nil }
-            )
+            services: .init(connection: services.connection)
         )
         viewer.markdownViewportRestore = request.viewportRestore
         return viewer

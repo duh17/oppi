@@ -557,7 +557,7 @@ final class ScheduleNativeEditViewController: ListScreenController<
         let picker = ModelPickerViewController(
             currentModel: draft.model.managementNilIfBlank,
             chatState: draft.connection.chatState,
-            apiClient: apiClient,
+            apiClient: { [connection = draft.connection] in connection.apiClient },
             hostDisplayName: draft.connection.shownServerName,
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)

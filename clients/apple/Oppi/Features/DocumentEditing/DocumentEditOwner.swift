@@ -30,11 +30,17 @@ final class DocumentEditOwner {
         var capability: (WorkspaceFileEditIdentity.Owner) async -> ServerInfo.WorkspaceFileEditingCapability?
         var transport: WorkspaceFileEditTransport
 
-        static func api(_ api: APIClient) -> Self {
+        /// `/files/current` through the owner's current client, read at each
+        /// call: a client arriving later, or one a route change installs while
+        /// an editor is open, serves the session's next read and save.
+        static func api(current: @escaping @MainActor @Sendable () -> APIClient?) -> Self {
             Self(
                 // The API client is an actor: the capability is its answer, not ours.
-                capability: { await api.fileEditingCapability(for: $0) },
-                transport: .api(api)
+                capability: { owner in
+                    guard let api = await MainActor.run(body: current) else { return nil }
+                    return await api.fileEditingCapability(for: owner)
+                },
+                transport: .api(current: current)
             )
         }
 
@@ -45,16 +51,23 @@ final class DocumentEditOwner {
             Self(capability: { _ in recordPromptCapability }, transport: transport)
         }
 
-        /// What serves this subject on `api`: a record's own route for a prompt,
-        /// `/files/current` for a file. One rule, so a reader never picks.
-        static func make(for subject: DocumentEditSubject, api: APIClient) -> Self {
+        /// What serves this subject through the owner's current client: a
+        /// record's own route for a prompt, `/files/current` for a file. One
+        /// rule, so a reader never picks.
+        @MainActor
+        static func make(
+            for subject: DocumentEditSubject,
+            current: @escaping @MainActor @Sendable () -> APIClient?
+        ) -> Self? {
             switch subject {
             case .agentInstructions(let agentId):
+                guard let api = current() else { return nil }
                 return .record(transport: .agentInstructions(api: api, agentId: agentId))
             case .schedulePrompt(let scheduleId):
+                guard let api = current() else { return nil }
                 return .record(transport: .schedulePrompt(api: api, scheduleId: scheduleId))
             case .file, .snapshot, .piFile, .oppiFile:
-                return .api(api)
+                return .api(current: current)
             }
         }
 

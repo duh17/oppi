@@ -390,9 +390,9 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
                 guard let self else { return nil }
                 if let override = editBackendOverride { return override(subject) }
                 guard let serverId = payloadLockOrigin?.serverId,
-                      let api = AppRootEnvironment.near(self)?.coordinator.connection(for: serverId)?.apiClient
+                      let connection = AppRootEnvironment.near(self)?.coordinator.connection(for: serverId)
                 else { return nil }
-                return .make(for: subject, api: api)
+                return .make(for: subject, current: { connection.apiClient })
             },
             handlers: .init(
                 makePreview: { text in

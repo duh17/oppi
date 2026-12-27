@@ -14,7 +14,7 @@ struct ReviewFilePagePlaceholderLayoutTests {
                 sha: "abc1234",
                 file: GitCommitFileInfo(path: "data/events.jsonl", status: "A", addedLines: nil, removedLines: nil)
             ),
-            apiClient: nil
+            connection: ServerConnection()
         )
         let host = RouterNavigationController(rootViewController: detail)
         host.loadViewIfNeeded()

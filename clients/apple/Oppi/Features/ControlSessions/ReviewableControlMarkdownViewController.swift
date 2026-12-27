@@ -224,8 +224,8 @@ final class ReviewableControlMarkdownViewController: UIViewController, RouterMod
             },
             agentAction: agentAction,
             backend: { [weak self] in
-                guard let self, let api = self.connection?.apiClient else { return nil }
-                return .make(for: subject, api: api)
+                guard let self, let connection = self.connection else { return nil }
+                return .make(for: subject, current: { connection.apiClient })
             },
             handlers: .init(
                 didFinishEditing: { [weak self] in self?.reloadDocument() },

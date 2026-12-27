@@ -133,7 +133,10 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     private let pushChat: ((ChatViewController) -> Void)?
 
     private let connection: ServerConnection
-    private let apiClient: APIClient?
+    /// Read from the connection at each load, so a review file opened while
+    /// the server is still connecting loads once its client arrives.
+    private var apiClient: APIClient? { connection.apiClient }
+    private var diffFailedWithoutClient = false
     private let appNavigation: SceneNavigation
 
     private var activeFile: WorkspaceReviewFile? {
@@ -262,14 +265,12 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     init(
         configuration: Configuration,
         connection: ServerConnection,
-        apiClient: APIClient?,
         navigation: SceneNavigation,
         hostedInPanel: Bool = false,
         pushChat: ((ChatViewController) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.connection = connection
-        self.apiClient = apiClient
         self.appNavigation = navigation
         self.hostedInPanel = hostedInPanel
         self.pushChat = pushChat
@@ -442,6 +443,14 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bgDark
+        // Observed: the connection's client arriving re-runs this pass.
+        let client = connection.apiClient
+        if client != nil, diffFailedWithoutClient, isOnScreen {
+            diffFailedWithoutClient = false
+            restartDiffLoad()
+            quickActionTask?.cancel()
+            quickActionTask = Task { [weak self] in await self?.loadQuickActionsIfNeeded() }
+        }
         reconcileContent()
         updateMountedContent(themeID: themeID)
         stashButton.update(
@@ -600,11 +609,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     private func mountCurrentFile() -> UIView {
         let viewer = FileViewerViewController(
             configuration: currentFileViewerConfiguration,
-            services: .init(
-                apiClient: apiClient,
-                audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
-            )
+            services: .init(connection: connection)
         )
         viewer.onBackNavigation = { [weak self] in self?.navigateBack() }
         viewer.onEditingChange = { [weak self] editing in
@@ -634,11 +639,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
                 sessionId: configuration.selectedSessionId,
                 reviewCommentSelectionScope: configuration.reviewCommentSelectionScope
             ),
-            services: .init(
-                apiClient: apiClient,
-                audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
-            )
+            services: .init(connection: connection)
         )
         preview.onViewerChange = { [weak self] in self?.setNeedsUpdateProperties() }
         nonTextPreview = preview
@@ -960,9 +961,11 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             status: requestedFile.status
         ) == .review else { return }
         guard let api = apiClient else {
+            diffFailedWithoutClient = true
             error = "Server is offline."
             return
         }
+        diffFailedWithoutClient = false
         await waitForSaveInFlight(path: requestedFile.path)
         guard isCurrentReviewFile(requestedFile) else { return }
 
@@ -1051,6 +1054,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         activeFile = file
         diff = nil
         error = nil
+        diffFailedWithoutClient = false
         restartDiffLoad()
         updatePropertiesIfNeeded()
         guard let spec, let outgoing else { return }

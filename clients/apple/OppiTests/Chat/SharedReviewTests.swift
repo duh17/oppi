@@ -134,7 +134,7 @@ struct SharedReviewTests {
                 showsSessionEdits: sessionEdits,
                 reviewCommentSelectionScope: .activeSession(chat)
             ),
-            connection: connection, apiClient: connection.apiClient, navigation: SceneNavigation()
+            connection: connection, navigation: SceneNavigation()
         )
         let window = makeSceneWindow()
         window.traitOverrides.appRootEnvironment = root
@@ -221,7 +221,7 @@ struct SharedReviewTests {
                 file: GitFileStatus(status: " M", path: "beds.md", addedLines: 2, removedLines: 1).toReviewFile(),
                 reviewCommentSelectionScope: .activeSession(try #require(chat?.reviewCommentSelectionRouter))
             ),
-            connection: connection, apiClient: connection.apiClient, navigation: root.navigation, hostedInPanel: true
+            connection: connection, navigation: root.navigation, hostedInPanel: true
         )
         Router.push(file, from: try #require(git.topViewController))
         #expect(await eventually { timelineAllTextViews(in: file.view).contains { $0.text.contains("carrots") } && git.transitionCoordinator == nil })
@@ -292,7 +292,7 @@ struct SharedReviewTests {
                     file: GitFileStatus(status: " M", path: "beds.md", addedLines: 2, removedLines: 1).toReviewFile(),
                     reviewCommentSelectionScope: .activeSession(try #require(chat?.reviewCommentSelectionRouter))
                 ),
-                connection: connection, apiClient: connection.apiClient, navigation: root.navigation, hostedInPanel: true
+                connection: connection, navigation: root.navigation, hostedInPanel: true
             )
             self.file = file
             Router.push(file, from: try #require(chat?.attachedLeaf.frontScreen))

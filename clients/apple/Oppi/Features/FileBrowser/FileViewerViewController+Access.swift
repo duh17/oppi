@@ -22,6 +22,14 @@ extension FileViewerViewController {
         )
     }
 
+    /// The connection's client arriving after a load that found none: load the
+    /// file again with it. Reading `services.apiClient()` here is also what
+    /// makes the client arriving re-run the pass that calls this.
+    func reloadAfterMissingClient() {
+        guard services.apiClient() != nil, loadFailedWithoutClient, isOnScreen else { return }
+        startLoad()
+    }
+
     var addToChatDestination: ComposerCanvasDestination? { configuration.addToChatDestination }
     var showsPictureCard: Bool { configuration.showsPictureCard }
 

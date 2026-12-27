@@ -22,14 +22,15 @@ struct ChatFilePanelFolderNavigationTests {
         defer { routes.end() }
 
         let api = makeTestURLProtocolClient(host: "folders.test", scheme: "http")
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
         let inputs = ChatFilePanelInputs(
             sessionId: "session-1",
             workspaceId: "ws-1",
             serverId: "server-1",
             worktreeId: nil,
             reviewCommentSelectionScope: nil,
-            connection: ServerConnection(),
-            apiClient: api,
+            connection: connection,
             fileIndexStore: FileIndexStore(),
             navigation: SceneNavigation()
         )

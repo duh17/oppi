@@ -66,7 +66,6 @@ extension ChatViewController {
                     hostedInPanel: hostedInPanel
                 ),
                 connection: self.connection,
-                apiClient: self.apiClient,
                 navigation: self.appNavigation,
                 onClose: closePanel
             )
@@ -306,7 +305,6 @@ extension ChatViewController {
             worktreeId: session?.worktreeId,
             reviewCommentSelectionScope: .activeSession(reviewCommentSelectionRouter),
             connection: connection,
-            apiClient: apiClient,
             fileIndexStore: connection.fileIndexStore,
             navigation: appNavigation
         )
@@ -599,7 +597,7 @@ extension ChatViewController: ChatComposerSource {
 /// The page the Git panel opens for a file the session touched that Git
 /// cannot diff (committed and clean, outside the repository, or in a
 /// worktree that is gone): the session's copy of it. It runs in its own
-/// screen, so the panel's server and API client go on explicitly.
+/// screen, so the panel's server connection goes on explicitly.
 @MainActor
 enum SessionFilePages {
     static func sessionTouchedFileViewer(
@@ -610,8 +608,7 @@ enum SessionFilePages {
         path: String,
         navigationContext: FileBrowserNavigationContext,
         reviewCommentSelectionScope: ReviewCommentSelectionScope?,
-        connection: ServerConnection,
-        apiClient: APIClient?
+        connection: ServerConnection
     ) -> FileViewerViewController {
         let store = connection.workspaceStore
         let workspace = store.activeServerId
@@ -635,11 +632,7 @@ enum SessionFilePages {
         )
         return FileViewerViewController(
             configuration: configuration,
-            services: .init(
-                apiClient: apiClient,
-                audioPlayer: connection.audioPlayer,
-                sessionStore: connection.sessionStore
-            )
+            services: .init(connection: connection)
         )
     }
 

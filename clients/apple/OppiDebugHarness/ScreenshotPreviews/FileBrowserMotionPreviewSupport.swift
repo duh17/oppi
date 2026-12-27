@@ -94,7 +94,6 @@ final class FileBrowserMotionPreviewController: PreviewRootController {
                             navigationFiles: reviewFiles
                         ),
                         connection: connection,
-                        apiClient: apiClient,
                         navigation: navigation
                     )
                 }

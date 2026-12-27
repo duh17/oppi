@@ -39,7 +39,9 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     }
 
     private let chatState: ChatSessionState
-    private let apiClient: APIClient?
+    /// The server's current client, read at each use so a picker opened while
+    /// the connection is still connecting uses the client when it arrives.
+    private let apiClient: @MainActor () -> APIClient?
     private let hostDisplayName: String?
     private let defaultAgentId: String?
     private let onSelect: (ModelInfo) -> Void
@@ -55,6 +57,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private var providerPlans: [String: ModelPickerHeaderView.Plan] = [:]
     private var quotaReferenceDate = Date()
     private var modelLoadError: String?
+    private var didStartInitialRefresh = false
     private var isSavingDefault = false {
         didSet {
             guard isSavingDefault != oldValue, isViewLoaded else { return }
@@ -82,7 +85,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     init(
         currentModel: String?,
         chatState: ChatSessionState,
-        apiClient: APIClient?,
+        apiClient: @escaping @MainActor () -> APIClient?,
         hostDisplayName: String? = nil,
         defaultAgentId: String? = nil,
         onSelect: @escaping (ModelInfo) -> Void,
@@ -126,14 +129,23 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             self.reload()
         }
 
-        Task { [weak self] in await self?.loadAgentDefault() }
+        startInitialRefreshIfNeeded()
+    }
+
+    /// Refreshes once whenever the picker opens and has a client, including
+    /// the Agent's own default when it has one; cached models keep the initial
+    /// UI instant. A picker opened before the connection's client arrives
+    /// refreshes when this pass sees it.
+    private func startInitialRefreshIfNeeded() {
+        guard !didStartInitialRefresh, let api = apiClient() else { return }
+        didStartInitialRefresh = true
         Task { [weak self] in
-            // Refresh once whenever the picker opens; cached models keep the initial UI instant.
-            guard let self, let api = apiClient else { return }
+            guard let self else { return }
             async let refresh: Void = loadModels(api: api)
             async let usage: Void = loadProviderQuotas(api: api)
             async let names: Void = loadProviderDisplayNames(api: api)
-            _ = await (refresh, usage, names)
+            async let agentDefault: Void = loadAgentDefault(api: api)
+            _ = await (refresh, usage, names, agentDefault)
         }
     }
 
@@ -144,11 +156,15 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
 
     override func updateProperties() {
         super.updateProperties()
-        // Observation tracking re-runs this when the catalog or theme store changes.
+        // Observation tracking re-runs this when the catalog, the connection's
+        // client or the theme store changes.
         let cached = chatState.cachedModels
         let ready = chatState.modelsCacheReady
         let theme = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
-        guard isViewLoaded, cached != models || ready != modelsCacheReady || theme != themeID else { return }
+        let client = apiClient()
+        guard isViewLoaded else { return }
+        if client != nil { startInitialRefreshIfNeeded() }
+        guard cached != models || ready != modelsCacheReady || theme != themeID else { return }
         models = cached
         modelsCacheReady = ready
         themeID = theme
@@ -265,9 +281,10 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         return .failed(
             title: String(localized: "Models Unavailable"),
             message: modelLoadError,
-            retry: apiClient.map { apiClient in
+            retry: apiClient().map { _ in
                 RetryAction { [weak self] in
-                    Task { await self?.loadModels(api: apiClient) }
+                    guard let self, let api = self.apiClient() else { return }
+                    Task { await self.loadModels(api: api) }
                 }
             }
         )
@@ -423,10 +440,10 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
 
     // MARK: - Loading
 
-    private func loadAgentDefault() async {
-        guard let defaultAgentId, let apiClient else { return }
+    private func loadAgentDefault(api: APIClient) async {
+        guard let defaultAgentId else { return }
         do {
-            let agent = try await apiClient.getAgent(defaultAgentId)
+            let agent = try await api.getAgent(defaultAgentId)
             agentDefaultModelId = agent.definition.sessionDefaults?.model
             reload()
         } catch {

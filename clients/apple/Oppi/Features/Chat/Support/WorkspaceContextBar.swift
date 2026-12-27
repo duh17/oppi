@@ -237,7 +237,7 @@ final class WorkspaceContextBarView: UIView {
 
     private let options: Options
     private let connection: ServerConnection
-    private let apiClient: APIClient?
+    private var apiClient: APIClient? { connection.apiClient }
     private let navigation: SceneNavigation
 
     private var isSelecting = false {
@@ -424,13 +424,11 @@ final class WorkspaceContextBarView: UIView {
         context: Context,
         options: Options = Options(),
         connection: ServerConnection,
-        apiClient: APIClient?,
         navigation: SceneNavigation
     ) {
         self.context = context
         self.options = options
         self.connection = connection
-        self.apiClient = apiClient
         self.navigation = navigation
         super.init(frame: .zero)
         setUpViews()
@@ -1580,7 +1578,6 @@ final class WorkspaceContextBarView: UIView {
         let detail = WorkspaceReviewFileDetailViewController(
             configuration: configuration,
             connection: connection,
-            apiClient: apiClient,
             navigation: navigation,
             hostedInPanel: options.hostedInPanel,
             pushChat: panelPushChat
@@ -1608,8 +1605,7 @@ final class WorkspaceContextBarView: UIView {
                 FileBrowserSelection(path: $0, name: $0.lastPathComponentForDisplay, size: nil)
             }),
             reviewCommentSelectionScope: reviewScopeClosingTheReview(),
-            connection: connection,
-            apiClient: apiClient
+            connection: connection
         )
         // The reader always draws its own bar (pushed or a sheet alike); its
         // Back closes whichever one this is.
@@ -1628,7 +1624,6 @@ final class WorkspaceContextBarView: UIView {
                 reviewCommentSelectionScope: reviewScopeClosingTheReview()
             ),
             connection: connection,
-            apiClient: apiClient,
             navigation: navigation,
             hostedInPanel: options.hostedInPanel,
             pushChat: panelPushChat
@@ -1816,9 +1811,10 @@ final class WorkspaceContextBarView: UIView {
 
     // MARK: Commit graph loading
 
-    /// A panel with a workspace and a server loads a graph.
+    /// A panel with a workspace shows its graph once one is loaded; reading
+    /// one needs a client, so only loading waits for the connection's client.
     private var canLoadGraph: Bool {
-        context.workspaceId != nil && apiClient != nil
+        context.workspaceId != nil && (apiClient != nil || graph != nil)
     }
 
     /// Loads a panel's graph when it has none for this checkout and HEAD: on

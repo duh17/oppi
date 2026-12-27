@@ -668,7 +668,7 @@ final class AgentNativeEditViewController: ListScreenController<
         let picker = ModelPickerViewController(
             currentModel: nil,
             chatState: draft.connection.chatState,
-            apiClient: apiClient,
+            apiClient: { [connection = draft.connection] in connection.apiClient },
             hostDisplayName: draft.connection.shownServerName,
             onSelect: { selected in
                 let model = ModelSwitchPolicy.fullModelID(for: selected)
@@ -684,7 +684,7 @@ final class AgentNativeEditViewController: ListScreenController<
         let picker = ModelPickerViewController(
             currentModel: draft.model.managementNilIfBlank,
             chatState: draft.connection.chatState,
-            apiClient: apiClient,
+            apiClient: { [connection = draft.connection] in connection.apiClient },
             hostDisplayName: draft.connection.shownServerName,
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)

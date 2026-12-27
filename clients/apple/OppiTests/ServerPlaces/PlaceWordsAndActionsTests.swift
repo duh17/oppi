@@ -260,7 +260,7 @@ struct PlaceWordsAndActionsTests {
             inputs: {
                 ChatFilePanelInputs(
                     sessionId: "s", workspaceId: nil, serverId: Self.serverId, worktreeId: nil,
-                    reviewCommentSelectionScope: nil, connection: connection, apiClient: connection.apiClient,
+                    reviewCommentSelectionScope: nil, connection: connection,
                     fileIndexStore: connection.fileIndexStore, navigation: root.navigation
                 )
             },

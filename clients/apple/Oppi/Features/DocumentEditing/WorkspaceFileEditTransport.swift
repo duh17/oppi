@@ -16,16 +16,22 @@ struct WorkspaceFileEditTransport: Sendable {
 }
 
 extension WorkspaceFileEditTransport {
-    static func api(_ api: APIClient) -> WorkspaceFileEditTransport {
+    /// `/files/current` through the owner's current client, read at each read,
+    /// write and resolve: a client arriving later, or one a route change
+    /// installs while an editor is open, serves the session's next request.
+    static func api(current: @escaping @MainActor @Sendable () -> APIClient?) -> WorkspaceFileEditTransport {
         WorkspaceFileEditTransport(
             read: { identity in
-                await api.readFileForEditingOutcome(identity)
+                guard let api = await MainActor.run(body: current) else { return .failed }
+                return await api.readFileForEditingOutcome(identity)
             },
             write: { identity, bytes, condition in
-                await api.writeEditedFile(identity, bytes: bytes, condition: condition)
+                guard let api = await MainActor.run(body: current) else { return .notSent }
+                return await api.writeEditedFile(identity, bytes: bytes, condition: condition)
             },
             resolve: { location in
-                await api.resolveFileForEditing(location)
+                guard let api = await MainActor.run(body: current) else { return .unresolved }
+                return await api.resolveFileForEditing(location)
             }
         )
     }

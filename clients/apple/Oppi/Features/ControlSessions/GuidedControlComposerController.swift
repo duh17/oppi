@@ -256,7 +256,7 @@ final class GuidedControlComposerController: UIViewController {
                     ModelPickerViewController(
                         currentModel: current,
                         chatState: connection.chatState,
-                        apiClient: connection.apiClient,
+                        apiClient: { connection.apiClient },
                         hostDisplayName: connection.shownServerName,
                         onSelect: { model?.selectModel($0) }
                     )

@@ -37,6 +37,16 @@ struct SessionGitTests {
                 return try mockJSONResponse(encoding: GitCommitDetail(
                     sha: sha, message: "Plant beans", date: "2026-08-03T00:00:00Z", author: "Ann", files: [], addedLines: 0, removedLines: 0
                 ), for: request)
+            case "/workspaces/w/git/commits/\(sha)/diff":
+                return try mockJSONResponse(encoding: WorkspaceReviewDiffResponse(
+                    workspaceId: "w", path: "beds/north.md", baselineText: "old\n", currentText: "new\n",
+                    addedLines: 2, removedLines: 1, hunks: [], revisionCount: nil, cacheKey: nil
+                ), for: request)
+            case "/workspaces/w/git/diff":
+                return try mockJSONResponse(encoding: WorkspaceReviewDiffResponse(
+                    workspaceId: "w", path: "beds/north.md", baselineText: "old\n", currentText: "new\n",
+                    addedLines: 2, removedLines: 1, hunks: [], revisionCount: nil, cacheKey: nil
+                ), for: request)
             default:
                 return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
             }
@@ -154,6 +164,219 @@ struct SessionGitTests {
             connection.gitStatusStore.status(workspaceId: "w", worktreeId: nil)?.branch == "beans"
         })
         #expect(asked.withLock { $0.allSatisfy { $0.session == nil } })
+    }
+
+    /// A commit viewer opened while the connection still has no client loads
+    /// its commit once the client arrives.
+    @MainActor
+    @Test func aCommitOpenedBeforeTheClientArrivesLoadsWhenItDoes() async throws {
+        let asked = Asked(initialState: [])
+        let routes = Self.routes(asked)
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.sessionStore.switchServer(to: Self.serverId)
+        let viewer = ChatTimelineDestinationPresenter.commitViewer(
+            workspaceId: "w",
+            sha: Self.shortSha,
+            reviewCommentSelectionScope: nil,
+            connection: connection
+        )
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+        window.rootViewController = UINavigationController(rootViewController: viewer)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        func labels() -> [String] {
+            viewer.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return timelineAllViews(in: viewer.view).compactMap { ($0 as? UILabel)?.text }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            labels().contains("Server is offline.")
+        }, "a commit with no client says why it is empty")
+
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "session-git.test"))
+        viewer.setNeedsUpdateProperties()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            labels().contains("Plant beans")
+        }, "the commit loads once the connection's client arrives")
+        #expect(asked.withLock { $0.contains { $0.path == "/workspaces/w/git/commits/\(Self.shortSha)" } })
+        _ = await routes.settle()
+    }
+
+    /// A review file opened while the connection still has no client loads its
+    /// diff once the client arrives.
+    @MainActor
+    @Test func aReviewFileOpenedBeforeTheClientArrivesLoadsWhenItDoes() async throws {
+        let asked = Asked(initialState: [])
+        let routes = Self.routes(asked)
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.sessionStore.switchServer(to: Self.serverId)
+        let review = WorkspaceReviewFileDetailViewController(
+            configuration: .init(
+                workspaceId: "w",
+                selectedSessionId: nil,
+                file: GitFileStatus(status: " M", path: "beds/north.md", addedLines: 2, removedLines: 1).toReviewFile(),
+                reviewCommentSelectionScope: nil
+            ),
+            connection: connection,
+            navigation: SceneNavigation()
+        )
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+        window.rootViewController = UINavigationController(rootViewController: review)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        func labels() -> [String] {
+            review.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return timelineAllViews(in: review.view).compactMap { ($0 as? UILabel)?.text }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            labels().contains("Server is offline.")
+        }, "a review file with no client says why it is empty")
+
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "session-git.test"))
+        review.setNeedsUpdateProperties()
+        let loaded = await waitForMainActorCondition(timeout: .seconds(5)) {
+            review.setNeedsUpdateProperties()
+            review.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return !labels().contains("Server is offline.")
+                && timelineAllViews(in: review.view).contains { $0 is DiffReaderView }
+        }
+        #expect(loaded, "the review loads its diff once the connection's client arrives")
+        #expect(asked.withLock { $0.contains { $0.path == "/workspaces/w/git/diff" } })
+        _ = await routes.settle()
+    }
+
+    /// A commit file's diff opened while the connection still has no client
+    /// loads its diff once the client arrives.
+    @MainActor
+    @Test func aCommitFileDiffOpenedBeforeTheClientArrivesLoadsWhenItDoes() async throws {
+        let asked = Asked(initialState: [])
+        let routes = Self.routes(asked)
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.sessionStore.switchServer(to: Self.serverId)
+        let diff = CommitFileDiffViewController(
+            configuration: .init(
+                workspaceId: "w",
+                sha: Self.sha,
+                file: GitCommitFileInfo(path: "beds/north.md", status: "M", addedLines: 2, removedLines: 1),
+                gitSessionId: nil,
+                reviewCommentSelectionScope: nil,
+                sharedReview: nil
+            ),
+            connection: connection
+        )
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+        window.rootViewController = UINavigationController(rootViewController: diff)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        func labels() -> [String] {
+            diff.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return timelineAllViews(in: diff.view).compactMap { ($0 as? UILabel)?.text }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            labels().contains("Server is offline.")
+        }, "a commit file diff with no client says why it is empty")
+
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "session-git.test"))
+        diff.setNeedsUpdateProperties()
+        let loaded = await waitForMainActorCondition(timeout: .seconds(5)) {
+            diff.setNeedsUpdateProperties()
+            diff.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return !labels().contains("Server is offline.")
+                && timelineAllViews(in: diff.view).contains { $0 is DiffReaderView }
+        }
+        #expect(loaded, "the commit file diff loads once the connection's client arrives")
+        #expect(asked.withLock { $0.contains { $0.path == "/workspaces/w/git/commits/\(Self.sha)/diff" } })
+        _ = await routes.settle()
+    }
+
+    /// A review of an image (a rendered file, not a text diff) opened while the
+    /// connection still has no client loads the picture once the client arrives.
+    @MainActor
+    @Test func aReviewImageOpenedBeforeTheClientArrivesLoadsWhenItDoes() async throws {
+        let asked = Asked(initialState: [])
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard let path = request.url?.path else { return nil }
+            if path.contains("/git/") { asked.withLock { $0.append((path, request.queryValue("selectedSessionId"))) } }
+            switch path {
+            case "/files/current":
+                return try mockBinaryResponse(status: 200, contentType: "image/png", body: png, for: request)
+            case "/workspaces/w/quick-actions":
+                return try mockJSONResponse(encoding: WorkspaceQuickActionsResponse(actions: []), for: request)
+            case "/pins":
+                return try mockJSONResponse(json: #"{"revision":1,"pins":[]}"#, for: request)
+            default:
+                return nil
+            }
+        })
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.sessionStore.switchServer(to: Self.serverId)
+        let review = WorkspaceReviewFileDetailViewController(
+            configuration: .init(
+                workspaceId: "w",
+                selectedSessionId: nil,
+                file: GitFileStatus(status: " M", path: "art/logo.png", addedLines: 0, removedLines: 0).toReviewFile(),
+                reviewCommentSelectionScope: nil
+            ),
+            connection: connection,
+            navigation: SceneNavigation()
+        )
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = makeTestAppRoot()
+        window.rootViewController = UINavigationController(rootViewController: review)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        func labels() -> [String] {
+            review.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return timelineAllViews(in: review.view).compactMap { ($0 as? UILabel)?.text }
+        }
+        func imageShown() -> Bool {
+            review.children.compactMap { $0 as? FileViewerViewController }.contains { viewer in
+                viewer.updatePropertiesIfNeeded()
+                return viewer.children.contains { $0 is FullScreenImageViewController }
+            }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            labels().contains("Not connected")
+        }, "a rendered file with no client says it is not connected")
+
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "session-git.test"))
+        review.setNeedsUpdateProperties()
+        let loaded = await waitForMainActorCondition(timeout: .seconds(5)) {
+            review.setNeedsUpdateProperties()
+            review.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return imageShown() && !labels().contains("Not connected")
+        }
+        #expect(loaded, "the image loads once the connection's client arrives")
+        _ = await routes.settle()
     }
 
     private func tap(_ label: String, in panel: UIViewController) async throws {
