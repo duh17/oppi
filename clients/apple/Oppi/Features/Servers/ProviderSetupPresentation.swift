@@ -64,15 +64,42 @@ struct ProviderConfigurationPresentation: Equatable {
     }
 }
 
-/// "This server is older than this app" with Open Server Settings, as an All
-/// Sessions cell inset from the row edges. The list gives the cell a clear
-/// background and no separator.
-struct ServerVersionPromptConfiguration: UIContentConfiguration {
+/// A word about the window's server with one button, as an All Sessions cell inset from
+/// the row edges: "This server is older than this app", or "Oppi is moving to Pi Roam",
+/// which can be closed. The list gives the cell a clear background and no separator.
+struct ServerNoticeConfiguration: UIContentConfiguration {
     let themeID: ThemeID
+    let icon: IconRef
+    let title: String
+    let message: String
+    let action: String
+    /// Leads the accessibility identifiers: `<identifier>.notice`, `.open`, `.close`.
+    let identifier: String
     let onOpen: () -> Void
+    var onClose: (() -> Void)?
+
+    @MainActor
+    static func olderThanApp(themeID: ThemeID, onOpen: @escaping () -> Void) -> Self {
+        Self(
+            themeID: themeID, icon: .symbol("arrow.down.app"),
+            title: ServerUpdatePresentation.minimumVersionNoticeTitle,
+            message: ServerUpdatePresentation.minimumVersionNoticeMessage,
+            action: ServerUpdatePresentation.minimumVersionNoticeAction,
+            identifier: "workspace.minimumServerVersion", onOpen: onOpen
+        )
+    }
+
+    @MainActor
+    static func roamMove(themeID: ThemeID, onOpen: @escaping () -> Void, onClose: @escaping () -> Void) -> Self {
+        Self(
+            themeID: themeID, icon: .role(.statusInfo),
+            title: RoamMoveNotice.title, message: RoamMoveNotice.message, action: RoamMoveNotice.action,
+            identifier: "workspace.roamMove", onOpen: onOpen, onClose: onClose
+        )
+    }
 
     func makeContentView() -> any UIView & UIContentView {
-        ServerVersionPromptView(configuration: self)
+        ServerNoticeView(configuration: self)
     }
 
     func updated(for state: any UIConfigurationState) -> Self {
@@ -80,22 +107,23 @@ struct ServerVersionPromptConfiguration: UIContentConfiguration {
     }
 }
 
-final class ServerVersionPromptView: UIView, UIContentView {
+final class ServerNoticeView: UIView, UIContentView {
     private let card = UIStackView()
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let button = UIButton(configuration: .borderedProminent())
-    private var applied: ServerVersionPromptConfiguration
+    private let closeButton = UIButton(configuration: .plain())
+    private var applied: ServerNoticeConfiguration
 
     var configuration: UIContentConfiguration {
         get { applied }
         set {
-            guard let configuration = newValue as? ServerVersionPromptConfiguration else { return }
+            guard let configuration = newValue as? ServerNoticeConfiguration else { return }
             apply(configuration)
         }
     }
 
-    init(configuration: ServerVersionPromptConfiguration) {
+    init(configuration: ServerNoticeConfiguration) {
         applied = configuration
         super.init(frame: .zero)
         titleLabel.numberOfLines = 0
@@ -103,12 +131,12 @@ final class ServerVersionPromptView: UIView, UIContentView {
         messageLabel.numberOfLines = 0
         messageLabel.font = .preferredFont(forTextStyle: .subheadline)
         messageLabel.adjustsFontForContentSizeCategory = true
-        messageLabel.text = ServerUpdatePresentation.minimumVersionNoticeMessage
-        button.accessibilityIdentifier = "workspace.minimumServerVersion.open"
         button.addAction(UIAction { [weak self] _ in self?.applied.onOpen() }, for: .touchUpInside)
-        let buttonRow = UIStackView(arrangedSubviews: [button])
+        closeButton.addAction(UIAction { [weak self] _ in self?.applied.onClose?() }, for: .touchUpInside)
+        let buttonRow = UIStackView(arrangedSubviews: [button, closeButton])
         buttonRow.axis = .vertical
         buttonRow.alignment = .center
+        buttonRow.spacing = 2
 
         card.axis = .vertical
         card.alignment = .fill
@@ -118,7 +146,6 @@ final class ServerVersionPromptView: UIView, UIContentView {
         card.layer.cornerRadius = 16
         card.layer.cornerCurve = .continuous
         card.layer.borderWidth = 1
-        card.accessibilityIdentifier = "workspace.minimumServerVersion.notice"
         [titleLabel, messageLabel, buttonRow].forEach(card.addArrangedSubview)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
@@ -138,19 +165,28 @@ final class ServerVersionPromptView: UIView, UIContentView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    private func apply(_ configuration: ServerVersionPromptConfiguration) {
+    private func apply(_ configuration: ServerNoticeConfiguration) {
         applied = configuration
         let colors = SessionRowStyle.for(configuration.themeID).colors
         titleLabel.attributedText = SessionRowText.symbolAndText(
-            .symbol("arrow.down.app"), ServerUpdatePresentation.minimumVersionNoticeTitle,
+            configuration.icon, configuration.title,
             style: .headline, symbolWeight: .semibold, textWeight: .semibold, spacing: 6, color: colors.fg
         )
+        messageLabel.text = configuration.message
         messageLabel.textColor = colors.comment
         var buttonConfiguration = UIButton.Configuration.borderedProminent()
-        buttonConfiguration.title = ServerUpdatePresentation.minimumVersionNoticeAction
+        buttonConfiguration.title = configuration.action
         buttonConfiguration.buttonSize = .large
         buttonConfiguration.baseBackgroundColor = colors.blue
         button.configuration = buttonConfiguration
+        button.accessibilityIdentifier = "\(configuration.identifier).open"
+        var closeConfiguration = UIButton.Configuration.plain()
+        closeConfiguration.title = String(localized: "Got It")
+        closeConfiguration.baseForegroundColor = colors.comment
+        closeButton.configuration = closeConfiguration
+        closeButton.accessibilityIdentifier = "\(configuration.identifier).close"
+        closeButton.isHidden = configuration.onClose == nil
+        card.accessibilityIdentifier = "\(configuration.identifier).notice"
         card.backgroundColor = colors.comment.withAlphaComponent(0.12)
         card.layer.borderColor = colors.comment.withAlphaComponent(0.18).cgColor
     }

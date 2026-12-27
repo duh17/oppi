@@ -9,10 +9,11 @@ import UIKit
 /// scope is the server: every row is a fact about it, or an action on it.
 @MainActor
 final class ServerAboutViewController: ListScreenController<ServerAboutViewController.Section, ServerAboutViewController.Item> {
-    enum Section: Hashable, Sendable { case warnings, status, identity, voice, update }
+    enum Section: Hashable, Sendable { case warnings, roamMove, status, identity, voice, update }
 
     enum Item: Hashable, Sendable {
         case warning(Int)
+        case roamMove, roamSetUp
         case connection, uptime, piSDK, piTUI, oppiServer
         case ownName, address, fingerprint
         case voice(String)
@@ -118,6 +119,9 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
                 items: model.warnings.indices.map { .warning($0) }
             ))
         }
+        if model.info?.capabilities?.hasPlaces == false {
+            sections.append(ListSection(.roamMove, items: [.roamMove, .roamSetUp]))
+        }
         sections.append(ListSection<Section, Item>(
             .status,
             header: String(localized: "Status"),
@@ -196,6 +200,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             return AnyHashable(model.warnings.indices.contains(index) ? model.warnings[index].message : "")
         case .connection:
             return AnyHashable(ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator))
+        case .roamMove, .roamSetUp: return AnyHashable(0)
         case .ownName: return AnyHashable(current.ownName)
         case .address: return AnyHashable(address)
         case .fingerprint: return AnyHashable(current.id)
@@ -252,9 +257,9 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             collectionView.dequeueConfiguredReusableCell(using: voiceRow, for: indexPath, item: item)
         case .updateStartError, .updateDidNotReturn, .updateProgress, .updateRestartNeeded, .updateError:
             collectionView.dequeueConfiguredReusableCell(using: noticeRow, for: indexPath, item: item)
-        case .updateButton, .manualCopy:
+        case .updateButton, .manualCopy, .roamSetUp:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
-        case .warning, .connection, .ownName, .address, .fingerprint, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
+        case .warning, .roamMove, .connection, .ownName, .address, .fingerprint, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
             super.dequeue(item, at: indexPath)
         }
     }
@@ -269,6 +274,13 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         let info = model.info
         var config = content(.info)
         switch item {
+        case .roamMove:
+            config = content(.subtitle)
+            config.text = RoamMoveNotice.title
+            config.textProperties.numberOfLines = 0
+            config.secondaryText = RoamMoveNotice.message
+            config.secondaryTextProperties.numberOfLines = 0
+            cell.accessibilityIdentifier = "server.about.roamMove"
         case .connection:
             config.text = String(localized: "Connection")
             config.secondaryText = ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator)
@@ -385,6 +397,11 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
                 guard let model = self?.model else { return }
                 Task { await model.startServerUpdate() }
             }
+        case .roamSetUp:
+            cell.configure(title: RoamMoveNotice.action, identifier: "server.about.roamMove.open") { [weak self] in
+                guard let self else { return }
+                OnboardingViewController.presentAddServer(from: self, root: root)
+            }
         case .manualCopy:
             cell.configure(
                 title: copiedManualCommand ? String(localized: "Copied") : String(localized: "Copy Command"),
@@ -418,7 +435,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
         case .oppiServer: model.info?.version
         case .voice(let feature): backend(feature).flatMap { $0.detail ?? $0.target }
         case .manualCommand: manualCommandText
-        case .minimumVersion, .updateAvailable, .updateButton, .manualCopy,
+        case .roamMove, .roamSetUp, .minimumVersion, .updateAvailable, .updateButton, .manualCopy,
              .updateStartError, .updateDidNotReturn, .updateProgress, .updateRestartNeeded, .updateError: nil
         }
     }

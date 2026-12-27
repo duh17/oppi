@@ -1,6 +1,6 @@
 # Get started with an Oppi server
 
-**You use Pi Roam, or are new to Oppi?** Then you need no Oppi server: go to [Oppi for Pi Roam](pi-roam.md). The Oppi server is being retired step by step. It keeps working, and 0.61.0 is its last planned version.
+**You use Pi Roam, or are new to Oppi?** Then you need no Oppi server: go to [Oppi for Pi Roam](pi-roam.md). The Oppi server is being retired step by step. It keeps working; 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it.
 
 This page installs the Oppi server on a Mac or Linux machine, pairs your iPhone or iPad, and connects a model provider. If you already run one, [I have an Oppi server](pi-roam.md#i-have-an-oppi-server) says what is new for you.
 

@@ -404,12 +404,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     }
 
     private func presentAddServer() {
-        Router.present(
-            OnboardingViewController(root: root, mode: .addServer),
-            presentation: .sheet,
-            from: self,
-            theme: root.themeStore
-        )
+        OnboardingViewController.presentAddServer(from: self, root: root)
     }
 
     override func isSelectable(_ item: Item) -> Bool { true }

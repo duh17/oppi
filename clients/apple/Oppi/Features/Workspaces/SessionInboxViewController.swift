@@ -65,6 +65,9 @@ final class SessionInboxViewController: UIViewController {
     private var pushDiscoveryProgress: PushDiscoveryProgress? {
         didSet { setNeedsUpdateProperties() }
     }
+    /// Servers that said they have no places. One that connects anew says it again only after a
+    /// moment, and the card about Pi Roam stays meanwhile.
+    private var oppiServerIds: Set<String> = []
     private var hasAutoOpenedE2EWorkspace = false
     private var hasAutoOpenedE2ESession = false
     private var columnWidth: CGFloat = 0 {
@@ -319,10 +322,15 @@ final class SessionInboxViewController: UIViewController {
         let showsProviderPrompt = ProviderSetupPromptPolicy.shouldShow(for: providerSetupState)
             && selectedServer != nil
             && !showsVersionNotice
-        // One setup card at a time: the push card waits behind the version and provider prompts.
+        if let activeServerId, let capabilities = connection?.serverCapabilities {
+            if capabilities.hasPlaces { oppiServerIds.remove(activeServerId) } else { oppiServerIds.insert(activeServerId) }
+        }
+        let showsRoamMove = !showsVersionNotice && !showsProviderPrompt && selectedServer != nil
+            && activeServerId.map { oppiServerIds.contains($0) && !RoamMoveNotice.device.isClosed(serverId: $0) } == true
+        // One setup card at a time: the push card waits behind the others.
         // A turn-on in progress keeps its card, though push is already marked on, so the
         // progress and a failure stay visible.
-        let showsPushDiscovery = !showsVersionNotice && !showsProviderPrompt
+        let showsPushDiscovery = !showsVersionNotice && !showsProviderPrompt && !showsRoamMove
             && activeServerId.map { serverId in
                 PushDiscoveryProgress.status(of: pushDiscoveryProgress, for: serverId) != .idle || PushDiscovery.shouldShow(
                     stage: PushDiscovery.stage(serverId: serverId),
@@ -343,6 +351,7 @@ final class SessionInboxViewController: UIViewController {
             ),
             showsVersionNotice: showsVersionNotice,
             showsProviderPrompt: showsProviderPrompt,
+            showsRoamMove: showsRoamMove,
             showsPushDiscovery: showsPushDiscovery,
             refreshFailed: connection.map { $0.workspaceStore.lastSyncFailed || $0.sessionStore.lastSyncFailed } ?? false,
             isUnpaired: connection?.devicePairing == .rejected,
@@ -754,6 +763,8 @@ final class SessionInboxViewController: UIViewController {
             next.appendSection(.prompt, item: .prompt, row: .serverVersion(serverId: server.id))
         } else if state.showsProviderPrompt, let server = state.selectedServer {
             next.appendSection(.prompt, item: .prompt, row: .providerSetup(serverId: server.id, serverName: server.name))
+        } else if state.showsRoamMove, let server = state.selectedServer {
+            next.appendSection(.prompt, item: .prompt, row: .roamMove(serverId: server.id))
         }
 
         if state.showsPushDiscovery, let serverId = state.activeServerId {
@@ -847,9 +858,19 @@ final class SessionInboxViewController: UIViewController {
         switch row {
         case .serverVersion(let serverId):
             cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = ServerVersionPromptConfiguration(themeID: root.themeStore.activeThemeID) { [weak self] in
+            cell.contentConfiguration = ServerNoticeConfiguration.olderThanApp(themeID: root.themeStore.activeThemeID) { [weak self] in
                 self?.navigation.open(.serverJob(.serverSettings, serverId: serverId))
             }
+        case .roamMove(let serverId):
+            cell.backgroundConfiguration = .clear()
+            cell.contentConfiguration = ServerNoticeConfiguration.roamMove(
+                themeID: root.themeStore.activeThemeID,
+                onOpen: { [weak self] in
+                    guard let self else { return }
+                    OnboardingViewController.presentAddServer(from: self, root: root)
+                },
+                onClose: { RoamMoveNotice.device.close(serverId: serverId) }
+            )
         case .providerSetup(let serverId, let serverName):
             cell.backgroundConfiguration = .clear()
             cell.contentConfiguration = ProviderSetupPromptListRow.providerSetup(
@@ -1292,6 +1313,7 @@ private extension SessionInboxViewController {
         let toolbar: InAppNowPlayingChrome.SessionListToolbar
         let showsVersionNotice: Bool
         let showsProviderPrompt: Bool
+        let showsRoamMove: Bool
         let showsPushDiscovery: Bool
         let refreshFailed: Bool
         /// The server refused this device's pairing (`ServerConnection.devicePairing`).
@@ -1346,6 +1368,7 @@ private extension SessionInboxViewController {
     enum Row: Equatable {
         case serverVersion(serverId: String)
         case providerSetup(serverId: String, serverName: String)
+        case roamMove(serverId: String)
         case pushDiscovery(serverId: String, status: PushDiscoveryCardConfiguration.Status)
         case cachedWarning(serverName: String)
         case unpaired(PairedServer)

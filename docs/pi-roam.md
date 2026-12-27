@@ -178,7 +178,9 @@ The list of all chats holds the 50 used last; search finds the others. Files tha
 
 ## I have an Oppi server
 
-It keeps working. We are retiring it step by step, and its work goes on in the plugins for Pi Roam: 0.61.0 is its last planned version, and new things come to Pi Roam. [Update](server-admin.md#update) as usual: your phone stays paired, and your chats, saved agents and schedules stay where they are. You can move to Pi Roam when it suits you; there is no date by which you must.
+It keeps working. We are retiring it step by step, and its work goes on in the plugins for Pi Roam: 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it. Newer apps need Pi Roam. [Update](server-admin.md#update) as usual: your phone stays paired, and your chats, saved agents and schedules stay where they are.
+
+**To go on with newer apps,** [set up Pi Roam](#set-it-up). **To stay with the Oppi server,** keep app 1.3.0: the App Store updates apps by itself, so turn off **App Updates** on the device, in **Settings → Apps → App Store**. This stops automatic updates of all your apps, not only of Oppi. The app says the same once in the session list, and always under **Server Settings → About This Server**.
 
 **You can run Pi Roam beside it,** on the same computer too. They use different ports and different data folders. In the app, your Pi Roam is a second server with its own pairing and address, and you switch between the two at the top of the sidebar.
 

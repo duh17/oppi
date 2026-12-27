@@ -287,6 +287,16 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// Add Server as its sheet, which starts with the sentence that sets Oppi up in Pi Roam.
+    static func presentAddServer(from presenter: UIViewController, root: AppRootEnvironment) {
+        Router.present(
+            OnboardingViewController(root: root, mode: .addServer),
+            presentation: .sheet,
+            from: presenter,
+            theme: root.themeStore
+        )
+    }
+
     // MARK: Lifecycle
 
     override func viewDidLoad() {

@@ -1416,6 +1416,7 @@ final class ConnectionCoordinator {
         // permission 410s.
         await PushRegistration.shared.disable(serverId: id, api: nil, relay: removedConnection?.pushRelay)
         PushDiscovery.forget(serverId: id)
+        RoamMoveNotice.device.forget(serverId: id)
         await purgeLocalData(for: id, connection: removedConnection)
         await leaveRemovedActiveServer(id)
     }

@@ -2,7 +2,7 @@
 
 Server for [Oppi](../README.md). It embeds the [Pi SDK](https://github.com/earendil-works/pi) for server-owned sessions and supports terminal-owned mirror sessions through the `oppi-mirror` Pi extension.
 
-> **New to Oppi? Start with [Pi Roam](../docs/pi-roam.md);** you need no Oppi server there. This server is being retired step by step, and its work goes on in Oppi's plugins for Pi Roam. It keeps working, and 0.61.0 is its last planned version.
+> **New to Oppi? Start with [Pi Roam](../docs/pi-roam.md);** you need no Oppi server there. This server is being retired step by step, and its work goes on in Oppi's plugins for Pi Roam. It keeps working; 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it.
 
 ## Quickstart
 

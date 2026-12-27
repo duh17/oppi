@@ -20,7 +20,7 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 
 Target: iOS `1.3.0` Build `69`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, `oppi-agents@0.61.0`, `oppi-chats@0.61.0`, and `oppi-canvas@0.61.0` (Pi and pi-durable 1.11.0).
 
-Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and new things come to Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; with the plugin `oppi-canvas`, you and your agent share one in the chats of a Pi Roam.
+Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; with the plugin `oppi-canvas`, you and your agent share one in the chats of a Pi Roam.
 
 ### Added
 
@@ -103,7 +103,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 
 ### Deprecated
 
-- **Server:** The Oppi server is being retired step by step, and its work goes on in the plugins for [Pi Roam](docs/pi-roam.md). It keeps working, and your chats stay in it. 0.61.0 is its last planned version; new things come to Pi Roam ([what this means for you](docs/pi-roam.md#i-have-an-oppi-server)).
+- **Server:** The Oppi server is being retired step by step, and its work goes on in the plugins for [Pi Roam](docs/pi-roam.md). It keeps working, and your chats stay in it. 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it; the app says so too ([what this means for you](docs/pi-roam.md#i-have-an-oppi-server)).
 
 ### Fixed
 
@@ -182,7 +182,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 
 ### Migration notes
 
-- **Compatibility:** Pi Roam needs iOS app 1.3.0 and the plugin `oppi-roam`. An older app can't send messages there and is told to update. App 1.3.0 works with `oppi-server` 0.57.0 and newer; asking again when a provider moves, or at a model switch, needs `oppi-server` 0.61.0 as well.
+- **Compatibility:** Pi Roam needs iOS app 1.3.0 and the plugin `oppi-roam`. An older app can't send messages there and is told to update. App 1.3.0 works with `oppi-server` 0.57.0 and newer, and is the last app that works with an Oppi server; asking again when a provider moves, or at a model switch, needs `oppi-server` 0.61.0 as well.
 - **Server:** Going back to 0.60.0 is not clean for code mode scripts that were waiting: their time limit no longer ends them, and some wait until you press Stop.
 - **Server:** A classic sandbox loads an extension that only its workspace brings when `sandboxConfig.hostExtensions` lists its ID ([Host extensions](docs/sandbox.md#host-extensions)). Install packages that the workspace lists on the server yourself; a warning in the session names them.
 - **Server:** In a project you marked not trusted, global MCP command servers start in a folder of Oppi's own. For a server that needs the project's folder, trust the project or set an absolute `cwd` ([Project trust](docs/mcp.md#project-trust)).

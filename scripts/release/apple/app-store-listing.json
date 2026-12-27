@@ -58,7 +58,7 @@
       "• GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.",
       "• Dictate straight to a server of your own.",
       "• The app's own blank canvas is gone. Annotate on pictures stays.",
-      "• Oppi's own server keeps working, and 0.61.0 is its last planned version."
+      "• This is the last version of the app that works with an Oppi server. The server keeps working, and 0.61.0 is its last planned version."
     ],
     "keywords": "pi,coding,agent,terminal,developer,programming,code review,git,ssh,self-hosted,remote,llm,schedule",
     "promotionalText": "Follow the chats on your own computer from your iPhone and iPad. Answer questions and start something new while you are away. Works with Pi Roam.",
@@ -85,7 +85,7 @@
       "• With the Canvas plugin, draw on a canvas you and your agent share, the same one as in Pi Roam.",
       "",
       "WITH AN OPPI SERVER",
-      "If you run an Oppi server, it keeps working, and its chats stay there. New things come to Pi Roam. Pi Roam does not have everything an Oppi server has.",
+      "Version 1.3.0 is the last that works with an Oppi server. The server keeps working, and its chats stay there. Pi Roam does not have everything an Oppi server has.",
       "",
       "ON YOUR DEVICE",
       "• Charts, maps, diagrams, tables, math, PDFs, audio and 3D models open in the app.",
@@ -112,8 +112,8 @@
       "",
       "REVIEWER ACCESS",
       "A. PI ROAM: On the first screen tap More Ways to Connect, then Enter manually. Keep Code selected, though the screen suggests Link. Address review.oppi.chaosdonkey.dev:8443 (with the port), code <FILL: Roam code>, for 3 devices. Open Orchard > Start here: its model is a script, not an AI, and lists the sentences it knows. Bean plan has a question; Files, Schedules and search work. No longer paired? It was restarted: pair again.",
-      "B. OPPI SERVER: in the sidebar App Settings > Add Server, then the same way. Address review.oppi.chaosdonkey.dev, code <FILL: review code>, for 3 devices until <FILL: code expiry date>. All below but the first point under NEW is on this one. See Pinned > What Oppi can draw. Or Pinned > Start here, say \"show me around\": Guide gives a tour with live tries. Tap Allow when asked: the sheet names OpenRouter (openrouter.oppi.internal), our gateway on this server to openrouter.ai.",
-      "If the code fails, reply in Resolution Center for a new one.",
+      "B. OPPI SERVER: in the sidebar App Settings > Add Server, then the same way. Address review.oppi.chaosdonkey.dev, code <FILL: review code>, for 3 devices until <FILL: code expiry date>. All below but the first point under NEW is on this one. It shows a card that this is the last app version for an Oppi server: Got It closes it. Pinned > Start here, say \"show me around\" for a tour. Tap Allow when asked: the sheet names OpenRouter (openrouter.oppi.internal), our gateway on this server to openrouter.ai.",
+      "If a code fails, reply in Resolution Center.",
       "Guide: https://review.oppi.chaosdonkey.dev/guide/",
       "",
       "NEW IN THIS VERSION",
