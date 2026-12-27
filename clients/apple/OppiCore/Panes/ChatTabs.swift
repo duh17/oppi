@@ -170,6 +170,17 @@ struct ChatTabs<Content: Hashable>: Equatable {
         show(row[target])
     }
 
+    /// The same tabs with `change` made to each content, which must stay equal to itself.
+    func map(_ change: (Content) -> Content) -> Self {
+        var tabs = self
+        tabs.order = order.map(change)
+        tabs.shown = shown.map(change)
+        tabs.preview = preview.map(change)
+        tabs.new = Set(new.map(change))
+        tabs.recency = recency.map(change)
+        return tabs
+    }
+
     private mutating func removeFromStores(_ c: Content) {
         order.removeAll { $0 == c }
         new.remove(c)

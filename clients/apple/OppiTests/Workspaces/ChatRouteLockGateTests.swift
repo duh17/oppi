@@ -380,4 +380,265 @@ struct ChatRouteLockGateTests {
         #expect(asked.filter { $0 == "deleted-parent" }.count == 1, "404 ancestor was asked more than once")
         #expect(asked.filter { $0 == "middle-r" }.count == 1, "already-learned ancestor was asked again")
     }
+
+    // MARK: - A lock landing as a chat arrives or returns
+
+    enum LateLockMoment: String, CaseIterable, Sendable {
+        case pushing, appearing, popping
+    }
+
+    /// A project's lock can land while its chat is being pushed, right after
+    /// the chat appears, or while it is being popped back to. The chat's side
+    /// panel (Files) goes with the chat, never stays beside the lock cover
+    /// taking touches, and leaves when the chat is left. Half-written words
+    /// in the panel come back after the unlock.
+    @Test(arguments: [
+        (LateLockMoment.pushing, false, ChatTabsSwitch.Level.off),
+        (LateLockMoment.pushing, true, ChatTabsSwitch.Level.off),
+        (LateLockMoment.appearing, false, ChatTabsSwitch.Level.off),
+        (LateLockMoment.appearing, true, ChatTabsSwitch.Level.off),
+        (LateLockMoment.popping, false, ChatTabsSwitch.Level.off),
+        (LateLockMoment.popping, true, ChatTabsSwitch.Level.off),
+        (LateLockMoment.pushing, false, ChatTabsSwitch.Level.beside),
+        (LateLockMoment.pushing, true, ChatTabsSwitch.Level.beside),
+        (LateLockMoment.appearing, false, ChatTabsSwitch.Level.beside),
+        (LateLockMoment.appearing, true, ChatTabsSwitch.Level.beside),
+        (LateLockMoment.popping, false, ChatTabsSwitch.Level.beside),
+        (LateLockMoment.popping, true, ChatTabsSwitch.Level.beside),
+    ])
+    func aLockLandingAsTheChatArrivesClosesItsSidePanel(
+        moment: LateLockMoment, words: Bool, level: ChatTabsSwitch.Level
+    ) async throws {
+        ChatTabsSwitch.override = level
+        defer { ChatTabsSwitch.override = nil }
+        let serverId = "sha256:late-lock-\(UUID().uuidString)"
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(
+            readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+        )
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w", status: .stopped))
+        let locks = ScopedLockService.shared
+        let project = ScopedLockTarget.workspace(serverId: serverId, workspaceId: "w")
+        let restoreLookup = locks.sessionLookup
+        locks.sessionLookup = { [coordinator = root.coordinator] serverId, sessionId in
+            coordinator.connection(for: serverId)?.sessionStore.session(id: sessionId)
+        }
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        window.traitOverrides.appRootEnvironment = root
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.traitOverrides.verticalSizeClass = .regular
+        let route = ChatRouteViewController(
+            target: .init(serverId: serverId, sessionId: "s", workspaceId: "w"), root: root
+        )
+        let stack = UINavigationController(rootViewController: UIViewController())
+        if moment != .pushing { stack.pushViewController(route, animated: false) }
+        let panes = PaneHostController(primary: stack, panes: root.navigation.panes)
+        panes.traitOverrides.appRootEnvironment = root
+        root.navigation.paneArea = panes
+        window.rootViewController = panes
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            locks.sessionLookup = restoreLookup
+            locks.forgetServer(serverId)
+        }
+        func eventually(_ seconds: Int = 5, _ predicate: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(seconds)) {
+                window.layoutIfNeeded()
+                return predicate()
+            }
+        }
+        var written: UITextView?
+        func write() {
+            guard words, let view = route.chat?.attachedLeaf.frontScreen?.view else { return }
+            let field = UITextView(frame: CGRect(x: 20, y: 300, width: 300, height: 80))
+            field.text = "Half a thought"
+            view.addSubview(field)
+            written = field
+        }
+        if moment == .pushing {
+            try await Task.sleep(for: .seconds(1))
+            stack.pushViewController(route, animated: true)
+        }
+        #expect(await eventually { route.chat?.opensPanelsBeside == true })
+        route.chat?.showPanel(.files)
+        #expect(await eventually { panes.shownCompanion != nil })
+        write()
+        switch moment {
+        case .appearing, .pushing:
+            break
+        case .popping:
+            try await Task.sleep(for: .seconds(1))
+            stack.pushViewController(UIViewController(), animated: false)
+            #expect(await eventually { route.view.window == nil && panes.shownCompanion == nil })
+            try await Task.sleep(for: .milliseconds(200))
+            stack.popViewController(animated: true)
+            #expect(await eventually { panes.shownCompanion != nil })
+        }
+        weak var before = route.chat
+        locks.lock(project.scope)
+        let covered = await eventually {
+            route.chat == nil && route.children.contains { $0 is ScopedLockCoverViewController }
+        }
+        let panelGone = await eventually(4) { panes.shownCompanion == nil }
+        #expect(covered, "the lock cover did not replace the chat")
+        #expect(panelGone, "the chat's side panel stayed beside the lock cover")
+        #expect(
+            panes.children.filter { $0 !== stack && !$0.view.isHidden }.isEmpty,
+            "a panel stays visible and takes touches beside the lock"
+        )
+        locks.noteCreated(project)
+        #expect(await eventually { route.chat != nil }, "the chat did not come back after unlock")
+        if words {
+            #expect(route.chat === before, "the chat with half-written words was replaced")
+            #expect(
+                await eventually { panes.shownCompanion != nil && written?.window != nil },
+                "the panel with half-written words stayed hidden after the unlock"
+            )
+            #expect(written?.text == "Half a thought")
+        } else if level == .off {
+            #expect(
+                await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { panes.shownCompanion == nil },
+                "a panel stayed after the unlock with nothing being typed"
+            )
+        }
+        stack.popViewController(animated: false)
+        #expect(
+            await eventually {
+                panes.shownCompanion == nil
+                    && panes.children.filter { $0 !== stack && !$0.view.isHidden }.isEmpty
+            },
+            "the side panel stayed after leaving the chat"
+        )
+    }
+
+    /// A chat covered with half-written words in Files comes back held as a
+    /// link unlocks its project and pushes a page at once. Its panel waits
+    /// for the chat to be on screen again: it never stands beside the pushed
+    /// page, where a later lock would not cover it.
+    @Test(arguments: [ChatTabsSwitch.Level.off, .beside], [true, false])
+    func aHeldPanelWaitsForItsChatWhenTheUnlockPushesAPage(level: ChatTabsSwitch.Level, unlocksFirst: Bool) async throws {
+        ChatTabsSwitch.override = level
+        defer { ChatTabsSwitch.override = nil }
+        let serverId = "sha256:unlock-push-\(UUID().uuidString)"
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(
+            readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+        )
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w", status: .stopped))
+        let locks = ScopedLockService.shared
+        let project = ScopedLockTarget.workspace(serverId: serverId, workspaceId: "w")
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        window.traitOverrides.appRootEnvironment = root
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.traitOverrides.verticalSizeClass = .regular
+        let route = ChatRouteViewController(
+            target: .init(serverId: serverId, sessionId: "s", workspaceId: "w"), root: root
+        )
+        let stack = UINavigationController(rootViewController: UIViewController())
+        stack.pushViewController(route, animated: false)
+        let panes = PaneHostController(primary: stack, panes: root.navigation.panes)
+        panes.traitOverrides.appRootEnvironment = root
+        root.navigation.paneArea = panes
+        window.rootViewController = panes
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            locks.forgetServer(serverId)
+        }
+        func eventually(_ predicate: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                window.layoutIfNeeded()
+                return predicate()
+            }
+        }
+        func panelShows() -> Bool { panes.children.contains { $0 !== stack && !$0.view.isHidden } }
+        func lock() {
+            locks.forgetServer(serverId)
+            locks.lock(project.scope)
+        }
+        #expect(await eventually { route.chat?.opensPanelsBeside == true })
+        let chat = try #require(route.chat)
+        chat.showPanel(.files)
+        #expect(await eventually { panes.shownCompanion != nil })
+        let panel = try #require(chat.attachedLeaf.frontScreen?.view)
+        let field = UITextView(frame: CGRect(x: 20, y: 300, width: 300, height: 80))
+        field.text = "Half a thought"
+        panel.addSubview(field)
+
+        lock()
+        #expect(await eventually { route.chat == nil && !panelShows() })
+        if unlocksFirst { locks.noteCreated(project) }
+        stack.pushViewController(UIViewController(), animated: true)
+        if !unlocksFirst { locks.noteCreated(project) }
+        #expect(await eventually { route.chat === chat && stack.transitionCoordinator == nil && route.view.window == nil })
+        #expect(!panelShows(), "the chat's panel stands beside the pushed page")
+
+        // Locked again, and once more, while the chat is away.
+        for _ in 0..<2 {
+            lock()
+            #expect(
+                await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { !panelShows() },
+                "the panel is readable while its project is locked"
+            )
+            locks.noteCreated(project)
+            #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { !panelShows() })
+        }
+        lock()
+        stack.popViewController(animated: true)
+        #expect(await eventually { route.chat == nil && route.view.window != nil && stack.transitionCoordinator == nil })
+        #expect(!panelShows(), "the panel came back beside the cover")
+        locks.noteCreated(project)
+        #expect(
+            await eventually { route.chat === chat && panes.shownCompanion != nil && field.window != nil },
+            "the half-written words did not come back with their chat"
+        )
+        #expect(field.text == "Half a thought")
+    }
+
+    /// The cover takes the keyboard from the panel's search field too, which
+    /// holds no words that would keep the chat.
+    @Test func theCoverEndsAPanelsSearchKeyboard() async throws {
+        ChatTabsSwitch.override = .off
+        defer { ChatTabsSwitch.override = nil }
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w1", status: .stopped))
+        fixture.window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        fixture.window.traitOverrides.horizontalSizeClass = .regular
+        fixture.window.traitOverrides.verticalSizeClass = .regular
+        fixture.window.rootViewController = nil
+        let panes = PaneHostController(primary: fixture.navigation, panes: fixture.root.navigation.panes)
+        panes.traitOverrides.appRootEnvironment = fixture.root
+        fixture.window.rootViewController = panes
+        let route = push("s", workspaceId: "w1", in: fixture)
+        func eventually(_ predicate: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                fixture.window.layoutIfNeeded()
+                return predicate()
+            }
+        }
+        #expect(await eventually { route.chat?.opensPanelsBeside == true })
+        route.chat?.showPanel(.files)
+        #expect(await eventually { panes.shownCompanion != nil && route.chat?.attachedLeaf.frontScreen != nil })
+        let search = UISearchTextField(frame: CGRect(x: 20, y: 300, width: 300, height: 40))
+        try #require(route.chat?.attachedLeaf.frontScreen?.view).addSubview(search)
+        #expect(await eventually { search.isFirstResponder || search.becomeFirstResponder() })
+
+        fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w1"))
+        #expect(await eventually { hasLockCover(route) })
+        #expect(!search.isFirstResponder, "the search field kept the keyboard under the cover")
+    }
 }

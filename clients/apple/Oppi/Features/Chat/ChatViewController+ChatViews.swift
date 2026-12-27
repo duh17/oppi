@@ -68,7 +68,7 @@ extension ChatViewController {
         let screen = PluginScreenViewController(
             entry: id, scope: ChatViews.scope(sessionId: sessionId), page: page ?? ChatViews.indexPage,
             title: title, root: root, connection: connection,
-            onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil, showsClose: closes, pinMenu: pinMenu
+            onClose: closes ? { [weak self] in self?.closePanel(.panel(id, page: page)) } : nil, showsClose: closes, pinMenu: pinMenu
         )
         holdWhole(screen)
         return screen

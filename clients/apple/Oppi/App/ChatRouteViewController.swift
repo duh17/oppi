@@ -27,6 +27,8 @@ final class ChatRouteViewController: UIViewController {
     private var connectTask: Task<Void, Never>?
     /// Set on each appearance; the unlocked route spends it on one connect.
     private var connectsOnUnlock = false
+    /// Until this screen starts to leave: a held chat's panel comes back only beside its chat.
+    private var isOnScreen = false
 
     init(target: WorkspaceSessionNavTarget, root: AppRootEnvironment) {
         self.target = target
@@ -41,9 +43,15 @@ final class ChatRouteViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        isOnScreen = true
         navigationController?.setToolbarHidden(true, animated: animated)
         connectsOnUnlock = true
         setNeedsUpdateProperties()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isOnScreen = false
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -101,9 +109,9 @@ final class ChatRouteViewController: UIViewController {
             chat?.composer.bar.askCard?.tearDown()
             if let chat, Router.keepsOpen(from: chat) || chat.attachedLeaf.holdsWork {
                 heldChat = chat
-                // No keyboard, which shows what was typed last, over the cover.
-                if chat.attachedLeaf.holdsWork { chat.attachedLeaf.frontScreen?.view.endEditing(true) }
             }
+            // No keyboard, which shows what was typed last, over the cover. A search field may be in the panel's bar.
+            chat?.attachedLeaf.frontScreen?.navigationController?.view.endEditing(true)
             show(.lockCover) {
                 ShellRouteScreens.sessionLockCover(
                     target: lockTarget,
@@ -154,8 +162,15 @@ final class ChatRouteViewController: UIViewController {
             ),
             routeScope: connection.sessionStore.routeScope(for: target.sessionId) ?? target.routeScope
         )
+        let wasHeld = heldChat === chat
         heldChat = nil
         embed(chat)
+        if wasHeld {
+            // What changed while it was held shows now.
+            chat.setNeedsUpdateProperties()
+            // Off screen, the chat's own appearance brings the panel back.
+            if isOnScreen { chat.attachedLeaf.screenCame() }
+        }
         self.chat = chat
         shown = .chat
     }
@@ -175,6 +190,7 @@ final class ChatRouteViewController: UIViewController {
 
     /// Locking takes the chat away; its disappearance releases the session.
     private func removeCurrent() {
+        chat?.attachedLeaf.screenLeft()
         let current = chat ?? leaf
         chat = nil
         leaf = nil

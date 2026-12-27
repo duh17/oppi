@@ -154,6 +154,8 @@ protocol RouterModalContainer: UIViewController {
 final class RouterNavigationController: UINavigationController, RouterModalContainer,
     UINavigationControllerDelegate {
     var onDismissed: (() -> Void)?
+    /// The pages this stood beside as a panel, while it is hidden and in no hierarchy (`AttachedLeafController`).
+    var hiddenBeside: [Router.PageOrigin] = []
     var interfaceStyle: (() -> UIUserInterfaceStyle)? {
         didSet { setNeedsUpdateProperties() }
     }

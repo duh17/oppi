@@ -20,6 +20,10 @@ extension ChatViewController {
     /// keeps them on screen for most of the transition, where a second tap
     /// on Back would close the screen below too.
     func navigateBackFromChat() {
+        if usesTabs, tabCoversChat, let shown = model.tabs.shown {
+            closeTab(shown)
+            return
+        }
         barItems.clear()
         Router.finish(screen)
     }

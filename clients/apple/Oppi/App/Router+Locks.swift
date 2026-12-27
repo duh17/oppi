@@ -63,8 +63,8 @@ extension Router {
         }
     }
 
-    /// The pages `presenter` is in, those it stands beside in a panel of theirs, shown or parked, and those that what
-    /// it lies in was presented from.
+    /// The pages `presenter` is in, those it stands beside in a panel of theirs, shown, parked or kept hidden, and
+    /// those that what it lies in was presented from.
     static func pages(around presenter: UIViewController) -> [PageOrigin] {
         var pages: [PageOrigin] = []
         let around: (UIViewController) -> UIViewController? = {
@@ -76,6 +76,7 @@ extension Router {
             }
             pages += presentations.object(forKey: screen)?.pages ?? []
             pages += (screen.parent as? PaneHostController)?.ownerPages(ofParked: screen) ?? []
+            pages += (screen as? RouterNavigationController)?.hiddenBeside ?? []
         }
         for index in pages.indices { pages[index].refresh() }
         return pages

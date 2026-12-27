@@ -937,7 +937,7 @@ final class AppOpener {
         origin: OpenOrigin,
         previousServerId: String?,
         generation: UInt64,
-        entry: Int? = nil,
+        entry: Int? = nil, withPanel: Bool = false,
         timer: LinkOpenTimer? = nil
     ) async -> AppOpenOutcome {
         let timer = timer ?? LinkOpenTimer(kind: "session", origin: origin)
@@ -958,7 +958,7 @@ final class AppOpener {
                 origin: origin,
                 previousServerId: previousServerId,
                 generation: generation,
-                entry: entry,
+                entry: entry, withPanel: withPanel,
                 timer: timer
             )
         }
@@ -1039,7 +1039,7 @@ final class AppOpener {
             restoreServer(previousServerId, after: serverId)
             return .finished
         }
-        navigation.panes.openChat(sessionId, at: entry)
+        navigation.panes.openChat(sessionId, at: entry, withPanel: withPanel)
         timer.time("pushMs") {
             _ = navigation.open(
                 .chat(WorkspaceSessionNavTarget(
@@ -1079,7 +1079,7 @@ final class AppOpener {
         origin: OpenOrigin,
         previousServerId: String?,
         generation: UInt64,
-        entry: Int?,
+        entry: Int?, withPanel: Bool,
         timer: LinkOpenTimer
     ) async -> AppOpenOutcome {
         timer.path = .cached
@@ -1097,7 +1097,7 @@ final class AppOpener {
         timer.time("prepareMs") {
             connection.beginExternalSessionOpen(sessionId: sessionId, workspaceIdHint: workspaceIdHint)
         }
-        navigation.panes.openChat(sessionId, at: entry)
+        navigation.panes.openChat(sessionId, at: entry, withPanel: withPanel)
         timer.time("pushMs") {
             _ = navigation.open(
                 .chat(WorkspaceSessionNavTarget(

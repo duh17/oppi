@@ -951,24 +951,56 @@ extension ChatViewController {
     /// never leaves it running, and a reader's stored payload goes with it
     /// unless another reader replaces it.
     func showPanel(_ panel: ChatPanel?) {
-        let previous = model.panel
-        guard previous != panel else { return }
-        model.panel = panel
-        if panel == .outline { Telemetry.record(AppFeatureOpen(feature: .outline)) }
-        switch previous {
-        case .share?:
-            cancelSharePreflight()
-        case .reader(let target)?:
-            if case .reader = panel { break }
-            root?.chatReaderPayloadStore.remove(target)
-        default:
-            break
+        guard usesTabs else {
+            let previous = model.panel
+            guard previous != panel else { return }
+            model.panel = panel
+            if panel == .outline { Telemetry.record(AppFeatureOpen(feature: .outline)) }
+            switch previous {
+            case .share?:
+                cancelSharePreflight()
+            case .reader(let target)?:
+                if case .reader = panel { break }
+                root?.chatReaderPayloadStore.remove(target)
+            default:
+                break
+            }
+            return
         }
+        let previous = model.panel
+        let work = attachedLeaf.workIDs
+        let protecting = Set(model.tabs.order.filter { work.contains(AnyHashable($0)) })
+        let closed: [ChatPanel]
+        if let panel {
+            closed = model.tabs.open(panel, preview: panel.opensAsPreview, protecting: protecting)
+        } else if let shown = model.tabs.shown {
+            closed = model.tabs.close(shown, then: tabCoversChat ? .chat : .neighbour) ? [shown] : []
+        } else {
+            closed = []
+        }
+        cleanClosedTabs(closed)
+        syncShownPanel()
+        if panel == .outline, previous != .outline {
+            Telemetry.record(AppFeatureOpen(feature: .outline))
+        }
+        writeTabs()
     }
 
     /// Closes `panel` if it is still the one open: a sheet's swipe-down, or
-    /// the panel's own Close, never closes a newer panel.
+    /// the panel's own Close, never closes a newer panel. With tabs, closes
+    /// that tab if it is open.
     func closePanel(_ panel: ChatPanel) {
+        if usesTabs {
+            closeTab(panel)
+            return
+        }
+        // Held under a lock the chat is in no pane host, but its tabs come back with it.
+        if tabsInUse, model.tabs.close(panel, then: .chat) {
+            cleanClosedTabs([panel])
+            syncShownPanel()
+            writeTabs()
+            return
+        }
         if model.panel == panel { showPanel(nil) }
     }
 
@@ -1028,6 +1060,24 @@ enum ChatPanel: Hashable {
     case panel(String, page: String? = nil)
     /// One of the session's internal URLs in the viewer (`PaneRoute.read`).
     case read(String)
+    /// A server's thing by id.
+    case thing(String)
+
+    /// A preview tab is replaced by the next preview until it is kept.
+    var opensAsPreview: Bool {
+        switch self {
+        case .reader, .timeline, .linkedFile: true
+        case .files, .outline, .git, .context, .share, .panel, .read, .thing: false
+        }
+    }
+
+    /// Whether the tab is remembered when the chat itself goes away.
+    var survivesItsChat: Bool {
+        switch self {
+        case .reader, .share: false
+        case .files, .outline, .git, .context, .timeline, .linkedFile, .panel, .read, .thing: true
+        }
+    }
 }
 
 extension ChatViewController {

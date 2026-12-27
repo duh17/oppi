@@ -70,7 +70,8 @@ extension AppOpener {
                 connection: connection,
                 origin: .external,
                 previousServerId: previousServerId,
-                generation: generation
+                generation: generation,
+                withPanel: true
             )
         }
         // A workspace's Git or a commit (`PaneGitScreens`), a workspace's

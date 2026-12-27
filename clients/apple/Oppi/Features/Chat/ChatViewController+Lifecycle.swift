@@ -96,7 +96,19 @@ extension ChatViewController {
         attachedLeaf.didMove(toParent: self)
         // Dragging or flinging the divider past the close threshold closes
         // the open panel the same way its own Close or Done control does.
-        attachedLeaf.onDismissRequested = { [weak self] in self?.showPanel(nil) }
+        attachedLeaf.onDismissRequested = { [weak self] in
+            guard let self else { return }
+            if usesTabs {
+                showTab(nil)
+            } else {
+                showPanel(nil)
+            }
+        }
+        attachedLeaf.onBackRequested = { [weak self] in
+            guard let self, usesTabs, let shown = model.tabs.shown else { return }
+            closeTab(shown)
+        }
+        attachedLeaf.onPlacementChanged = { [weak self] in self?.setNeedsUpdateProperties() }
         appNavigation.panes.register(chat: self)
 
         modals.anchor = self
@@ -180,6 +192,9 @@ extension ChatViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // A covering tab holds no back gesture once the chat leaves the screen,
+        // or the screen below loses its swipe.
+        tabPopHold.hold(nil)
         // Leaving the stack: take the chat's items off the bar now. UIKit
         // otherwise fades them out after the pop, and for that moment the
         // chat's Back, Files, and context still answer on the screen below.
@@ -346,6 +361,7 @@ extension ChatViewController {
         loadSessionTouchedListIfNeeded()
         barItems.update()
         updateTopBarTip()
+        updateTabs()
         updateAttachedLeaf()
         openPendingPanel()
         openPendingEntry()
@@ -990,7 +1006,10 @@ struct IncognitoSessionEnd {
     /// any deletion does (`ServerConnection.removeSession`).
     func forgetLocally() {
         sessionStore.remove(id: sessionId)
-        if let serverId { ServerConnection.postSessionDeleted(serverId: serverId, sessionId: sessionId) }
+        if let serverId {
+            navigation.panes.chatTabs.forget(ChatTabsKey(serverId: serverId, sessionId: sessionId))
+            ServerConnection.postSessionDeleted(serverId: serverId, sessionId: sessionId)
+        }
     }
 
     /// The chat is hidden but its session is still in the route. The chat

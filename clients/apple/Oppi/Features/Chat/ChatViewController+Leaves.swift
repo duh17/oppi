@@ -80,7 +80,11 @@ extension ChatViewController {
     /// update pass to show a panel again. A sheet (compact width) has no
     /// leaf to wait for.
     func closePanelThenPush(_ chat: ChatViewController) {
-        showPanel(nil)
+        if usesTabs {
+            showTab(nil)
+        } else {
+            showPanel(nil)
+        }
         updateAttachedLeaf()
         attachedLeaf.whenClosed { [weak self] in
             guard let self else { return }

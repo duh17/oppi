@@ -163,7 +163,10 @@ extension ChatViewController {
     /// opens as there, and an extension panel to its full-screen page.
     func updateAttachedLeaf() {
         guard let root else { return }
-        if !AdaptiveWidth.isWide(traitCollection) {
+        // Taken off the screen by a lock, the chat still gets a pass with no pane host around it: closing the panel
+        // there would lose what is written in it.
+        guard parent != nil || view.window != nil else { return }
+        if !AdaptiveWidth.isWide(traitCollection), !attachedLeaf.coversBelowBar {
             // Cleared on the model, not through `showPanel`: the route the
             // reader moves to still names its payload.
             switch model.panel {
@@ -183,6 +186,9 @@ extension ChatViewController {
             case .read(let url)?:
                 model.panel = nil
                 Router.push(makeInternalURLViewer(url, closes: false), from: self)
+            case .thing(let id)?:
+                model.panel = nil
+                Router.push(makeThingScreen(id), from: self)
             default:
                 break
             }
@@ -218,7 +224,7 @@ extension ChatViewController {
             return PaneStackEntry(serverId: serverId, route: .files(workspace: workspaceId, path: nil))
         case .git:
             return PaneStackEntry(serverId: serverId, route: .git(workspace: workspaceId, worktree: session?.worktreeId))
-        case .outline, .context, .share, .reader, .timeline, .linkedFile, .panel, .read:
+        case .outline, .context, .share, .reader, .timeline, .linkedFile, .panel, .read, .thing:
             return nil
         }
     }
@@ -277,12 +283,12 @@ extension ChatViewController {
     /// views (`isChatView`), else the widget's panel pane.
     func makePanelScreen(_ id: String, page: String?, closes: Bool) -> UIViewController {
         if isChatView(id), let screen = makeChatViewScreen(id, page: page, closes: closes) { return screen }
-        return makeExtensionPanel(id, closes: closes)
+        return makeExtensionPanel(id, onClose: closes ? { [weak self] in self?.closePanel(.panel(id, page: page)) } : nil)
     }
 
-    /// The panel pane for a widget of this chat's session. `closes`: it is
+    /// The panel pane for a widget of this chat's session. `onClose`: it is
     /// the attached leaf, with Close; a pushed page leaves by Back.
-    func makeExtensionPanel(_ surfaceId: String, closes: Bool) -> ExtensionPanelViewController {
+    private func makeExtensionPanel(_ surfaceId: String, onClose: (() -> Void)?) -> ExtensionPanelViewController {
         let connection = connection
         let sessionId = sessionId
         let sessionStore = sessionStore
@@ -303,7 +309,7 @@ extension ChatViewController {
                 },
                 chatTitle: { sessionStore.session(id: sessionId)?.displayTitle }
             ),
-            onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil
+            onClose: onClose
         )
     }
 
@@ -350,7 +356,7 @@ extension ChatViewController {
                     ).action]
                 }
             ),
-            onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil
+            onClose: closes ? { [weak self] in self?.closePanel(.read(url)) } : nil
         )
     }
 
@@ -386,15 +392,24 @@ extension ChatViewController {
             panelController("The internal URL viewer presents only while its chat is alive") {
                 $0.makeInternalURLViewer(url, closes: true)
             }
+        case .thing(let id):
+            panelController("The thing panel presents only while its chat is alive") { $0.makeThingScreen(id) }
         }
+    }
+
+    private func makeThingScreen(_ id: String) -> UIViewController {
+        guard let root, let serverId = resolvedServerId else {
+            preconditionFailure("A thing opens only on its chat's server")
+        }
+        return ServerItemViewController(thing: id, on: serverId, root: root)
     }
 
     /// A document, image, or the share redaction review reads at its reading
     /// width; Files, Git, Outline, and Context are lists (`PaneReadingWidth`).
-    private func panelRole(_ panel: ChatPanel) -> PaneContentRole {
+    func panelRole(_ panel: ChatPanel) -> PaneContentRole {
         switch panel {
         case .files, .outline, .git, .context: .list
-        case .reader, .share, .timeline, .linkedFile, .read: .reader
+        case .reader, .share, .timeline, .linkedFile, .read, .thing: .reader
         case .panel(let id, _):
             .custom(isChatView(id)
                 ? ExtensionPanelSnapshot.widths(size: chatViewListing(id)?.size)
@@ -448,15 +463,15 @@ extension ChatViewController {
             guard let self else {
                 preconditionFailure("The timeline panel presents only while its chat is alive")
             }
-            let closePanel: () -> Void = { [weak self] in self?.showPanel(nil) }
+            let closePanel: () -> Void = { [weak self] in self?.closePanel(.timeline(target)) }
             // A comment started in the pane closes it first, as in Git's.
-            var target = target
-            target.reviewCommentSelectionScope = SessionFilePages.closingPanelScope(
+            var closing = target
+            closing.reviewCommentSelectionScope = SessionFilePages.closingPanelScope(
                 target.reviewCommentSelectionScope,
                 closePanel: closePanel
             )
             return ChatTimelineDestinationPresenter(connection: connection).panelScreen(
-                for: target,
+                for: closing,
                 navigation: appNavigation,
                 pushChat: { [weak self] chat in self?.closePanelThenPush(chat) },
                 onClose: closePanel
@@ -575,9 +590,12 @@ extension ChatViewController {
         guard opensPanelsBeside else { return }
         timeline.holdsNavigationArrival = true
         updateAttachedLeaf()
-        attachedLeaf.whenClosed { [weak self] in
-            self?.timeline.holdsNavigationArrival = false
+        let release = { [weak self] in
+            guard let self else { return }
+            timeline.holdsNavigationArrival = false
         }
+        // Another tab can take the outline's place: then the leaf stays.
+        if model.panel == nil { attachedLeaf.whenClosed(release) } else { attachedLeaf.whenSwapped(release) }
     }
 
     /// The Context panel. It reads this chat's session row live, so its window
@@ -616,6 +634,11 @@ extension ChatViewController {
 }
 
 extension ChatViewController: PaneChat {
+    /// Whether one of this chat's open reader tabs holds `target`.
+    func holdsReaderTab(_ target: ChatReaderNavTarget) -> Bool {
+        model.tabs.order.contains(.reader(target))
+    }
+
     /// A file this chat's text links to opens beside the chat as its reader,
     /// as a file pill does, where panels open beside it.
     func openLinkedFileBeside(_ target: WorkspaceLinkedFileNavTarget, sessionId: String, serverId: String) -> Bool {

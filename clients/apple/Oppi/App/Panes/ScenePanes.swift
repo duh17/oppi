@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+/// The server and session whose chat tabs are remembered.
+struct ChatTabsKey: Hashable {
+    let serverId: String
+    let sessionId: String
+}
+
 /// A chat the window's panes work with: where its reader is, for
 /// restoration, and the files its text links to, which open beside it.
 @MainActor
@@ -10,6 +16,8 @@ protocol PaneChat: AnyObject {
     /// `serverId`, as this chat's reader beside it, as a file pill opens.
     /// False when this is not that chat, or its panels do not open beside it.
     func openLinkedFileBeside(_ target: WorkspaceLinkedFileNavTarget, sessionId: String, serverId: String) -> Bool
+    /// Whether this chat keeps `target` open as one of its reader tabs.
+    func holdsReaderTab(_ target: ChatReaderNavTarget) -> Bool
 }
 
 /// The window's pane tree (`PaneLayout`): its leaves, their weights, focus,
@@ -53,6 +61,8 @@ final class ScenePanes {
     /// Where the New Panes settings are read as a pane opens
     /// (`PaneHostController.openBeside`); a test's own defaults.
     @ObservationIgnored var preferences: UserDefaults = .standard
+    /// The tabs each chat remembers while the app runs, by server and session.
+    @ObservationIgnored var chatTabs = ChatTabsMemory<ChatTabsKey, ChatPanel>()
 
     @ObservationIgnored private var sceneIdentifier: String?
     @ObservationIgnored private var store = PaneTreeStore()
@@ -114,6 +124,8 @@ final class ScenePanes {
         var panel: (sessionId: String, route: PaneRoute)?
         /// The entry a link opens the session's chat at.
         var entry: (sessionId: String, id: Int)?
+        /// The session a link asks to show as the chat, over a covering tab.
+        var reveal: String?
         /// Things sent to the session's chat, for its message field.
         var things: (sessionId: String, cards: [ThingCard])?
         var scroll: PaneChatScroll?
@@ -744,10 +756,16 @@ final class ScenePanes {
         }
     }
 
+    /// Whether a chat keeps `target` open as a reader tab.
+    func anyChatHoldsReader(_ target: ChatReaderNavTarget) -> Bool {
+        chats.allObjects.contains { ($0 as? PaneChat)?.holdsReaderTab(target) == true }
+    }
+
     /// A panel link: the session's chat opens `route` beside itself when it
     /// shows (`pendingPanel(for:)`), replacing one still waiting.
     func openPanel(_ route: PaneRoute, beside sessionId: String) {
         handoff.panel = (sessionId, route)
+        if handoff.reveal == sessionId { handoff.reveal = nil }
     }
 
     /// The panel waiting for this session's chat; reading it observes it.
@@ -764,9 +782,24 @@ final class ScenePanes {
     }
 
     /// A session link's open: its chat shows `entry` once it has the history to (`ChatViewController+Entry`),
-    /// replacing one still waiting; nil forgets that.
-    func openChat(_ sessionId: String, at entry: Int?) {
+    /// replacing one still waiting; nil forgets that. The chat also comes to
+    /// the front over a covering tab, unless the link asks for a panel of it (`withPanel`).
+    func openChat(_ sessionId: String, at entry: Int?, withPanel: Bool = false) {
         handoff.entry = entry.map { (sessionId, $0) }
+        guard ChatTabsSwitch.level != .off else { return }
+        handoff.reveal = withPanel ? nil : sessionId
+    }
+
+    /// The session a link asks to reveal; reading it observes it.
+    func pendingReveal(for sessionId: String) -> Bool {
+        handoff.reveal == sessionId
+    }
+
+    /// The reveal waiting for this session's chat, once.
+    func takeReveal(for sessionId: String) -> Bool {
+        guard pendingReveal(for: sessionId) else { return false }
+        handoff.reveal = nil
+        return true
     }
 
     /// The entry this session's chat is to show; reading it observes it.

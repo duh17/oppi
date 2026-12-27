@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 
 /// A screen's attached leaf: the panel it shows beside itself in its pane
 /// host's companion slot, like an iPadOS inspector (the chat's Files, Git,
@@ -39,6 +40,24 @@ final class AttachedLeafController: UIViewController {
     /// leaf never reopens itself on the next update pass.
     var onDismissRequested: (() -> Void)?
 
+    /// How many hidden panels stay built; more do only while somebody writes in them. With 0 none is kept, and those
+    /// kept before go, but for their words.
+    var keepLimit = 0 {
+        didSet { if keepLimit < oldValue { pruneKept() } }
+    }
+    /// Whether a panel may cover its screen's content, below that screen's navigation bar.
+    var coversBelowBar = false {
+        didSet { if coversBelowBar != oldValue, isMounted { host?.companionCoverRuleChanged() } }
+    }
+    /// Called on the next main-queue turn after `isUnderBar` changed.
+    var onPlacementChanged: (() -> Void)?
+    /// A 44 pt row above the panel.
+    var header: UIView? {
+        didSet { updateHeader() }
+    }
+    /// An edge swipe from the left while under the bar.
+    var onBackRequested: (() -> Void)?
+
     private weak var owningScreen: UIViewController?
     private var root: AppRootEnvironment?
     /// The panel the screen asked for last; installed once any panel being
@@ -63,6 +82,21 @@ final class AttachedLeafController: UIViewController {
         }
     }
     private var container: RouterNavigationController?
+    private weak var headerHost: RouterNavigationController?
+    private weak var attachedHeader: UIView?
+    private var headerConstraints: [NSLayoutConstraint] = []
+    private var backSwipe: PanelBackSwipe?
+    /// What `onPlacementChanged` said last, and whether it is about to speak.
+    private var toldUnderBar = false
+    private var isTellingPlacement = false
+    private struct KeptPanel {
+        let id: AnyHashable
+        let container: RouterNavigationController
+    }
+    /// Hidden panels still built, oldest first.
+    private var kept: [KeptPanel] = []
+    /// The installed panel `forget(_:)` said to drop when it leaves.
+    private var forgottenInstalledID: AnyHashable?
     /// The host the leaf is mounted or parked in.
     private weak var host: PaneHostController?
     private var isMounted = false
@@ -76,6 +110,9 @@ final class AttachedLeafController: UIViewController {
     private var isRemoving = false
     /// Work waiting for the panel being removed to be gone (`whenClosed`).
     private var closedWaiters: [() -> Void] = []
+    /// True while a panel waits for the search of the one it replaces to end, and the work waiting for it (`whenSwapped`).
+    private var isSwapping = false
+    private var swappedWaiters: [() -> Void] = []
     nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
 
     init(screen: UIViewController) {
@@ -113,19 +150,124 @@ final class AttachedLeafController: UIViewController {
     }
 
     /// Whether a panel opens beside the screen: a wide screen in a pane
-    /// host's primary leaf. Elsewhere (compact width, a sheet, a screen
-    /// inside a companion) the screen presents it as a sheet.
+    /// host's primary leaf, or a screen whose panel may cover below the bar.
+    /// Elsewhere (compact width, a sheet, a screen inside a companion) the
+    /// screen presents it as a sheet.
     var opensBeside: Bool {
         guard let owningScreen else { return false }
-        return AdaptiveWidth.isWide(owningScreen.traitCollection) && PaneHostController.hosting(owningScreen) != nil
+        return (AdaptiveWidth.isWide(owningScreen.traitCollection) || coversBelowBar)
+            && PaneHostController.hosting(owningScreen) != nil
+    }
+
+    /// Mounted, and drawn under the bar.
+    var isUnderBar: Bool {
+        guard isMounted, let container else { return false }
+        return host?.companionIsUnderBar(container) ?? false
+    }
+
+    /// Whether a panel of `widths` would open under the bar now.
+    func opensUnderBar(_ widths: PaneCompanionWidths) -> Bool {
+        guard coversBelowBar, let owningScreen, let host = PaneHostController.hosting(owningScreen) else { return false }
+        return host.wouldCover(widths)
+    }
+
+    /// Tells the screen when `isUnderBar` is no longer what it heard: after a layout pass, and as the panel leaves.
+    func placementMayHaveChanged() {
+        guard isUnderBar != toldUnderBar, !isTellingPlacement else { return }
+        isTellingPlacement = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            isTellingPlacement = false
+            // Also when it is back as it was: the screen may have looked in between.
+            toldUnderBar = isUnderBar
+            onPlacementChanged?()
+        }
+    }
+
+    /// The leaf's view lies at its screen's top, so it hears when the bar there moves (a strip comes in above). The
+    /// screen lays out inside the host's pass, so the panel follows in the next one.
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        guard isUnderBar else { return }
+        DispatchQueue.main.async { [weak self] in self?.host?.view.setNeedsLayout() }
+    }
+
+    /// The screen's top safe-area edge, in `view`.
+    func barBottom(in view: UIView) -> CGFloat? {
+        guard let owningScreen, let screenView = owningScreen.viewIfLoaded else { return nil }
+        let top = screenView.safeAreaLayoutGuide.layoutFrame.minY
+        return screenView.convert(CGPoint(x: screenView.bounds.minX, y: top), to: view).y
+    }
+
+    /// Whether an edge swipe that ended here asks to go back.
+    func shouldRequestBack(state: UIGestureRecognizer.State, translationX: CGFloat, velocityX: CGFloat) -> Bool {
+        guard state == .ended, isUnderBar else { return false }
+        return translationX > 60 || velocityX > 300
+    }
+
+    /// Keeps the header above the navigation bar of the panel beside the screen. Under the bar, and with no panel,
+    /// it is in no view.
+    func updateHeader() {
+        let target = header == nil || !isMounted || isUnderBar ? nil : container
+        if let host = headerHost, host !== target || attachedHeader !== header {
+            detachHeader(from: host)
+        }
+        guard let header, let target else { return }
+        if headerHost === target, header.superview === target.view, headerConstraints.count == 4 { return }
+        target.additionalSafeAreaInsets.top = 44
+        header.translatesAutoresizingMaskIntoConstraints = false
+        target.view.addSubview(header)
+        let constraints = [
+            header.leadingAnchor.constraint(equalTo: target.view.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: target.view.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 44),
+            header.bottomAnchor.constraint(equalTo: target.view.safeAreaLayoutGuide.topAnchor),
+        ]
+        NSLayoutConstraint.activate(constraints)
+        headerConstraints = constraints
+        headerHost = target
+        attachedHeader = header
+    }
+
+    private func detachHeader(from container: RouterNavigationController) {
+        if !headerConstraints.isEmpty {
+            NSLayoutConstraint.deactivate(headerConstraints)
+            headerConstraints = []
+        }
+        attachedHeader?.removeFromSuperview()
+        attachedHeader = nil
+        headerHost = nil
+        container.additionalSafeAreaInsets.top = 0
     }
 
     /// The screen in front inside the open panel, for the commands that ask
     /// what the panel shows.
     var frontScreen: UIViewController? { isMounted ? container?.topViewController : nil }
 
-    /// Whether somebody writes or draws in the panel, shown or parked: its screens are then all that has it.
-    var holdsWork: Bool { container.map { Router.holdsWork($0) } == true }
+    /// The installed panel's first screen.
+    var rootScreen: UIViewController? { container?.viewControllers.first }
+
+    /// Hidden panels still built, oldest first.
+    var keptIDs: [AnyHashable] { kept.map(\.id) }
+
+    /// The shown and the kept panels somebody writes in.
+    var workIDs: Set<AnyHashable> {
+        var ids: Set<AnyHashable> = []
+        if let installed, let container, Router.holdsWork(container) { ids.insert(installed.id) }
+        for panel in kept where Router.holdsWork(panel.container) { ids.insert(panel.id) }
+        return ids
+    }
+
+    /// Whether somebody writes or draws in the panel, shown or parked, or in a hidden panel still built.
+    var holdsWork: Bool {
+        container.map { Router.holdsWork($0) } == true || kept.contains { Router.holdsWork($0.container) }
+    }
+
+    /// Drops a kept panel now; called for the installed one, it is not kept when it leaves.
+    func forget(_ id: AnyHashable) {
+        kept.removeAll { $0.id == id }
+        if installed?.id == id { forgottenInstalledID = id }
+    }
 
     /// Whether the open panel fills the window by the person's choice, its
     /// screen collapsed to the strip at the leading edge; nil while it is
@@ -155,6 +297,7 @@ final class AttachedLeafController: UIViewController {
             // Already open on this id: a content-only refresh (new widths
             // from the same screen) never replays the open transition.
             self.installed?.widths = panel.widths
+            forgottenInstalledID = nil
             if let container { host?.updateCompanionWidths(container, panel.widths) }
             return
         }
@@ -183,18 +326,36 @@ final class AttachedLeafController: UIViewController {
         closedWaiters.append(body)
     }
 
+    /// Runs `body` once a panel shown in place of another (`show`) stands there: now, unless the other's search is
+    /// still ending.
+    func whenSwapped(_ body: @escaping () -> Void) {
+        if isSwapping { swappedWaiters.append(body) } else { body() }
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        screenCame()
+    }
+
+    /// Tells the leaf its screen is on screen again after it was held away (`ChatRouteViewController`), without
+    /// waiting for appearance, which a chat held under a lock and put back never hears. Repeated calls are harmless.
+    func screenCame() {
         isOnScreen = true
         attach(opening: false)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        screenLeft()
+    }
+
+    /// The screen goes away; `ChatRouteViewController` says so itself. Repeated calls are harmless.
+    func screenLeft() {
         isOnScreen = false
         guard isMounted, let container, let host else { return }
         isMounted = false
         host.parkCompanion(container)
+        placementMayHaveChanged()
     }
 
     override func updateProperties() {
@@ -218,13 +379,19 @@ final class AttachedLeafController: UIViewController {
         // (Context) misplaced and clipped its rows.
         container.traitOverrides.horizontalSizeClass = .compact
         container.view.backgroundColor = themeStore?.backgroundColor
+        if coversBelowBar {
+            let swipe = backSwipe ?? PanelBackSwipe(leaf: self)
+            backSwipe = swipe
+            swipe.watch(container)
+        }
         return container
     }
 
     private func installRequestedPanel() {
         guard let panel = requested, root != nil, installed == nil else { return }
         installed = Installed(panel)
-        container = makeContainer(panel)
+        forgottenInstalledID = nil
+        container = takeKept(panel.id) ?? makeContainer(panel)
         setNeedsUpdateProperties()
         attach(opening: true)
     }
@@ -247,20 +414,30 @@ final class AttachedLeafController: UIViewController {
         let swap = { [weak self] in
             guard let self else { return }
             let old = self.container
-            let new = self.makeContainer(panel)
+            let keeping = self.keepsInstalled
+            let new = self.takeKept(panel.id) ?? self.makeContainer(panel)
+            if keeping { self.keepInstalled() }
             self.installed = Installed(panel)
+            self.forgottenInstalledID = nil
             self.container = new
             if let old, self.isMounted, let host = self.host {
-                host.replaceCompanion(old, with: new, widths: panel.widths, pairing: panel.pairing.key, route: panel.route)
+                host.replaceCompanion(
+                    old, with: new, widths: panel.widths, pairing: panel.pairing.key, route: panel.route, keeping: keeping
+                )
             } else if let old {
                 self.host?.releaseParked(old)
             }
             self.setNeedsUpdateProperties()
+            self.isSwapping = false
+            let waiters = self.swappedWaiters
+            self.swappedWaiters = []
+            for waiter in waiters { waiter() }
         }
         guard let container else {
             swap()
             return
         }
+        isSwapping = true
         Router.endSearch(in: container, then: swap)
     }
 
@@ -278,11 +455,15 @@ final class AttachedLeafController: UIViewController {
         // Holds `self` until the panel is gone: a dismantled screen must
         // still take its leaf off the host.
         let finish = { [self] in
+            if self.keepsInstalled { self.keepInstalled() }
             self.container = nil
             self.installed = nil
+            self.forgottenInstalledID = nil
             self.isMounted = false
             self.host = nil
             self.isRemoving = false
+            self.updateHeader()
+            self.placementMayHaveChanged()
             let waiters = self.closedWaiters
             self.closedWaiters = []
             for waiter in waiters { waiter() }
@@ -294,7 +475,7 @@ final class AttachedLeafController: UIViewController {
         }
         Router.endSearch(in: container) { [self] in
             if self.isMounted, let host = self.host {
-                host.closeCompanion(container, completion: finish)
+                host.closeCompanion(container, keeping: self.keepsInstalled, completion: finish)
             } else {
                 self.host?.releaseParked(container)
                 finish()
@@ -302,11 +483,98 @@ final class AttachedLeafController: UIViewController {
         }
     }
 
+    /// Whether the installed panel stays built as it gives way.
+    private var keepsInstalled: Bool {
+        keepLimit > 0 && container != nil && installed != nil && installed?.id != forgottenInstalledID
+    }
+
+    /// Keeps the installed panel's navigation controller, then drops what may not stay. In no hierarchy, it knows
+    /// itself what it stood beside, for what it opens late (`Router.pages(around:)`).
+    private func keepInstalled() {
+        guard let installed, let container else { return }
+        container.hiddenBeside = Router.pages(around: self)
+        kept.append(KeptPanel(id: installed.id, container: container))
+        pruneKept()
+    }
+
+    private func takeKept(_ id: AnyHashable) -> RouterNavigationController? {
+        guard let index = kept.firstIndex(where: { $0.id == id }) else { return nil }
+        let container = kept.remove(at: index).container
+        container.hiddenBeside = []
+        return container
+    }
+
+    /// Drops kept panels a web view has taken over, unless somebody writes in
+    /// them, then the oldest without work past `keepLimit`.
+    private func pruneKept() {
+        kept.removeAll { panel in
+            !Router.holdsWork(panel.container)
+                && panel.container.viewControllers.contains { Self.hasWebView($0.viewIfLoaded) }
+        }
+        while kept.count > keepLimit, let index = kept.firstIndex(where: { !Router.holdsWork($0.container) }) {
+            kept.remove(at: index)
+        }
+    }
+
+    private static func hasWebView(_ view: UIView?) -> Bool {
+        guard let view else { return false }
+        if view is WKWebView { return true }
+        return view.subviews.contains { hasWebView($0) }
+    }
+
     /// A parked leaf gives its screens back; the panel rebuilds them when
     /// the screen returns.
     private func memoryWarning() {
-        guard !isMounted, !isRemoving, let container, !holdsWork else { return }
+        kept.removeAll { !Router.holdsWork($0.container) }
+        guard !isMounted, !isRemoving, let container, !Router.holdsWork(container) else { return }
         host?.releaseParked(container)
         self.container = nil
+    }
+}
+
+/// The swipe from the screen's very edge that closes a panel under the bar, at the panel's first screen: further in,
+/// the panel's own stack goes back one.
+@MainActor
+final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
+    /// The recognizer's name: the system puts others of its kind on a stack.
+    static let name = "panel.backSwipe"
+    private weak var leaf: AttachedLeafController?
+
+    init(leaf: AttachedLeafController) {
+        self.leaf = leaf
+    }
+
+    func watch(_ container: UINavigationController) {
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped))
+        pan.edges = .left
+        pan.name = Self.name
+        pan.delegate = self
+        container.view.addGestureRecognizer(pan)
+    }
+
+    @objc private func swiped(_ pan: UIScreenEdgePanGestureRecognizer) {
+        guard let leaf, leaf.shouldRequestBack(
+            state: pan.state, translationX: pan.translation(in: pan.view).x, velocityX: pan.velocity(in: pan.view).x
+        ) else { return }
+        leaf.onBackRequested?()
+    }
+
+    func gestureRecognizerShouldBegin(_ pan: UIGestureRecognizer) -> Bool {
+        leaf?.isUnderBar == true && leaf?.frontScreen === leaf?.rootScreen
+    }
+
+    /// What scrolls sideways in the panel waits for the swipe, as it does for a stack's pop.
+    func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer) && isInside(other, pan)
+    }
+
+    /// A web page's own way back goes first (`WebPageBackSwipe`), and so does the stack's.
+    func gestureRecognizer(_ pan: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        other is UIScreenEdgePanGestureRecognizer && other !== pan && isInside(other, pan)
+    }
+
+    private func isInside(_ other: UIGestureRecognizer, _ pan: UIGestureRecognizer) -> Bool {
+        guard let panel = pan.view else { return false }
+        return other.view?.isDescendant(of: panel) == true
     }
 }

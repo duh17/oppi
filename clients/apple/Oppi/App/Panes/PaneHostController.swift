@@ -513,8 +513,36 @@ final class PaneHostController: UIViewController {
     /// person's choice; nil when it is not the companion or does not fit
     /// beside its leaf (full by the fit rule, which only Close ends).
     func companionFillsWindow(_ controller: UIViewController) -> Bool? {
-        guard companion?.controller === controller, let policy, policy.fitsBeside else { return nil }
+        guard companion?.controller === controller, policy != nil, !mustCover else { return nil }
         return isFull
+    }
+
+    /// The companion's owner may cover below the bar and the host is compact.
+    private var coversCompact: Bool {
+        companion?.owner?.coversBelowBar == true && !AdaptiveWidth.isWide(traitCollection)
+    }
+
+    /// The fit rule or the compact window makes the companion cover its leaf.
+    private var mustCover: Bool {
+        policy?.fitsBeside == false || coversCompact
+    }
+
+    /// Whether a companion of `widths`, whose owner may cover below the bar, would cover the primary.
+    func wouldCover(_ widths: PaneCompanionWidths) -> Bool {
+        !AdaptiveWidth.isWide(traitCollection) || !policy(for: widths).fitsBeside
+    }
+
+    /// The companion's owner may cover below the bar from now on, or no longer.
+    func companionCoverRuleChanged() {
+        applyFitRule()
+        if settleAnimator == nil, dragStartWidth == nil { width = restingWidth }
+        view.setNeedsLayout()
+    }
+
+    /// Whether `controller`, the shown companion, is drawn under the bar.
+    func companionIsUnderBar(_ controller: UIViewController) -> Bool {
+        guard companion?.controller === controller, let owner = companion?.owner else { return false }
+        return owner.coversBelowBar && mustCover && !isFull
     }
 
     /// Fills the window with the companion, or returns it beside its leaf at
@@ -540,18 +568,20 @@ final class PaneHostController: UIViewController {
     /// Replaces the shown companion in place: the full state stays, and so
     /// does the width within a pairing, so the pane does not close and
     /// reopen for a second reflow. Another pairing (a list replaced by a
-    /// reader) moves to the width that pairing rests at.
+    /// reader) moves to the width that pairing rests at. `keeping`: see `closeCompanion`.
     func replaceCompanion(
         _ old: UIViewController,
         with new: UIViewController,
         widths: PaneCompanionWidths,
         pairing: String,
-        route: PaneStackEntry? = nil
+        route: PaneStackEntry? = nil,
+        keeping: Bool = false
     ) {
         guard let current = companion, current.controller === old else {
             releaseParked(old)
             return
         }
+        if keeping { report(.parked, to: old) }
         removeChild(old)
         companion = Companion(controller: new, owner: current.owner, widths: widths, pairing: pairing, route: route)
         panes.companionDidOpen(route, pairing: pairing) { [weak self] in self?.drawnShare }
@@ -611,8 +641,9 @@ final class PaneHostController: UIViewController {
         controller.view.isHidden = false
     }
 
-    /// Slides the shown companion out, then removes it.
-    func closeCompanion(_ controller: UIViewController, completion: @escaping () -> Void) {
+    /// Slides the shown companion out, then removes it. `keeping`: its owner keeps it to show again, so its screens
+    /// hear that they are out of sight.
+    func closeCompanion(_ controller: UIViewController, keeping: Bool = false, completion: @escaping () -> Void) {
         guard companion?.controller === controller else {
             releaseParked(controller)
             completion()
@@ -631,6 +662,7 @@ final class PaneHostController: UIViewController {
             self.endMotion()
             if self.companion?.controller === controller {
                 self.companion = nil
+                if keeping { self.report(.parked, to: controller) }
                 self.removeChild(controller)
             }
             self.isClosing = false
@@ -677,8 +709,11 @@ final class PaneHostController: UIViewController {
     // MARK: Layout
 
     private var policy: PaneWidthPolicy? {
-        guard let widths = companion?.widths else { return nil }
-        return PaneWidthPolicy.resolved(
+        (companion?.widths).map(policy(for:))
+    }
+
+    private func policy(for widths: PaneCompanionWidths) -> PaneWidthPolicy {
+        PaneWidthPolicy.resolved(
             minWidth: widths.minimum,
             idealWidth: widths.ideal,
             maxWidth: widths.maximum,
@@ -699,6 +734,10 @@ final class PaneHostController: UIViewController {
 
     private var restingWidth: CGFloat {
         guard let policy else { return 0 }
+        if let companion, companionIsUnderBar(companion.controller) {
+            // A phone on its side has a safe area at the left, not a sidebar: the whole cell is covered.
+            return coversCompact ? routedCell.width : policy.window
+        }
         if showsFull { return policy.full }
         return rememberedWidth(policy: policy)
     }
@@ -713,7 +752,7 @@ final class PaneHostController: UIViewController {
     /// The companion covers the primary: the person chose full, or it does
     /// not fit beside it.
     private var showsFull: Bool {
-        isFull || policy?.fitsBeside == false
+        isFull || mustCover
     }
 
     /// The companion's navigation, while one is open.
@@ -729,7 +768,7 @@ final class PaneHostController: UIViewController {
     /// beside its leaf at the share it had; a full the person chose stays.
     private func applyFitRule() {
         guard companion != nil else { return }
-        if policy?.fitsBeside == false, !isFull {
+        if mustCover, !isFull {
             panes.setCompanionZoomed(true, byFit: true)
         } else if panes.companionZoomIsFit {
             panes.setCompanionZoomed(false)
@@ -762,6 +801,8 @@ final class PaneHostController: UIViewController {
 
     /// Lays the primary and its companion out in the primary's cell.
     private func layoutLeaves() {
+        companion?.owner?.updateHeader()
+        companion?.owner?.placementMayHaveChanged()
         let bounds = routedCell
         let cellShown = bounds.width > 0
         primary.view.isHidden = !cellShown
@@ -773,6 +814,20 @@ final class PaneHostController: UIViewController {
             return
         }
         let drawn = max(0, min(width, bounds.width))
+        if companionIsUnderBar(companion.controller) {
+            primary.view.frame = bounds
+            let top = companion.owner?.barBottom(in: view) ?? bounds.minY
+            companion.controller.view.frame = CGRect(
+                x: bounds.maxX - drawn, y: top, width: drawn, height: max(0, bounds.maxY - top)
+            )
+            cover.isHidden = true
+            hairline.isHidden = true
+            divider.isHidden = true
+            divider.companionWidth = drawn
+            divider.mode = .noRoomBeside
+            primary.view.accessibilityElementsHidden = false
+            return
+        }
         // Past the side-by-side maximum the companion slides over the
         // primary, which keeps the width it had there instead of squeezing
         // (and reflowing every frame) on the way to full.
@@ -804,7 +859,7 @@ final class PaneHostController: UIViewController {
         hairline.isHidden = drawn <= 0
         divider.isHidden = drawn <= 0
         divider.companionWidth = drawn
-        divider.mode = !policy.fitsBeside ? .noRoomBeside : isFull ? .full : .beside
+        divider.mode = mustCover ? .noRoomBeside : isFull ? .full : .beside
         // Full window: VoiceOver stays in the companion and its divider
         // instead of reading the covered primary.
         primary.view.accessibilityElementsHidden = showsFull
@@ -1015,7 +1070,7 @@ final class PaneHostController: UIViewController {
     /// Whether the companion's divider can step: a companion beside its
     /// leaf, not full.
     var canStepCompanion: Bool {
-        companion != nil && policy?.fitsBeside == true && !isFull && !isClosing
+        companion != nil && !mustCover && !isFull && !isClosing
     }
 
     /// Steps the companion's width, as VoiceOver's increment does.
@@ -1033,7 +1088,7 @@ final class PaneHostController: UIViewController {
     /// default width, beside its leaf, and the pairing forgets the share the
     /// person settled on, so the next open starts there too.
     private func resetCompanionWidth() {
-        guard companion != nil, let policy, policy.fitsBeside, !isClosing else { return }
+        guard companion != nil, let policy, !mustCover, !isClosing else { return }
         endMotion()
         panes.setCompanionZoomed(false)
         panes.forgetCompanionShare(defaultShare: policy.window > 0 ? Double(policy.ideal / policy.window) : nil)
@@ -1056,10 +1111,10 @@ final class PaneHostController: UIViewController {
         case .full:
             panes.setCompanionZoomed(true)
             animateWidth(to: policy.full, initialVelocity: initialVelocityPointsPerSecond)
-        case .width where !policy.fitsBeside:
+        case .width where mustCover:
             // No room beside: the companion stays full, by the fit rule.
             panes.setCompanionZoomed(true, byFit: true)
-            animateWidth(to: policy.full, initialVelocity: initialVelocityPointsPerSecond)
+            animateWidth(to: restingWidth, initialVelocity: initialVelocityPointsPerSecond)
         case .width(let target):
             panes.setCompanionZoomed(false)
             if policy.window > 0 { panes.setCompanionShare(Double(target / policy.window)) }

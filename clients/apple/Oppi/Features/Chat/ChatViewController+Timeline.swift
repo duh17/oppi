@@ -168,9 +168,12 @@ extension ChatViewController {
         // Regular width shows every top-bar destination in the attached
         // leaf beside this chat, the reader included; narrow width keeps
         // the pushed `.chatReader` route.
-        // The store keeps only what the shell's stack still names; a panel
-        // reader holds its payload once it resolves it.
-        let target = store.store(readerPayload, retaining: appNavigation.containsChatReader)
+        // The store keeps only what the shell's stack still names, or a chat
+        // still holds open as a reader tab; a panel reader holds its payload
+        // once it resolves it.
+        let target = store.store(readerPayload, retaining: { target in
+            appNavigation.containsChatReader(target) || appNavigation.panes.anyChatHoldsReader(target)
+        })
         if opensPanelsBeside {
             showPanel(.reader(target))
         } else {

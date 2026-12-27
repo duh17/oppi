@@ -43,6 +43,10 @@ final class ChatScreenModel {
     /// timeline destination, and an extension panel open beside only; a
     /// narrowing window moves them to their compact routes.
     var panel: ChatPanel?
+    /// The panels this chat keeps as tabs where `ChatTabsSwitch` allows them.
+    /// `panel` stays what every reader reads and equals `tabs.shown` when tabs
+    /// are in use.
+    var tabs = ChatTabs<ChatPanel>()
     /// The session's full touched list, read by the Git button and the Git
     /// panel alike (`loadSessionTouchedListIfNeeded`).
     var sessionTouchedList: SessionTouchedList?
@@ -180,6 +184,12 @@ final class ChatViewController: UIViewController {
     var footerBelow: ChatFooterBelowView?
     let canvasAnchor = ComposerCanvasDestinationAnchorController()
     lazy var attachedLeaf = AttachedLeafController(screen: self)
+    /// Holds the stack's back gestures while a covering tab shows.
+    var tabPopHold = ContentPopHold()
+    /// Whether the panels were tabs at the last update pass; the window's width decides.
+    var tabsInUse = false
+    /// Whether this chat has read the tabs remembered for its session.
+    var didRestoreTabs = false
     /// Modals the chat presents; each is one router presentation slot.
     let modals = ChatModalSlots()
     let barItems = ChatBarItems()
