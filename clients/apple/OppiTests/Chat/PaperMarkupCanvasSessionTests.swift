@@ -195,6 +195,39 @@ struct PaperMarkupCanvasSessionTests {
         #expect(hit === annotate || (hit?.isDescendant(of: annotate) ?? false))
     }
 
+    @Test("SVG and GIF page follows a theme change")
+    func dataImagePageFollowsThemeChange() throws {
+        let original = ThemeRuntimeState.currentThemeID()
+        defer { ThemeRuntimeState.setThemeID(original) }
+        ThemeRuntimeState.setThemeID(.dark)
+        let controller = FullScreenImageDataPreviewViewController(
+            data: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"></svg>".utf8),
+            mimeType: "image/svg+xml",
+            title: "Preview",
+            presentationMode: .page
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.loadViewIfNeeded()
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let annotate = try #require(controller.floatingAnnotateButtonForTesting)
+        #expect(controller.view.backgroundColor == ThemeID.dark.palette.ui.bg)
+        #expect(annotate.configuration?.background.backgroundColor == ThemeSurfaceStyle.resolve(.floatingControl, palette: ThemeID.dark.palette).fill)
+
+        ThemeRuntimeState.setThemeID(.light)
+        NotificationCenter.default.post(name: .oppiThemeDidChange, object: nil)
+
+        #expect(controller.view.backgroundColor == ThemeID.light.palette.ui.bg)
+        #expect(annotate.configuration?.background.backgroundColor == ThemeSurfaceStyle.resolve(.floatingControl, palette: ThemeID.light.palette).fill)
+        #expect(controller.overrideUserInterfaceStyle == .light)
+    }
+
     @Test("HTML viewer exposes Annotate and snapshots the rendered view")
     func htmlViewerExposesAnnotateAndSnapshotsTheRenderedView() throws {
         let controller = FullScreenCodeViewController(

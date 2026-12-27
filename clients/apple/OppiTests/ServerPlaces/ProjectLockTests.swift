@@ -207,6 +207,33 @@ struct ProjectLockTests {
         #expect(sheet() === kept && isOpen() && (work == .drawing || words() == ["Half a thought"]))
     }
 
+    @Test func aLockedPagesPictureCanvasIsCoveredWhenTheLockFalls() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let page = LockedPictureTestPage(lock: greenhouse.lockTarget)
+        let navigation = UINavigationController(rootViewController: page)
+        fixture.window.rootViewController = navigation
+        fixture.window.makeKeyAndVisible()
+        let image = try #require(UIImage(systemName: "leaf"))
+        let viewer = FullScreenImageViewController(image: image)
+        page.addChild(viewer)
+        page.view.addSubview(viewer.view)
+        viewer.view.frame = page.view.bounds
+        viewer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        viewer.didMove(toParent: page)
+        viewer.loadViewIfNeeded()
+        viewer.debugAnnotateForTesting()
+        func canvas() -> UIViewController? { navigation.presentedViewController }
+        #expect(await eventually { canvas().map { !$0.isBeingPresented } == true })
+
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually {
+            fixture.window.layoutIfNeeded()
+            guard let canvas = canvas() else { return true }
+            return Self.isCovered(canvas)
+        })
+    }
+
     @Test func aSheetOfTheWindowsAboveOneOfThePagesStays() async throws {
         let fixture = try await open()
         defer { fixture.end() }
@@ -312,4 +339,17 @@ struct ProjectLockTests {
         #expect(await eventually { !rows(website).isEmpty })
         #expect(rows(website).first?.paneItems?().isEmpty == true)
     }
+}
+
+@MainActor
+private final class LockedPictureTestPage: UIViewController, LockedPage {
+    let pageLock: ScopedLockTarget?
+
+    init(lock: ScopedLockTarget) {
+        pageLock = lock
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 }

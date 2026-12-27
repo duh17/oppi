@@ -38,4 +38,25 @@ struct WorkspaceSidebarHeaderTests {
         split.view.layoutIfNeeded()
         #expect(primary.isNavigationBarHidden, "The column appeared and brought the bar back")
     }
+
+    /// With the sidebar open an iPad mini still has room for a file beside its chat; a wider window has the wide one.
+    @Test(arguments: [(CGFloat(1133), CGFloat(320)), (1376, 380)])
+    func theSidebarLeavesRoomForAFileBesideTheChat(window width: CGFloat, sidebar: CGFloat) throws {
+        let root = makeTestAppRoot()
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 744)
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.traitOverrides.verticalSizeClass = .regular
+        window.traitOverrides.appRootEnvironment = root
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        let split = WorkspaceSplitController(root: root)
+        window.rootViewController = split
+        window.makeKeyAndVisible()
+        split.preferredDisplayMode = .oneBesideSecondary
+        split.view.layoutIfNeeded()
+        #expect(split.primaryColumnWidth == sidebar)
+    }
 }

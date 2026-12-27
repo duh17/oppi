@@ -47,11 +47,14 @@ enum DoubleTapZoom {
 
     /// Zoomed in, back to `fitScale`; at fit, in by one step around the tap.
     ///
-    /// - Parameter tapInContent: Location in the zoomed content view.
+    /// - Parameters:
+    ///   - tapInContent: Location in the zoomed content view.
+    ///   - zoomedScale: The scale to zoom in to, where the step's own is not enough.
     static func toggle(
         in scrollView: UIScrollView,
         tapInContent: CGPoint,
         fitScale: CGFloat,
+        zoomedScale: CGFloat? = nil,
         animated: Bool? = nil
     ) {
         let animate = animated ?? shouldAnimate()
@@ -59,7 +62,7 @@ enum DoubleTapZoom {
             scrollView.setZoomScale(fitScale, animated: animate)
             return
         }
-        let targetScale = targetZoomInScale(
+        let targetScale = zoomedScale.map { min(scrollView.maximumZoomScale, $0) } ?? targetZoomInScale(
             fitScale: fitScale,
             maximumZoomScale: scrollView.maximumZoomScale
         )

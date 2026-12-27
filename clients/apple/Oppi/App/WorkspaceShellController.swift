@@ -283,8 +283,8 @@ final class WorkspaceSplitController: UISplitViewController, UISplitViewControll
         // The main pane carries its own button (`MainPaneSidebarItem`): the
         // detail column is the pane host, whose bar is hidden.
         displayModeButtonVisibility = .never
-        minimumPrimaryColumnWidth = 320
-        preferredPrimaryColumnWidth = 380
+        minimumPrimaryColumnWidth = Self.narrowSidebar
+        preferredPrimaryColumnWidth = Self.wideSidebar
         maximumPrimaryColumnWidth = 460
         // The sidebar column is never routed: one screen, no route.
         sidebarStack.setViewControllers([WorkspaceSidebarViewController(root: root)], animated: false)
@@ -325,6 +325,22 @@ final class WorkspaceSplitController: UISplitViewController, UISplitViewControll
     /// screen; with the sidebar showing, the bar sits over the app's own list.
     override var childForStatusBarStyle: UIViewController? {
         shownDisplayMode == .secondaryOnly ? area?.host : nil
+    }
+
+    private static let narrowSidebar: CGFloat = 320
+    private static let wideSidebar: CGFloat = 380
+
+    /// How wide the sidebar opens in a window of `width`: narrow where the wide one would leave a chat no room for a
+    /// file beside it (the iPad mini in landscape).
+    static func sidebarWidth(in width: CGFloat) -> CGFloat {
+        let chatAndFile = PaneMinimumSize.chat.width + PanePresentation.dividerThickness + PaneMinimumSize.attached.width
+        return width - wideSidebar >= chatAndFile ? wideSidebar : narrowSidebar
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let sidebar = Self.sidebarWidth(in: view.bounds.width)
+        if preferredPrimaryColumnWidth != sidebar { preferredPrimaryColumnWidth = sidebar }
     }
 
     /// The columns showing, as of the last change UIKit reported.

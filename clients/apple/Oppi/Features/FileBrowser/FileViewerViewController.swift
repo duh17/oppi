@@ -53,6 +53,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         /// Read the file as Git stores it at this revision, not the working
         /// tree (a diff's Before or After of a file with no text diff). Never edited.
         var revision: String? = nil
+        var showsPictureCard = false
 
         /// Reads the file the way its viewer does; reader resources resolve
         /// against the same origin. A list row shares its file through it too.
@@ -111,7 +112,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         }
     }
 
-    private enum Phase: Equatable {
+    enum Phase: Equatable {
         case loading
         case sizeWarning(Int)
         /// A failed read; `retry` when reading again could succeed.
@@ -162,7 +163,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     // MARK: State
 
     private var activeSelection: FileBrowserSelection?
-    private var content: Phase = .loading {
+    private(set) var content: Phase = .loading {
         didSet {
             if content != oldValue {
                 nextVersion = nil
@@ -225,6 +226,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// Hosted SwiftUI leaves report their height through these; a leaf
     /// nothing holds stops resizing its slot.
     private var mountedBackSwipe: HorizontalBackSwipeGestureInstaller?
+    var mountedDownSwipe: HorizontalBackSwipeGestureInstaller?
     weak var reader: FullScreenCodeViewController?
     private var sizeWarning: FileViewerSizeWarningView?
     /// The unavailable or failed state on screen, kept to repaint on a theme change.
@@ -575,6 +577,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             if holder == .viewer { offers.merge(reader?.barOffers ?? [:]) { own, _ in own } }
             menu = documentMenu + (holder == .viewer ? (reader?.barDocumentActions ?? []) : [])
         }
+        if holder == .viewer, case .rendered(let renderer, _) = content { menu += renderer.menuActions }
         // A text reader shares the text it shows; a book shares the archive
         // only this viewer read.
         let readerSharesText: Bool = if holder == .reader, case .text = content { true } else { false }
@@ -642,6 +645,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         if parentOwnsBackSwipe {
             installOwnBackSwipe(on: backSwipeTarget(in: mounted))
         }
+        if shownPicture != nil { installDownSwipe(on: mounted) }
 #if DEBUG
         if FileMotionDebugMarker.isEnabled {
             let marker = FileMotionDebugMarker(path: currentFilePath)
@@ -695,6 +699,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         mountedView?.removeFromSuperview()
         mountedView = nil
         mountedBackSwipe = nil
+        mountedDownSwipe = nil
         reader = nil
         sizeWarning = nil
         stateView = nil
@@ -870,7 +875,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             stash: configuration.showsReviewCommentStash && !usesReaderStash
                 ? configuration.reviewCommentSelectionScope?.router.stash
                 : nil,
-            leadingAccessoryCount: 0,
+            leadingAccessoryCount: shownPicture == nil ? 0 : 1,
             palette: themeID.palette
         )
     }
@@ -881,6 +886,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let editing = editOwner.isEditing
         let file = fileBar(on: .viewer)
         bar.reader.presenter = self
+        bar.reader.offersCustomize = shownPicture == nil
         if bar.title != viewerTitle { bar.title = viewerTitle }
         // The editor owns the bar while typing: status, Preview, Done.
         bar.show(
@@ -1032,7 +1038,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
 
     /// The controller in the navigation stack: this viewer, or the screen
     /// that embeds it.
-    private var stackScreen: UIViewController {
+    var stackScreen: UIViewController {
         var current: UIViewController = self
         while let parent = current.parent, !(parent is UINavigationController) {
             current = parent

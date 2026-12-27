@@ -185,6 +185,8 @@ final class ReaderBar {
     /// Runs when the person changes the layout (in Customize, here or in
     /// another window), so the owner lays its bar out again.
     var onLayoutChange: (() -> Void)?
+    /// Whether the bar offers Edit, to choose its buttons. A picture has none of a reader's to choose from.
+    var offersCustomize = true
 
     private let defaults: UserDefaults
     nonisolated(unsafe) private var observer: NSObjectProtocol?
@@ -252,7 +254,7 @@ final class ReaderBar {
     /// one tap instead of two. A fuller bar keeps its … — that is where the
     /// buttons it crowds out go (`trailingItems`).
     var drawsCustomizeItem: Bool {
-        !offers.isEmpty && holdsNothingButCustomize && buttonsDrawn <= Self.mostButtonsBesideEdit
+        offersCustomize && !offers.isEmpty && holdsNothingButCustomize && buttonsDrawn <= Self.mostButtonsBesideEdit
     }
 
     /// The … menu's rows would be Edit alone: nothing turned off, and no
@@ -295,7 +297,9 @@ final class ReaderBar {
     /// The … menu, built once: what it lists is read when it opens, so a
     /// redraw never replaces a menu someone is holding. Nil while the bar
     /// draws Edit instead (`drawsCustomizeItem`).
-    var overflow: UIDeferredMenuElement? { drawsCustomizeItem ? nil : overflowMenu }
+    var overflow: UIDeferredMenuElement? {
+        drawsCustomizeItem || (!offersCustomize && holdsNothingButCustomize) ? nil : overflowMenu
+    }
 
     private lazy var overflowMenu = makeOverflow()
 
@@ -321,7 +325,7 @@ final class ReaderBar {
         if !hidden.isEmpty { sections.append(UIMenu(options: .displayInline, children: hidden)) }
         if !documentActions.isEmpty { sections.append(UIMenu(options: .displayInline, children: documentActions)) }
         // Edit has its own button on a bar that draws it (`drawsCustomizeItem`).
-        if !drawsCustomizeItem {
+        if offersCustomize, !drawsCustomizeItem {
             sections.append(BarCustomizeEntry.item(identifier: "fileViewer.menu.customize") { [weak self] in
                 self?.customize()
             })

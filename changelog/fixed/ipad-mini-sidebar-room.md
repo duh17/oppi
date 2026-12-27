@@ -1,0 +1,1 @@
+- **Client:** On an iPad mini in landscape the sidebar is narrower, so a file opens beside the chat with the sidebar showing instead of covering the chat.

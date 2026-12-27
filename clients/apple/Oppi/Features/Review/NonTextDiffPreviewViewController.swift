@@ -118,7 +118,8 @@ final class NonTextDiffPreviewViewController: UIViewController {
                 allowsHorizontalBackSwipe: false,
                 showsReviewCommentStash: false,
                 reviewCommentSelectionScope: configuration.reviewCommentSelectionScope,
-                revision: configuration.sides[index].revision
+                revision: configuration.sides[index].revision,
+                showsPictureCard: true
             ),
             services: services
         )

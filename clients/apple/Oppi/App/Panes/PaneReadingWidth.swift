@@ -60,7 +60,7 @@ struct PanePairing: Equatable {
 /// size), and its neighbour the rest, never below the neighbour's minimum.
 /// Where the two do not fit at their minimums the fit rule shows the reader
 /// over its neighbour, which stays a strip (`PaneWidthPolicy.fitsBeside`):
-/// the iPad mini in portrait, or in landscape with the sidebar showing.
+/// the iPad mini in portrait.
 @MainActor
 enum PaneReadingWidth {
     /// The reading width at the reader's current text size: the Markdown

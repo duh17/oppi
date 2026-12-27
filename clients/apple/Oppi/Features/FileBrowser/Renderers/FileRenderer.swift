@@ -24,6 +24,11 @@ protocol FileRenderer: AnyObject {
     /// The page handles a horizontal back swipe itself (paging, 3D drag).
     var ownsBackSwipe: Bool { get }
     static var retention: FileRendererRetention { get }
+    /// The page is a picture that fills it: a swipe down leaves it too, its own button stands in the bottom leading
+    /// corner, and its bar has no reader's buttons to choose from.
+    var isPicture: Bool { get }
+    /// What the bar's … menu offers for this kind; the same elements each time.
+    var menuActions: [UIMenuElement] { get }
     /// Runs in the load after the page shows: reads that can follow it.
     func finishLoading() async
     /// Called on every viewer update while mounted: theme colors and observed
@@ -41,6 +46,8 @@ protocol FileRenderer: AnyObject {
 extension FileRenderer {
     var ownsBackSwipe: Bool { false }
     static var retention: FileRendererRetention { .reloadOnReshow }
+    var isPicture: Bool { false }
+    var menuActions: [UIMenuElement] { [] }
     func finishLoading() async {}
     func updateMounted(palette: ThemePalette) {}
     func viewerDidAppear() {}
@@ -147,6 +154,10 @@ protocol FileRendererHost: UIViewController {
     /// Where selected-text comments on a page that is not a reader go; nil
     /// when this viewer takes none.
     var readerSelectionContext: ReviewCommentSelectionContext? { get }
+    /// The chat a drawing on this file goes to, as the screen that opened it says; nil when it says none.
+    var addToChatDestination: ComposerCanvasDestination? { get }
+    /// A picture stands on a card that opens it, instead of filling the page.
+    var showsPictureCard: Bool { get }
     func navigateBack()
 }
 

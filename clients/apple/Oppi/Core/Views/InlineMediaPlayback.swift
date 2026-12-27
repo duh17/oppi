@@ -453,6 +453,20 @@ enum ImageMediaInspector {
 /// ImageIO owns timing and disposal. The image view's `scaleAspectFit` keeps
 /// the ratio. A stopped gate ends the background animator on the next frame.
 @MainActor
+enum AnimatedImagesPlaybackSetting {
+    #if DEBUG
+    static var overrideForTesting: Bool?
+    #endif
+
+    static var isEnabled: Bool {
+        #if DEBUG
+        if let overrideForTesting { return overrideForTesting }
+        #endif
+        return AccessibilitySettings.animatedImagesEnabled
+    }
+}
+
+@MainActor
 final class InlineAnimatedRasterPlayback {
     private weak var imageView: UIImageView?
     private var generation = 0
@@ -463,7 +477,7 @@ final class InlineAnimatedRasterPlayback {
         self.imageView = imageView
         imageView.contentMode = .scaleAspectFit
         imageView.image = ImageMediaInspector.downsampledImage(data: data, maxPixelSize: maxPixelSize)
-        guard AccessibilitySettings.animatedImagesEnabled else { return }
+        guard AnimatedImagesPlaybackSetting.isEnabled else { return }
 
         generation += 1
         let token = generation
@@ -630,6 +644,10 @@ final class AnimatedImageWebContainerView: UIView {
         setRenderReady(false)
     }
 
+    #if DEBUG
+    var pendingDataURLStringForTesting: String? { pendingDataURLString }
+    #endif
+
     func apply(dataURLString: String) {
         guard dataURLString != pendingDataURLString else {
             loadPendingContentIfReady()
@@ -786,6 +804,8 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     enum PresentationMode {
         case sheet
         case embedded(onDismiss: @MainActor @Sendable () -> Void)
+        /// The page of a file viewer, whose bar has Back, the name and Share, and which takes the swipes.
+        case page
     }
 
     private let data: Data
@@ -793,13 +813,15 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     private let previewTitle: String
     private let presentationMode: PresentationMode
     private let addToChatDestination: ComposerCanvasDestination?
-    private let palette: ThemePalette
+    private var palette: ThemePalette
     private let scrollView = UIScrollView()
     private let containerView = AnimatedImageWebContainerView()
     private var swipeDismissHandler: HorizontalBackSwipeGestureInstaller?
     private var annotateButton: UIButton?
     private var isSnapshotting = false
     private(set) var didDismissAfterCanvasDeliveryForTesting = false
+    nonisolated(unsafe) private var themeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var animatedImagesObserver: NSObjectProtocol?
 
     init(
         data: Data,
@@ -820,12 +842,40 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        if let animatedImagesObserver { NotificationCenter.default.removeObserver(animatedImagesObserver) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = palette.ui.bgDark
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: .oppiThemeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleThemeChangeNotification() }
+        }
+        animatedImagesObserver = NotificationCenter.default.addObserver(
+            forName: AccessibilitySettings.animatedImagesEnabledDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.animatedImagesSettingChanged() }
+        }
+        view.backgroundColor = backdrop
         view.accessibilityLabel = previewTitle
-        setupNavigationChrome()
-        setupSwipeDismiss()
+        containerView.isAccessibilityElement = true
+        containerView.accessibilityLabel = String(localized: "Image")
+        containerView.accessibilityTraits = .image
+        containerView.accessibilityIdentifier = "imageViewer.drawing"
+        containerView.onRenderStateChange = { [weak self] in
+            self?.updateAnnotateAvailability()
+        }
+        if !isPage {
+            setupNavigationChrome()
+            setupSwipeDismiss()
+        }
         setupScrollView()
         setupPreviewView()
         setupFloatingAnnotateButton()
@@ -837,11 +887,18 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
         containerView
     }
 
+    private var isPage: Bool {
+        if case .page = presentationMode { true } else { false }
+    }
+
+    /// A page has its file viewer's ground, so the bar stands on the same one.
+    private var backdrop: UIColor { isPage ? palette.ui.bg : palette.ui.bgDark }
+
     private var dismissMode: FullScreenViewerNavigationChrome.DismissMode {
         switch presentationMode {
         case .sheet:
             return .modal
-        case .embedded:
+        case .embedded, .page:
             return .embedded
         }
     }
@@ -856,9 +913,6 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
                 ? "fullscreen-image-data.back"
                 : "fullscreen-image-data.dismiss"
         )
-        containerView.onRenderStateChange = { [weak self] in
-            self?.updateAnnotateAvailability()
-        }
     }
 
     private func setupFloatingAnnotateButton() {
@@ -899,7 +953,7 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
         scrollView.delegate = self
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
-        scrollView.backgroundColor = palette.ui.bgDark
+        scrollView.backgroundColor = backdrop
         scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(scrollView)
 
@@ -930,9 +984,45 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     }
 
     private func loadPreview() {
+        containerView.apply(dataURLString: previewDataURLString())
+    }
+
+    /// A moving picture holds its first frame while Animate Images is off,
+    /// as the card did; SVG and animation share the page.
+    private func previewDataURLString() -> String {
         let normalizedMimeType = MediaMimeType.safeImageMimeType(mimeType, fallback: "image/svg+xml")
-        let dataURLString = "data:\(normalizedMimeType);base64,\(data.base64EncodedString())"
-        containerView.apply(dataURLString: dataURLString)
+        let info = ImageMediaInspector.inspect(data: data, mimeType: normalizedMimeType)
+        if info.isAnimated, !info.prefersWebRenderer, !AnimatedImagesPlaybackSetting.isEnabled,
+           let still = ImageMediaInspector.downsampledImage(data: data, maxPixelSize: 16_384)?.pngData() {
+            return "data:image/png;base64,\(still.base64EncodedString())"
+        }
+        return "data:\(normalizedMimeType);base64,\(data.base64EncodedString())"
+    }
+
+    private func animatedImagesSettingChanged() {
+        containerView.apply(dataURLString: previewDataURLString())
+    }
+
+    private func handleThemeChangeNotification() {
+        let themeID = ThemeRuntimeState.currentThemeID()
+        palette = themeID.palette
+        let interfaceStyle: UIUserInterfaceStyle = themeID.preferredColorScheme == .light ? .light : .dark
+        overrideUserInterfaceStyle = interfaceStyle
+        if !isPage {
+            navigationController?.overrideUserInterfaceStyle = interfaceStyle
+            navigationController?.view.backgroundColor = palette.ui.bgDark
+            setupNavigationChrome()
+        }
+        view.backgroundColor = backdrop
+        scrollView.backgroundColor = backdrop
+        setupFloatingAnnotateButton()
+    }
+
+    /// The opener's destination wins; a page finds its chat when Annotate is
+    /// tapped, as a sheet fixes it when it opens.
+    private func annotateDestination() -> ComposerCanvasDestination? {
+        if let addToChatDestination { return addToChatDestination }
+        return isPage ? ComposerCanvasDestinationResolver.resolve(from: self) : nil
     }
 
     @objc private func dismissTapped() {
@@ -945,6 +1035,8 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
             dismiss(animated: true)
         case .embedded(let onDismiss):
             onDismiss()
+        case .page:
+            break
         }
     }
 
@@ -962,7 +1054,7 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
                 PaperMarkupCanvasHostController.present(
                     image: PaperMarkupCanvasSession.copiedImage(from: image),
                     from: self,
-                    destination: addToChatDestination,
+                    destination: annotateDestination(),
                     onDeliveryAccepted: { [weak self] in
                         self?.handleAnnotateDeliveryAccepted()
                     }
@@ -988,7 +1080,7 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     func makeAnnotateHostForTesting() -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController.makeFullScreenController(
             image: UIImage(),
-            destination: addToChatDestination,
+            destination: annotateDestination(),
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()
             }
@@ -1001,6 +1093,10 @@ final class FullScreenImageDataPreviewViewController: UIViewController, UIScroll
     }
 
     var isShowingSnapshotProgressForTesting: Bool { isSnapshotting }
+
+    #if DEBUG
+    var previewDataURLForTesting: String? { containerView.pendingDataURLStringForTesting }
+    #endif
 
     func markRenderReadyForTesting() {
         containerView.markRenderReadyForTesting()
@@ -1067,8 +1163,8 @@ extension FullScreenImageDataPreviewViewController {
 /// 8 pt corners: a still image, GIF or APNG playback, or SVG (and other
 /// formats only WebKit draws) in a locked-down web view. A tap opens the
 /// full-screen viewer, or the chat reader when one is up. While the bytes
-/// decode, and when they cannot, a placeholder box stands in. The file
-/// viewer's image page.
+/// decode, and when they cannot, a placeholder box stands in. A version of
+/// a picture in Git.
 @MainActor
 final class DataImagePreviewView: UIView {
     private enum Content: Sendable {

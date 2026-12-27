@@ -1,0 +1,1 @@
+- **Client:** A picture file opens at once in the full viewer, from a link, the file browser or a plugin's page: zoom, Annotate, Share and Save to Photos. Back or a swipe down leaves it; beside a chat it fills its column. A double tap brings a very long picture to the full width, and VoiceOver can zoom.

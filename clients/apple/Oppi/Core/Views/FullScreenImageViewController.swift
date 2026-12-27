@@ -8,14 +8,17 @@ final class FullScreenImageViewController: UIViewController {
     enum PresentationMode {
         case sheet
         case embedded(onDismiss: @MainActor @Sendable () -> Void)
+        /// The page of a file viewer, whose bar has Back, the name and Share, and which takes the swipes.
+        case page
     }
 
     private let image: UIImage
     private let presentationMode: PresentationMode
     private let addToChatDestination: ComposerCanvasDestination?
+    private let originalImageData: Data?
     private var palette: ThemePalette
     private let scrollView = UIScrollView()
-    private let imageView: UIImageView
+    private let imageView: ZoomablePictureView
     private var swipeDismissHandler: HorizontalBackSwipeGestureInstaller?
     private var annotateButton: UIButton?
     private var savedFeedbackLabel: UILabel?
@@ -25,13 +28,15 @@ final class FullScreenImageViewController: UIViewController {
     init(
         image: UIImage,
         presentationMode: PresentationMode = .sheet,
-        addToChatDestination: ComposerCanvasDestination? = nil
+        addToChatDestination: ComposerCanvasDestination? = nil,
+        originalImageData: Data? = nil
     ) {
         self.image = image
         self.presentationMode = presentationMode
         self.addToChatDestination = addToChatDestination
+        self.originalImageData = originalImageData
         self.palette = ThemeRuntimeState.currentThemeID().palette
-        self.imageView = UIImageView(image: image)
+        self.imageView = ZoomablePictureView(image: image)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -44,7 +49,7 @@ final class FullScreenImageViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = palette.ui.bgDark
+        view.backgroundColor = backdrop
         // "queue: .main" so a theme change posted from any thread runs this
         // screen's main-actor work on the main thread instead of trapping.
         themeObserver = NotificationCenter.default.addObserver(
@@ -55,8 +60,10 @@ final class FullScreenImageViewController: UIViewController {
             MainActor.assumeIsolated { self?.handleThemeChangeNotification() }
         }
 
-        setupNavigationChrome()
-        setupSwipeDismiss()
+        if !isPage {
+            setupNavigationChrome()
+            setupSwipeDismiss()
+        }
         setupScrollView()
         setupImageView()
         setupConstraints()
@@ -66,11 +73,18 @@ final class FullScreenImageViewController: UIViewController {
 
     // MARK: - Setup
 
+    private var isPage: Bool {
+        if case .page = presentationMode { true } else { false }
+    }
+
+    /// A page has its file viewer's ground, so the bar stands on the same one.
+    private var backdrop: UIColor { isPage ? palette.ui.bg : palette.ui.bgDark }
+
     private var dismissMode: FullScreenViewerNavigationChrome.DismissMode {
         switch presentationMode {
         case .sheet:
             return .modal
-        case .embedded:
+        case .embedded, .page:
             return .embedded
         }
     }
@@ -95,7 +109,7 @@ final class FullScreenImageViewController: UIViewController {
         shareButton.accessibilityLabel = "Share"
         shareButton.tintColor = palette.ui.fgDim
         let saveButton = UIBarButtonItem(
-            image: UIImage(systemName: "square.and.arrow.down"),
+            image: Self.saveIcon,
             style: .plain,
             target: self,
             action: #selector(saveTapped(_:))
@@ -127,7 +141,7 @@ final class FullScreenImageViewController: UIViewController {
         scrollView.delegate = self
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
-        scrollView.backgroundColor = palette.ui.bgDark
+        scrollView.backgroundColor = backdrop
         scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(scrollView)
     }
@@ -135,7 +149,34 @@ final class FullScreenImageViewController: UIViewController {
     private func setupImageView() {
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = true
+        imageView.accessibilityLabel = String(localized: "Image")
+        imageView.accessibilityTraits = [.image, .supportsZoom]
+        imageView.accessibilityIdentifier = "imageViewer.picture"
+        imageView.onZoom = { [weak self] zoomsIn in self?.zoom(in: zoomsIn) ?? false }
         scrollView.addSubview(imageView)
+    }
+
+    /// The scale at which the picture fills the width: more than 1 for one taller than the screen's shape.
+    private var fillWidthScale: CGFloat {
+        let (picture, room) = (image.size, scrollView.bounds.size)
+        guard picture.width > 0, picture.height > 0, room.width > 0, room.height > 0 else { return 1 }
+        return max(1, (room.width / picture.width) / min(room.width / picture.width, room.height / picture.height))
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // A very long picture is a thread at fit: it must reach a size it can be read at.
+        scrollView.maximumZoomScale = max(5, fillWidthScale * 3)
+    }
+
+    /// VoiceOver's zoom: a step in or out around the middle of what shows. False at the end of the way.
+    private func zoom(in zoomsIn: Bool) -> Bool {
+        let scale = scrollView.zoomScale * (zoomsIn ? 1.5 : 1 / 1.5)
+        let next = min(scrollView.maximumZoomScale, max(scrollView.minimumZoomScale, scale))
+        guard next != scrollView.zoomScale else { return false }
+        scrollView.setZoomScale(next, animated: DoubleTapZoom.shouldAnimate())
+        return true
     }
 
     private func setupConstraints() {
@@ -187,11 +228,13 @@ final class FullScreenImageViewController: UIViewController {
         palette = themeID.palette
         let interfaceStyle: UIUserInterfaceStyle = themeID.preferredColorScheme == .light ? .light : .dark
         overrideUserInterfaceStyle = interfaceStyle
-        navigationController?.overrideUserInterfaceStyle = interfaceStyle
-        navigationController?.view.backgroundColor = palette.ui.bgDark
-        view.backgroundColor = palette.ui.bgDark
-        scrollView.backgroundColor = palette.ui.bgDark
-        setupNavigationChrome()
+        if !isPage {
+            navigationController?.overrideUserInterfaceStyle = interfaceStyle
+            navigationController?.view.backgroundColor = palette.ui.bgDark
+            setupNavigationChrome()
+        }
+        view.backgroundColor = backdrop
+        scrollView.backgroundColor = backdrop
         setupFloatingAnnotateButton()
 
         if let savedFeedbackLabel {
@@ -213,6 +256,7 @@ final class FullScreenImageViewController: UIViewController {
             in: scrollView,
             tapInContent: pointInImage,
             fitScale: scrollView.minimumZoomScale,
+            zoomedScale: max(DoubleTapZoom.magnification, fillWidthScale),
             animated: animated
         )
     }
@@ -227,6 +271,8 @@ final class FullScreenImageViewController: UIViewController {
             dismiss(animated: true)
         case .embedded(let onDismiss):
             onDismiss()
+        case .page:
+            break
         }
     }
 
@@ -234,14 +280,20 @@ final class FullScreenImageViewController: UIViewController {
         presentAnnotate()
     }
 
+    /// The opener's destination wins; a picture page finds its chat when
+    /// Annotate is tapped, as a sheet fixes it when it opens.
+    private func annotateDestination() -> ComposerCanvasDestination? {
+        if let addToChatDestination { return addToChatDestination }
+        return isPage ? ComposerCanvasDestinationResolver.resolve(from: self) : nil
+    }
+
     private func presentAnnotate() {
-        // Use the destination captured when the image sheet opened. Do not
-        // walk the presented chain again — that misses SwiftUI chat anchors
-        // and can pick up an unrelated destination later.
+        // Present from this viewer so the lock of the page that holds it is
+        // seen in its parent chain, as for other sheets.
         PaperMarkupCanvasHostController.present(
             image: PaperMarkupCanvasSession.copiedImage(from: image),
-            from: navigationController ?? self,
-            destination: addToChatDestination,
+            from: self,
+            destination: annotateDestination(),
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()
             }
@@ -256,7 +308,7 @@ final class FullScreenImageViewController: UIViewController {
     func makeAnnotateHostForTesting() -> PaperMarkupCanvasHostController {
         PaperMarkupCanvasHostController.makeFullScreenController(
             image: PaperMarkupCanvasSession.copiedImage(from: image),
-            destination: addToChatDestination,
+            destination: annotateDestination(),
             onDeliveryAccepted: { [weak self] in
                 self?.handleAnnotateDeliveryAccepted()
             }
@@ -272,7 +324,24 @@ final class FullScreenImageViewController: UIViewController {
     }
 
     @objc private func saveTapped(_: UIBarButtonItem) {
-        PhotoLibrarySaver.save(image)
+        saveToPhotos()
+    }
+
+    private static var saveIcon: UIImage? { UIImage(systemName: "square.and.arrow.down") }
+
+    /// Save for the bar of the file viewer this is a page of.
+    private(set) lazy var saveAction: UIAction = {
+        let save = UIAction(title: String(localized: "Save to Photos"), image: Self.saveIcon) { [weak self] _ in self?.saveToPhotos() }
+        save.accessibilityIdentifier = "fileViewer.savePhoto"
+        return save
+    }()
+
+    private func saveToPhotos() {
+        if let originalImageData {
+            PhotoLibrarySaver.save(data: originalImageData)
+        } else {
+            PhotoLibrarySaver.save(image)
+        }
         showSavedFeedback()
     }
 
@@ -493,6 +562,14 @@ extension FullScreenImageViewController {
         guard let presenter = Router.presenter(near: view) else { return }
         present(image: image, from: presenter)
     }
+}
+
+/// The picture, which VoiceOver zooms.
+private final class ZoomablePictureView: UIImageView {
+    var onZoom: ((_ zoomsIn: Bool) -> Bool)?
+
+    override func accessibilityZoomIn(at _: CGPoint) -> Bool { onZoom?(true) ?? false }
+    override func accessibilityZoomOut(at _: CGPoint) -> Bool { onZoom?(false) ?? false }
 }
 
 /// A label that pads its text, so a pill drawn from it keeps room around the text at any size.

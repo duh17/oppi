@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 extension FileViewerViewController {
     /// Reads the file and what its reader shows: a workspace's file with the folder the workspace is mounted at.
@@ -20,5 +20,29 @@ extension FileViewerViewController {
             api: loadedApiClient ?? services.apiClient(),
             audioPlayer: services.audioPlayer
         )
+    }
+
+    var addToChatDestination: ComposerCanvasDestination? { configuration.addToChatDestination }
+    var showsPictureCard: Bool { configuration.showsPictureCard }
+
+    var shownPicture: (any FileRenderer)? {
+        if !showsPictureCard, case .rendered(let renderer, _) = content, renderer.isPicture { renderer } else { nil }
+    }
+
+    private var isStackRoot: Bool {
+        guard let navigationController else { return true }
+        return navigationController.viewControllers.first === stackScreen
+    }
+
+    /// A picture's own screen closes by a swipe down too, when it lies over another screen. Beside something it stays.
+    func installDownSwipe(on view: UIView) {
+        guard configuration.chromeMode == .pushed, !configuration.isPaneRoot,
+              configuration.allowsHorizontalBackSwipe, !isStackRoot else { return }
+        let installer = HorizontalBackSwipeGestureInstaller(onBack: { [weak self] in
+            guard let self, presentingViewController == nil, !isStackRoot else { return }
+            navigateBack()
+        }, direction: .down)
+        installer.install(on: view)
+        mountedDownSwipe = installer
     }
 }
