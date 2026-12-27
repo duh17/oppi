@@ -1,0 +1,1 @@
+- **Pi Roam:** `/` in a chat also offers the skills the agent can use there; a message that begins with `/skill:<name>` goes as Pi Roam's own mention of that skill and reads back as typed, in the queue, after Stop and in a subagent's chat.

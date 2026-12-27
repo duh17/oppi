@@ -10,6 +10,9 @@ import { type Comments, CommentsMention } from "./comments.ts";
 /** Roam's file mention type. */
 export const FILE_MENTION = "pi.files.file";
 
+/** Roam's skill mention type: a skill, by its name where the conversation works (`pi.prompt.skill`). */
+export const SKILL_MENTION = "pi.prompt.skill";
+
 /** Comments as a person would write them under a message: where, the passage quoted, then what they say of it. */
 export function commentsText(items: readonly PromptContextItem[]): string {
   // Every line that is not the person's own is quoted: none can pass for their words.

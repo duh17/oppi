@@ -12,7 +12,7 @@ Further down, **Session defaults** says which model, thinking level and folder n
 
 ## Chats
 
-Open a chat to follow it live: the answer as it is written, each command, each changed file. Write a message to begin. While the agent works, your message steers it or waits for the end of its turn, and **Stop** ends the turn. **+** attaches photos and files, `@` names a file, `/` offers your prompts.
+Open a chat to follow it live: the answer as it is written, each command, each changed file. Write a message to begin. While the agent works, your message steers it or waits for the end of its turn, and **Stop** ends the turn. **+** attaches photos and files, `@` names a file, `/` offers your prompts and the skills the agent can use.
 
 Before your words first go to a model provider, the app names it and asks. **Outline** in the **…** menu lists all that happened in a chat and leads to any of it. Pictures, charts, tables and [pages an agent makes](viewers.md#html-pages) show in the chat.
 

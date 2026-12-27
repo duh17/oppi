@@ -143,6 +143,8 @@ export const agentsFilesAt = (ctx: Ctx, asked: Asked): Promise<Look<FoundFiles> 
 export const isCommand = (name: string): boolean => name !== "" && !/\s/.test(name) && name !== COMPACT_COMMAND;
 /** Whether "@" can name a skill, as Roam's own list has it. */
 export const isMentionable = (name: string): boolean => name.length > 0 && name.length <= 200;
+/** Whether "/" can offer a skill behind `skill:<name>`: a mention takes its name, and it is typed as one word. */
+export const isSkillCommand = (name: string): boolean => isMentionable(name) && !/\s/.test(name);
 
 type Entry = { readonly name: string; readonly path: string; readonly source: string };
 /** The entries the switches turn on, the first of each name, and those whose name was taken. The project's come first. */

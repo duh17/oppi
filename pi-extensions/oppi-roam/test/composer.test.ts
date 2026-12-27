@@ -2,18 +2,19 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, idOf, PI_WORKSPACE, ThingsList, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { TemplatesKind } from "@earendil-works/pi-roam/v1/prompt";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { SkillsKind, TemplatesKind } from "@earendil-works/pi-roam/v1/prompt";
+import { ServerCommands, Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { commentParts, commentsText, isPath, pickedFiles, takeComments } from "../phone/carried.ts";
 import { Projector } from "../phone/chat.ts";
@@ -21,9 +22,10 @@ import { splitFileMentions } from "../phone/entries.ts";
 import { CommentsMention } from "../phone/comments.ts";
 import { filePaths, slashCommands, typedPaths } from "../phone/composer.ts";
 import { placesNow } from "../phone/places.ts";
-import { createSession, openSession } from "../phone/session.ts";
+import { agentOf, createSession, openSession } from "../phone/session.ts";
 import { sessionSocket } from "../phone/socket.ts";
-import { ALLOWED, heldRun, type Roam, roam } from "./roam.ts";
+import { BASE } from "../plugin.ts";
+import { ALLOWED, heldRun, phonePort, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -33,6 +35,8 @@ let slow: string;
 let project: string;
 let folder: string;
 let attic: string;
+let global: string;
+let token = "";
 
 const write = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -45,11 +49,16 @@ const held = heldRun();
 before(async () => {
   pi = await roam(TEST_MODEL_PROVIDER);
   ann = await owner(pi.server, context);
-  const [global] = (await pi.as(ann, placesNow)).keys();
+  [global] = (await pi.as(ann, placesNow)).keys();
   provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: Array(12).fill("Yes.") }, context);
   slow = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Yes.", held.call, "Done.", "Done."] }, context);
   folder = realpathSync(mkdtempSync(join(tmpdir(), "oppi-orchard-")));
   execFileSync("git", ["init", "-q", folder]);
+  // The skills a chat at the project can use: the project's, one of the person's, and one whose name no "/" command types.
+  write(join(folder, ".pi/skills/graft/SKILL.md"), "---\nname: graft\ndescription: Graft the branches\n---\nGraft the twig.\n");
+  write(join(folder, ".pi/skills/prune/SKILL.md"), "---\ndescription: Prune the trees\n---\nPrune the branch.\n");
+  write(join(folder, ".pi/skills/two words/SKILL.md"), "---\nname: two words\ndescription: Two words\n---\nNever offered.\n");
+  write(join(pi.server.home, ".config/pi/skills/polish/SKILL.md"), "---\ndescription: Polish the notes\n---\nPolish it.\n");
   write(join(folder, "src/app.ts"), "let total = 1;\n");
   write(join(folder, "docs/plan.md"), "# Plan\n");
   write(join(folder, "docs/tree.png"), "no real picture");
@@ -73,8 +82,36 @@ before(async () => {
       place.makeThing({ kind: "pi.ssh.host", name: "Attic", input: { address, hostKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpMadeUpMadeUpMadeUpMadeUpMadeUpMade"], signIn: { kind: "system" } } }, ctx),
     )
   ).thing;
+  // A paired phone, for the requests the app makes over HTTP.
+  await phonePort(pi.server);
+  const command = (await pi.server.host.registry(ServerCommands, context)).value.get("oppi-pair");
+  const { url } = await waiting("an invite", async () => (await command?.run(context).catch(() => undefined)) as { url: string } | undefined);
+  const { signedPayload } = JSON.parse(Buffer.from(new URL(url).searchParams.get("invite") ?? "", "base64url").toString());
+  const { pairingToken } = JSON.parse(Buffer.from(signedPayload, "base64url").toString());
+  const { kty, crv, x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const paired = await ask_("POST", "/pair", { pairingToken, deviceName: "Ann's iPhone", devicePublicKey: { kty, crv, x, y } });
+  assert.equal(paired.status, 200);
+  token = String(paired.json.accessToken);
 });
 after(() => pi.close());
+
+/** Asks this Pi's plugin over HTTP, as the paired phone. */
+const ask_ = async (method: string, path: string, body?: object) => {
+  const answer = await fetch("http://127.0.0.1:" + pi.server.port + BASE + path, {
+    method,
+    headers: { "content-type": "application/json", "x-oppi-from": "100.64.9.1", ...(token ? { authorization: "Bearer " + token } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: answer.status, json: (await answer.json().catch(() => undefined)) as JsonRecord };
+};
+/** What is, tried again until it does. */
+const waiting = async <T>(what: string, is: () => Promise<T | undefined> | T | undefined): Promise<T> => {
+  for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    const found = await is();
+    if (found !== undefined) return found;
+    if (Date.now() > end) throw new Error("Never came: " + what);
+  }
+};
 
 const newChat = (place = project, by = provider) => pi.as(ann, (ctx) => createSession(ctx, place, { model: { provider: by, model: "faux-1", thinking: "off" } }));
 
@@ -165,6 +202,9 @@ it("lists the templates of the chat's folder and computer, and Roam fills one in
     assert.deepEqual((data as JsonRecord).commands, [
       { name: "review", description: "<part> · Look over a part", source: "prompt", location: "project" },
       { name: "tidy", description: "Tidy up", source: "prompt", location: "user" },
+      { name: "skill:graft", description: "Graft the branches", source: "skill", location: "project" },
+      { name: "skill:prune", description: "Prune the trees", source: "skill", location: "project" },
+      { name: "skill:polish", description: "Polish the notes", source: "skill", location: "user" },
     ]);
     assert.equal((await chat.ask({ type: "prompt", message: "/review src the names", clientTurnId: "a" })).success, true);
     await chat.until(() => chat.entries().find(isPerson));
@@ -176,7 +216,7 @@ it("lists the templates of the chat's folder and computer, and Roam fills one in
     const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: TemplatesKind.name, from: "" })).list, (list) => list.rows.length > 0, ctx);
     const templates = withTicks(await ctx.get(TemplatesKind.contract, { workspace: PI_WORKSPACE, thing: idOf(TemplatesKind, rows[0]!)! }), "edit")!;
     await templates.set({ project: false }, ctx);
-    const names = (await slashCommands(ctx as Ctx, session)).map(({ name, description }) => [name, description]);
+    const names = (await slashCommands(ctx as Ctx, session)).filter(({ source }) => source === "prompt").map(({ name, description }) => [name, description]);
     await templates.set({ project: true }, ctx);
     assert.deepEqual(names, [["review", "The person's own review"], ["tidy", "Tidy up"]]);
   });
@@ -432,7 +472,7 @@ it("gives another person only what their role gives them", async () => {
     async (chat) => {
       const { data } = await chat.ask({ type: "get_commands" });
       // Read reaches the chat's folder alone, not the person's own templates on that computer.
-      assert.deepEqual(((data as JsonRecord).commands as JsonRecord[]).map(({ location }) => location), ["project"]);
+      assert.deepEqual([...new Set(((data as JsonRecord).commands as JsonRecord[]).map(({ location }) => location))], ["project"]);
       const refused = await chat.ask({ type: "prompt", message: "Hi", context: [comments[0]], clientTurnId: "a" });
       assert.deepEqual([refused.success, refused.error], [false, "Your role here doesn't let you send to it."]);
     },
@@ -445,4 +485,295 @@ it("gives another person only what their role gives them", async () => {
   assert.equal((await paths(outsider, project)).status, 404);
   assert.equal((await paths(outsider, PI_WORKSPACE, `sessionId=${session}`)).status, 404);
   await assert.rejects(pi.as(outsider, (ctx) => slashCommands(ctx as Ctx, session)), /not available/);
+});
+
+it("lists the skills the chat's agent can use behind /skill:, by the place's switches", async () => {
+  const session = await newChat();
+  const listed = async (chat: Phone) =>
+    (((await chat.ask({ type: "get_commands" })).data as JsonRecord).commands as JsonRecord[]).filter(({ source }) => source === "skill");
+  await chatting(session, async (chat) => {
+    assert.deepEqual(await listed(chat), [
+      { name: "skill:graft", description: "Graft the branches", source: "skill", location: "project" },
+      { name: "skill:prune", description: "Prune the trees", source: "skill", location: "project" },
+      { name: "skill:polish", description: "Polish the notes", source: "skill", location: "user" },
+    ]);
+  });
+  // As on Roam's own page, the place's switches decide: without the project's, the person's own remain.
+  await pi.as(ann, async (ctx) => {
+    const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: SkillsKind.name, from: "" })).list, (list) => list.rows.length > 0, ctx);
+    const skills = withTicks(await ctx.get(SkillsKind.contract, { workspace: PI_WORKSPACE, thing: idOf(SkillsKind, rows[0]!)! }), "edit")!;
+    await skills.set({ project: false }, ctx);
+    const names = (await slashCommands(ctx as Ctx, session)).filter(({ source }) => source === "skill").map(({ name }) => name);
+    await skills.set({ project: true }, ctx);
+    assert.deepEqual(names, ["skill:polish"]);
+  });
+});
+
+it("sends /skill:<name> as Pi Roam's own mention of the skill, and reads it back", async () => {
+  const session = await newChat();
+  await chatting(session, async (chat) => {
+    // A name no skill of the chat's has stays words.
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:nope do it", clientTurnId: "a" })).success, true);
+    assert.equal(textOf(await chat.until(() => chat.entries().find(isPerson))), "/skill:nope do it");
+    await chat.until(() => chat.entries().find(({ kind }) => kind === "pi.assistant"));
+    // A skill goes as Roam's mention of it, the words after it as they were given; alone too.
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune the old pears", clientTurnId: "b" })).success, true);
+    assert.equal(textOf(await chat.until(() => chat.entries().filter(isPerson)[1])), "/skill:prune the old pears");
+    await chat.until(() => chat.entries().filter(({ kind }) => kind === "pi.assistant").length >= 2);
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:graft", clientTurnId: "c" })).success, true);
+    assert.equal(textOf(await chat.until(() => chat.entries().filter(isPerson)[2])), "/skill:graft");
+  });
+  const [unknown, said, alone] = await inputs(session);
+  assert.deepEqual([unknown?.text, unknown?.mentions], ["/skill:nope do it", []]);
+  assert.equal(said?.text, "@prune the old pears");
+  assert.deepEqual(said?.mentions.map(({ type, subject, label, outcome }) => [type, subject, label, outcome]), [["pi.prompt.skill", { name: "prune" }, "prune", "expanded"]]);
+  assert.deepEqual([alone?.text, alone?.mentions.map(({ subject }) => subject)], ["@graft", [{ name: "graft" }]]);
+  // Roam's worker expanded the mention of the skill: the mention's tag, the skill's block and the close, which the feed
+  // empties in the read; nothing for the unknown name.
+  const got = await pi.as(ann, async (ctx) => {
+    const { feed } = await openSession(ctx as Ctx, session);
+    const { items } = await withTicks(feed, "read")!.entries({ limit: 100 }, ctx);
+    return (items as { kind: string; model?: JsonRecord[] }[]).filter(({ kind }) => kind === "pi.harness.input").map(({ model }) => (model![0]!.content as JsonRecord[]).slice(2));
+  });
+  assert.deepEqual(got.map((blocks) => blocks.length), [0, 3, 3]);
+  assert.deepEqual(got.map((blocks) => blocks.map((block) => block.emptied !== undefined)), [[], [true, true, true], [true, true, true]]);
+  assert.deepEqual(got[1]?.at(-1)?.emptied, { type: "text", chars: "</mention>".length });
+});
+
+it("queues a skill message as a steer and a follow-up while the agent runs, as /skill: in the queue", async () => {
+  const busy = heldRun();
+  const by = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Yes.", busy.call, "Done.", "Done."] }, context);
+  const session = await newChat(project, by);
+  await chatting(session, async (chat) => {
+    assert.equal((await chat.ask({ type: "prompt", message: "Start", clientTurnId: "a" })).success, true);
+    await chat.until(() => chat.entries().find(({ kind }) => kind === "pi.assistant"));
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune the long branch", clientTurnId: "b" })).success, true);
+    await chat.until(() => chat.entries().filter(isPerson)[1]);
+    await busy.started();
+    assert.equal((await chat.ask({ type: "steer", message: "/skill:graft a twig", clientTurnId: "c" })).success, true);
+    assert.equal((await chat.ask({ type: "follow_up", message: "/skill:polish the rest", clientTurnId: "d" })).success, true);
+    const { steering, followUp } = (await chat.ask({ type: "get_queue" })).data as { steering: JsonRecord[]; followUp: JsonRecord[] };
+    assert.deepEqual([steering.map(({ message }) => message), followUp.map(({ message }) => message)], [["/skill:graft a twig"], ["/skill:polish the rest"]]);
+    // Both are whole as the phone writes them: not "carried: false", so the app offers Edit.
+    assert.deepEqual([steering[0]?.carried, followUp[0]?.carried], [undefined, undefined]);
+    busy.release();
+    const shown = await chat.until(() => {
+      const people = chat.entries().filter(isPerson);
+      return people.length >= 4 ? people : undefined;
+    });
+    assert.deepEqual(shown.map(textOf), ["Start", "/skill:prune the long branch", "/skill:graft a twig", "/skill:polish the rest"]);
+  });
+  const sent = (await inputs(session)).map(({ text, mentions }) => [text, mentions.map(({ type, subject }) => [type, subject])]);
+  assert.deepEqual(sent, [
+    ["Start", []],
+    ["@prune the long branch", [["pi.prompt.skill", { name: "prune" }]]],
+    ["@graft a twig", [["pi.prompt.skill", { name: "graft" }]]],
+    ["@polish the rest", [["pi.prompt.skill", { name: "polish" }]]],
+  ]);
+});
+
+it("gives a skill message back after Stop as /skill:<name> …, and sends it the same again", async () => {
+  const busy = heldRun();
+  const by = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Yes.", busy.call, "Done."] }, context);
+  const session = await newChat(project, by);
+  await chatting(session, async (chat) => {
+    assert.equal((await chat.ask({ type: "prompt", message: "Start", clientTurnId: "a" })).success, true);
+    await chat.until(() => chat.entries().find(({ kind }) => kind === "pi.assistant"));
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune the old pears", clientTurnId: "b" })).success, true);
+    await chat.until(() => chat.entries().filter(isPerson)[1]);
+    await busy.started();
+    assert.equal((await chat.ask({ type: "follow_up", message: "/skill:graft a twig", clientTurnId: "c" })).success, true);
+    assert.equal((await chat.ask({ type: "stop" })).success, true);
+    busy.release();
+    const { items } = (await chat.ask({ type: "get_returned" })).data as { items: JsonRecord[] };
+    assert.deepEqual(items.map(({ message, carried }) => [message, carried]), [["/skill:graft a twig", true]]);
+    // The phone's composer sends it again as it came.
+    assert.equal((await chat.ask({ type: "prompt", message: String(items[0]!.message), clientTurnId: "d" })).success, true);
+    const again = await chat.until(() => {
+      const people = chat.entries().filter(isPerson);
+      return people.length >= 3 ? people[2] : undefined;
+    });
+    assert.equal(textOf(again), "/skill:graft a twig");
+  });
+  const sent = await inputs(session);
+  assert.deepEqual(sent.map(({ text }) => text), ["Start", "@prune the old pears", "@graft a twig"]);
+  assert.deepEqual(sent.at(-1)?.mentions.map(({ type, subject }) => [type, subject]), [["pi.prompt.skill", { name: "graft" }]]);
+});
+
+it("sends /skill:<name> in a new chat's first message over HTTP, and shows it as /skill: there", async () => {
+  const answer = await ask_("POST", "/workspaces/" + project + "/sessions", { prompt: "/skill:prune first pears", model: "faux/faux-1", thinking: "off", sharing: ALLOWED });
+  assert.equal(answer.status, 201);
+  const id = String((answer.json.session as JsonRecord).id);
+  const [sent] = await waiting("the first message", async () => {
+    const rows = await inputs(id);
+    return rows.length > 0 ? rows : undefined;
+  });
+  assert.deepEqual([sent?.text, sent?.mentions.map(({ type, subject }) => [type, subject])], ["@prune first pears", [["pi.prompt.skill", { name: "prune" }]]]);
+  await chatting(id, async (chat) => {
+    assert.equal(textOf(await chat.until(() => chat.entries().find(isPerson))), "/skill:prune first pears");
+  });
+});
+
+it("lists the skills behind /skill: and sends one in a subagent's chat", async () => {
+  const worker = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Reported.", "Done."], name: "SubFaux" }, context);
+  const spawn = callAnswer("codemode", {
+    code: "return await tools.pi__subagents__tools__spawn(" + JSON.stringify({ name: "scout", task: "Look around.", model: { provider: worker, model: "faux-1", thinking: "off" } }) + ")",
+  });
+  const main = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: [spawn, "Spawned."], name: "MainFaux" }, context);
+  const session = await newChat(project, main);
+  await chatting(session, async (chat) => {
+    assert.equal((await chat.ask({ type: "prompt", message: "Start scout", clientTurnId: "a" })).success, true);
+  });
+  // Its conversation, once Roam's agents plugin has registered it.
+  const sub = await waiting("the subagent", () =>
+    pi.as(ann, async (ctx) => {
+      const { agent } = await agentOf(ctx as Ctx, session);
+      const { rows } = await until(agent.settings, () => true, ctx);
+      const row = rows.find(({ name }) => name === "scout");
+      return row ? session + "." + String(row.conversation) : undefined;
+    }),
+  );
+  await chatting(sub, async (chat) => {
+    const { data } = await chat.ask({ type: "get_commands" });
+    assert.deepEqual(
+      ((data as JsonRecord).commands as JsonRecord[]).filter(({ source }) => source === "skill").map(({ name }) => name),
+      ["skill:graft", "skill:prune", "skill:polish"],
+    );
+    assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune in the subagent", clientTurnId: "s" })).success, true);
+    assert.equal(textOf(await chat.until(() => chat.entries().find(isPerson))), "/skill:prune in the subagent");
+  });
+});
+
+type Mention = Parameters<typeof splitFileMentions>[1][number];
+const skillMentionOf = (name: string, label = name): Mention => ({ type: "pi.prompt.skill" as Mention["type"], subject: { name }, label, at: 0, end: label.length + 1, outcome: "expanded" });
+
+it("reads a skill mention back as /skill:<name>, and keeps one it can't type as words", () => {
+  const read = (text: string, mentions: readonly Mention[]) => {
+    const { raw, text: shown, lossless } = splitFileMentions(text, mentions);
+    return [shown, raw, lossless];
+  };
+  assert.deepEqual(read("@prune the pears", [skillMentionOf("prune")]), ["/skill:prune the pears", "/skill:prune the pears", true]);
+  assert.deepEqual(read("@graft", [skillMentionOf("graft")]), ["/skill:graft", "/skill:graft", true]);
+  // A name with a space in it no /skill: command types: it stays as it was said, and can't be sent again.
+  assert.deepEqual(read("@two words now", [skillMentionOf("two words")]), ["@two words now", "@two words now", false]);
+  // Another kind of mention stays words too, and both still read the skill as the command.
+  const other: Mention = { type: "pi.people.party" as Mention["type"], subject: {}, label: "anna", at: 7, end: 12, outcome: "expanded" };
+  assert.deepEqual(read("@prune ask @anna", [skillMentionOf("prune"), other]), ["/skill:prune ask @anna", "/skill:prune ask @anna", false]);
+  // A skill mention whose words are not where it says stays words.
+  assert.deepEqual(read("go @prune", [{ ...skillMentionOf("prune"), at: 0, end: 6 }]), ["go @prune", "go @prune", false]);
+});
+
+it("reads a skill mention back only when it alone begins the message, followed by a space or the end", () => {
+  const read = (text: string, mentions: readonly Mention[]) => {
+    const { raw, text: shown, lossless } = splitFileMentions(text, mentions);
+    return [shown, raw, lossless];
+  };
+  // Elsewhere in the message, two skill mentions, or no space after it: it stays as it was said, and can't be sent again.
+  assert.deepEqual(read("use @prune on it", [{ ...skillMentionOf("prune"), at: 4, end: 10 }]), ["use @prune on it", "use @prune on it", false]);
+  assert.deepEqual(read("@prune @graft both", [skillMentionOf("prune"), { ...skillMentionOf("graft"), at: 7, end: 13 }]), ["@prune @graft both", "@prune @graft both", false]);
+  assert.deepEqual(read("@prune, please", [skillMentionOf("prune")]), ["@prune, please", "@prune, please", false]);
+  // Whitespace at its end, a newline too, still lets it read back as the command.
+  assert.deepEqual(read("@prune\nmore", [skillMentionOf("prune")]), ["/skill:prune\nmore", "/skill:prune\nmore", true]);
+});
+
+/** `ctx` whose ThingsList of `kind` throws, hangs, or comes 2.2 seconds late with its reference counted on release. */
+const interrupted = (kind: string, how: "throw" | "hang" | "late", onRelease?: () => void) => (ctx: Ctx) =>
+  new Proxy(ctx, {
+    get(target, prop) {
+      const own = Reflect.get(target, prop, target);
+      if (prop !== "get") return typeof own === "function" ? own.bind(target) : own;
+      return async (type: { name?: string }, ...rest: unknown[]) => {
+        const asked = rest[0] as { kind?: string } | undefined;
+        if (type?.name !== ThingsList.name || asked?.kind !== kind) return (target.get as (...args: unknown[]) => Promise<unknown>)(type, ...rest);
+        if (how === "throw") throw new Error("No list now.");
+        if (how === "hang") return new Promise(() => {});
+        const thing = await (target.get as (...args: unknown[]) => Promise<unknown>)(type, ...rest);
+        await new Promise((resolve) => setTimeout(resolve, 2200));
+        return new Proxy(thing as object, {
+          get(obj, name) {
+            if (name === "release") return () => (onRelease?.(), (obj as { release(): void }).release());
+            const value = Reflect.get(obj, name, obj);
+            return typeof value === "function" ? value.bind(obj) : value;
+          },
+        });
+      };
+    },
+  });
+
+it("looks templates and skills up independently, each empty on its own", async () => {
+  const session = await newChat();
+  const names = async () => (await pi.as(ann, (ctx) => slashCommands(ctx as Ctx, session))).map(({ name }) => name);
+  const templateThing = await pi.as(ann, async (ctx) => {
+    const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: TemplatesKind.name, from: "" })).list, (list) => list.rows.length > 0, ctx);
+    return idOf(TemplatesKind, rows[0]!)!;
+  });
+  const skillThing = await pi.as(ann, async (ctx) => {
+    const { rows } = await until((await ctx.get(ThingsList, { workspace: PI_WORKSPACE, kind: SkillsKind.name, from: "" })).list, (list) => list.rows.length > 0, ctx);
+    return idOf(SkillsKind, rows[0]!)!;
+  });
+  // Without the templates thing, the skills are still looked up and offered.
+  await pi.at(ann, project, (held, ctx) => held.hideThing({ thing: templateThing, shown: false }, ctx));
+  try {
+    assert.deepEqual(await names(), ["skill:graft", "skill:prune", "skill:polish"]);
+  } finally {
+    await pi.at(ann, project, (held, ctx) => held.hideThing({ thing: templateThing, shown: true }, ctx));
+  }
+  // Without the skills thing, the templates are still offered.
+  await pi.at(ann, project, (held, ctx) => held.hideThing({ thing: skillThing, shown: false }, ctx));
+  try {
+    assert.deepEqual(await names(), ["review", "tidy"]);
+  } finally {
+    await pi.at(ann, project, (held, ctx) => held.hideThing({ thing: skillThing, shown: true }, ctx));
+  }
+});
+
+it("returns the templates when the skills fail or are late, and the skills when the templates are", async () => {
+  const session = await newChat();
+  const names = (kind: string, how: "throw" | "hang") =>
+    pi.as(ann, (ctx) => slashCommands(interrupted(kind, how)(ctx as Ctx), session)).then((rows) => rows.map(({ name }) => name));
+  assert.deepEqual(await names(SkillsKind.name, "throw"), ["review", "tidy"]);
+  assert.deepEqual(await names(TemplatesKind.name, "throw"), ["skill:graft", "skill:prune", "skill:polish"]);
+  assert.deepEqual(await names(SkillsKind.name, "hang"), ["review", "tidy"]);
+  assert.deepEqual(await names(TemplatesKind.name, "hang"), ["skill:graft", "skill:prune", "skill:polish"]);
+});
+
+it("releases what a skill look holds even when it comes in after the message went out", async () => {
+  const session = await newChat();
+  let released = 0;
+  await chatting(
+    session,
+    async (chat) => {
+      assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune the old pears", clientTurnId: "late" })).success, true);
+      for (const end = Date.now() + 8000; released === 0 && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.ok(released > 0, "the late look's reference was released");
+    },
+    ann,
+    interrupted(SkillsKind.name, "late", () => {
+      released += 1;
+    }),
+  );
+});
+
+it("lets a template that shares a skill's name win the row and the send", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "oppi-collide-")));
+  execFileSync("git", ["init", "-q", dir]);
+  write(join(dir, ".pi/skills/prune/SKILL.md"), "---\ndescription: Prune the trees\n---\nPrune the branch.\n");
+  write(join(dir, ".pi/prompts/skill:prune.md"), "---\ndescription: Prune by the prompt\n---\nPrune $@ by the prompt.");
+  try {
+    const place = (await pi.at(ann, PI_WORKSPACE, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Collide", input: { folder: dir } }, ctx))).workspace;
+    const session = await newChat(place);
+    await chatting(session, async (chat) => {
+      const { data } = await chat.ask({ type: "get_commands" });
+      assert.deepEqual(
+        ((data as JsonRecord).commands as JsonRecord[]).filter(({ name }) => name === "skill:prune"),
+        [{ name: "skill:prune", description: "Prune by the prompt", source: "prompt", location: "project" }],
+      );
+      assert.equal((await chat.ask({ type: "prompt", message: "/skill:prune the old pears", clientTurnId: "a" })).success, true);
+      await chat.until(() => chat.entries().find(isPerson));
+    });
+    const [sent] = await inputs(session);
+    assert.deepEqual([sent?.text, sent?.mentions], ["Prune the old pears by the prompt.", []]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

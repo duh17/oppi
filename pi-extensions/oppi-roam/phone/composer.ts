@@ -1,5 +1,6 @@
-// What a person writes with on the phone: the prompt templates behind "/", the files behind "@", and a message's parts as
-// Roam's own composer sends them. Everything as the person; where they have no right, there is nothing to offer.
+// What a person writes with on the phone: the prompt templates and skills behind "/", the files behind "@", and a
+// message's parts as Roam's own composer sends them. Everything as the person; where they have no right, there is
+// nothing to offer.
 
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -14,64 +15,154 @@ import {
   type WorkspaceId,
   withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type MentionPart, Mentions } from "@earendil-works/pi-roam/v1/mentions";
-import { TemplatesKind } from "@earendil-works/pi-roam/v1/prompt";
+import { SkillsKind, TemplatesKind } from "@earendil-works/pi-roam/v1/prompt";
 import type { HttpRequest, HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { type JsonRecord, type PromptContextItem, SEARCH_IGNORE_DIRS, SEARCH_ROOT_IGNORE_DIRS } from "../core/oppi.js";
 import { type Computers, failureResponse, type LocalMachine, type OpenedRoot, openRoot, parseSafeRelativePath, resolveProjectRoot, resolveSessionRoot, resolveTarget, workplaceOf } from "./browse.ts";
-import { commentParts, FILE_MENTION, pickedFiles } from "./carried.ts";
+import { commentParts, FILE_MENTION, pickedFiles, SKILL_MENTION } from "./carried.ts";
 import type { Comments } from "./comments.ts";
 import { type Folder, imageTypeOf } from "./entries.ts";
 import { refused } from "./follow.ts";
-import { isCommand, offered, templatesAt } from "./found.ts";
+import { isCommand, isSkillCommand, offered, skillsAt, templatesAt } from "./found.ts";
 import { type OpenSession, parseChatId, sessionAt } from "./session.ts";
 
 /** What `work` gives within `ms`, else what `late` does: a computer that is off answers late or never. */
 const within = <T>(ms: number, work: Promise<T>, late: () => T): Promise<T> =>
   Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref()).then(late)]);
 
-const TEMPLATES_MS = 5000;
+const COMMANDS_MS = 5000;
+
+/** What a look holds, let go when it is done. */
+type Held = { release(): void };
+/** A skill chat `chat` can use behind "/": its name, what it does, and the switch it comes by. */
+type SkillUse = { readonly name: string; readonly description: string; readonly source: "user" | "project" };
+/** A prompt template behind "/": its name, what it does, what it takes, and the switch it comes by. */
+type TemplateUse = { readonly name: string; readonly description: string; readonly argumentHint?: string; readonly source: "user" | "project" };
+type Where = { readonly workspace: WorkspaceId; readonly machine: MachineId; readonly folder: string };
 
 /**
- * The prompt templates chat `chat` offers behind "/", as Roam's own composer finds them: of the folder it works in and of
- * that computer, those the place's switches leave on. Roam's worker fills one in at every send that begins with its name.
+ * What chat `chat` offers behind "/", as Roam's own composer finds them: the prompt templates of the folder it works in
+ * and of that computer, which Roam's worker fills in at every send that begins with their name, then the skills its agent
+ * can use, as `skill:<name>`. Both as the place's switches leave them on.
  */
-export const slashCommands = (ctx: Ctx, chat: string): Promise<JsonRecord[]> =>
-  within(TEMPLATES_MS, templatesOf(ctx, chat), unsaid);
+export const slashCommands = (ctx: Ctx, chat: string): Promise<JsonRecord[]> => commandsOf(ctx, chat);
 const unsaid = (): never => {
   throw new Error("Pi Roam doesn't say which prompt templates there are.");
 };
 
-async function templatesOf(ctx: Ctx, chat: string): Promise<JsonRecord[]> {
-  const { session: workspace, at } = await workplaceOf(ctx, chat);
+const templateCommands = (templates: readonly TemplateUse[]) =>
+  templates.map(({ name, description, argumentHint, source }) => ({ name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source }));
+// A skill goes behind "/" as an Oppi server lists one: `skill:<name>`, with the source the app draws its icon by and where
+// it comes from.
+const skillCommands = (skills: readonly SkillUse[]) => skills.map(({ name, description, source }) => ({ name: `skill:${name}`, description, source: "skill", location: source }));
+
+async function commandsOf(ctx: Ctx, chat: string): Promise<JsonRecord[]> {
+  const started = Date.now();
+  const { session: workspace, at } = await within(COMMANDS_MS, workplaceOf(ctx, chat), unsaid);
   if (at === null) return [];
-  // The chat's socket may stay open for hours: what this holds is let go at once.
-  const held: { release(): void }[] = [];
-  const hold = <T extends { release(): void }>(reference: T): T => {
+  const where = { workspace, machine: at.machine, folder: at.folder };
+  const left = Math.max(0, COMMANDS_MS - (Date.now() - started));
+  // Side by side, each on its own: one that fails or comes late leaves the other. Each lets go of what it holds itself,
+  // also when it comes in after the wait.
+  const [templates, skills] = await Promise.allSettled([
+    within(left, templatesAtWork(ctx, where), (): readonly TemplateUse[] => []),
+    within(left, skillsAtWork(ctx, where), (): readonly SkillUse[] => []),
+  ]);
+  if (templates.status === "rejected") {
+    if (skills.status === "rejected") throw templates.reason;
+    return skillCommands(skills.value);
+  }
+  const prompts = templateCommands(templates.value);
+  if (skills.status === "rejected") return prompts;
+  // A template's row stays over a skill's row of the same name: Roam fills the template in when it is sent.
+  const taken = new Set(prompts.map(({ name }) => name));
+  return [...prompts, ...skillCommands(skills.value).filter(({ name }) => !taken.has(name))];
+}
+
+/**
+ * The prompt templates at `where` that the templates thing in effect leaves on, each whose name "/" can name, as Roam
+ * finds them on that computer. Nothing where the person may not look there.
+ */
+async function templatesAtWork(ctx: Ctx, where: Where): Promise<readonly TemplateUse[]> {
+  const held: Held[] = [];
+  const hold = <T extends Held>(reference: T): T => {
     held.push(reference);
     return reference;
   };
   try {
-    const { list: things } = hold(await ctx.get(ThingsList, { workspace, kind: TemplatesKind.name, from: "" }));
+    const { list: things } = hold(await ctx.get(ThingsList, { workspace: where.workspace, kind: TemplatesKind.name, from: "" }));
     const row = (await until(things, () => true, ctx)).rows.findLast(({ hidden }) => !hidden);
     const thing = row && idOf(TemplatesKind, row);
-    const switches = thing && withTicks(hold(await ctx.get(TemplatesKind.contract, { workspace, thing })), "read");
+    const switches = thing && withTicks(hold(await ctx.get(TemplatesKind.contract, { workspace: where.workspace, thing })), "read");
     if (!switches) return [];
     const on = { user: await until(switches.user, () => true, ctx), project: await until(switches.project, () => true, ctx) };
-    const list = hold((await templatesAt(ctx, { workspace, machine: at.machine, folder: at.folder })) ?? unsaid());
+    const list = hold((await templatesAt(ctx, where)) ?? unsaid());
     const looked = await list.read(ctx);
     if (looked.kind !== "found") throw new Error("The computer this chat works on can't be reached now.");
     // The project's come first, and the first of a name counts.
-    return offered(looked.templates.filter(({ name }) => isCommand(name)), on).offered.map(({ name, description, argumentHint, source }) => ({ name, description: [argumentHint, description].filter(Boolean).join(" · "), source: "prompt", location: source }));
+    return offered(looked.templates.filter(({ name }) => isCommand(name)), on).offered;
   } catch (error) {
-    // No right to look at this computer: Roam's own page offers nothing then either.
     if (refused(error)) return [];
     throw error;
   } finally {
     for (const reference of held) reference.release();
   }
+}
+
+/**
+ * The skills at `where` that the skills thing in effect leaves on, each whose name "/" can offer, as Roam finds them on
+ * that computer. Nothing where Roam doesn't serve the list, or the person may not look at it.
+ */
+async function skillsAtWork(ctx: Ctx, where: Where): Promise<readonly SkillUse[]> {
+  const held: Held[] = [];
+  const hold = <T extends Held>(reference: T): T => {
+    held.push(reference);
+    return reference;
+  };
+  try {
+    const { list: things } = hold(await ctx.get(ThingsList, { workspace: where.workspace, kind: SkillsKind.name, from: "" }));
+    const row = (await until(things, () => true, ctx)).rows.findLast(({ hidden }) => !hidden);
+    const thing = row && idOf(SkillsKind, row);
+    const switches = thing && withTicks(hold(await ctx.get(SkillsKind.contract, { workspace: where.workspace, thing })), "read");
+    if (!switches) return [];
+    const on = { user: await until(switches.user, () => true, ctx), project: await until(switches.project, () => true, ctx) };
+    const look = await skillsAt(ctx, where);
+    if (look === undefined) return [];
+    const list = hold(look);
+    const looked = await list.read(ctx);
+    if (looked.kind !== "found") throw new Error("The computer this chat works on can't be reached now.");
+    return offered(looked.skills.filter(({ name }) => isSkillCommand(name)), on).offered;
+  } catch (error) {
+    if (refused(error)) return [];
+    throw error;
+  } finally {
+    for (const reference of held) reference.release();
+  }
+}
+
+/**
+ * The skills chat `chat` can use now, given `ms` to answer: empty where there are none, or none came in time (a computer
+ * that is off answers late or never). The message goes as it was written then.
+ */
+async function skillsOf(ctx: Ctx, chat: string, ms: number): Promise<readonly SkillUse[]> {
+  const work = (async () => {
+    const { session: workspace, at } = await workplaceOf(ctx, chat);
+    return at === null ? [] : skillsAtWork(ctx, { workspace, machine: at.machine, folder: at.folder });
+  })().catch((): readonly SkillUse[] => []);
+  return within(ms, work, (): readonly SkillUse[] => []);
+}
+
+/** The prompt templates chat `chat` can use now, given `ms` to answer: empty where there are none, or none came in time. */
+async function templatesOf(ctx: Ctx, chat: string, ms: number): Promise<readonly TemplateUse[]> {
+  const work = (async () => {
+    const { session: workspace, at } = await workplaceOf(ctx, chat);
+    return at === null ? [] : templatesAtWork(ctx, { workspace, machine: at.machine, folder: at.folder });
+  })().catch((): readonly TemplateUse[] => []);
+  return within(ms, work, (): readonly TemplateUse[] => []);
 }
 
 /** Bounds of one listing, as Oppi's server has them. */
@@ -233,10 +324,17 @@ async function fitsApart(ctx: Ctx, { session, conversation }: OpenSession, menti
   }
 }
 
+/** The skill command `text` begins with, `/skill:<name>`: the skill's name, and where its words begin. */
+function typedSkillIn(text: string): { readonly name: string; readonly end: number } | undefined {
+  const command = /^\/skill:([^\s]+)/.exec(text);
+  return command !== null && isSkillCommand(command[1]!) ? { name: command[1]!, end: command[0].length } : undefined;
+}
+
 /**
  * What the app sends to a chat, as the parts of a Roam message: its words with the paths in them as mentions, the things
  * sent with it, the comments, the uploads, then the files picked with "@". The words come first: "/" counts only there.
- * Call it for someone who may send there.
+ * A message that begins with a skill's command goes as Roam's own mention of that skill, then the words after it; a name
+ * no skill of the chat's has stays words. Call it for someone who may send there.
  */
 export async function messageParts(
   ctx: Ctx,
@@ -251,13 +349,24 @@ export async function messageParts(
   // More than the agent is given stay paths, which it can read itself.
   const few = picked.files.length <= FILES_MAX;
   const wanted = [...(few ? picked.files : []), ...typed.map(({ path }) => path)];
+  // The skill's and template's looks run beside the files', within the one time a send has.
+  const command = typedSkillIn(message);
+  const skills = command ? skillsOf(ctx, open.id, left()) : undefined;
+  const templates = command ? templatesOf(ctx, open.id, left()) : undefined;
   const found = wanted.length > 0 ? await findFiles(ctx, open.id, wanted, local, left()) : new Map<string, MentionPart>();
   // One that isn't there leaves the list as the app wrote it: half of it would read as all.
   const files = few && picked.files.every((path) => found.has(path)) ? picked.files.map((path) => found.get(path)!) : undefined;
   const words = files ? picked.text : message;
+  const isTemplate = command && templates && (await templates).some(({ name }) => name === `skill:${command.name}`);
+  const skill = command && skills && !isTemplate && (await skills).some(({ name }) => name === command.name) ? command : undefined;
   const parts: SendPart[] = [];
   let from = 0;
+  if (skill !== undefined) {
+    parts.push({ kind: "mention", type: SKILL_MENTION as never, subject: { name: skill.name }, label: skill.name });
+    from = skill.end;
+  }
   for (const { path, at } of typed) {
+    if (at < from) continue;
     const mention = found.get(path);
     if (mention === undefined) continue;
     parts.push(words.slice(from, at), mention);
@@ -267,8 +376,9 @@ export async function messageParts(
   for (const [index, thing] of things.entries()) parts.push(index > 0 || words.trim() ? " " : "", thing);
   if (comments.length > 0) {
     const before = parts.filter((part) => typeof part !== "string").length;
-    // What follows a template's name goes through Roam as its arguments, which loses lines and quotation marks.
-    let [mention, text] = commentParts(comments, words.startsWith("/"));
+    // What follows a template's name goes through Roam as its arguments, which loses lines and quotation marks. A skill's
+    // mention comes first instead, so its words are no arguments.
+    let [mention, text] = commentParts(comments, words.startsWith("/") && skill === undefined);
     const fits = async () => fitsApart(ctx, open, mention, before, before + 1 + uploads.length + (files?.length ?? 0)).catch(() => false);
     if (mention.subject.apart && !(await within(left(), fits(), () => false))) [mention, text] = commentParts(comments, false);
     parts.push(words.trim() || things.length > 0 ? "\n\n" : "", mention, text);

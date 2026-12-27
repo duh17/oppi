@@ -4,7 +4,8 @@
 import { appendedPath, BACKGROUND_CONTEXT, reportError } from "@earendil-works/pi-roam/v1";
 import { INPUT_ENTRY, inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
-import { FILE_MENTION, isPath, type Placed, type Said, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
+import { FILE_MENTION, isPath, type Placed, type Said, SKILL_MENTION, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
+import { isSkillCommand } from "./found.ts";
 import type { SenderNames } from "./plugin-senders.ts";
 import { NO_ONE_KNOWN, type OwnAgents, sentByAgent, sentByPlugin } from "./senders.ts";
 import type { ChatApps } from "../mcp-apps/server.ts";
@@ -136,8 +137,11 @@ export function splitFileMentions(
   folders: readonly Folder[] = [],
   whole: (text: string) => string = (text) => text.trim(),
 ): PersonSaid {
-  // Numbered first: an attachment's id names its mention by its place among all.
-  const { said, comments, unshown, alone, astray } = takeComments({ text: rawText, mentions: mentions.map((mention, index) => ({ ...mention, index })) });
+  // Numbered first: an attachment's id names its mention by its place among all. A skill mention goes as the command it
+  // was typed as, before anything else reads the words, so that the raw text too reads as the person wrote it.
+  const numbered = mentions.map((mention, index) => ({ ...mention, index }));
+  const typed = typedSkills({ text: rawText, mentions: numbered.toSorted((one, other) => one.at - other.at) });
+  const { said, comments, unshown, alone, astray } = takeComments(typed);
   const { said: own, files: picked, mentions: pickedMentions } = takePickedFiles(said, (name) => imageTypeOf(name) !== undefined);
   const { text, files, left } = splitFiles(own);
   const found = ({ type, subject, label }: Placed) => {
@@ -147,11 +151,38 @@ export function splitFileMentions(
   };
   const joined = (words: string, more: readonly string[]) => [whole(words), ...more].filter(Boolean).join("\n\n");
   return {
-    raw: joined(rawText, alone),
+    raw: joined(typed.text, alone),
     text: withPickedFiles(joined(text, unshown), picked),
     files,
     comments,
     lossless: !astray && unshown.length === 0 && [...left, ...pickedMentions].every(found),
+  };
+}
+
+/** The name of the skill `mention` is, when it is one that `/skill:<name>` sends: the name the mention holds, as its words. */
+function skillNameIn({ type, subject, label }: Pick<Placed, "type" | "subject" | "label">): string | undefined {
+  const name = (subject as { readonly name?: unknown } | null)?.name;
+  return type === SKILL_MENTION && typeof name === "string" && name === label && isSkillCommand(name) ? name : undefined;
+}
+
+/**
+ * `said` with its one skill mention written as the command the person typed, `/skill:<name>`, when it alone begins the
+ * text and whitespace or the end follows it; the text, and the other mentions each where it stands now. Any other skill
+ * mention stays words: the phone's composer only sends a command it has as the message's first word, and with one skill
+ * mention behind it, it sends the same again.
+ */
+function typedSkills<M extends Placed>({ text, mentions }: Said<M>): Said<M> {
+  const skills = mentions.filter((mention) => mention.type === SKILL_MENTION);
+  const only = skills.length === 1 ? skills[0] : undefined;
+  const name = only && skillNameIn(only);
+  const there = only !== undefined && name !== undefined && only.at === 0 && text.slice(only.at, only.end) === `@${only.label}`;
+  const after = only ? text.slice(only.end) : "";
+  if (only === undefined || name === undefined || !there || (after !== "" && !/^\s/.test(after))) return { text, mentions };
+  const command = `/skill:${name}`;
+  const shift = command.length - (only.end - only.at);
+  return {
+    text: command + after,
+    mentions: mentions.filter((mention) => mention !== only).map((mention) => (mention.at >= only.end ? { ...mention, at: mention.at + shift, end: mention.end + shift } : mention)),
   };
 }
 
