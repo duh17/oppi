@@ -87,6 +87,27 @@ struct BarPlacementTests {
         #expect(BarCapacity.slots(width: 300, fixed: 0, slotWidth: 100) == 3)
     }
 
+    /// One plugin view from a server: placed unseen at the end and hidden, never
+    /// drawn or offered where its server does not list it, and crowded out of
+    /// the bar into the menu like any other action where it does.
+    @MainActor
+    @Test func aPluginsViewIsPlacedUnseenHiddenAndCrowdsOutLikeAnyAction() {
+        let view = ChatTopBarAction.view("acme.almanac")
+        let layout = ChatTopBarLayout(order: ChatTopBarAction.allCases, shown: [.files, .context])
+            .placingUnseen([view])
+        #expect(layout.order.last == view)
+        #expect(!layout.isShown(view))
+        let without = layout.placement(available: [.files, .outline, .context], capacity: 9, slots: { [$0] })
+        #expect(without.bar == [.files, .context])
+        #expect(without.menu == [.outline])
+        let with = layout.placement(available: [.files, .outline, .context, view], capacity: 9, slots: { [$0] })
+        #expect(with.menu == [.outline, view])
+        let crowded = layout.setting(view, shown: true)
+            .placement(available: [.files, .context, view], capacity: 1, slots: { [$0] })
+        #expect(crowded.bar == [.files])
+        #expect(crowded.menu == [.context, view])
+    }
+
     /// The chat bar beside Back, a title, and …: an iPhone and the narrowest
     /// pane hold a few buttons, 500 pt the whole catalog, an iPad mini in
     /// portrait everything. The iPad's sidebar toggle takes one place.

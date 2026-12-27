@@ -32,6 +32,7 @@ extension ChatViewController {
         case .outline: model.panel == .outline
         case .context: model.panel == .context
         case .terminal: false
+        case .view(let id): model.panel == .panel(id, page: nil)
         }
     }
 }

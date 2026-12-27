@@ -1,0 +1,1 @@
+- **Client:** A server's plugin views join the chat bar's Edit list: each has a row with its title and picture, can be switched on for the bar (or off for the … menu), and reordered with the built-in buttons.

@@ -1,18 +1,53 @@
 import UIKit
 
 /// A button a chat can show in its top bar, or — when it is hidden — offer in
-/// the … menu. The cases read in the default bar order.
-enum ChatTopBarAction: String, CaseIterable, Identifiable, Hashable {
+/// the … menu: the five built-in actions, and a plugin view its server lists
+/// for every chat's menu (`PluginScreenSidebarEntry`), stored as `view.<id>`.
+/// The built-in cases read in the default bar order; a view is placed after
+/// them when a layout has never seen it.
+enum ChatTopBarAction: CaseIterable, Identifiable, Hashable {
     case files
     case git
     case outline
     case context
     case terminal
+    case view(String)
+
+    /// The built-in actions only, in their default order. A server's views are
+    /// not here: they are passed to `BarLayout.placingUnseen`.
+    static let allCases: [Self] = [.files, .git, .outline, .context, .terminal]
 
     var id: String { rawValue }
 
+    private static let viewPrefix = "view."
+
+    /// The stored form: the built-ins' names unchanged, a view `view.<id>`.
+    var rawValue: String {
+        switch self {
+        case .files: "files"
+        case .git: "git"
+        case .outline: "outline"
+        case .context: "context"
+        case .terminal: "terminal"
+        case .view(let id): Self.viewPrefix + id
+        }
+    }
+
+    init?(rawValue: String) {
+        if rawValue.hasPrefix(Self.viewPrefix) {
+            let id = String(rawValue.dropFirst(Self.viewPrefix.count))
+            guard !id.isEmpty else { return nil }
+            self = .view(id)
+        } else if let builtIn = Self.allCases.first(where: { $0.rawValue == rawValue }) {
+            self = builtIn
+        } else {
+            return nil
+        }
+    }
+
     /// What the button and the settings row say. The terminal's label names the
-    /// app; the ring's names the panel it opens.
+    /// app; the ring's names the panel it opens. A view's title comes from its
+    /// server entry (`row(views:)`); without one its id stands in.
     var label: String {
         switch self {
         case .files: String(localized: "Files")
@@ -20,6 +55,7 @@ enum ChatTopBarAction: String, CaseIterable, Identifiable, Hashable {
         case .outline: String(localized: "Outline")
         case .context: String(localized: "Context")
         case .terminal: String(localized: "Terminal")
+        case .view(let id): id
         }
     }
 
@@ -32,6 +68,7 @@ enum ChatTopBarAction: String, CaseIterable, Identifiable, Hashable {
         case .outline: String(localized: "Open session outline")
         case .context: String(localized: "Open context inspector")
         case .terminal: String(localized: "Open terminal here")
+        case .view(let id): id
         }
     }
 
@@ -45,6 +82,7 @@ enum ChatTopBarAction: String, CaseIterable, Identifiable, Hashable {
         case .outline: "chat.toolbar.outline"
         case .context: "chat.toolbar.context"
         case .terminal: "chat.toolbar.terminal"
+        case .view(let id): "chat.toolbar.view.\(id)"
         }
     }
 
@@ -70,18 +108,42 @@ enum ChatTopBarAction: String, CaseIterable, Identifiable, Hashable {
         case .outline: symbol = "list.bullet"
         case .context: symbol = "chart.pie"
         case .terminal: symbol = "terminal"
+        case .view: return nil
         }
         guard let textStyle else { return UIImage(systemName: symbol) }
         return UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: textStyle))
     }
 
+    /// A view's picture: its server entry's symbol, or the app's own for
+    /// plugins when this iOS has no such symbol.
+    @MainActor
+    static func viewImage(_ entry: PluginScreenSidebarEntry, configuration: UIImage.SymbolConfiguration?) -> UIImage {
+        UIImage.icon(.symbol(entry.icon), configuration) ?? .icon(.entityPlugin, configuration)
+    }
+
+    /// The Edit row's title and picture at body size, and a view's title for
+    /// the bar and menu. Nil for a view the server does not list; a built-in
+    /// always has its row.
+    @MainActor
+    func row(views: [PluginScreenSidebarEntry]) -> (title: String, image: UIImage?)? {
+        switch self {
+        case .view(let id):
+            guard let entry = views.first(where: { $0.id == id }) else { return nil }
+            return (entry.title, Self.viewImage(entry, configuration: UIImage.SymbolConfiguration(textStyle: .body)))
+        default:
+            return (label, image(textStyle: .body))
+        }
+    }
+
     /// The … menu title. Files names the state it would change; the rest name
-    /// the panel they open.
+    /// the panel they open. A view's title comes from its server entry; without
+    /// one its id stands in.
     func menuTitle(filesOpen: Bool) -> String {
         switch self {
         case .files:
             if filesOpen { String(localized: "Close Files") } else { String(localized: "Open Files") }
         case .git, .outline, .context, .terminal: label
+        case .view(let id): id
         }
     }
 }
@@ -132,15 +194,33 @@ extension ChatTopBarAction: BarSlot {
 extension BarSurface where Action == ChatTopBarAction {
     /// Customize for the chat's top bar: Settings → Chat → Top Bar, and the
     /// bar's own … menu. Terminal keeps its row in every chat: a chat without
-    /// a workspace folder only leaves it out of that chat's bar.
-    static func chatTopBar(defaults: UserDefaults = .standard) -> Self {
-        BarSurface(
+    /// a workspace folder only leaves it out of that chat's bar. `views` are
+    /// the views the server lists for the chat's menu: each listed (when its
+    /// server lists it) and placed unseen at the end, off, in the layout read
+    /// and in the default Reset restores.
+    static func chatTopBar(
+        views: [PluginScreenSidebarEntry] = [],
+        defaults: UserDefaults = .standard
+    ) -> Self {
+        let placed: (ChatTopBarLayout) -> ChatTopBarLayout = { $0.placingUnseen(views.map { .view($0.id) }) }
+        return BarSurface(
             title: BarCustomizeEntry.title,
-            footer: String(localized: "A button turned off moves into the … menu, which always stays last. A button that doesn't fit the bar moves there too. Terminal also needs a workspace folder on the server."),
+            footer: String(localized: "A button turned off moves into the … menu, which always stays last. A button that doesn't fit the bar moves there too. Terminal also needs a folder on your computer to start in. A plugin's view shows only where that computer has the plugin."),
             identifierPrefix: "settings.chat.topBar",
-            preference: AppPreferences.ChatTopBar.preference,
-            defaults: defaults,
-            row: { Row(title: $0.label, image: $0.image(textStyle: .body)) },
+            layout: { placed(AppPreferences.ChatTopBar.preference.layout(in: defaults)) },
+            defaultLayout: { placed(.defaultValue) },
+            save: { AppPreferences.ChatTopBar.preference.save($0, in: defaults) },
+            reset: { AppPreferences.ChatTopBar.preference.reset(in: defaults) },
+            row: { action in
+                let row = action.row(views: views)
+                return Row(title: row?.title ?? action.label, image: row?.image)
+            },
+            isListed: { action in
+                switch action {
+                case .view(let id): views.contains { $0.id == id }
+                default: true
+                }
+            },
             // The chat's "Chat tools are in the menu" hint points here;
             // reaching the screen is done.
             didOpen: { FeatureEducationTips.markTopBarMoreToolsFound() }

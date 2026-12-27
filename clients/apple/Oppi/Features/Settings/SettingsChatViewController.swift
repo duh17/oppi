@@ -59,9 +59,21 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
     private var chatStyle: AppPreferences.ChatDisplay.Style { AppPreferences.ChatDisplay.style }
     private var topBarLayout: ChatTopBarLayout { AppPreferences.ChatTopBar.layout }
 
-    /// Which buttons the Top Bar page has on, in the bar's order.
+    /// The chat views the window's server lists for every chat's menu: the rows
+    /// the Top Bar page lists beside the built-ins, and what the summary names.
+    private var topBarViews: [PluginScreenSidebarEntry] {
+        guard let root = AppRootEnvironment.near(self), let connection = root.windowConnection else { return [] }
+        return connection.serverCapabilities?.pluginChat?.filter { $0.inMenu == true } ?? []
+    }
+
+    /// Which buttons the Top Bar page has on, in the bar's order, naming only
+    /// actions that have a row there.
     private var topBarSummary: String {
-        let labels = topBarLayout.order.filter(topBarLayout.isShown).map(\.label)
+        let views = topBarViews
+        let labels = topBarLayout.order.filter(topBarLayout.isShown).compactMap { action -> String? in
+            if case .view = action { return action.row(views: views)?.title }
+            return action.label
+        }
         return labels.isEmpty
             ? String(localized: "Only the … menu")
             : labels.joined(separator: ", ")
@@ -105,7 +117,7 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         case .spinnerStyle, .spinnerPreview: AnyHashable(AppPreferences.Appearance.spinnerStyle.rawValue)
         case .chatStyle: AnyHashable(chatStyle.rawValue)
         case .conversationPreview: AnyHashable(chatStyle.rawValue)
-        case .topBar: AnyHashable(topBarLayout)
+        case .topBar: AnyHashable(topBarSummary)
         case .quickComments: AnyHashable("")
         }
     }
@@ -245,7 +257,10 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
 
     /// Customize for the top bar, the screen the chat's … menu opens as a sheet.
     private func openTopBarSettings() {
-        Router.push(BarCustomizeViewController<ChatTopBarAction, Never>(surface: .chatTopBar()), from: self)
+        Router.push(
+            BarCustomizeViewController<ChatTopBarAction, Never>(surface: .chatTopBar(views: topBarViews)),
+            from: self
+        )
     }
 
     private func openQuickComments() {

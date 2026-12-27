@@ -26,7 +26,7 @@ final class ChatBarItems {
     /// items follow `ChatTopBarLayout.order`, and a hidden action is left out
     /// rather than left blank. The context ring is not one of these: it is its
     /// own control, placed in the order like the rest.
-    private struct ActionControls {
+    struct ActionControls {
         /// One rail item (the Duo rail); a hidden action has none.
         let rail: UIBarButtonItem
         /// The horizontal bar's plain control inside the trailing glass group.
@@ -76,6 +76,9 @@ final class ChatBarItems {
     private static let platterSide: CGFloat = 36
     private lazy var terminal = ActionControls(rail: makeRailItem(.terminal), button: makeActionButton(.terminal))
     private lazy var outline = ActionControls(rail: makeRailItem(.outline), button: makeActionButton(.outline))
+    /// The server's views' controls, built when a view first draws on the bar
+    /// and kept by view id.
+    private var viewControls: [String: ActionControls] = [:]
 
     /// Back alone on the left; the chosen buttons and … on the right.
     private lazy var leadingStack = Self.group([backButton], spacing: 10)
@@ -124,6 +127,34 @@ final class ChatBarItems {
             controls.rail.image = action.image(textStyle: .body, isActive: open.contains(action))
             controls.button.configuration?.image = action.image(textStyle: .subheadline, isActive: open.contains(action))
         }
+        let viewEntries = Dictionary(chat.menuChatViews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for entry in viewEntries.values where drawnSet.contains(.view(entry.id)) && viewControls[entry.id] == nil {
+            viewControls[entry.id] = makeViewControls(entry)
+        }
+        for (id, controls) in viewControls {
+            let action = ChatTopBarAction.view(id)
+            let shown = drawnSet.contains(action) && viewEntries[id] != nil
+            controls.rail.isHidden = !shown
+            controls.button.isHidden = !shown
+            // A view its server no longer lists loses its button and keeps
+            // nothing to update.
+            guard let entry = viewEntries[id] else { continue }
+            controls.rail.image = ChatTopBarAction.viewImage(
+                entry, configuration: UIImage.SymbolConfiguration(textStyle: .body)
+            )
+            controls.button.configuration?.image = ChatTopBarAction.viewImage(
+                entry, configuration: UIImage.SymbolConfiguration(textStyle: .subheadline)
+            )
+            if controls.rail.title != entry.title {
+                controls.rail.title = entry.title
+                controls.rail.primaryAction = UIAction(title: entry.title) { [weak self] _ in
+                    self?.chat?.runTopBarAction(.view(id))
+                }
+            }
+            controls.rail.accessibilityLabel = entry.title
+            controls.button.accessibilityLabel = entry.title
+            controls.button.toolTip = entry.title
+        }
         contextItem.isHidden = !drawnSet.contains(.context)
         for item in [backItem, railSessionItem, moreItem] where item.isHidden {
             item.isHidden = false
@@ -165,10 +196,16 @@ final class ChatBarItems {
         case .outline? where usesColumn: .outline
         case .git? where usesColumn: .git
         case .context? where usesColumn: .context
+        case .panel(let id, page: nil)? where usesColumn: .view(id)
         default: nil
         }
         for (action, controls) in [(ChatTopBarAction.files, files), (.outline, outline), (.git, git)] {
             Self.showOpen(openInColumn == action, controls: controls, colors: colors)
+            controls.rail.tintColor = colors.fg
+            controls.button.tintColor = colors.fg
+        }
+        for (id, controls) in viewControls {
+            Self.showOpen(openInColumn == .view(id), controls: controls, colors: colors)
             controls.rail.tintColor = colors.fg
             controls.button.tintColor = colors.fg
         }
@@ -230,13 +267,22 @@ final class ChatBarItems {
     /// for the … menu, so a button that leaves the bar appears in the menu on
     /// the same pass.
     private func currentAvailability(of chat: ChatViewController) -> Set<ChatTopBarAction> {
-        Self.availableActions(
+        var available = Self.availableActions(
             hasWorkspace: chat.session?.workspaceId != nil,
             servesFiles: chat.connection.offersFiles,
             gitAvailable: chat.mayHaveGit,
             showsOutline: chat.outlineAvailability.isAvailable && chat.connection.offersSessionOutline,
             hasTerminalFolder: chat.hasUsableTerminalFolder
         )
+        for view in chat.menuChatViews { available.insert(.view(view.id)) }
+        return available
+    }
+
+    /// The layout this chat reads: the stored one with the views its server
+    /// lists placed unseen at the end. Reading this places views; only the
+    /// Edit screen saves a layout.
+    private func layout(for chat: ChatViewController) -> ChatTopBarLayout {
+        AppPreferences.ChatTopBar.layout.placingUnseen(chat.menuChatViews.map { .view($0.id) })
     }
 
     /// The bar and the … menu for this chat now: one owner for both, so a
@@ -247,7 +293,7 @@ final class ChatBarItems {
         let capacity = SystemVerticalBar.traitIsActive(chat.traitCollection)
             ? Int.max
             : Self.capacity(barWidth: chat.timelineWidth, leadingItems: leadingItemCount(of: chat))
-        return AppPreferences.ChatTopBar.layout.placement(
+        return layout(for: chat).placement(
             available: currentAvailability(of: chat), capacity: capacity, slots: { [$0] }
         )
     }
@@ -333,13 +379,15 @@ final class ChatBarItems {
     /// `update()` shows them again.
     func clear() {
         isSuspended = true
-        for item in [backItem, files.rail, git.rail, terminal.rail, outline.rail, contextItem, railSessionItem, moreItem] {
+        for item in [backItem, files.rail, git.rail, terminal.rail, outline.rail, contextItem, railSessionItem, moreItem]
+            + viewControls.values.map(\.rail) {
             item.isHidden = true
         }
         files.button.isHidden = true
         git.button.isHidden = true
         terminal.button.isHidden = true
         outline.button.isHidden = true
+        for controls in viewControls.values { controls.button.isHidden = true }
         moreButton.isHidden = true
         ringButton.isHidden = true
         leadingStack.isHidden = true
@@ -350,13 +398,14 @@ final class ChatBarItems {
     /// The action's own rail item and bar button. The ring is not one of these:
     /// `.context` draws `contextItem` on the rail and `ringButton` in the bar,
     /// so it answers nil here and the callers place the ring themselves.
-    private func controls(for action: ChatTopBarAction) -> ActionControls? {
+    func controls(for action: ChatTopBarAction) -> ActionControls? {
         switch action {
         case .files: files
         case .git: git
         case .terminal: terminal
         case .outline: outline
         case .context: nil
+        case .view(let id): viewControls[id]
         }
     }
 
@@ -426,33 +475,36 @@ final class ChatBarItems {
     }
 
     /// The actions without a button (turned off, or crowded out of a narrow
-    /// bar), in the user's order, then the views the server lists there
-    /// (`menuChatViews`), for the … menu. An
-    /// inline submenu is what draws the separator above Customize; with nothing
-    /// hidden the menu holds Customize alone. Terminal while the experiment is
-    /// off is not in here either: it cannot be drawn, so it belongs to the
-    /// setting, not to a chat's menu.
+    /// bar), in the user's order, for the … menu. A plugin view is one of them:
+    /// listed when its server lists it (`menuChatViews`), with its own title
+    /// and picture. An inline submenu is what draws the separator above
+    /// Customize; with nothing hidden the menu holds Customize alone. Terminal
+    /// while the experiment is off is not in here either: it cannot be drawn,
+    /// so it belongs to the setting, not to a chat's menu.
     func hiddenTopBarItems() -> [UIMenuElement] {
         guard let chat else { return [] }
         let filesOpen = chat.model.panel == .files
-        let own = placement(of: chat).menu.map { action in
-            let item = UIAction(
-                title: Self.menuTitle(action.menuTitle(filesOpen: filesOpen), detail: menuDetail(for: action, chat: chat)),
-                // The menu sizes unconfigured symbols itself; `nil` gives it
-                // those, and the Git logo at the size it draws them.
-                image: action.image(textStyle: nil)
-            ) { [weak self] _ in self?.chat?.runTopBarAction(action) }
+        let items = placement(of: chat).menu.compactMap { action -> UIMenuElement? in
+            let title: String
+            let image: UIImage?
+            switch action {
+            case .view(let id):
+                guard let view = chat.menuChatViews.first(where: { $0.id == id }) else { return nil }
+                title = view.title
+                // The menu sizes unconfigured symbols itself; `nil` gives it those.
+                image = ChatTopBarAction.viewImage(view, configuration: nil)
+            case .files, .git, .outline, .context, .terminal:
+                title = Self.menuTitle(
+                    action.menuTitle(filesOpen: filesOpen), detail: menuDetail(for: action, chat: chat)
+                )
+                image = action.image(textStyle: nil)
+            }
+            let item = UIAction(title: title, image: image) { [weak self] _ in
+                self?.chat?.runTopBarAction(action)
+            }
             item.accessibilityIdentifier = action.menuIdentifier
             return item
         }
-        let views = chat.menuChatViews.map { view in
-            let item = UIAction(
-                title: view.title, image: UIImage(systemName: view.icon) ?? .icon(.entityPlugin)
-            ) { [weak chat] _ in chat?.openMenuChatView(view) }
-            item.accessibilityIdentifier = "chat.toolbar.menu.view.\(view.id)"
-            return item
-        }
-        let items = own + views
         return items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)]
     }
 
@@ -464,7 +516,7 @@ final class ChatBarItems {
             chat.contextUsageSnapshot.progress == nil ? nil : chat.contextUsageSnapshot.percentText
         case .git:
             chat.gitMenuDetail
-        case .files, .outline, .terminal:
+        case .files, .outline, .terminal, .view:
             nil
         }
     }
@@ -611,6 +663,25 @@ final class ChatBarItems {
             image: action.image(textStyle: .subheadline), textStyle: .subheadline, weight: .regular,
             identifier: action.accessibilityIdentifier, label: action.accessibilityLabel
         ) { [weak self] in self?.chat?.runTopBarAction(action) }
+    }
+
+    /// A server view's rail item and bar button, built when the view first
+    /// draws. Their images and labels follow the entry on each pass.
+    private func makeViewControls(_ entry: PluginScreenSidebarEntry) -> ActionControls {
+        let action = ChatTopBarAction.view(entry.id)
+        let rail = UIBarButtonItem(
+            image: ChatTopBarAction.viewImage(entry, configuration: UIImage.SymbolConfiguration(textStyle: .body)),
+            primaryAction: UIAction(title: entry.title) { [weak self] _ in self?.chat?.runTopBarAction(action) }
+        )
+        rail.title = entry.title
+        rail.accessibilityLabel = entry.title
+        rail.accessibilityIdentifier = action.accessibilityIdentifier
+        let button = Self.barButton(
+            image: ChatTopBarAction.viewImage(entry, configuration: UIImage.SymbolConfiguration(textStyle: .subheadline)),
+            textStyle: .subheadline, weight: .regular,
+            identifier: action.accessibilityIdentifier, label: entry.title
+        ) { [weak self] in self?.chat?.runTopBarAction(action) }
+        return ActionControls(rail: rail, button: button)
     }
 
     /// The rail avatar alone, for artwork that arrived after the bar was built:
@@ -970,13 +1041,22 @@ extension ChatViewController {
         case .outline: toggleOutlinePanel()
         case .context: toggleContextPanel()
         case .terminal: openTerminalHere()
+        case .view(let id):
+            guard let view = menuChatViews.first(where: { $0.id == id }) else { return }
+            if opensPanelsBeside, model.panel == .panel(id, page: nil) {
+                showPanel(nil)
+            } else {
+                openMenuChatView(view)
+            }
         }
     }
 
     /// Customize for the top bar, as a sheet over the chat so the bar being
     /// customized stays in view and redraws as it changes.
     func customizeTopBar() {
-        BarCustomizeViewController<ChatTopBarAction, Never>(surface: .chatTopBar()).presentSheet(from: self)
+        BarCustomizeViewController<ChatTopBarAction, Never>(
+            surface: .chatTopBar(views: menuChatViews)
+        ).presentSheet(from: self)
     }
 
     /// The one-time "Chat tools are in the menu" hint shows under the bar of a chat on screen
