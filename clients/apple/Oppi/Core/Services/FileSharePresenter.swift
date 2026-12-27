@@ -108,7 +108,7 @@ enum FileSharePresenter {
     /// Share an existing URL from UIKit interaction menus, from the window
     /// `sourceView` is in; nothing once it has left its window.
     static func share(_ url: URL, sourceView: UIView?) {
-        guard let sourceView, let screen = Router.presenter(near: sourceView) else { return }
+        guard let sourceView, let screen = sourceView.nearestViewController else { return }
         presentActivityController(item: .file(url), from: screen, sourceItem: sourceView)
     }
 
@@ -387,6 +387,7 @@ enum FileSharePresenter {
                 )
             }
         }
+        guard Router.note(ac, from: screen) else { return }
         topVC.present(ac, animated: true)
     }
 

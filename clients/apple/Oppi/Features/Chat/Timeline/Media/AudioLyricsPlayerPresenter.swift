@@ -87,6 +87,7 @@ enum AudioLyricsPlayerPresenter {
             sidecarLoader: sidecarLoader
         ))
         player.modalPresentationStyle = .fullScreen
+        guard Router.note(player, from: presenter) else { return }
         presenter.present(player, animated: true)
     }
 }

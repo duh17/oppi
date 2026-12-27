@@ -265,15 +265,8 @@ final class AssistantMarkdownContentView: UIView {
         },
         shareWebLink: { normalizedURL, sourceView in
             // This shares a URL from a text interaction menu, not file content.
-            guard let sourceView else { return }
-            let activityVC = UIActivityViewController(
-                activityItems: [normalizedURL],
-                applicationActivities: nil
-            )
-            activityVC.popoverPresentationController?.sourceView = sourceView
-            sourceView.window?.rootViewController?
-                .presentedViewController?.present(activityVC, animated: true)
-                ?? sourceView.window?.rootViewController?.present(activityVC, animated: true)
+            guard let sourceView, let screen = sourceView.nearestViewController else { return }
+            FileSharePresenter.share(link: normalizedURL, from: screen, sourceItem: sourceView)
         },
         editMenu: { [weak self] textView, range, suggestedActions in
             guard let self else { return nil }

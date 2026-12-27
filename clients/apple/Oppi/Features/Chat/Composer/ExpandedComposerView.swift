@@ -954,6 +954,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             }
         )
         controller.modalPresentationStyle = .overFullScreen
+        guard Router.note(controller, from: self) else { return }
         present(controller, animated: true)
     }
 

@@ -227,13 +227,15 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
 
     deinit {
         MainActor.assumeIsolated {
-            teardown(cancelOwnedVoiceInput: true)
+            teardown(cancelOwnedVoiceInput: false)
         }
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
+            // A panel beside a chat leaves the window and comes back with it; what goes for good ends in `deinit`.
+            if inputTextView.hasText, !isTornDown { return cancelVoiceInputIfOwned() }
             teardown(cancelOwnedVoiceInput: true)
         }
     }
@@ -990,6 +992,11 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         }
     }
 
+}
+
+extension ReviewCommentInlineDraftView: ViewHoldsUnsavedWords {
+    /// While a save is under way the field is not editable; the words are still nobody else's copy.
+    var holdsUnsavedWords: Bool { isSaving }
 }
 
 private final class ReviewCommentInlineInputTextView: PastableUITextView {

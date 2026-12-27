@@ -18,19 +18,67 @@ protocol HoldsUnsavedWork: UIViewController {}
 extension PaperMarkupCanvasHostController: HoldsUnsavedWork {}
 extension DocumentEditEditorPage: HoldsUnsavedWork {}
 
+/// A view that holds words outside an editable field, such as a comment whose save is under way.
+@MainActor
+protocol ViewHoldsUnsavedWords: UIView {
+    var holdsUnsavedWords: Bool { get }
+}
+
 /// A lock covers a page inside its stack, and what the page presented lies over the window. That is noted here
 /// with the pages it came from, and as one of their locks falls it closes. Where somebody writes or draws, or
 /// where something of another's lies above it, it gets a cover of its own instead, until the unlock.
 extension Router {
     private static let presentations = NSMapTable<UIViewController, Presentation>.weakToStrongObjects()
 
-    /// `Router.present` does it by itself; whoever presents a page's content without it says so here.
-    static func note(_ presented: UIViewController, from presenter: UIViewController) {
-        let pages = Presentation.pages(from: presenter) { presentations.object(forKey: $0) }
-        guard !pages.isEmpty else { return presentations.removeObject(forKey: presented) }
+    /// `Router.present` does it by itself; whoever presents a page's content without it says so here. Returns false
+    /// when a page it lies over is locked already: the caller must not present it (the person can tap again after
+    /// unlocking).
+    @discardableResult
+    static func note(_ presented: UIViewController, from presenter: UIViewController) -> Bool {
+        let pages = pages(around: presenter)
+        guard !pages.isEmpty else {
+            presentations.removeObject(forKey: presented)
+            return true
+        }
         let presentation = Presentation(presented, of: pages)
+        guard !presentation.isLocked else {
+            presentations.removeObject(forKey: presented)
+            return false
+        }
         presentations.setObject(presentation, forKey: presented)
         presentation.follow()
+        return true
+    }
+
+    /// A page something was opened from. `lock` as it was last, for a page that is gone or that a cover has taken
+    /// apart since.
+    struct PageOrigin {
+        private(set) weak var screen: (any LockedPage)?
+        private(set) var lock: ScopedLockTarget
+        let locks: ScopedLockService
+        @MainActor var isLocked: Bool { locks.isLocked(lock) }
+
+        @MainActor fileprivate mutating func refresh() {
+            if let lock = screen?.pageLock { self.lock = lock }
+        }
+    }
+
+    /// The pages `presenter` is in, those it stands beside in a panel of theirs, shown or parked, and those that what
+    /// it lies in was presented from.
+    static func pages(around presenter: UIViewController) -> [PageOrigin] {
+        var pages: [PageOrigin] = []
+        let around: (UIViewController) -> UIViewController? = {
+            ($0.parent as? PaneHostController)?.companionOwner(of: $0) ?? $0.parent
+        }
+        for screen in sequence(first: presenter, next: around) {
+            if let page = screen as? any LockedPage, let lock = page.pageLock {
+                pages.append(PageOrigin(screen: page, lock: lock, locks: page.pageLocks))
+            }
+            pages += presentations.object(forKey: screen)?.pages ?? []
+            pages += (screen.parent as? PaneHostController)?.ownerPages(ofParked: screen) ?? []
+        }
+        for index in pages.indices { pages[index].refresh() }
+        return pages
     }
 
     /// Whether something that `page` presented stays while the page is locked, and so still needs it.
@@ -38,45 +86,55 @@ extension Router {
         presentations.objectEnumerator()?.contains { ($0 as? Presentation)?.stays(from: page) == true } == true
     }
 
+    /// Whether somebody has unsaved words or drawings on a screen of `container`, which closing it would lose.
+    static func holdsUnsavedWords(_ container: UIViewController) -> Bool {
+        let screens = [container] + ((container as? UINavigationController)?.viewControllers ?? [])
+        return screens.contains {
+            $0 is any HoldsUnsavedWork || $0.viewIfLoaded.map(holdsWords) == true
+        }
+    }
+
+    /// Whether `container` must not be closed now: what is being written or picked in the system's share sheet nobody
+    /// here can see, or with `pluginPages`, a plugin's page, which covers itself and keeps what was typed and picked.
+    static func mustNotClose(_ container: UIViewController, pluginPages: Bool = false) -> Bool {
+        let screens = [container] + ((container as? UINavigationController)?.viewControllers ?? [])
+        return screens.contains {
+            $0 is UIActivityViewController || (pluginPages && $0 is PluginScreenViewController)
+        }
+    }
+
+    /// The union of `holdsUnsavedWords` and `mustNotClose`.
+    static func holdsWork(_ container: UIViewController, pluginPages: Bool = false) -> Bool {
+        holdsUnsavedWords(container) || mustNotClose(container, pluginPages: pluginPages)
+    }
+
+    private static func holdsWords(_ view: UIView) -> Bool {
+        if view.isHidden { return false }
+        if let holder = view as? any ViewHoldsUnsavedWords, holder.holdsUnsavedWords { return true }
+        if let text = view as? UITextView, text.isEditable, text.hasText { return true }
+        if let field = view as? UITextField, !(field is UISearchTextField), field.hasText { return true }
+        return view.subviews.contains(where: holdsWords)
+    }
+
     @MainActor
     private final class Presentation {
-        /// `lock` as it was last, for a page that a cover has taken apart since.
-        struct Page {
-            weak var screen: (any LockedPage)?
-            var lock: ScopedLockTarget
-            let locks: ScopedLockService
-            @MainActor var isLocked: Bool { locks.isLocked(lock) }
-        }
-
         private weak var container: UIViewController?
-        private var pages: [Page]
+        private(set) var pages: [PageOrigin]
         private var cover: ScopedLockCoverViewController?
         /// What lies beside the cover and took touches.
         private var beside: [UIView] = []
         /// What had the keyboard or the drawing tools as the cover came.
         private weak var responder: UIResponder?
 
-        init(_ container: UIViewController, of pages: [Page]) {
+        init(_ container: UIViewController, of pages: [PageOrigin]) {
             (self.container, self.pages) = (container, pages)
-        }
-
-        /// The pages `presenter` is in, and those that what it lies in was presented from.
-        static func pages(from presenter: UIViewController, noted: (UIViewController) -> Presentation?) -> [Page] {
-            var pages: [Page] = []
-            for screen in sequence(first: presenter, next: { $0.parent }) {
-                if let page = screen as? any LockedPage, let lock = page.pageLock {
-                    pages.append(Page(screen: page, lock: lock, locks: page.pageLocks))
-                }
-                pages += noted(screen)?.pages ?? []
-            }
-            return pages
         }
 
         /// Observed, not read in a page's pass: a page under a full-screen one has none.
         func follow() {
             withObservationTracking {
                 for index in pages.indices {
-                    if let lock = pages[index].screen?.pageLock { pages[index].lock = lock }
+                    pages[index].refresh()
                     _ = pages[index].isLocked
                 }
             } onChange: { [weak self] in
@@ -88,7 +146,7 @@ extension Router {
             }
         }
 
-        private var isLocked: Bool { pages.contains(where: \.isLocked) }
+        var isLocked: Bool { pages.contains(where: \.isLocked) }
 
         private func settle() {
             guard let container, !container.isBeingDismissed else { return }
@@ -112,21 +170,8 @@ extension Router {
         private var closes: Bool {
             guard let container else { return false }
             return sequence(first: container, next: { $0.presentedViewController }).allSatisfy { each in
-                presentations.object(forKey: each)?.isLocked == true && !Self.holdsWork(each)
+                presentations.object(forKey: each)?.isLocked == true && !Router.holdsWork(each, pluginPages: true)
             }
-        }
-
-        private static func holdsWork(_ container: UIViewController) -> Bool {
-            let screens = [container] + ((container as? UINavigationController)?.viewControllers ?? [])
-            // A plugin's page covers itself and keeps what was typed and picked.
-            return screens.contains { $0 is any HoldsUnsavedWork || $0 is PluginScreenViewController || $0.viewIfLoaded.map(holdsWords) == true }
-        }
-
-        private static func holdsWords(_ view: UIView) -> Bool {
-            if view.isHidden { return false }
-            if let text = view as? UITextView, text.isEditable, text.hasText { return true }
-            if let field = view as? UITextField, !(field is UISearchTextField), field.hasText { return true }
-            return view.subviews.contains(where: holdsWords)
         }
 
         private func coverUp() {

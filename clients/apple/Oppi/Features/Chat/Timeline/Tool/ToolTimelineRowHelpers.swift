@@ -206,7 +206,7 @@ enum ToolTimelineRowPresentationHelpers {
         )
         FullScreenViewerPresentationPolicy.configureLargePresentation(controller, over: presenter)
         controller.overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light ? .light : .dark
-        Router.note(controller, from: presenter)
+        guard Router.note(controller, from: presenter) else { return }
         presenter.present(controller, animated: true)
     }
 

@@ -275,7 +275,7 @@ enum Router {
     ///
     /// `screen` must be a `RouterModalContainer` unless the presentation wraps
     /// it in navigation. `onDismiss` runs after UIKit finished dismissing it,
-    /// however that happened. The navigation container follows the color
+    /// however that happened, and when a lock keeps it from opening. The navigation container follows the color
     /// scheme of `theme`, else of the app root above `presenter`.
     static func present(
         _ screen: UIViewController,
@@ -302,7 +302,11 @@ enum Router {
             preconditionFailure("Router.present needs a RouterModalContainer or a navigation presentation")
         }
 
-        note(container, from: presenter)
+        guard note(container, from: presenter) else {
+            // On a later turn, as after a real dismissal: the caller may still be setting up what this clears.
+            if let onDismiss { DispatchQueue.main.async(execute: onDismiss) }
+            return
+        }
         presentation.apply(to: container, source: sourceView ?? presenter.view)
         container.onDismissed = onDismiss
         if presentation.style == .overFullScreen || presentation.style == .fullScreen {

@@ -466,10 +466,11 @@ final class ImagePreviewNavigationController: UINavigationController, UIAdaptive
 
 @MainActor
 enum ImagePreviewPresentationCoordinator {
-    static func present(_ controller: UIViewController, from presenter: UIViewController) {
+    /// `page`: the screen that shows the image, when `presenter` is only what its window lets present.
+    static func present(_ controller: UIViewController, from presenter: UIViewController, page: UIViewController? = nil) {
+        guard Router.note(controller, from: page ?? presenter) else { return }
         let navigation = controller as? ImagePreviewNavigationController
         navigation?.preserveTimelineViewport(from: presenter)
-        Router.note(controller, from: presenter)
         presenter.present(controller, animated: true) {
             navigation?.presentationDidSucceed()
         }
@@ -537,7 +538,7 @@ extension FullScreenImageViewController {
     }
 
     /// Present the image viewer from a specific presenter.
-    static func present(image: UIImage, from presenter: UIViewController) {
+    static func present(image: UIImage, from presenter: UIViewController, page: UIViewController? = nil) {
         // Resolve before presenting. The sheet's later presenter chain is not
         // a reliable path back to the chat composer destination.
         let destination = ComposerCanvasDestinationResolver.resolve(from: presenter)
@@ -553,14 +554,15 @@ extension FullScreenImageViewController {
                 prefersFullScreenOverlay: AdaptiveWidth.windowIsWide(presenter.view),
                 addToChatDestination: destination
             ),
-            from: presenter
+            from: presenter,
+            page: page
         )
     }
 
     /// Present the image viewer for `view`, from its own window.
     static func present(image: UIImage, near view: UIView) {
         guard let presenter = Router.presenter(near: view) else { return }
-        present(image: image, from: presenter)
+        present(image: image, from: presenter, page: view.nearestViewController)
     }
 }
 

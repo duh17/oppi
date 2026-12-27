@@ -124,6 +124,9 @@ final class AttachedLeafController: UIViewController {
     /// what the panel shows.
     var frontScreen: UIViewController? { isMounted ? container?.topViewController : nil }
 
+    /// Whether somebody writes or draws in the panel, shown or parked: its screens are then all that has it.
+    var holdsWork: Bool { container.map { Router.holdsWork($0) } == true }
+
     /// Whether the open panel fills the window by the person's choice, its
     /// screen collapsed to the strip at the leading edge; nil while it is
     /// not mounted beside its screen or has no room beside it (then it is
@@ -302,7 +305,7 @@ final class AttachedLeafController: UIViewController {
     /// A parked leaf gives its screens back; the panel rebuilds them when
     /// the screen returns.
     private func memoryWarning() {
-        guard !isMounted, !isRemoving, let container else { return }
+        guard !isMounted, !isRemoving, let container, !holdsWork else { return }
         host?.releaseParked(container)
         self.container = nil
     }

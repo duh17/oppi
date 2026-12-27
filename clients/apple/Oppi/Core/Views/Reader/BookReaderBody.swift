@@ -643,6 +643,7 @@ final class BookReaderBody: UIView {
             presentation.detents = [.medium(), .large()]
             presentation.prefersGrabberVisible = true
         }
+        guard Router.note(sheet, from: host) else { return }
         host.present(sheet, animated: true)
     }
 

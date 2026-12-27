@@ -1,0 +1,1 @@
+- **Client:** A lock now covers sheets that open late from a locked page or parked panel—Share, Quick Look, Save to Files, full-screen pictures, audio and video, table cell text, outlines, book contents—and a comment being saved keeps its words, without a dictation crash when a comment closes.

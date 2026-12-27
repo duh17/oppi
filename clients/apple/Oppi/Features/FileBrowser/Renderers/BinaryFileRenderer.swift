@@ -110,15 +110,17 @@ final class BinaryFileRenderer: FileRenderer {
             card?.setCanQuickLook(canQuickLook)
             switch action {
             case .quickLook:
+                let preview = QLPreviewController()
+                guard Router.note(preview, from: host) else { return }
                 let source = FileCardPreviewSource(url: url)
                 previewSource = source
-                let preview = QLPreviewController()
                 preview.dataSource = source
                 Router.topPresenter(from: host).present(preview, animated: true)
             case .share:
                 FileSharePresenter.presentActivityController(item: .file(url), from: host, sourceItem: button)
             case .save:
                 let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+                guard Router.note(picker, from: host) else { return }
                 Router.topPresenter(from: host).present(picker, animated: true)
             }
         }

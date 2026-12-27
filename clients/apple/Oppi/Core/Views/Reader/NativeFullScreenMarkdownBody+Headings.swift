@@ -142,6 +142,8 @@ extension NativeFullScreenMarkdownBody {
             popover.adaptiveSheetPresentationController.detents = [.medium(), .large()]
             popover.adaptiveSheetPresentationController.prefersGrabberVisible = true
         }
-        (host.presentedViewController ?? host).present(list, animated: true)
+        let presenter = host.presentedViewController ?? host
+        guard Router.note(list, from: presenter) else { return }
+        presenter.present(list, animated: true)
     }
 }

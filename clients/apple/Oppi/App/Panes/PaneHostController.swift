@@ -59,8 +59,22 @@ final class PaneHostController: UIViewController {
     }
 
     private var companion: Companion?
+    /// The leaf that shows `controller` beside its screen, a child of that screen; nil once it is parked (`ownerPages`).
+    func companionOwner(of controller: UIViewController) -> AttachedLeafController? {
+        companion.flatMap { $0.controller === controller ? $0.owner : nil }
+    }
+    /// The pages the parked `controller` stood beside, also once they are gone: a lock takes the chat away and
+    /// leaves its panel here.
+    func ownerPages(ofParked controller: UIViewController) -> [Router.PageOrigin] {
+        parked.first { $0.controller === controller }?.ownerPages ?? []
+    }
+    private struct Parked {
+        let controller: UIViewController
+        let ownerPages: [Router.PageOrigin]
+        let release: Timer
+    }
     /// Companions whose owner left, still in the hierarchy until their timer.
-    private var parked: [(controller: UIViewController, release: Timer)] = []
+    private var parked: [Parked] = []
 
     private let divider = PaneDividerView(index: 0)
     private let hairline = UIView()
@@ -568,6 +582,7 @@ final class PaneHostController: UIViewController {
         // The panel comes back as its screen left it: its own leaf keeps
         // that, so the panels of the screens above and below keep their own
         // (`mountCompanion`).
+        let ownerPages = companion?.owner.map(Router.pages(around:)) ?? []
         companion?.owner?.fillsWindowWhenParked = isFull
         companion = nil
         controller.view.isHidden = true
@@ -581,7 +596,7 @@ final class PaneHostController: UIViewController {
                 }
             }
         }
-        parked.append((controller, timer))
+        parked.append(Parked(controller: controller, ownerPages: ownerPages, release: timer))
         companionLeft()
         report(.parked, to: controller)
     }

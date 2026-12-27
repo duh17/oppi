@@ -1287,11 +1287,13 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         }
         guard allowsCellDetail else { return }
         guard let presenter = nearestViewController else { return }
-        presenter.present(TableCellDetailViewController.makeNavigationController(
+        let detail = TableCellDetailViewController.makeNavigationController(
             title: columnTitle(of: item, at: indexPath),
             text: item.text,
             palette: palette
-        ), animated: true)
+        )
+        guard Router.note(detail, from: presenter) else { return }
+        presenter.present(detail, animated: true)
     }
 }
 

@@ -774,10 +774,13 @@ enum FullScreenImageDataPreviewPresenter {
     /// Presents the preview for `view`, from its own window.
     static func present(data: Data, mimeType: String?, title: String = "Preview", near view: UIView) {
         guard let presenter = Router.presenter(near: view) else { return }
-        present(data: data, mimeType: mimeType, title: title, from: presenter)
+        present(data: data, mimeType: mimeType, title: title, from: presenter, page: view.nearestViewController)
     }
 
-    static func present(data: Data, mimeType: String?, title: String = "Preview", from presenter: UIViewController) {
+    /// `page`: the screen that shows the image, when `presenter` is only what its window lets present.
+    static func present(
+        data: Data, mimeType: String?, title: String = "Preview", from presenter: UIViewController, page: UIViewController? = nil
+    ) {
         // Resolve before presenting. The sheet's later presenter chain is not
         // a reliable path back to the chat composer destination.
         let destination = ComposerCanvasDestinationResolver.resolve(from: presenter)
@@ -795,7 +798,8 @@ enum FullScreenImageDataPreviewPresenter {
                 prefersFullScreenOverlay: AdaptiveWidth.windowIsWide(presenter.view),
                 addToChatDestination: destination
             ),
-            from: presenter
+            from: presenter,
+            page: page
         )
     }
 }
@@ -1594,6 +1598,12 @@ final class InlineVideoPlayerDelegate: NSObject, AVPlayerViewControllerDelegate 
                 || playerViewController.player?.rate ?? 0 > 0
         }
         onFullScreenChange?(true)
+        // AVKit presents it itself, over the window, so over the page's lock too.
+        MainActor.assumeIsolated {
+            if let fullScreen = coordinator.viewController(forKey: .to) {
+                Router.note(fullScreen, from: playerViewController)
+            }
+        }
         if wasPlayingBeforeFullScreen {
             MainActor.assumeIsolated {
                 playerViewController.player?.play()
@@ -1722,6 +1732,7 @@ enum SystemVideoPlaybackPresenter {
         }
         controller.modalPresentationStyle = .fullScreen
         controller.overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light ? .light : .dark
+        guard Router.note(controller, from: presenter) else { return }
         presenter.present(controller, animated: true) {
             controller.player?.play()
         }

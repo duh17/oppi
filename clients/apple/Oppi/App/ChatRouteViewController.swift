@@ -18,8 +18,8 @@ final class ChatRouteViewController: UIViewController {
 
     private let root: AppRootEnvironment
     private(set) var chat: ChatViewController?
-    /// The chat under a lock while a sheet of its own stays open for what is being written there: the sheet's ways
-    /// lead to this chat, and would end with it. The unlock shows this one again.
+    /// The chat under a lock while something is being written in a sheet of its own or in the panel beside it: that
+    /// would end with this chat, and leads back to it. The unlock shows this one again.
     private var heldChat: ChatViewController?
     private var leaf: UIViewController?
     private var shown: Content?
@@ -99,7 +99,11 @@ final class ChatRouteViewController: UIViewController {
         if locks.isLocked(lockTarget) {
             // The question's large sheet, and a file opened from it, stand over the window, not in the chat.
             chat?.composer.bar.askCard?.tearDown()
-            if let chat, Router.keepsOpen(from: chat) { heldChat = chat }
+            if let chat, Router.keepsOpen(from: chat) || chat.attachedLeaf.holdsWork {
+                heldChat = chat
+                // No keyboard, which shows what was typed last, over the cover.
+                if chat.attachedLeaf.holdsWork { chat.attachedLeaf.frontScreen?.view.endEditing(true) }
+            }
             show(.lockCover) {
                 ShellRouteScreens.sessionLockCover(
                     target: lockTarget,

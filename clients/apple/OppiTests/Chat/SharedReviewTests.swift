@@ -225,6 +225,10 @@ struct SharedReviewTests {
         )
         Router.push(file, from: try #require(git.topViewController))
         #expect(await eventually { timelineAllTextViews(in: file.view).contains { $0.text.contains("carrots") } && git.transitionCoordinator == nil })
+        // They are on the disk, so an earlier run's are still there.
+        func removeStaged() { chat?.reviewComments.stagedComments.forEach { chat?.reviewComments.delete($0) } }
+        removeStaged()
+        defer { removeStaged() }
         let comment = try begin("Half a thought", on: "carrots", in: file)
         func isCovered() -> Bool { git.view.subviews.contains { $0.accessibilityIdentifier == "scopedLock.cover" } }
 
@@ -241,6 +245,234 @@ struct SharedReviewTests {
         #expect(await eventually { shared ? server.changes.withLock { $0.last?["body"] == "Half a thought" } : chat?.reviewComments.stagedComments.map(\.body) == ["Half a thought"] })
         chat?.closePanel(.git)
         #expect(await eventually { sheet() == nil })
+    }
+
+    /// A locked project's chat, open for now, with a file's diff in the Git panel beside it or over all of it.
+    @MainActor
+    private final class PanelRig {
+        let root: AppRootEnvironment
+        let route: ChatRouteViewController
+        let panes: PaneHostController
+        let window = makeSceneWindow()
+        let file: WorkspaceReviewFileDetailViewController
+        /// Not kept by the rig: a chat that ends takes its panel along.
+        weak var chat: ChatViewController?
+        let locks = ScopedLockService.shared
+        let project = ScopedLockTarget.workspace(serverId: SharedReviewTests.serverId, workspaceId: "w")
+        var presented: UIViewController? { panes.presentedViewController }
+        var isCovered: Bool { route.children.contains { $0 is ScopedLockCoverViewController } }
+
+        init(fills: Bool, parkedViewLifetime: TimeInterval) async throws {
+            root = try await makeTestAppRoot(readyServerId: SharedReviewTests.serverId, apiClient: makeTestURLProtocolClient(host: "shared-review.test"))
+            let connection = try #require(root.coordinator.connection(for: SharedReviewTests.serverId))
+            connection.setSplitStreamCapabilitiesForTesting()
+            connection.serverCapabilities?.sessionGit = .init(version: 1)
+            connection.serverCapabilities?.reviewComments = .init(version: 1)
+            connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w", status: .stopped))
+            route = ChatRouteViewController(target: .init(serverId: SharedReviewTests.serverId, sessionId: "s", workspaceId: "w"), root: root)
+            panes = PaneHostController(
+                primary: UINavigationController(rootViewController: route), panes: root.navigation.panes, parkedViewLifetime: parkedViewLifetime
+            )
+            panes.traitOverrides.appRootEnvironment = root
+            root.navigation.paneArea = panes
+            window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+            window.traitOverrides.horizontalSizeClass = .regular
+            window.traitOverrides.appRootEnvironment = root
+            window.rootViewController = panes
+            window.makeKeyAndVisible()
+            let (window, route, panes) = (window, route, panes)
+            func eventually(_ is: () -> Bool) async -> Bool { await SharedReviewTests.eventually(in: window, `is`) }
+            #expect(await eventually { route.chat != nil })
+            weak var chat = route.chat
+            chat?.showPanel(.git)
+            #expect(await eventually { panes.shownCompanion != nil && chat?.attachedLeaf.frontScreen is GitPanelViewController })
+            let file = WorkspaceReviewFileDetailViewController(
+                configuration: .init(
+                    workspaceId: "w", selectedSessionId: "s",
+                    file: GitFileStatus(status: " M", path: "beds.md", addedLines: 2, removedLines: 1).toReviewFile(),
+                    reviewCommentSelectionScope: .activeSession(try #require(chat?.reviewCommentSelectionRouter))
+                ),
+                connection: connection, apiClient: connection.apiClient, navigation: root.navigation, hostedInPanel: true
+            )
+            self.file = file
+            Router.push(file, from: try #require(chat?.attachedLeaf.frontScreen))
+            #expect(await eventually { timelineAllTextViews(in: file.view).contains { $0.text.contains("carrots") } && file.transitionCoordinator == nil })
+            if fills { chat?.attachedLeaf.setFillsWindow(true) }
+            #expect(await eventually { chat?.attachedLeaf.fillsWindow == fills })
+            self.chat = chat
+        }
+
+        func eventually(_ is: () -> Bool) async -> Bool { await SharedReviewTests.eventually(in: window, `is`) }
+
+        func end() {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            locks.forgetServer(SharedReviewTests.serverId)
+        }
+    }
+
+    private static func eventually(in window: UIWindow, _ is: () -> Bool) async -> Bool {
+        await waitForMainActorCondition(timeout: .seconds(10)) {
+            window.layoutIfNeeded()
+            return `is`()
+        }
+    }
+
+    /// The same where Git opens beside its chat, or over all of it: under the lock nothing of the panel is in sight, also
+    /// once its views have left the window (`isLong`), and after the unlock it stands as it was.
+    @Test(arguments: [false, true], [false, true])
+    func aCommentHalfWrittenInAChatsGitPanelOutlivesTheLock(fills: Bool, isLong: Bool) async throws {
+        let server = Server()
+        let routes = routes(server)
+        defer { routes.end() }
+        let rig = try await PanelRig(fills: fills, parkedViewLifetime: isLong ? 0.1 : 10)
+        defer { rig.end() }
+        let (route, panes, file, locks, project) = (rig.route, rig.panes, rig.file, rig.locks, rig.project)
+        weak var chat = rig.chat
+        func eventually(_ is: () -> Bool) async -> Bool { await rig.eventually(`is`) }
+        let comment = try begin("Half a thought", on: "carrots", in: file)
+        #expect(await eventually { comment.field.isFirstResponder })
+
+        locks.lock(project.scope)
+        /// Nothing of the panel is drawn, and no keyboard shows its words.
+        func isAway() -> Bool {
+            route.chat == nil && panes.shownCompanion == nil && !comment.field.isFirstResponder
+                && (comment.field.window == nil || comment.field.isHiddenInTree) && (!isLong || comment.field.window == nil)
+        }
+        #expect(await eventually(isAway))
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300), isAway))
+        #expect(rig.isCovered)
+        locks.noteCreated(project)
+        #expect(await eventually {
+            chat != nil && route.chat === chat && chat?.attachedLeaf.frontScreen === file && panes.shownCompanion != nil
+                && comment.field.window != nil && !comment.field.isHiddenInTree && comment.field.text == "Half a thought"
+        })
+        #expect(chat?.attachedLeaf.fillsWindow == fills)
+
+        comment.save.sendActions(for: .touchUpInside)
+        #expect(await eventually { server.changes.withLock { $0.last?["body"] == "Half a thought" } && comment.field.window == nil })
+        chat?.closePanel(.git)
+        #expect(await eventually { panes.shownCompanion == nil })
+    }
+
+    enum FromPanel: CaseIterable { case comments, share }
+
+    /// What a page in the panel presents lies over the window: under the lock of the chat beside the panel nothing of it
+    /// can be read or used. The system's share sheet may hold words of its own, so it is covered and not closed.
+    @Test(arguments: FromPanel.allCases, [false, true])
+    func aSheetFromAChatsGitPanelIsBehindTheChatsLock(sheet: FromPanel, fills: Bool) async throws {
+        let server = Server()
+        let routes = routes(server)
+        defer { routes.end() }
+        let rig = try await PanelRig(fills: fills, parkedViewLifetime: 10)
+        defer { rig.end() }
+        switch sheet {
+        case .comments:
+            let list = ReviewCommentStashViewController(stash: try makeIsolatedReviewComments(stagedCount: 1), onClose: {})
+            Router.present(list, presentation: .sheet.inNavigation(), from: rig.file)
+        case .share: FileSharePresenter.share(text: "carrots", from: rig.file, sourceItem: nil)
+        }
+        #expect(await rig.eventually { rig.presented.map { !$0.isBeingPresented } == true })
+        let presented = try #require(rig.presented)
+        func cover() -> UIView? { presented.view.subviews.first { $0.accessibilityIdentifier == "scopedLock.cover" } }
+
+        rig.locks.lock(rig.project.scope)
+        #expect(await rig.eventually { rig.isCovered && (sheet == .comments ? rig.presented == nil : cover() != nil) })
+        guard sheet == .share else { return }
+        #expect(rig.presented === presented && cover()?.frame == presented.view.bounds && cover()?.accessibilityViewIsModal == true)
+        rig.locks.noteCreated(rig.project)
+        #expect(await rig.eventually { !rig.isCovered && cover() == nil })
+        #expect(rig.presented === presented)
+        presented.dismiss(animated: false)
+    }
+
+    /// Nothing is written in the panel, so the lock lets the chat go while its panel, out of sight, is still in the
+    /// window: what ends there late (a share after its download, a sheet) opens nothing over the cover.
+    @Test func nothingOpensFromThePanelOfAChatTheLockTookAway() async throws {
+        let server = Server()
+        let routes = routes(server)
+        defer { routes.end() }
+        let rig = try await PanelRig(fills: false, parkedViewLifetime: 30)
+        defer { rig.end() }
+        rig.locks.lock(rig.project.scope)
+        #expect(await rig.eventually { rig.isCovered && rig.panes.shownCompanion == nil && rig.chat == nil })
+        #expect(rig.file.viewIfLoaded?.window != nil)
+
+        FileSharePresenter.share(text: "carrots", from: rig.file, sourceItem: nil)
+        var dismissals = 0
+        Router.present(
+            UIViewController(), presentation: .sheet.inNavigation(), from: rig.file, theme: rig.root.themeStore,
+            onDismiss: { dismissals += 1 }
+        )
+        #expect(dismissals == 0, "not before the caller has gone on")
+        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(4)) { rig.presented == nil })
+        #expect(dismissals == 1, "a sheet that does not open is not left as open")
+        #expect(rig.file.viewIfLoaded?.window != nil)
+
+        rig.locks.noteCreated(rig.project)
+        FileSharePresenter.share(text: "carrots", from: rig.file, sourceItem: nil)
+        #expect(await rig.eventually { rig.presented.map { !$0.isBeingPresented } == true })
+        rig.presented?.dismiss(animated: false)
+    }
+
+    enum ClosingAComment: CaseIterable { case popped, dismissed }
+
+    /// A comment holding words while its own dictation runs: going away for good (its page popped, its sheet closed)
+    /// tears it down at once and cancels the take; it never forms a weak self while it is deallocating.
+    @Test(arguments: ClosingAComment.allCases)
+    func aCommentWithWordsAndOwnedDictationLeavesForGood(_ closing: ClosingAComment) async throws {
+        let manager = VoiceInputManager()
+        let router = ReviewCommentSelectionRouter(
+            dispatch: { _ in },
+            inlineSave: { _, _ in true },
+            voiceInputManager: manager
+        )
+        let request = ReviewCommentSelectionRequest(
+            selectedText: "carrots",
+            source: ReviewCommentSourceContext(sessionId: "s", surface: .fullScreenCode)
+        )
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        weak var weakPage: UIViewController?
+        weak var weakDraft: ReviewCommentInlineDraftView?
+        let leave: () -> Void
+
+        do {
+            let page = UIViewController()
+            weakPage = page
+            switch closing {
+            case .popped:
+                let root = UIViewController()
+                let navigation = UINavigationController(rootViewController: root)
+                window.rootViewController = navigation
+                window.makeKeyAndVisible()
+                window.layoutIfNeeded()
+                navigation.pushViewController(page, animated: false)
+                leave = { navigation.popViewController(animated: false) }
+            case .dismissed:
+                let root = UIViewController()
+                window.rootViewController = root
+                window.makeKeyAndVisible()
+                window.layoutIfNeeded()
+                let navigation = UINavigationController(rootViewController: page)
+                navigation.modalPresentationStyle = .fullScreen
+                root.present(navigation, animated: false)
+                leave = { root.dismiss(animated: false) }
+            }
+            window.layoutIfNeeded()
+            ReviewCommentInlineDraftPresenter.present(sourceView: page.view, request: request, router: router, text: "Half a thought")
+            weakDraft = timelineAllViews(in: page.view).compactMap { $0 as? ReviewCommentInlineDraftView }.first
+            let field = try #require(weakDraft.flatMap { timelineAllTextViews(in: $0).first })
+            #expect(field.text == "Half a thought")
+        }
+
+        manager._testState = .recording
+        manager._testActiveRecordingSource = ComposerShared.VoiceInputOwner.reviewCommentInline.rawValue
+        leave()
+        window.layoutIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { weakDraft == nil && weakPage == nil })
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !manager.isRecording && !manager.isPreparing })
     }
 
     @Test func aCommentIsSavedOnTheServerShownUnderItsLineAndSentFromTheSheet() async throws {

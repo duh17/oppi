@@ -1,4 +1,6 @@
+import AVKit
 import Foundation
+import QuickLook
 import Testing
 import UIKit
 @testable import Oppi
@@ -210,7 +212,7 @@ struct ProjectLockTests {
     @Test func aLockedPagesPictureCanvasIsCoveredWhenTheLockFalls() async throws {
         let fixture = try await open()
         defer { fixture.end() }
-        let page = LockedPictureTestPage(lock: greenhouse.lockTarget)
+        let page = LockedHostPage(lock: greenhouse.lockTarget)
         let navigation = UINavigationController(rootViewController: page)
         fixture.window.rootViewController = navigation
         fixture.window.makeKeyAndVisible()
@@ -232,6 +234,370 @@ struct ProjectLockTests {
             guard let canvas = canvas() else { return true }
             return Self.isCovered(canvas)
         })
+    }
+
+    // MARK: What working or watching holds, and what later sheets may not cover
+
+    @Test func holdsWorkSplitsUnsavedWordsFromWhatMustNotClose() {
+        let host = UIViewController()
+        let text = UITextView()
+        text.text = "Half a thought"
+        host.view.addSubview(text)
+        #expect(Router.holdsUnsavedWords(host))
+        #expect(!Router.mustNotClose(host))
+        #expect(Router.holdsWork(host))
+
+        let share = UIActivityViewController(activityItems: ["carrots"], applicationActivities: nil)
+        #expect(!Router.holdsUnsavedWords(share))
+        #expect(Router.mustNotClose(share, pluginPages: false))
+        #expect(Router.holdsWork(share, pluginPages: false))
+
+        let plain = UIViewController()
+        #expect(!Router.holdsUnsavedWords(plain))
+        #expect(!Router.mustNotClose(plain, pluginPages: true))
+        #expect(!Router.holdsWork(plain, pluginPages: true))
+    }
+
+    /// While a comment is being saved its field is not editable, yet its words are still the person's: the lock
+    /// covers the sheet instead of closing it, and a failed save gets them back.
+    @Test func aCommentBeingSavedIsCoveredAndKeptUntilItsSaveFails() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let screen = ServerPlaceViewController(target: greenhouse, root: fixture.root)
+        fixture.show(screen)
+        #expect(await eventually { screen.content is PluginScreenViewController })
+        let page = try #require(screen.content)
+        func sheet() -> UIViewController? { fixture.window.rootViewController?.presentedViewController }
+        let file = UIViewController()
+        Router.present(file, presentation: .sheet.inNavigation(), from: page, theme: fixture.root.themeStore)
+        #expect(await eventually { sheet().map { !$0.isBeingPresented } == true })
+        let kept = try #require(sheet())
+
+        let pending = PendingSave()
+        let router = ReviewCommentSelectionRouter(dispatch: { _ in }, inlineSave: { _, _ in await pending.save() })
+        ReviewCommentInlineDraftPresenter.present(
+            sourceView: file.view,
+            request: .init(selectedText: "beds", source: .init(sessionId: "s", surface: .fullScreenCode)),
+            router: router,
+            text: "Half a thought"
+        )
+        let input = try #require(timelineAllTextViews(in: file.view).first { $0.text == "Half a thought" })
+        let save = try #require(timelineAllViews(in: file.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "review-comment.inline-save" })
+        save.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { pending.started && !input.isEditable })
+
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually { Self.isCovered(kept) })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sheet() === kept && Self.isCovered(kept) })
+
+        ScopedLockService.shared.noteCreated(greenhouse.lockTarget)
+        #expect(await eventually { !Self.isCovered(kept) })
+        pending.finish(false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            input.isEditable && input.text == "Half a thought" && sheet() === kept
+        })
+        Router.dismiss(kept)
+        #expect(await eventually { sheet() == nil })
+    }
+
+    /// A share of a server file whose download outlives the lock and its page: the panel that stood beside the page is
+    /// parked by then, so no sheet opens over the cover; after the unlock Share works again.
+    @Test func aShareThatEndsAfterTheLockDoesNotOpenOverTheCover() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let locks = ScopedLockService.shared
+        let navigation = UINavigationController()
+        let panes = PaneHostController(primary: navigation, parkedViewLifetime: 30)
+        panes.traitOverrides.appRootEnvironment = fixture.root
+        fixture.root.navigation.paneArea = panes
+        fixture.window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        fixture.window.traitOverrides.horizontalSizeClass = .regular
+
+        let panel = UIViewController()
+        weak var page: LockedHostPage?
+        func openPanel() async {
+            let hostPage = LockedHostPage(lock: greenhouse.lockTarget)
+            page = hostPage
+            navigation.setViewControllers([hostPage], animated: false)
+            fixture.window.rootViewController = panes
+            fixture.window.makeKeyAndVisible()
+            fixture.window.layoutIfNeeded()
+            hostPage.showPanel(panel, root: fixture.root)
+            #expect(await eventually { panes.shownCompanion != nil && panel.viewIfLoaded?.window != nil })
+        }
+        await openPanel()
+
+        let download = PendingSave()
+        let share = Task {
+            await FileSharePresenter.share(
+                RemoteFileShare(fileName: "beds-\(UUID().uuidString).zip", expectedBytes: 4) { destination, _ in
+                    _ = await download.save()
+                    try Data("beds".utf8).write(to: destination)
+                },
+                from: panel,
+                sourceItem: nil
+            )
+        }
+        #expect(await eventually { download.started })
+        locks.lock(scope)
+        navigation.setViewControllers([UIViewController()], animated: false)
+        #expect(await eventually {
+            fixture.window.layoutIfNeeded()
+            return page == nil && panes.shownCompanion == nil
+        })
+        #expect(panel.viewIfLoaded?.window != nil)
+        download.finish(true)
+        await share.value
+        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(4)) { panes.presentedViewController == nil })
+        #expect(panel.viewIfLoaded?.window != nil)
+
+        locks.noteCreated(greenhouse.lockTarget)
+        FileSharePresenter.share(text: "carrots", from: panel, sourceItem: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            panes.presentedViewController.map { !$0.isBeingPresented } == true
+        })
+        panes.presentedViewController?.dismiss(animated: false)
+    }
+
+    /// Quick Look and Save to Files of a file card are noted from its host, so they close under the page's lock and
+    /// never open once the lock is already down.
+    @Test(arguments: ["quickLook", "save"])
+    func whatAFilesCardOpensFollowsItsHostsLock(action: String) async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let locks = ScopedLockService.shared
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard request.url?.path == "/files/current" else { return nil }
+            guard request.httpMethod == "HEAD" else {
+                return try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+            }
+            let response = try #require(HTTPURLResponse(
+                url: request.url ?? URL(fileURLWithPath: "/"),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/zip", "Content-Length": "4"]
+            ))
+            return (Data(), response)
+        })
+        defer { routes.end() }
+        let api = makeTestURLProtocolClient(host: "file-card-lock.test")
+        let input = FileRenderInput(
+            api: api,
+            currentAPI: { api },
+            access: FileViewerFileAccess(
+                source: .workspaceFile, serverId: "srv", workspaceId: "w",
+                worktreeId: nil, sessionId: nil, workspaceRuntime: nil
+            ),
+            path: "exports/beds.zip",
+            fileName: "beds.zip",
+            audioPlayer: nil,
+            preread: Data("beds".utf8),
+            listedSize: 4,
+            isCurrent: { true }
+        )
+
+        // Already locked: the card's Quick Look never opens.
+        let lockedTarget = ScopedLockTarget.workspace(serverId: Self.serverId, workspaceId: "already-locked-quicklook")
+        locks.lock(lockedTarget.scope)
+        let lockedHost = FileCardHost(lock: lockedTarget)
+        fixture.window.rootViewController = lockedHost
+        fixture.window.makeKeyAndVisible()
+        fixture.window.layoutIfNeeded()
+        lockedHost.view.frame = fixture.window.bounds
+        fixture.window.layoutIfNeeded()
+        let lockedRenderer = try #require(try await BinaryFileRenderer.load(input))
+        _ = lockedRenderer.mount(in: lockedHost)
+        fixture.window.layoutIfNeeded()
+        let lockedButton = try #require(cardButton(action, in: lockedHost.view))
+        lockedButton.sendActions(for: .primaryActionTriggered)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { lockedHost.presentedViewController == nil })
+
+        // Unlocked: it opens, then the page's lock closes or covers it.
+        let host = FileCardHost(lock: greenhouse.lockTarget)
+        fixture.window.rootViewController = host
+        fixture.window.makeKeyAndVisible()
+        fixture.window.layoutIfNeeded()
+        host.view.frame = fixture.window.bounds
+        fixture.window.layoutIfNeeded()
+        let renderer = try #require(try await BinaryFileRenderer.load(input))
+        _ = renderer.mount(in: host)
+        fixture.window.layoutIfNeeded()
+        let button = try #require(cardButton(action, in: host.view))
+        button.sendActions(for: .primaryActionTriggered)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            (action == "save" ? host.presentedViewController is UIDocumentPickerViewController : host.presentedViewController is QLPreviewController)
+                && host.presentedViewController?.isBeingPresented == false
+        })
+        locks.lock(scope)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController == nil || host.presentedViewController.map(Self.isCovered) == true
+        })
+        host.dismiss(animated: false)
+    }
+
+    /// A table cell's full text, a document's headings and a book's contents are all noted from their page: they
+    /// close as its lock falls and do not open over an already locked page.
+    @Test func aTablesCellDetailFollowsThePagesLock() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try await assertSheetFollowsPageLock(fixture) { host, fixture in
+            let table = DelimitedTableRenderView(source: "a,b\nlong,value", format: .csv, configuration: .fullScreen)
+            table.frame = host.view.bounds
+            host.view.addSubview(table)
+            fixture.window.layoutIfNeeded()
+            let grid = try #require(timelineAllViews(in: table).compactMap { $0 as? UICollectionView }.first)
+            grid.layoutIfNeeded()
+            let indexPath = IndexPath(item: 2, section: 0)
+            return {
+                (grid.delegate as? UICollectionViewDelegate)?.collectionView?(grid, didSelectItemAt: indexPath)
+            }
+        }
+    }
+
+    @Test func aDocumentsHeadingsFollowThePagesLock() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try await assertSheetFollowsPageLock(fixture) { host, fixture in
+            let body = NativeFullScreenMarkdownBody(
+                content: "# Beds\n\nCarrots grow here.\n\n## Leeks\n\nMore.",
+                palette: ThemeID.dark.palette,
+                reviewCommentSelectionRouter: nil,
+                reviewCommentSourceContext: nil,
+                sourceFilePath: "notes.md"
+            )
+            body.frame = host.view.bounds
+            host.view.addSubview(body)
+            fixture.window.layoutIfNeeded()
+            let source = UIBarButtonItem(title: "Outline", style: .plain, target: nil, action: nil)
+            return { body.presentOutline(from: host, sourceItem: source) }
+        }
+    }
+
+    @Test func aBooksContentsFollowThePagesLock() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try await assertSheetFollowsPageLock(fixture) { host, fixture in
+            let book = try EPUBBook.open(data: EPUBFixture.epub3(paragraphsPerChapter: 8))
+            let document = EPUBReaderDocument(
+                book: book, positionKey: "book-lock-\(UUID().uuidString)", filePath: "book.epub", title: book.title
+            )
+            let appearance = BookReaderAppearanceStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+            let body = BookReaderBody(
+                document: document,
+                themeID: .dark,
+                palette: ThemeID.dark.palette,
+                readerPreferences: FullScreenReaderContentFamily.markdown.defaultPreferences,
+                reviewCommentSelectionRouter: nil,
+                reviewCommentSourceContext: nil,
+                positionStore: EPUBReadingPositionStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString))),
+                appearanceStore: appearance
+            )
+            body.frame = host.view.bounds
+            host.view.addSubview(body)
+            fixture.window.layoutIfNeeded()
+            let toc = try #require(
+                timelineAllViews(in: body).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "fullScreen.book.toc" }
+            )
+            return { toc.sendActions(for: .touchUpInside) }
+        }
+    }
+
+    enum FromAView: CaseIterable { case audio, video, picture, movingPicture, link }
+
+    /// What a view of a page (a chat's message, a file) opens knows its page, not only the window it opens over.
+    @Test(arguments: FromAView.allCases)
+    func whatAViewOpensFollowsItsPagesLock(_ from: FromAView) async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        try await assertSheetFollowsPageLock(fixture) { host, _ in
+            let view = UIView(frame: host.view.bounds)
+            host.view.addSubview(view)
+            let link = try #require(URL(string: "https://example.com/beds"))
+            return {
+                switch from {
+                case .audio:
+                    AudioLyricsPlayerPresenter.present(
+                        from: view, title: "Beds", lyrics: "Carrots", itemID: "beds", audioPlayer: nil, play: { _ in },
+                        openFile: nil, autoplayOnAppear: false
+                    )
+                case .video:
+                    SystemVideoPlaybackPresenter.present(
+                        source: AuthenticatedMediaSource(
+                            url: URL(fileURLWithPath: "/tmp/no-beds.mp4"), authorizationHeaderValue: "Bearer test",
+                            tlsCertFingerprint: nil, contentTypeHint: "video/mp4", sourceFileExtension: "mp4"
+                        ),
+                        from: host
+                    )
+                case .picture: FullScreenImageViewController.present(image: UIImage(systemName: "leaf") ?? UIImage(), near: view)
+                case .movingPicture: FullScreenImageDataPreviewPresenter.present(data: Data(), mimeType: "image/gif", near: view)
+                case .link: FileSharePresenter.share(link, sourceView: view)
+                }
+            }
+        }
+    }
+
+    /// AVKit presents an inline video's full screen by itself; it closes with the lock of a page that stays.
+    @Test func anInlineVideosFullScreenClosesWithThePagesLock() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        let host = LockedHostPage(lock: greenhouse.lockTarget)
+        fixture.show(host)
+        let delegate = InlineVideoPlayerDelegate(
+            onFullScreenChange: nil, onFullScreenWillEnd: nil, onFullScreenDidEnd: nil, onFullScreenTransitionFinished: nil,
+            onPictureInPictureChange: nil, onPictureInPictureDidStop: nil
+        )
+        let player = AVPlayerViewController()
+        player.delegate = delegate
+        player.player = AVPlayer(url: try TestFixtures.url("known-good-h264.mp4"))
+        host.addChild(player)
+        player.view.frame = CGRect(x: 0, y: 200, width: 320, height: 180)
+        host.view.addSubview(player.view)
+        player.didMove(toParent: host)
+        #expect(await eventually { player.isReadyForDisplay })
+        // What its button does; there is no public way in.
+        let enter = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
+        try #require(player.responds(to: enter))
+        player.perform(enter, with: NSNumber(value: true), with: nil)
+        #expect(await eventually { host.presentedViewController.map { !$0.isBeingPresented } == true })
+
+        ScopedLockService.shared.lock(scope)
+        #expect(await eventually { host.presentedViewController == nil })
+        #expect(host.view.window != nil)
+    }
+
+    private func assertSheetFollowsPageLock(
+        _ fixture: Fixture,
+        trigger: @escaping (LockedHostPage, Fixture) throws -> () -> Void
+    ) async throws {
+        // Already locked on another page: nothing opens.
+        let lockedTarget = ScopedLockTarget.workspace(serverId: Self.serverId, workspaceId: "already-locked-\(UUID().uuidString)")
+        ScopedLockService.shared.lock(lockedTarget.scope)
+        let lockedHost = LockedHostPage(lock: lockedTarget)
+        fixture.show(lockedHost)
+        fixture.window.layoutIfNeeded()
+        let fireLocked = try trigger(lockedHost, fixture)
+        fireLocked()
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { lockedHost.presentedViewController == nil })
+        lockedHost.dismiss(animated: false)
+
+        // Unlocked: it opens, then the page's lock closes or covers it.
+        let host = LockedHostPage(lock: greenhouse.lockTarget)
+        fixture.show(host)
+        fixture.window.layoutIfNeeded()
+        let fire = try trigger(host, fixture)
+        fire()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController?.isBeingPresented == false
+        })
+        ScopedLockService.shared.lock(scope)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.presentedViewController == nil || host.presentedViewController.map(Self.isCovered) == true
+        })
+        host.dismiss(animated: false)
+    }
+
+    private func cardButton(_ action: String, in root: UIView) -> UIButton? {
+        timelineAllViews(in: root).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "fileViewer.card.\(action)" }
     }
 
     @Test func aSheetOfTheWindowsAboveOneOfThePagesStays() async throws {
@@ -341,15 +707,92 @@ struct ProjectLockTests {
     }
 }
 
+/// A page the lock service covers, with an attached panel leaf like the chat's.
 @MainActor
-private final class LockedPictureTestPage: UIViewController, LockedPage {
+private final class LockedHostPage: UIViewController, LockedPage {
     let pageLock: ScopedLockTarget?
+    private(set) lazy var leaf = AttachedLeafController(screen: self)
 
-    init(lock: ScopedLockTarget) {
+    init(lock: ScopedLockTarget?) {
         pageLock = lock
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(leaf)
+        leaf.view.frame = .zero
+        view.addSubview(leaf.view)
+        leaf.didMove(toParent: self)
+    }
+
+    func showPanel(_ screen: UIViewController, root: AppRootEnvironment) {
+        leaf.show(
+            AttachedLeafController.Panel(
+                id: "file", pairing: PanePairing(.reader, beside: .chat), makeScreen: { screen }
+            ),
+            root: root
+        )
+    }
+}
+
+@MainActor
+private final class PendingSave {
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private(set) var started = false
+
+    func save() async -> Bool {
+        started = true
+        return await withCheckedContinuation { continuation = $0 }
+    }
+
+    func finish(_ value: Bool) {
+        continuation?.resume(returning: value)
+        continuation = nil
+    }
+}
+
+@MainActor
+private final class FileCardHost: UIViewController, FileRendererHost, LockedPage {
+    let pageLock: ScopedLockTarget?
+    var isOnScreen: Bool { true }
+
+    init(lock: ScopedLockTarget?) {
+        pageLock = lock
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func addPage(_ page: UIView) {
+        page.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(page)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: view.topAnchor),
+            page.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    func mountChild<Attached>(_ controller: UIViewController, attach: () -> Attached) -> Attached {
+        addChild(controller)
+        let attached = attach()
+        controller.didMove(toParent: self)
+        return attached
+    }
+
+    func unavailable(_ state: LoadState) -> UIView { UIView() }
+    func makeStateView(_ state: LoadState) -> UIContentUnavailableView { UIContentUnavailableView(loadState: state) }
+    func removeStateView() {}
+    func installOwnBackSwipe(on view: UIView) {}
+    func mountReader(_ content: FullScreenCodeContent) -> UIView { UIView() }
+    var readerSelectionContext: ReviewCommentSelectionContext? { nil }
+    var addToChatDestination: ComposerCanvasDestination? { nil }
+    var showsPictureCard: Bool { false }
+    func navigateBack() {}
 }
