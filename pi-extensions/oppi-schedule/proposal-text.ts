@@ -1,8 +1,8 @@
 // What a person reads before they decide on an agent's proposal. It begins with our own words, and names that somebody else
-// gave stand behind a label. The agent's words come last, whole, each line marked, and nothing in them is invisible.
+// gave stand behind a label. The agent's words come last, whole, each line with words marked, and nothing in them is invisible.
 
 import { NO_TIME } from "@earendil-works/pi-roam/v1";
-import type { Proposed } from "./asks-store.ts";
+import type { Fact, Parts, Proposed, Verbatim } from "./asks-store.ts";
 import { type Definition, type ScheduleAgent, SHOWN_NAME, type Trigger } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { next } from "./times.ts";
@@ -72,13 +72,6 @@ export type Asking = {
   readonly now: number;
 };
 
-/** One thing a person decides by. `was`: what it is now, where that is something else. `same`: it stays as it is. */
-export type Fact = { readonly label: string; readonly value: string; readonly was?: string; readonly same?: true };
-/** Words that are told to an agent, whole; each line stands behind `mark`. */
-export type Verbatim = { readonly label: string; readonly lines: readonly string[]; readonly mark: string };
-/** A question in its parts. Only names and `verbatim` are words somebody else gave. */
-export type Parts = { readonly headline: string; readonly notes: readonly string[]; readonly facts: readonly Fact[]; readonly verbatim: readonly Verbatim[] };
-
 /** How much of a name stands in quotes: any agent may give its schedule or session another. */
 const HEADLINE_NAME = 40;
 /** What reads as a closing quote: a double one of any writing, or two single ones, commas or accents. */
@@ -92,6 +85,26 @@ const wholeName = (label: string, name: string): Fact[] => (quoted(name) === `�
 
 /** Its lines as they are drawn: a person's own prompt may break them with other characters. */
 const linesOf = (prompt: string) => prompt.split(/\r\n|[\n\r\v\f\x1C-\x1E\x85\u2028\u2029]/);
+
+/** What differs between two texts, in words, and the first line with words that does, from 1. */
+export function changeOf(before: readonly string[], after: readonly string[]): { readonly words: string; readonly from: number } {
+  // The most lines that both have in the same order.
+  let kept = new Array<number>(before.length + 1).fill(0);
+  const added: number[] = [];
+  for (const [index, line] of after.entries()) {
+    const next = [0];
+    before.forEach((old, at) => next.push(old === line ? kept[at]! + 1 : Math.max(kept[at + 1]!, next[at]!)));
+    if (next.at(-1) === kept.at(-1) && line.trim()) added.push(index);
+    kept = next;
+  }
+  const same = kept.at(-1)!;
+  const [changed, gone] = [after.length - same, before.length - after.length];
+  const removed = gone > 0 ? `${gone} removed` : "";
+  const first = after.findIndex((line, at) => line !== before[at]);
+  // Empty lines show nothing of what comes after them.
+  const from = after[first]?.trim() ? first : (added.find((at) => at > first) ?? first);
+  return { words: [changed > 0 || !removed ? `${changed} of ${after.length === 1 ? "1 line" : `${after.length} lines`} changed` : "", removed].filter(Boolean).join(", "), from: from < 0 ? after.length : from + 1 };
+}
 
 /** The saved agent a run starts as, undefined for none, and its model. Somebody else gave the names. */
 const runsOf = (agent: ScheduleAgent | null | undefined, model: string): { readonly as?: string; readonly model: string } =>
@@ -112,10 +125,9 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
     ? [{ label: "Runs as", value: then.as!, ...(was ? { was: current.as ?? "No saved agent" } : {}) }, { label: "Model", value: then.model, ...(was ? { was: current.model } : {}) }]
     : [...(current.as ? [{ label: "Runs as", value: current.as, ...same }] : []), { label: "Model", value: current.model, ...same }];
   const asked = { label: "Asked by session", value: session === undefined ? "One that is gone" : quoted(session) };
-  const count = (lines: readonly string[]) => (lines.length === 1 ? "1 line" : `${lines.length} lines`);
   const lines = linesOf(prompt);
-  const told = (who: string): Verbatim => ({ label: `What each run is told, ${who} (${count(lines)}, to the end):`, lines, mark: "│" });
-  const notes = ["An agent proposes it. It will run by itself, with your rights. Nothing changes unless you say yes.", ...(again ? [again] : [])];
+  const told = (who: string): Verbatim => ({ label: `What each run is told, ${who}`, lines });
+  const notes = [`An agent proposes it. It runs with your rights. ${was ? "Nothing changes" : "Nothing runs"} without your yes.`, ...(again ? [again] : [])];
   if (was === undefined)
     return {
       headline: `New schedule: ${quoted(name)}?`, notes,
@@ -126,6 +138,7 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
   const paused = definition.status === "paused" ? "None, as it stays paused" : undefined;
   const retimed = JSON.stringify(trigger) !== JSON.stringify(definition.trigger);
   const before = linesOf(definition.prompt);
+  const change = prompt === definition.prompt ? undefined : changeOf(before, lines);
   return {
     headline: `Change the schedule ${quoted(was.name)}?`, notes,
     facts: [
@@ -137,9 +150,10 @@ export function proposalParts({ session, project, proposed, was, again, now }: A
             { label: "When", value: when(trigger), same: true as const },
             { label: "Next run", value: paused ?? (definition.next === NO_TIME ? "None" : timeOf(definition.next, trigger, now)), same: true as const },
           ]),
+      ...(change ? [{ label: "Text", value: change.words }] : []),
       { ...place, same: true }, ...(then ? [] : runs), asked,
     ],
-    verbatim: prompt === definition.prompt ? [told("the same as now")] : [{ label: `What each run is told now (${count(before)}):`, lines: before, mark: "┆" }, told("written by the agent")],
+    verbatim: change ? [{ label: "What each run is told now", lines: before, from: Math.min(change.from, before.length) }, { ...told("written by the agent"), from: change.from }] : [told("the same as now")],
   };
 }
 
@@ -149,7 +163,11 @@ function nextOf(trigger: Trigger, now: number): Fact[] {
   if (trigger.type === "every") return [{ label: "Next run", value: "That long after your yes" }];
   const times: string[] = [];
   for (let at = next(trigger, now, now); at !== undefined && times.length < 3; at = next(trigger, at, now)) times.push(dated(at, now));
-  return [{ label: elsewhere(trigger) ? "Next runs (this Pi's time)" : "Next runs", value: times.join("\n") }];
+  // The hour stands once where all have the same. A line breaks between two, never in one.
+  const hour = times[0]?.slice(times[0].lastIndexOf(", ")) ?? "";
+  const alike = times.every((time) => time.endsWith(hour));
+  const value = times.map((time, at) => (at > 0 && alike ? time.slice(0, -hour.length) : time).replaceAll(" ", "\u00A0")).join("\u00A0· ");
+  return [{ label: "Next runs", value: elsewhere(trigger) ? `${value} (this Pi's time)` : value }];
 }
 
 /** The longest name Roam takes. */
@@ -180,6 +198,9 @@ export function plainText({ headline, notes: [note, ...more], facts, verbatim }:
       !fact.same ? [[fact.label, ...(fact.was === undefined ? [fact.value] : [`Now: ${fact.was}`, `Then: ${fact.value}`])]]
       : fact === same[0] ? [["Stays the same", ...same.map(({ label, value }) => `${label}: ${value}`)]]
       : []),
-    ...verbatim.map(({ label, lines, mark }) => [label, ...lines.map((line) => `${mark} ${line}`)]),
+    ...verbatim.map(({ label, lines }, at) => {
+      const [mark, end] = at === verbatim.length - 1 ? ["│", ", to the end"] : ["┆", ""];
+      return [`${label} (${lines.length === 1 ? "1 line" : `${lines.length} lines`}${end}):`, ...lines.map((line) => line.trim() && `${mark} ${line}`)];
+    }),
   ].map((block) => block.join("\n")).join("\n\n");
 }

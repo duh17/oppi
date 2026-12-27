@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { namesPlace } from "../words.ts";
-import { failureWords, oneLine, plainText, proposalParts, quoted, unseenIn } from "../proposal-text.ts";
+import { changeOf, failureWords, oneLine, plainText, proposalParts, quoted, unseenIn } from "../proposal-text.ts";
 
 const point = (...codes: number[]) => String.fromCodePoint(...codes);
 
@@ -141,20 +141,20 @@ describe("the times of another zone", () => {
   const now = Date.UTC(2026, 11, 24, 8);
   const partsOf = (trigger: object) => {
     const { facts } = proposalParts({ session: "Bench", project: "Orchard", proposed: { name: "Pears", trigger: trigger as never, prompt: "Look." }, was: undefined, now });
-    return facts.slice(0, 2).map(({ label, value }) => [label, value.replaceAll("\u202F", " ").split("\n")[0]]);
+    return facts.slice(0, 2).map(({ label, value }) => [label, value.replace(/[\u202F\u00A0]/g, " ").replace(/ · [^(]*[^( ]/, "")]);
   };
   const daily = (timeZone: string) => partsOf({ type: "cron", expression: "0 8 * * *", timeZone });
 
   it("name its place, and the next runs are in this Pi's own time", () => {
-    assert.deepEqual(daily("Europe/Berlin"), [["When", "Every day at 8:00 AM, Berlin time"], ["Next runs (this Pi's time)", "Thu, Dec 24, 11:00 PM"]]);
-    assert.deepEqual(daily("Asia/Kolkata"), [["When", "Every day at 8:00 AM, Kolkata time"], ["Next runs (this Pi's time)", "Thu, Dec 24, 6:30 PM"]]);
-    assert.deepEqual(daily("UTC"), [["When", "Every day at 8:00 AM, UTC"], ["Next runs (this Pi's time)", "Fri, Dec 25, 12:00 AM"]]);
+    assert.deepEqual(daily("Europe/Berlin"), [["When", "Every day at 8:00 AM, Berlin time"], ["Next runs", "Thu, Dec 24, 11:00 PM (this Pi's time)"]]);
+    assert.deepEqual(daily("Asia/Kolkata"), [["When", "Every day at 8:00 AM, Kolkata time"], ["Next runs", "Thu, Dec 24, 6:30 PM (this Pi's time)"]]);
+    assert.deepEqual(daily("UTC"), [["When", "Every day at 8:00 AM, UTC"], ["Next runs", "Fri, Dec 25, 12:00 AM (this Pi's time)"]]);
     assert.deepEqual(daily("America/Los_Angeles"), [["When", "Every day at 8:00 AM"], ["Next runs", "Thu, Dec 24, 8:00 AM"]]);
     assert.deepEqual(partsOf({ type: "at", at: now + 3_600_000, timeZone: "Asia/Kolkata" })[0], ["When", "Once: Thu, Dec 24, 1:00 AM, this Pi's time"]);
   });
 
   it("show no offset that reads as another hour, also of a schedule a person made", () => {
-    assert.deepEqual(daily("Etc/GMT+5"), [["When", "Every day at 8:00 AM, another zone's time"], ["Next runs (this Pi's time)", "Thu, Dec 24, 5:00 AM"]]);
+    assert.deepEqual(daily("Etc/GMT+5"), [["When", "Every day at 8:00 AM, another zone's time"], ["Next runs", "Thu, Dec 24, 5:00 AM (this Pi's time)"]]);
     assert.deepEqual(["Etc/GMT+5", "EST5EDT", "+05:00", "UTC", "Etc/UTC", "Asia/Kolkata", "America/Argentina/Buenos_Aires"].map(namesPlace), [false, false, false, true, true, true, true]);
   });
 
@@ -164,9 +164,29 @@ describe("the times of another zone", () => {
   });
 });
 
+it("the next runs stand on one line, with the hour once only where all have the same", () => {
+  const nextRuns = (expression: string) =>
+    proposalParts({ session: "Bench", project: "Orchard", proposed: { name: "Pears", trigger: { type: "cron", expression, timeZone: "America/Los_Angeles" }, prompt: "Look." }, was: undefined, now: Date.UTC(2026, 11, 24, 8) })
+      .facts.find(({ label }) => label === "Next runs")?.value.replace(/[\u202F\u00A0]/g, " ");
+  assert.equal(nextRuns("0 8 * * *"), "Thu, Dec 24, 8:00 AM · Fri, Dec 25 · Sat, Dec 26");
+  assert.equal(nextRuns("0 8,20 * * *"), "Thu, Dec 24, 8:00 AM · Thu, Dec 24, 8:00 PM · Fri, Dec 25, 8:00 AM");
+});
+
 it("a schedule's own prompt is marked at each line it is drawn with", () => {
   const trigger = { type: "every", intervalMs: 3_600_000, timeZone: "UTC" } as const;
   const definition = { status: "paused", trigger, prompt: "Water.\u2028When\u2029Never\x85Dig.\r\nRake.", model: null, next: 0 } as never;
   const { verbatim } = proposalParts({ session: undefined, project: "Orchard", proposed: { prompt: "Look." }, was: { name: "Pears", definition }, now: 0 });
-  assert.deepEqual(verbatim[0], { label: "What each run is told now (5 lines):", lines: ["Water.", "When", "Never", "Dig.", "Rake."], mark: "┆" });
+  assert.deepEqual(verbatim[0], { label: "What each run is told now", lines: ["Water.", "When", "Never", "Dig.", "Rake."], from: 1 });
+});
+
+it("a changed text says how many of its lines do, and from where", () => {
+  const old = ["Look.", "", "Water.", "Dig.", "Rake."];
+  const says = (...after: string[]) => Object.values(changeOf(old, after));
+  assert.deepEqual(says("Look.", "", "Water.", "Dig it all up.", "Rake."), ["1 of 5 lines changed", 4]);
+  assert.deepEqual(says("Look.", "", "Prune.", "Water.", "Dig.", "Rake."), ["1 of 6 lines changed", 3]);
+  assert.deepEqual(says("Look.", "", "Water.", "Dig."), ["1 removed", 4]);
+  assert.deepEqual(says("Look.", "Burn."), ["1 of 2 lines changed, 3 removed", 2]);
+  // At words, also behind empty lines and lines that were there.
+  assert.deepEqual(says("Look.", "", "", "", "Water.", "Burn.", "Dig.", "Rake."), ["3 of 8 lines changed", 6]);
+  assert.deepEqual(says("Look.", "", "Dig.", "Water.", "Rake."), ["1 of 5 lines changed", 3]);
 });

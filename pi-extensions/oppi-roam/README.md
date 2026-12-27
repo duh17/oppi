@@ -685,6 +685,19 @@ self.contribute(Askers, { title: "Recipes", symbol: "book", asked: (request: str
 
 `symbol` is one of the names in Oppi's `extension-surface-icons.ts`. `asked` gets a request's id, the one `raiseAsServer` gave you, and answers at once, from memory. Instead of `true` it may say more: `{ state: "failed", main: "Run again", mainSymbol: "arrow.clockwise" }`, how it stands (`failed`, `waiting` or `done`) and which choice, word for word, is the main button. Name no `main` where a yes is consent.
 
+A question with choices may also give its `parts`. An app that draws cards then shows facts as rows and words that aren't yours in a card of their own, plain, never as Markdown, and folded when they are long. The buttons stand below. Any other app, and Pi Roam's own page, show the question's text:
+
+```ts
+{ parts: {
+  headline: "Change the recipe “Pear cake”?",
+  notes: ["Nothing changes without your yes."],
+  facts: [{ label: "Oven", value: "180 °C", was: "200 °C" }, { label: "Serves", value: "8", same: true }],
+  verbatim: [{ label: "The new steps, written by the agent", lines: ["Peel the pears.", "", "Bake for an hour."] }],
+} }
+```
+
+All four fields have to be there, `notes`, `facts` and `verbatim` also when they are empty. `was` is how it is now, and `same` marks what stays as it is. `from` beside `lines`, a line's number from 1, says where a long text is to begin while it is folded, such as at the first line that changes; the page says so, and unfolds to all of it. The question has to begin with the headline and have each of these words and lines in it, so that no device shows another question than the rest: otherwise its text shows. Give all it says: what `parts` leave out, that page doesn't show.
+
 If an answer makes you start a session, say so with `starts`, or it sends the person's words to a model they never allowed:
 
 ```ts

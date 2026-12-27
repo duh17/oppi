@@ -245,7 +245,7 @@ describe("a proposal's question", () => {
     await agent.propose({ ...proposal("Imitates"), prompt });
     const question = await r.asked("New schedule: “Imitates”?\n");
     const { question: text } = question.input as { question: string };
-    assert.ok(text.endsWith(prompt.split("\n").map((line) => `│ ${line}`).join("\n")));
+    assert.ok(text.endsWith(prompt.split("\n").map((line) => line && `│ ${line}`).join("\n")));
     assert.equal(text.split("\n").filter((line) => line === "Name").length, 0);
     assert.match(text, /written by the agent \(8 lines, to the end\):/);
     await r.answer(question, "No");

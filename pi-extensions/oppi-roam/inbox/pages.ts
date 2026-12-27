@@ -17,6 +17,7 @@ import type { Alerts } from "./alerts.ts";
 import { SessionFailed } from "./failed-request.ts";
 import { markSeen } from "./failures.ts";
 import { headlineOf, isGrant } from "./grants.ts";
+import { partSections, partsOf } from "./parts.ts";
 import { answer, type Asked, askedIn, onPhone, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
@@ -241,13 +242,18 @@ const listPage =
     }
   };
 
-/** The same for an app that draws cards. What a plugin asks for may be a yes to an act: its buttons stand under its whole text. */
+/** The same for an app that draws cards. What a plugin asks for may be a yes to an act: its buttons stand under its whole text, or under the fold that says how much more there is. */
 function answerCards(view: RequestView, asked: Asked | AskInput, source: Source, icons: ChosenIcons, form: boolean): JsonRecord {
   if ("questions" in asked) {
     const head = (at: number, title: string): JsonRecord => (at === 0 ? headOf(view, source, icons, title, undefined) : { kind: "item", id: `q${at}question`, title });
     const { title, role, confirm, id: action } = decline;
     const declines = { kind: "button", id: idOf(view, "decline"), title, as: "quiet", role, undo: true, action, confirm };
     return askCards(asked, head, source, (what) => idOf(view, what), `answer:${idOf(view)}`, form, declines);
+  }
+  const parts = partsOf(asked.question, source.plugin?.parts);
+  if (parts && asked.choices) {
+    const head = { ...headOf(view, source, icons, parts.headline, undefined), subtitle: parts.notes.join("\n") };
+    return { sections: [...partSections(parts, head), { id: "answers", rows: choiceButtons(view, asked.choices, source) }], foot: [] };
   }
   const { title, rest, untitled } = leadOf(view, asked.question);
   const head = { ...headOf(view, source, icons, title, undefined), ...(view.why ? { subtitle: view.why } : {}) };

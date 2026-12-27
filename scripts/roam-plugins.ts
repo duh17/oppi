@@ -174,12 +174,18 @@ async function check(plugin: string, known: string[], log: string): Promise<bool
   const path = `${nodeFor(folder)}${delimiter}${process.env.PATH}`;
   // As dev-roam.ts installs Pi Roam. No lock file: none is tracked, and a gate must leave the checkout clean.
   const args = ["install", "--ignore-scripts", "--no-package-lock", "--no-audit", "--no-fund"];
-  let install = await npm([...args, "--prefer-offline"], folder, path, INSTALL_LIMIT, log);
-  // What the cache knows of a package may be older than the version asked for.
-  if (install.code !== 0 && !install.late) install = await npm([...args, "--prefer-online"], folder, path, INSTALL_LIMIT, log);
-  if (install.late) throw new NotRun(`npm install took more than ${INSTALL_LIMIT} s; log: ${log}`);
-  if (install.code !== 0) throw new NotRun(`npm install failed (exit ${install.code}): ${/^npm error (?!code )(.+)$/m.exec(readFileSync(log, "utf8"))?.[1] ?? "no reason given"}; log: ${log}`);
-  // Tests that put another plugin beside theirs skip themselves when it isn't built. A build needs only server/'s packages.
+  // The plugins beside it too: its tests may import one, and the type check reads that one's own imports. Without
+  // their packages the check itself says what it misses.
+  for (const each of [plugin, ...known.filter((other) => other !== plugin)]) {
+    const at = join(root, "pi-extensions", each);
+    let install = await npm([...args, "--prefer-offline"], at, path, INSTALL_LIMIT, log);
+    // What the cache knows of a package may be older than the version asked for.
+    if (install.code !== 0 && !install.late) install = await npm([...args, "--prefer-online"], at, path, INSTALL_LIMIT, log);
+    if (each !== plugin) continue;
+    if (install.late) throw new NotRun(`npm install took more than ${INSTALL_LIMIT} s; log: ${log}`);
+    if (install.code !== 0) throw new NotRun(`npm install failed (exit ${install.code}): ${/^npm error (?!code )(.+)$/m.exec(readFileSync(log, "utf8"))?.[1] ?? "no reason given"}; log: ${log}`);
+  }
+  // Tests that put another plugin beside theirs skip themselves when it isn't built.
   for (const other of known.filter((each) => each !== plugin)) {
     const built = await npm(["run", "build", "--if-present"], join(root, "pi-extensions", other), path, LIMIT, log);
     if (built.code === 0) continue;

@@ -42,17 +42,15 @@ describe("a new schedule", () => {
     const question = await r.asked("New schedule: “Frost”?\n", ben);
     assert.deepEqual((question.input as any).choices, [YES, "No", "No, and nothing more from this session"]);
     assert.equal(
-      textOf(question),
+      textOf(question).replace(/[\u00A0\u202F]/g, " "),
       `New schedule: “Frost”?
-An agent proposes it. It will run by itself, with your rights. Nothing changes unless you say yes.
+An agent proposes it. It runs with your rights. Nothing runs without your yes.
 
 When
 Every day at 9:30 AM, Berlin time
 
-Next runs (this Pi's time)
-Thu, Dec 17, 12:30 AM
-Fri, Dec 18, 12:30 AM
-Sat, Dec 19, 12:30 AM
+Next runs
+Thu, Dec 17, 12:30 AM · Fri, Dec 18 · Sat, Dec 19 (this Pi's time)
 
 Project
 ${await r.place(project, async (place) => place.info.value.name)}
@@ -160,8 +158,8 @@ describe("a change", () => {
     await agent.propose({ schedule: schedule.thing, name: "Shown better", trigger: daily, prompt: "[shown] Look." });
     const question = await r.asked("Then: Shown better");
     const text = textOf(question);
-    assert.match(text, /\nNext run\nNone, as it stays paused\n\nStays the same\nProject: Orchard \d+\nModel: unpriced\n\nAsked by session\n/);
-    assert.match(text, /^Change the schedule “shown”\?\nAn agent proposes it\. It will run by itself, with your rights\. Nothing changes unless you say yes\.\n\nName\nNow: shown\nThen: Shown better\n\nWhen\nNow: Every hour\nThen: Every day at 9:30\sAM, Berlin time\n\n/);
+    assert.match(text, /\nNext run\nNone, as it stays paused\n\nText\n1 of 1 line changed\n\nStays the same\nProject: Orchard \d+\nModel: unpriced\n\nAsked by session\n/);
+    assert.match(text, /^Change the schedule “shown”\?\nAn agent proposes it\. It runs with your rights\. Nothing changes without your yes\.\n\nName\nNow: shown\nThen: Shown better\n\nWhen\nNow: Every hour\nThen: Every day at 9:30\sAM, Berlin time\n\n/);
     assert.ok(text.endsWith("\nWhat each run is told now (1 line):\n┆ [shown] Go.\n\nWhat each run is told, written by the agent (1 line, to the end):\n│ [shown] Look."), text);
     await r.answer(question, CHANGE);
     await told(agent, /yes/);

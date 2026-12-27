@@ -86,8 +86,8 @@ export function serveProposals(host: FacetHost<PiRoamPrincipal>): void {
           if (!namesPlace(plainly.trigger.timeZone)) throw refuse(`A person can't tell what time it is in ${plainly.trigger.timeZone}. Use a place's zone, such as Europe/Berlin, or UTC.`);
         }
         const project = await sessions.nameOf(place, ctx);
-        const textOf = (proposed: Proposed) => plainText(proposalParts({ session: own.name, project, proposed, was, now }));
-        const { length } = textOf(named === undefined ? plainly : { ...plainly, ...WIDEST });
+        const partsOf = (proposed: Proposed) => proposalParts({ session: own.name, project, proposed, was, now });
+        const { length } = plainText(partsOf(named === undefined ? plainly : { ...plainly, ...WIDEST }));
         if (length > QUESTION_MAX) throw refuse(`A person has to see all of it in one question, and it is ${length - QUESTION_MAX} characters too long${was && plainly.prompt ? ", with the words it has now beside it" : ""}. Make the prompt shorter.`);
         const deciders = await decidersOf({ sessions, things }, place, schedule, ctx);
         if (deciders.length === 0) throw refuse("Nobody there may decide about schedules and start sessions: a run needs both.");
@@ -101,10 +101,10 @@ export function serveProposals(host: FacetHost<PiRoamPrincipal>): void {
         }
         const proposed: Proposed = agent === undefined || sameAgent(agent, was?.definition.agent ?? undefined) ? plainly : { ...plainly, agent: { id: agent.id, name: agent.name, provider: agent.provider }, agentModel: agent.model };
         if (Object.keys(proposed).length === 0) throw refuse(NOTHING);
-        const text = textOf(proposed);
-        const shown = { text, version: was?.definition.version ?? 0, named: was?.name ?? "", status: was?.definition.status ?? "" };
+        const parts = partsOf(proposed);
+        const shown = { text: plainText(parts), version: was?.definition.version ?? 0, named: was?.name ?? "", status: was?.definition.status ?? "" };
         const same = createHash("sha256").update(JSON.stringify([place, schedule ?? "", proposed.name, proposed.trigger, proposed.prompt, shown.version, shown.named, ...(proposed.agent ? [proposed.agent.id, proposed.agent.provider.id, proposed.agentModel] : [])])).digest("base64url");
-        const kept = await store.propose({ proposal: randomUUID() as ProposalId, same, subject, session: session as SessionId, place, schedule: schedule ?? "", proposed, ...shown }, ctx);
+        const kept = await store.propose({ proposal: randomUUID() as ProposalId, same, subject, session: session as SessionId, place, schedule: schedule ?? "", proposed, ...shown, parts }, ctx);
         return answerOf(kept);
       },
     };

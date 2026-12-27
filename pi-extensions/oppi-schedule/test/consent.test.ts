@@ -10,6 +10,7 @@ import { raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { person } from "@earendil-works/pi-roam/v1/testing";
 import type { RequireAllowed } from "../consent.ts";
+import { plainText } from "../proposal-text.ts";
 import { OPPI, paired, setting, skip } from "./paired.ts";
 import { Askers, given, Routes } from "./plugins/phone/server.ts";
 import { eventually, HOUR, MINUTE, roam, ROOT, type Roam, type Schedule } from "./roam.ts";
@@ -361,6 +362,30 @@ it("knows a question the version before asked as ours from the first moment afte
     await r.restart();
     assert.deepEqual(first.map((said: any) => said.state), ["failed"]);
     assert.equal((await r.asked(FAILED("updated"))).request, request);
+  } finally {
+    delete given.askersGiven;
+    await r.close();
+  }
+});
+
+it("gives the parts of a proposal's question, which say what its text says, also after a restart", async () => {
+  const askers: any[] = [];
+  given.askersGiven = (asker) => void askers.push(asker);
+  r = await roam({ plugins: ["phone"] });
+  try {
+    const agent = await r.agent(await r.project());
+    await agent.propose({ name: "Frost", trigger: { type: "every", intervalMs: 3_600_000, timeZone: "UTC" }, prompt: "[frost] Look.\n\nThen tell." });
+    const question = await r.asked("New schedule: “Frost”?");
+    const said = () => eventually("its parts", async () => askers.at(-1)?.asked(question.request)?.parts);
+    for (const again of [false, true]) {
+      if (again) {
+        askers.length = 0;
+        await r.restart();
+      }
+      const parts = await said();
+      assert.equal(plainText(parts), (question.input as { question: string }).question);
+      assert.deepEqual(parts.verbatim, [{ label: "What each run is told, written by the agent", lines: ["[frost] Look.", "", "Then tell."] }]);
+    }
   } finally {
     delete given.askersGiven;
     await r.close();

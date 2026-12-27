@@ -35,6 +35,16 @@ export type Proposed = Static<typeof Proposed>;
 const Shown = { text: str(), version: int(), named: str(), status: str() };
 type Shown = { readonly text: string; readonly version: number; readonly named: string; readonly status: string };
 
+/** One thing a person decides by. `was`: what it is now, where that is something else. `same`: it stays as it is. */
+const Fact = obj({ label: str(), value: str(), was: opt(str()), same: opt(bool()) });
+/** Words that are told to an agent, whole. `from`: the first line that changes, from 1. */
+const Verbatim = obj({ label: str(), lines: arr(str()), from: opt(int()) });
+/** A question in its parts, as the Oppi plugin's Inbox takes them (`askers`). Only names and `verbatim` are words somebody else gave. */
+export const Parts = obj({ headline: str(), notes: arr(str()), facts: arr(Fact), verbatim: arr(Verbatim) });
+export type Parts = Static<typeof Parts>;
+export type Fact = Static<typeof Fact>;
+export type Verbatim = Static<typeof Verbatim>;
+
 const ProposalsV1 = schedulePlugin.table("proposals", {
   version: 1,
   columns: {
@@ -65,6 +75,9 @@ const ProposalsV1 = schedulePlugin.table("proposals", {
 });
 /** Version 2: a proposal may name an agent. */
 const Proposals = evolveTable(ProposalsV1, (t) => t.json("proposed", json(Proposed, { version: 2, migrate: (old) => old as Proposed })));
+
+/** The parts of the text of each that is asked about; a table of its own, so that a version from before it still reads the others. */
+const Asked = schedulePlugin.table("asked", { version: 1, columns: { proposal: ProposalId, parts: json(Parts, { version: 1 }) }, key: ["proposal"] });
 
 const Alarms = schedulePlugin.table("alarms", {
   version: 1,
@@ -116,14 +129,16 @@ export const askMembers = {
   /** Changes with everything still to be asked, done or told. */
   asks: str(),
   /** Keeps a proposal to be asked about, or answers the same one, or one about the same that a person said no to, of the last week. */
-  propose: method(obj({ proposal: ProposalId, same: str(), subject: str(), session: SessionId, place: WorkspaceId, schedule: str(), proposed: Proposed, ...Shown }), Kept),
+  propose: method(obj({ proposal: ProposalId, same: str(), subject: str(), session: SessionId, place: WorkspaceId, schedule: str(), proposed: Proposed, ...Shown, parts: Parts }), Kept),
   /** What stands in the way of any new proposal about `subject`: a person's no of the last week, answered as it was, or else refused as `propose` does; null: nothing. */
   standing: method(obj({ subject: str(), session: SessionId, place: WorkspaceId }), union([Kept, nul()])),
   proposal: method(obj({ proposal: ProposalId }), union([Kept, nul()])),
+  /** The parts of its question; null: a version from before them asked. */
+  partsOf: method(obj({ proposal: ProposalId }), union([Parts, nul()])),
   /** Those whose agent doesn't know the answer yet. */
   untold: method(obj({}), arr(ProposalId)),
   /** Asks anew, with other words. */
-  askAnew: method(obj({ proposal: ProposalId, ...Shown })),
+  askAnew: method(obj({ proposal: ProposalId, ...Shown, parts: Parts })),
   settle: method(obj({ proposal: ProposalId, answer: oneOf("yes", "no", "never", "undone"), words: str() })),
   told: method(obj({ proposal: ProposalId })),
   alarms: method(obj({}), arr(Alarm)),
@@ -146,6 +161,7 @@ const keptOf = ({ same: _same, subject: _subject, at: _at, ...row }: ProposalRow
 /** The tables' methods, and what the schedules' own writes do to them in the same transaction. */
 export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
   const proposals = self.table(Proposals);
+  const shownParts = self.table(Asked);
   const alarms = self.table(Alarms);
   const requests = self.table(Requests);
   const allowed = self.table(Allowed);
@@ -196,7 +212,7 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
     },
     methods: {
       asks: self.derive([untold, open], ([asked, alarmed]) => JSON.stringify([asked.map(({ proposal, state, round }) => [proposal, state, round]), alarmed.map(({ run }) => run)])),
-      propose: ({ proposal, same, subject, session, ...asked }: { proposal: ProposalId; same: string; subject: string; session: SessionId; place: WorkspaceId; schedule: string; proposed: Proposed } & Shown, ctx: Parameters<typeof self.tx>[1]) =>
+      propose: ({ proposal, same, subject, session, parts, ...asked }: { proposal: ProposalId; same: string; subject: string; session: SessionId; place: WorkspaceId; schedule: string; proposed: Proposed; parts: Parts } & Shown, ctx: Parameters<typeof self.tx>[1]) =>
         self.tx(async (tx) => {
           const at = now() as EpochMs;
           tx.deleteWhere(proposals, (row) => and(eq(row.state, "told"), ne(row.answer, "never"), lt(row.at, (at - WEEK_MS) as EpochMs)));
@@ -206,6 +222,7 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
           if (stands !== undefined) return keptOf(stands);
           const row: ProposalRow = { proposal, same, subject, session, ...asked, fresh: asked.schedule === NONE, round: 0, state: "asking", answer: "", words: "", at };
           tx.put(proposals, row);
+          tx.put(shownParts, { proposal, parts });
           return keptOf(row);
         }, ctx),
       standing: (asked: { subject: string; session: SessionId; place: WorkspaceId }, ctx: Parameters<typeof self.tx>[1]) =>
@@ -218,21 +235,30 @@ export function serveAsks(self: StoreSelf<PiRoamPrincipal>, now: Now) {
           const row = await tx.get(proposals, { proposal });
           return row === undefined ? null : keptOf(row);
         }, ctx),
+      partsOf: ({ proposal }: { proposal: ProposalId }, ctx: Parameters<typeof self.tx>[1]) => self.tx(async (tx) => (await tx.get(shownParts, { proposal }))?.parts ?? null, ctx),
       untold: (_args: object, ctx: Parameters<typeof self.tx>[1]) =>
         self.tx(async (tx) => {
           const found: ProposalId[] = [];
           for await (const { proposal } of tx.rows(proposals, query(Proposals).where((row) => inArray(row.state, ["asking", "taken", "settled"])))) found.push(proposal);
           return found;
         }, ctx),
-      askAnew: ({ proposal, ...shown }: { proposal: ProposalId } & Shown, ctx: Parameters<typeof self.tx>[1]) =>
+      askAnew: ({ proposal, parts, ...shown }: { proposal: ProposalId; parts: Parts } & Shown, ctx: Parameters<typeof self.tx>[1]) =>
         self.tx(async (tx) => {
           const row = await tx.get(proposals, { proposal });
-          if (row?.state === "asking") tx.update(proposals, { proposal }, { ...shown, round: row.round + 1 });
+          if (row?.state !== "asking") return null;
+          tx.update(proposals, { proposal }, { ...shown, round: row.round + 1 });
+          tx.put(shownParts, { proposal, parts });
           return null;
         }, ctx),
       settle: ({ proposal, answer, words }: { proposal: ProposalId; answer: "yes" | "no" | "never" | "undone"; words: string }, ctx: Parameters<typeof self.tx>[1]) =>
         update(proposal, answer === "yes" ? "taken" : "asking", { state: "settled", answer, words, ...(answer === "no" || answer === "never" ? { at: now() as EpochMs } : {}) }, ctx),
-      told: ({ proposal }: { proposal: ProposalId }, ctx: Parameters<typeof self.tx>[1]) => update(proposal, "settled", { state: "told" }, ctx),
+      told: ({ proposal }: { proposal: ProposalId }, ctx: Parameters<typeof self.tx>[1]) =>
+        self.tx(async (tx) => {
+          if ((await tx.get(proposals, { proposal }))?.state !== "settled") return null;
+          tx.update(proposals, { proposal }, { state: "told" });
+          tx.delete(shownParts, { proposal });
+          return null;
+        }, ctx),
       alarms: (_args: object, ctx: Parameters<typeof self.tx>[1]) =>
         self.tx(async (tx) => {
           const found: Alarm[] = [];

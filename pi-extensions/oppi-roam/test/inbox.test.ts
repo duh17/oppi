@@ -254,6 +254,44 @@ it("names the plugin that asks by its own word, and shows the whole of what may 
   await pi.as(ann, (ctx) => answer(request, undefined, "decline", ctx));
 });
 
+it("shows a plugin's question in the parts it gives: facts as rows, and an agent's words plain in a card of their own, folded", async () => {
+  const lines = ["**Look** at each bed.", "  ", "Stays the same", ...Array.from({ length: 21 }, (_, at) => `${at + 1}. Bed ${at + 1}`)];
+  const parts = {
+    headline: "Change “Night watch”?", notes: ["Nothing changes without your yes."],
+    facts: [{ label: "When", value: "Every day", was: "Every hour" }, { label: "Project", value: "Shop", same: true }], verbatim: [{ label: "What it is told", lines }],
+  };
+  const text = ["Change “Night watch”?", ...parts.notes, "When: Every hour, then Every day", "Project: Shop", "What it is told", ...lines.map((line) => line.trim())].join("\n");
+  const told = ((globalThis as { asksOfPlants?: Map<string, unknown> }).asksOfPlants ??= new Map());
+  const pageOf = async (given: unknown) => {
+    const request = await byPlugin(text, ["Yes", "No", "Never"]);
+    told.set(request, { parts: given });
+    const section = (page: { sections?: Section[] }) => page.sections?.find(({ id }) => id === request);
+    const open = section(await (await cards()).until(section))!.rows[1]!.push!;
+    const page = await (await cards(open)).until(({ sections }) => sections?.length);
+    const old = await (await pi.phone(ann)).watch("oppi.inbox", open).until(({ sections }) => sections?.length);
+    await pi.as(ann, (ctx) => answer(request, undefined, "decline", ctx));
+    return { page, old: old.sections[0].rows[0].text };
+  };
+  const { page, old } = await pageOf(parts);
+  assert.equal(old, text);
+  const [head, facts, same, words, answers, ...more] = page.sections as any[];
+  assert.deepEqual([head.rows[0].title, head.rows[0].subtitle, more], [parts.headline, parts.notes[0], []]);
+  assert.deepEqual(facts.rows.map(({ label, value }: any) => [label, value]), [["When", "Every day"], ["Until now", "Every hour"]]);
+  assert.deepEqual([same.header, same.rows[0].text], ["Stays the same", "Project: Shop"]);
+  assert.deepEqual([words.header, words.card, words.more], ["What it is told", true, { after: 1, title: "Show all 24 lines" }]);
+  // Never Markdown, and all of it.
+  assert.deepEqual(words.rows.map(({ kind }: any) => kind), ["text", "text"]);
+  assert.equal(words.rows.map(({ text }: any) => text).join("\n"), lines.join("\n"));
+  // Consent never floats.
+  assert.deepEqual([answers.rows.map(({ kind, title }: any) => [kind, title]), page.foot], [[["button", "Yes"], ["button", "No"], ["button", "Never"]], []]);
+  // A change behind the fold is in sight, and unfolding shows all of it in its order.
+  const [from, all] = (await pageOf({ ...parts, verbatim: [{ label: "What it is told", lines, from: 20 }] })).page.sections.slice(3) as any[];
+  assert.deepEqual([from.header, from.rows[0].text, from.more], ["What it is told, from line 20", lines.slice(19).join("\n"), undefined]);
+  assert.deepEqual([all.rows.map(({ text }: any) => text), all.more], [[lines.join("\n")], { after: 0, title: "Show all 24 lines" }]);
+  // Parts that aren't this question's, or are none: its text, as ever.
+  for (const wrong of [{ ...parts, facts: [{ label: "When", value: "Never" }] }, { headline: 1 }]) assert.equal((await pageOf(wrong)).page.sections[0].rows[1].text, text.slice(text.indexOf("\n") + 1));
+});
+
 it("shows an app that draws cards a failed session with its error, its chat and Seen, which takes it away", async () => {
   const session = await working("Fix login", "Done.");
   const input = { session: "“Fix login”", error: "Its model isn't available" };

@@ -11,7 +11,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { People, raiseAsServer, RequestOutcomeOf, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { agentsOf } from "./agents.ts";
-import { type Alarm, type KeptProposal, type Ours, WEEK_MS } from "./asks-store.ts";
+import { type Alarm, type KeptProposal, type Ours, type Parts, WEEK_MS } from "./asks-store.ts";
 import { Book } from "./book.ts";
 import { Clock } from "./clock.ts";
 import { modelsToCheck } from "./consent.ts";
@@ -35,7 +35,7 @@ export const NEVER = "No, and nothing more from this session";
 export const AGAIN = "Run again";
 export const LEAVE = "Leave it";
 
-type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number; readonly about?: Pick<Ours, "about" | "run"> };
+type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number; readonly about?: Pick<Ours, "about" | "run">; readonly parts?: Parts | null };
 /** How a question ended; "nobody": there was nobody to ask, "gone": its place went. */
 type End = RequestOutcome | "nobody" | "gone";
 
@@ -46,7 +46,7 @@ type End = RequestOutcome | "nobody" | "gone";
 type AskerOf = {
   readonly title: string;
   readonly symbol: string;
-  readonly asked: (request: string) => { readonly state?: "failed"; readonly main?: string; readonly mainSymbol?: string } | boolean;
+  readonly asked: (request: string) => { readonly state?: "failed"; readonly main?: string; readonly mainSymbol?: string; readonly parts?: Parts } | boolean;
   readonly starts: (request: string, answer: string, ctx: Ctx) => Promise<{ readonly place: string; readonly model: { readonly provider: string; readonly model: string } } | undefined>;
 };
 const PhoneAskers = plugin("oppi.mobile").registry<AskerOf, unknown>("askers", { version: 1 });
@@ -72,12 +72,12 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
     const nameOf = async (person: PersonId, ctx: Ctx) => (await people.named({ person }, ctx))?.name ?? "Somebody";
 
     /** The requests we raised, as the store has them: `asked` answers from here. */
-    const ours = new Map<string, Ours>();
-    const raise = async ({ key, workspace, to, text, why, choices, lasts, about = { about: "other", run: "" } }: Asked, ctx: Ctx) => {
+    const ours = new Map<string, Ours & { readonly parts?: Parts }>();
+    const raise = async ({ key, workspace, to, text, why, choices, lasts, about = { about: "other", run: "" }, parts }: Asked, ctx: Ctx) => {
       const raised = await raiseAsServer(things, Question, { workspace, input: { question: text, choices }, why, by: BY, key, to: [...to], ...(lasts ? { lasts } : {}) }, ctx);
       const one = { request: raised.request, ...about };
       // At once: a phone that has its Inbox open reads the new request now.
-      ours.set(one.request, one);
+      ours.set(one.request, { ...one, ...(parts ? { parts } : {}) });
       await store.raised(one, ctx);
       return raised;
     };
@@ -116,11 +116,12 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
         if (at.workspace !== place) return no("Not done: the schedule was moved to another project meanwhile.");
         was = { name: (await things.nameOf({ thing: schedule as ThingId }, ctx)) ?? at.name, definition: kept.definition };
       }
-      const text = plainText(proposalParts({
+      const parts = proposalParts({
         session: (await sessions.facts(session, ctx)) ? await sessions.nameOf(session, ctx) : undefined, project: await sessions.nameOf(place, ctx), proposed, was, again, now: clock.value(),
-      }));
+      });
+      const text = plainText(parts);
       if (text.length > QUESTION_MAX) return no(`Not done. ${again} It no longer fits one question.`);
-      await store.askAnew({ proposal, text, version: was?.definition.version ?? 0, named: was?.name ?? "", status: was?.definition.status ?? "" }, ctx);
+      await store.askAnew({ proposal, text, parts, version: was?.definition.version ?? 0, named: was?.name ?? "", status: was?.definition.status ?? "" }, ctx);
     };
 
     /** Does what `person` said yes to, as them; each step may be repeated after a stop. */
@@ -213,7 +214,7 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
       const yes = YES[fresh ? "fresh" : "change"];
       const once = proposed.trigger?.type === "at" ? proposed.trigger.at - clock.value() : WEEK_MS;
       const end = await ask({
-        key: `${proposal}:${round}`, workspace: place, to: await decidersOf(roam, place, fresh ? undefined : (schedule as ThingId), ctx), text, why: "From Schedules",
+        key: `${proposal}:${round}`, workspace: place, to: await decidersOf(roam, place, fresh ? undefined : (schedule as ThingId), ctx), text, parts: await store.partsOf({ proposal }, ctx), why: "From Schedules",
         choices: [yes, NO, NEVER], lasts: Math.max(1, Math.min(WEEK_MS, once)),
       }, ctx);
       const no = (words: string, answer: "no" | "never" | "undone" = "no") => store.settle({ proposal, answer, words }, ctx);
@@ -312,9 +313,9 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
       title: "Schedules",
       symbol: "calendar",
       asked: (request) => {
-        const about = ours.get(request)?.about;
+        const { about, parts } = ours.get(request) ?? {};
         // One that was skipped didn't fail. A yes to a proposal is consent: no choice of it leads.
-        return about === "failed" || about === "skipped" ? { ...(about === "failed" ? { state: about } : {}), main: AGAIN, mainSymbol: "arrow.clockwise" } : about !== undefined;
+        return about === "failed" || about === "skipped" ? { ...(about === "failed" ? { state: about } : {}), main: AGAIN, mainSymbol: "arrow.clockwise" } : parts ? { parts } : about !== undefined;
       },
       starts: async (request, answer, ctx) => {
         const about = ours.get(request);

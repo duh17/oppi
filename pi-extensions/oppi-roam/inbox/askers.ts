@@ -14,6 +14,8 @@ export type AskedAs = {
   readonly main?: string;
   /** Its symbol, of the names in Oppi's `extension-surface-icons.ts`. */
   readonly mainSymbol?: string;
+  /** The question in its parts (`parts.ts`), for a page that draws them; unchecked. */
+  readonly parts?: unknown;
 };
 /** A new session an answer would start, and the model it would send to. */
 export type Start = { readonly place: string; readonly model: Pick<ModelChoice, "provider" | "model"> };
@@ -72,12 +74,13 @@ export function composeAskers(table: RegistryTable<Asker>, { report }: ComposeCo
       }
       // No promise either: what is told later says nothing now.
       if (said !== true && !isPlain(said)) continue;
-      const { state, main, mainSymbol } = said as Partial<Record<keyof AskedAs, unknown>>;
+      const { state, main, mainSymbol, parts } = said as Partial<Record<keyof AskedAs, unknown>>;
       return {
         title,
         symbol,
         ...(STATES.includes(state) ? { state: state as AskedState } : {}),
         ...(isText(main) ? { main, ...(isSymbol(mainSymbol) ? { mainSymbol } : {}) } : {}),
+        ...(parts === undefined ? {} : { parts }),
       };
     }
     return undefined;

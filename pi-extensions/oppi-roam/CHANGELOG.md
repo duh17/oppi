@@ -27,4 +27,5 @@ The first release on npm.
 - A thing without a native view can open as its own Pi Roam page in the app's look, with the app's menu and main button. Only with `"pages": true`, and in an app that draws it.
 - A thing you send to a chat from the app goes to the agent as a mention in Pi Roam does: a board with its picture and items. In the chat it is a card that leads back to it.
 - Other plugins can show their things in the app and give their messages a name, offer something behind the app's "+", add to a thing's page there, and say what is left of your model limits.
+- A plugin can give the parts of its question: the Inbox then shows facts as rows, what stays the same quietly, and an agent's words folded in a card of their own.
 - Other plugins can add pages of their own to the app: in the menu of each chat, as a pill there, in the sidebar, on a project's page and in the settings.
