@@ -1,0 +1,1 @@
+- **Server:** update the WebSocket library to 8.23.4, which fixes two ways a remote peer could slow the server down until it stops answering.
