@@ -33,6 +33,13 @@ struct SessionModelUsageSnapshot: Equatable, Sendable, Identifiable {
     let cost: Double
 
     var id: String { provider.map { "\($0)/\(model)" } ?? model }
+
+    /// Each model once, with all of its use, the most used first.
+    static func summed(_ usage: [Self]) -> [Self] {
+        Dictionary(usage.map { ($0.id, $0) }, uniquingKeysWith: { one, other in
+            Self(provider: one.provider, model: one.model, tokens: one.tokens + other.tokens, cost: one.cost + other.cost)
+        }).values.sorted { ($1.tokens, $0.id) < ($0.tokens, $1.id) }
+    }
 }
 
 struct ContextFileTokenSnapshot: Equatable, Sendable {

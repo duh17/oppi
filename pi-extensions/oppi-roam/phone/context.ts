@@ -67,16 +67,21 @@ function totals(ledger: Ledger | undefined) {
   return { tokens, cost };
 }
 
-/** What the conversation used so far, from its ledger (`pi.usage`), its models named by `nameOf`. */
+/**
+ * What the conversation used so far, from its ledger (`pi.usage`), its models named by `nameOf`. Each name once, with
+ * all of its use: Roam files an answer under the kind of its provider ("anthropic") and one that failed before it began
+ * under the account's id, which `nameOf` may give that same name. App 1.3.0 crashes on a model listed twice.
+ */
 export function spent({ docs }: Pick<View, "docs">, nameOf: (provider: string) => string) {
   const ledger = docs["pi.usage"] as Ledger | undefined;
-  const modelBreakdown = Object.entries(ledger?.models ?? {})
-    .map(([key, usage]) => {
-      const at = key.indexOf("/");
-      return { provider: nameOf(key.slice(0, at)), model: key.slice(at + 1), tokens: usage.totalTokens, cost: usage.cost.total };
-    })
-    .sort((one, other) => other.tokens - one.tokens);
-  return { ...totals(ledger), modelBreakdown };
+  const models = new Map<string, { provider: string; model: string; tokens: number; cost: number }>();
+  for (const [key, usage] of Object.entries(ledger?.models ?? {})) {
+    const at = key.indexOf("/");
+    const [provider, model] = [nameOf(key.slice(0, at)), key.slice(at + 1)];
+    const { tokens, cost } = models.get(`${provider}/${model}`) ?? { tokens: 0, cost: 0 };
+    models.set(`${provider}/${model}`, { provider, model, tokens: tokens + usage.totalTokens, cost: cost + usage.cost.total });
+  }
+  return { ...totals(ledger), modelBreakdown: [...models.values()].sort((one, other) => other.tokens - one.tokens) };
 }
 
 /**

@@ -103,6 +103,16 @@ it("what a session used counts its models, by the app's names, and its tools", (
   const { tokens, cost, modelBreakdown } = spent({ docs: { "pi.usage": ledger } }, (thing) => `name-of-${thing}`);
   assert.deepEqual([tokens.input, tokens.total, cost], [111, 156, 1.75]);
   assert.deepEqual(modelBreakdown.map(({ provider, model }) => [provider, model]), [["name-of-t2", "org/big"], ["name-of-t1", "small"]]);
+
+  // Roam files an answer under its provider's kind, "orchard", and a failed one under the account, "t3".
+  const failed = { models: { "orchard/big": usage(10, 0.5), "t3/big": usage(100, 1), "t4/big": usage(50, 2) } };
+  const names: Record<string, string> = { t3: "orchard", t4: "orchard-2" };
+  const { modelBreakdown: once } = spent({ docs: { "pi.usage": failed } }, (thing) => names[thing] ?? thing);
+  const total = (each: string) => (failed.models as Record<string, ReturnType<typeof usage>>)[each]!.totalTokens;
+  assert.deepEqual(once, [
+    { provider: "orchard", model: "big", tokens: total("orchard/big") + total("t3/big"), cost: 1.5 },
+    { provider: "orchard-2", model: "big", tokens: total("t4/big"), cost: 2 },
+  ]);
 });
 
 /** A socket of the app: what it was sent, and what it says. */

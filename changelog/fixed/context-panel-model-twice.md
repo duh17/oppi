@@ -1,0 +1,1 @@
+- **Client:** The Context panel no longer crashes the app in a chat whose server lists a model twice, as Pi Roam did after an answer failed. It shows each model once, with all of its use.

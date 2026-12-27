@@ -713,6 +713,99 @@ struct ContextInspectorReloadTests {
         try await tap("Reload", on: try #require(await question(in: mounted)))
     }
 
+    private static func stats(
+        models: [SessionModelUsageSnapshot] = [],
+        files: [String] = [],
+        tools: [ContextToolSnapshot] = [],
+        sections: [ContextPromptSectionSnapshot] = [],
+        skills: [String] = [],
+        extensions: [String] = []
+    ) -> SessionStatsSnapshot {
+        func resources(_ names: [String]) -> [SessionResourceSnapshot] {
+            names.map { SessionResourceSnapshot(name: $0, description: nil, path: "") }
+        }
+        return SessionStatsSnapshot(
+            tokens: SessionTokenStats(input: 10, output: 1, cacheRead: 0, cacheWrite: 0, total: 11),
+            cost: 1, cacheWaste: nil, modelBreakdown: models,
+            contextComposition: SessionContextCompositionSnapshot(
+                piSystemPromptChars: 400, piSystemPromptTokens: 100, agentsChars: 0, agentsTokens: 0,
+                agentsFiles: files.map { ContextFileTokenSnapshot(path: $0, chars: 4, tokens: 1) },
+                skillsListingChars: 0, skillsListingTokens: 0, tools: tools, promptSections: sections
+            ),
+            loadedResources: SessionLoadedResourcesSnapshot(skills: resources(skills), extensions: resources(extensions))
+        )
+    }
+
+    /// What every section holds, collapsed rows included.
+    private func listed(in mounted: Mounted) -> [Panel.Item] {
+        Panel.Section.allCases.flatMap { mounted.rows?.snapshot(for: $0).items ?? [] }
+    }
+
+    private func shows(_ item: Panel.Item, in mounted: Mounted) async -> Bool {
+        await waitForMainActorCondition(timeout: .seconds(3)) { self.listed(in: mounted).contains(item) }
+    }
+
+    /// Pi Roam keeps a chat's failed answers apart from its others, and an older plugin gives both one name.
+    @Test func aModelListedTwiceIsOneRowWithTheUseOfBoth() async throws {
+        func use(_ provider: String, _ tokens: Int, _ cost: Double) -> SessionModelUsageSnapshot {
+            SessionModelUsageSnapshot(provider: provider, model: "gardener", tokens: tokens, cost: cost)
+        }
+        let recorder = Recorder()
+        recorder.stats = Self.stats(models: [use("orchard", 40_000, 2), use("orchard-2", 20_000, 1), use("orchard", 10_000, 0.5)])
+        let mounted = mount(row: LiveRow(), recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await shows(.modelUsage("orchard/gardener"), in: mounted))
+        #expect(mounted.rows?.snapshot(for: .usage).items.suffix(2) == [.modelUsage("orchard/gardener"), .modelUsage("orchard-2/gardener")])
+        try mounted.open(.usage)
+        let texts = try mounted.texts(of: .modelUsage("orchard/gardener"))
+        #expect(texts.contains("orchard · 50k tokens"), "\(texts)")
+        #expect(texts.contains(SessionFormatting.costString(2.5)), "\(texts)")
+    }
+
+    /// Whatever a server repeats, in one section or in several, stands in the panel once.
+    @Test func nothingARepeatingServerSendsStandsTwice() async throws {
+        func tool(_ source: String, _ path: String?) -> ContextToolSnapshot {
+            ContextToolSnapshot(name: "prune", tokens: 1, inContext: true, sourceKind: .piExtension, sourceName: source, sourcePath: path)
+        }
+        func section(_ kind: ContextPromptSectionSnapshot.SourceKind, _ name: String = "") -> ContextPromptSectionSnapshot {
+            ContextPromptSectionSnapshot(key: "rules", chars: 4, sourceKind: kind, sourceName: name)
+        }
+        let recorder = Recorder()
+        recorder.stats = Self.stats(
+            files: ["/w/AGENTS.md", "/w/AGENTS.md"],
+            // Two sources whose groups have one id.
+            tools: [tool("shears", nil), tool("shears", nil), tool("ladder", "shears")],
+            sections: [section(.plugin, "shears"), section(.skills), section(.pi)],
+            skills: ["graft", "graft"], extensions: ["shears", "shears"]
+        )
+        let mounted = mount(row: LiveRow(), recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await shows(.skill("graft"), in: mounted))
+        let all = listed(in: mounted)
+        #expect(Set(all).count == all.count)
+        #expect(all.contains(.promptSection("rules")) && all.contains(.extensionResource("shears")))
+    }
+
+    /// A reload can give a part of the prompt another source, and with it another section of the panel.
+    @Test func aPartMovesToAnotherSectionWithAReload() async throws {
+        func sections(_ kind: ContextPromptSectionSnapshot.SourceKind) -> SessionStatsSnapshot {
+            Self.stats(sections: [ContextPromptSectionSnapshot(key: "rules", chars: 4, sourceKind: kind, sourceName: "")])
+        }
+        let recorder = Recorder()
+        recorder.stats = sections(.skills)
+        let mounted = mount(row: LiveRow(), recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await shows(.promptSection("rules"), in: mounted))
+        try mounted.open(.skills)
+        try mounted.open(.basePrompt)
+        recorder.stats = sections(.pi)
+        try await reloadFromBarButton(mounted)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            mounted.rows?.snapshot(for: .basePrompt).items.contains(.promptSection("rules")) == true
+        })
+        #expect(mounted.rows?.snapshot(for: .skills).items.contains(.promptSection("rules")) == false)
+    }
+
     @Test func theBarButtonReloadsTheSessionThenTheStats() async throws {
         let animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)

@@ -333,6 +333,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         var extensions: [SessionResourceSnapshot]
         var tools: [ContextToolSnapshot]
         var usageStats: SessionStatsSnapshot?
+        /// What each model used, once each: a server can list one twice.
+        var modelUsage: [SessionModelUsageSnapshot] = []
         /// The session runs on the host, so the paths it reports are host paths. A sandbox
         /// (or a workspace not loaded yet) reports guest paths, and a host read of one would
         /// follow links the guest planted, so nothing here opens on the host then.
@@ -347,7 +349,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         )
 
         var groupsByID: [String: ContextToolGroup] {
-            Dictionary(uniqueKeysWithValues: (toolGroups + mcpGroups).map { ($0.id, $0) })
+            Dictionary((toolGroups + mcpGroups).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
     }
 
@@ -399,6 +401,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             extensions: extensions,
             tools: tools,
             usageStats: stats ?? session.map(SessionStatsSnapshot.fallback(from:)),
+            modelUsage: SessionModelUsageSnapshot.summed(stats?.modelBreakdown ?? []),
             isHostSession: lastWorkspace?.runtime == .host,
             skillCwd: lastWorkspace?.runtime == .host ? lastWorkspace?.hostMount : nil
         )
@@ -445,22 +448,29 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     private func applySnapshot() {
         guard dataSource != nil else { return }
+        // The list traps on an item it has twice. What to show comes from a server and its plugins, so everything
+        // passes here: the first of any repeat stays, in whichever section.
+        var placed = Set<Item>()
+        func once(_ items: [Item]) -> [Item] {
+            items.filter { placed.insert($0).inserted }
+        }
         for section in Section.allCases {
             var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
             switch section {
             case .context:
-                snapshot.append(contextItems())
+                snapshot.append(once(contextItems()))
             case .wholePrompt:
                 if !model.prompt.wholePrompt.isEmpty {
-                    snapshot.append(promptReadError?.section == .wholePrompt ? [.promptReadStatus, .wholePrompt] : [.wholePrompt])
+                    snapshot.append(once(promptReadError?.section == .wholePrompt ? [.promptReadStatus, .wholePrompt] : [.wholePrompt]))
                 }
             default:
                 let header = Item.header(section)
                 snapshot.append([header])
-                let children = childItems(for: section)
+                let children = childItems(for: section).filter { !once([$0.item]).isEmpty }
                 snapshot.append(children.map(\.item), to: header)
-                for child in children where !child.grandchildren.isEmpty {
-                    snapshot.append(child.grandchildren, to: child.item)
+                for child in children {
+                    let grandchildren = once(child.grandchildren)
+                    if !grandchildren.isEmpty { snapshot.append(grandchildren, to: child.item) }
                 }
                 let openable = Set(snapshot.items)
                 snapshot.expand(Self.expanded.filter { openable.contains($0) }.map { $0 })
@@ -539,17 +549,13 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         if promptReadError?.section == section {
             children.insert((.promptReadStatus, []), at: 0)
         }
-        // A diffable snapshot traps on a repeated item; keep the first of any repeat.
-        var seen = Set<Item>()
-        return children.filter { seen.insert($0.item).inserted }
+        return children
     }
 
     private func groupItems(_ groups: [ContextToolGroup]) -> [(item: Item, grandchildren: [Item])] {
         groups.map { group in
-            var seen = Set<String>()
-            let tools = group.tools.filter { seen.insert($0.name).inserted }
             let guidance = (model.prompt.toolGroups[group.id] ?? []).map { Item.promptSection($0.key) }
-            return (.toolGroup(group.id), guidance + tools.map { Item.tool(group: group.id, name: $0.name) })
+            return (.toolGroup(group.id), guidance + group.tools.map { Item.tool(group: group.id, name: $0.name) })
         }
     }
 
@@ -559,8 +565,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         if let waste = stats.cacheWaste, waste.missedTokens > 0 {
             items.append(.usage(.cacheWaste))
         }
-        if stats.modelBreakdown.count > 1 {
-            items += stats.modelBreakdown.map { .modelUsage($0.id) }
+        if model.modelUsage.count > 1 {
+            items += model.modelUsage.map { .modelUsage($0.id) }
         }
         return items
     }
@@ -750,7 +756,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             guard let stats = model.usageStats else { return }
             usageRow(cell, metric: metric, stats: stats)
         case .modelUsage(let id):
-            guard let usage = model.usageStats?.modelBreakdown.first(where: { $0.id == id }) else { return }
+            guard let usage = model.modelUsage.first(where: { $0.id == id }) else { return }
             var content = UIListContentConfiguration.subtitleCell()
             content.text = usage.model
             let tokens = "\(SessionFormatting.tokenCount(usage.tokens)) tokens"
