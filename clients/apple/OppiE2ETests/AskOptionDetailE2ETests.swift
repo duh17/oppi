@@ -248,7 +248,12 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "ask-previews-mockup-from-\(route)-\(device)")
 
         // Closed, it gives back the option it was opened from.
-        tap(app.navigationBars.buttons["Close"].firstMatch, named: "close mockup", timeout: 5)
+        // The option's page under it has a way out by the same name, out of reach.
+        let leave = try XCTUnwrap(
+            app.buttons.matching(identifier: "fullScreen.code.close").allElementsBoundByIndex.last(where: \.isHittable),
+            "The mockup has no way out (\(route))"
+        )
+        tap(leave, named: "close mockup", timeout: 5)
         let choose = app.buttons["ask.detail.choose"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10) && choose.isHittable, "The option's page did not come back (\(route))")
         tap(app.buttons["fullScreen.code.close"].firstMatch, named: "close option", timeout: 5)
