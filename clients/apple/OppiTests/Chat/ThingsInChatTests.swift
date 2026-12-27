@@ -671,6 +671,19 @@ struct ThingsInChatTests {
         #expect(await eventually { Self.labels(in: gone) == ["Route", "Board"] })
     }
 
+    /// At launch a chat shows before its server can be asked for files.
+    @Test func aPictureDrawnAsItsWordsLoadsOnceTheServerCanBeAsked() async throws {
+        let rig = try await ChatRig()
+        defer { rig.close() }
+        let client = rig.connection.apiClient
+        rig.connection.setAPIClientForTesting(nil)
+        rig.connect()
+        rig.commit(Wire.assistant(1501, [["type": "text", "text": "Here it is.\n\n![The garden](garden.png)"]]))
+        #expect(await eventually { Self.words(in: rig.chat.view).contains { $0.contains("[The garden]") } })
+        rig.connection.setAPIClientForTesting(client)
+        #expect(await eventually { !Self.views(NativeMarkdownImageView.self, in: rig.chat.view).isEmpty })
+    }
+
     private static func message(_ id: Int, text: String, things: [JSONValue]) -> ConversationEntryView {
         ConversationEntryView(id: id, kind: "pi.user", model: [.object([
             "role": .string("user"), "timestamp": .number(0),

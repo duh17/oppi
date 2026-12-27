@@ -306,6 +306,7 @@ extension ChatViewController {
         )
         configuration.emptyChat = emptyChatHost
         configuration.usagePlan = usagePlan
+        configuration.canReadFiles = connection.apiClient != nil
         configuration.mcpApps = connection.sessionContent.mcpAppAccess(
             connection.serverCapabilities?.mcpApps, serverID: resolvedServerId, sessionID: sessionId
         )
@@ -333,6 +334,7 @@ extension ChatViewController {
             routeScope: focusedRouteScope,
             model: session?.model,
             usagePlan: usagePlan,
+            canReadFiles: connection.apiClient != nil,
             topOverlap: timelineTopOverlap,
             bottomOverlap: footerHeight,
             quietMode: chatDisplayStyle.foldsWork,
@@ -363,6 +365,8 @@ struct ChatTimelineChromeKey: Equatable {
     let model: String?
     /// The plan paying for the session's model, once the server's plans are read.
     let usagePlan: ProviderSignInPresentation?
+    /// There is a server to read the rows' files from; a launch shows the chat first.
+    let canReadFiles: Bool
     let topOverlap: CGFloat
     let bottomOverlap: CGFloat
     let quietMode: Bool

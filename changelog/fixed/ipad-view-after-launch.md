@@ -1,0 +1,1 @@
+- **Client:** On an iPad, a plugin's view that was open beside a chat comes back when you start Oppi again. It said “This Panel Isn’t Available”.

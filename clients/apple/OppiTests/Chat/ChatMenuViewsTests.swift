@@ -65,6 +65,35 @@ struct ChatMenuViewsTests {
         #expect(rig.root.navigation.panes.pendingEntry(for: rig.sessionId) == 41)
     }
 
+    /// On an iPad a view opens beside the chat. One that stood there when the app was left comes back once the server
+    /// has said what views it has, which a launch learns after it shows the chat.
+    @Test func aViewBesideTheChatComesBackAsItselfAfterALaunch() async throws {
+        let rig = try await ChatRig()
+        defer { rig.close() }
+        let capabilities = rig.connection.serverCapabilities
+        rig.connection.serverCapabilities = nil
+        rig.root.navigation.panes.openPanel(.panel(session: rig.sessionId, id: "acme.almanac", page: nil), beside: rig.sessionId)
+        let stack = try #require(rig.chat.navigationController)
+        rig.present(UIViewController())
+        let panes = PaneHostController(primary: stack, panes: rig.root.navigation.panes)
+        panes.traitOverrides.horizontalSizeClass = .regular
+        rig.present(panes)
+        try #require(rig.chat.opensPanelsBeside)
+        rig.connect()
+        #expect(await eventually { rig.chat.session?.engine == .durable })
+
+        rig.connection.serverCapabilities = capabilities
+        rig.connection.serverCapabilities?.pluginChat = [try Self.listing(Self.almanac)]
+        #expect(await eventually { rig.chat.attachedLeaf.mountedScreen != nil })
+        #expect((rig.chat.attachedLeaf.mountedScreen as? PluginScreenViewController)?.entry == "acme.almanac")
+
+        // Closed, a tap in the menu opens it there again.
+        rig.chat.showPanel(nil)
+        #expect(await eventually { rig.chat.attachedLeaf.mountedScreen == nil })
+        Self.items(rig).last?.performWithSender(nil, target: nil)
+        #expect(await eventually { (rig.chat.attachedLeaf.mountedScreen as? PluginScreenViewController)?.entry == "acme.almanac" })
+    }
+
     @Test func aTileThatLeadsToAMessageSaysItsOwnWordsNotTheChats() async throws {
         let rig = try await ChatRig()
         defer { rig.close() }

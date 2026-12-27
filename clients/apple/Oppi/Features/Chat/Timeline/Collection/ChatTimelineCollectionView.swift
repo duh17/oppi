@@ -60,6 +60,8 @@ struct ChatTimelineConfiguration {
     /// The sign-in program of the plan paying for the session's model (an OAuth credential), when it has one:
     /// a usage-limit error row offers its usage page.
     var usagePlan: ProviderSignInPresentation? = nil
+    /// Whether there is a server to read the rows' files from.
+    var canReadFiles = true
     /// An error row was drawn: chat composition reads the server's plans, once.
     var onErrorRowShown: (() -> Void)? = nil
     /// The launch snapshot of the session that sent an agent message, looked up by
@@ -293,6 +295,15 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             apply(configuration: configuration, to: collectionView)
         }
         applyUsagePlan(configuration.usagePlan, in: collectionView)
+        applyCanReadFiles(configuration.canReadFiles, in: collectionView)
+    }
+
+    /// Rows drawn before there was a server to read from show an embedded file as its words: they redraw once there is one.
+    private func applyCanReadFiles(_ canRead: Bool, in collectionView: UICollectionView) {
+        guard context.canReadFiles != canRead else { return }
+        context.canReadFiles = canRead
+        guard canRead, !currentIDs.isEmpty else { return }
+        reconfigureItems(currentIDs, in: collectionView)
     }
 
     /// The session's plan arrived or changed: the error rows redraw, offering its usage page or not.

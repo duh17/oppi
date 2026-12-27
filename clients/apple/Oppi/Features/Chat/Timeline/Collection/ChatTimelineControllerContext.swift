@@ -31,6 +31,8 @@ final class ChatTimelineControllerContext {
     /// The sign-in program of the plan paying for the session's model (`ChatTimelineConfiguration.usagePlan`).
     /// Set only by `ChatTimelineController.applyUsagePlan`, which redraws the error rows it changes.
     var usagePlan: ProviderSignInPresentation?
+    /// Whether the rows were last drawn with a server to read their files from.
+    var canReadFiles = true
     var onErrorRowShown: (() -> Void)?
     var extensionSurface: SessionExtensionSurface?
     var extensionHiddenThinkingLabel: String?

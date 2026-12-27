@@ -237,11 +237,13 @@ extension ChatViewController {
     /// update pass, so a chat already on screen opens it too. Where panels
     /// open beside, it opens there; a narrower window keeps a restored Files
     /// or Git closed rather than raising a sheet, and shows an extension
-    /// panel full screen.
+    /// panel full screen. It waits for what the server says of itself, which a
+    /// launch reads after the chat shows: only that tells a plugin's view from
+    /// an extension's surface.
     func openPendingPanel() {
         // Read in the pass, so handing this chat a panel runs the pass again;
         // opened after it, since opening changes what the pass reads.
-        guard appNavigation.panes.pendingPanel(for: sessionId) != nil else { return }
+        guard appNavigation.panes.pendingPanel(for: sessionId) != nil, connection.serverCapabilities != nil else { return }
         Task { @MainActor [weak self] in
             guard let self, viewIfLoaded?.window != nil,
                   let route = appNavigation.panes.takePendingPanel(for: sessionId) else { return }
