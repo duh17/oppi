@@ -4,7 +4,8 @@ import Foundation
 /// head, and the client-visible documents, advanced by conversation stream frames.
 ///
 /// - `snapshot` replaces everything.
-/// - `update` upserts entries by id (an id not held goes in id order after the head entry)
+/// - `update` upserts entries by id (an id not held goes in id order after the head entry,
+///   and one from before the oldest held waits for its page)
 ///   and applies each document's Chord ops; `nil` ops remove the document.
 /// - `older` prepends a page of history.
 ///
@@ -79,6 +80,8 @@ struct ConversationReplica: Equatable, Sendable {
             oldestEntryId = min(oldestEntryId ?? entry.id, entry.id)
             return
         }
+        // Part of a page not loaded yet, such as a dropped one: it comes with that page.
+        if hasOlder, let oldestEntryId, entry.id < oldestEntryId { return }
         let start = entries.first?.id == head && head != 0 ? 1 : 0
         let index = entries[start...].firstIndex { $0.id > entry.id } ?? entries.count
         entries.insert(entry, at: index)

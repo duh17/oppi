@@ -79,6 +79,7 @@ extension ChatTimelineController {
         } ?? true
         if sessionChanged {
             ownedClock.resetPresentationState()
+            earlierRowsAutoFill = EarlierRowsAutoFill()
         }
         if previous?.quietModeEnabled == true, !configuration.quietModeEnabled {
             ownedClock.expandedQuietTurnIDs.removeAll()
@@ -238,7 +239,7 @@ extension ChatTimelineController {
             self?.handleOwnedQuietToggle(turnID)
         }
         config.onShowEarlier = { [weak self] in
-            self?.handleOwnedShowEarlier()
+            self?.showEarlierRows(isAutomatic: false)
         }
 
         apply(configuration: config, to: collectionView)
@@ -262,6 +263,7 @@ extension ChatTimelineController {
             collectionView: collectionView
         )
         publishOwnedOutlineAvailability(isEmpty: reducer.items.isEmpty)
+        fillShortTimelineIfNeeded()
     }
 
     #if DEBUG
@@ -333,6 +335,8 @@ extension ChatTimelineController {
             if let sessionManager = configuration?.sessionManager {
                 _ = sessionManager.needsInitialScroll
                 _ = sessionManager.hasOlderTracePage
+                _ = sessionManager.olderHistoryPosition
+                _ = sessionManager.awaitsConversationSnapshot
                 _ = sessionManager.inlineChildTails
                 _ = sessionManager.isBusy
             }
@@ -545,36 +549,5 @@ extension ChatTimelineController {
     private func handleOwnedQuietToggle(_ turnID: String) {
         ownedClock.expandedQuietTurnIDs.formSymmetricDifference([turnID])
         applyOwnedProjection()
-    }
-
-    private func handleOwnedShowEarlier() {
-        guard let config = ownedClock.lastConfiguration else { return }
-        let reducer = config.reducer
-        switch TimelineRenderWindowPolicy.showEarlierAction(
-            currentWindow: ownedClock.renderWindow,
-            totalItems: reducer.items.count,
-            step: config.renderWindowStep,
-            hasOlderServerPage: config.sessionManager?.hasOlderTracePage ?? config.hasOlderServerPage
-        ) {
-        case .revealLocal(let newWindow):
-            ownedClock.renderWindow = newWindow
-            applyOwnedProjection()
-        case .fetchOlderPage:
-            let loadOlderPage = config.loadOlderPage
-            let step = config.renderWindowStep
-            Task { @MainActor [weak self] in
-                guard let self, let loadOlderPage else { return }
-                let didLoad = await loadOlderPage()
-                if didLoad {
-                    self.ownedClock.renderWindow = min(
-                        reducer.items.count,
-                        self.ownedClock.renderWindow + step
-                    )
-                    self.applyOwnedProjection()
-                }
-            }
-        case .none:
-            break
-        }
     }
 }

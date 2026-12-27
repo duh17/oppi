@@ -19,6 +19,11 @@ final class FakeChatSessionHistory: ChatSessionHistoryPort {
     /// Latest-trace fetches started, counting ones that then failed or were cancelled.
     private(set) var latestTraceFetches = 0
 
+    /// Answers each older page from its cursor; nil fails the request.
+    var olderTrace: ((_ cursor: String) async throws -> ChatSessionTraceSnapshot)?
+    /// The cursor of each older page asked for.
+    private(set) var olderCursors: [String] = []
+
     /// Answers each catch-up from its `since` cursor; nil means there is no catch-up.
     var catchUp: ((_ since: Int) async throws -> ChatSessionCatchUpResponse)?
     /// The `since` cursor of each catch-up asked for.
@@ -78,7 +83,9 @@ final class FakeChatSessionHistory: ChatSessionHistoryPort {
         targetEvents: Int?,
         previewBytes: Int
     ) async throws -> ChatSessionTraceSnapshot {
-        throw URLError(.unsupportedURL)
+        olderCursors.append(cursor)
+        guard let olderTrace else { throw URLError(.unsupportedURL) }
+        return try await olderTrace(cursor)
     }
 
     func fetchCatchUp(

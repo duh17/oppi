@@ -24,7 +24,8 @@ final class ConversationStreamDriver {
         case applied
         /// Applied to the replica only; the timeline needs `resync` (presentation paused).
         case deferred
-        /// Dropped while waiting for the snapshot of a fresh attach.
+        /// Dropped: it came before the snapshot of a fresh attach, or it is an older page
+        /// that no longer ends where the replica begins.
         case ignored
         /// The replica is no longer a faithful copy; attach again without a cursor.
         case applyFailed(String)
@@ -70,11 +71,13 @@ final class ConversationStreamDriver {
     /// presentation was paused.
     @ObservationIgnored private var reducerNeedsResync = true
     /// A fresh attach replaces the subscription; frames before its snapshot are stale.
-    @ObservationIgnored private var awaitingSnapshot = false
+    /// Observed by the timeline: no older page can be asked for meanwhile.
+    private(set) var awaitingSnapshot = false
     @ObservationIgnored private var attachRequestId: String?
     @ObservationIgnored private var supersededAttachIds: Set<String> = []
     @ObservationIgnored private var freshAttachRetried = false
-    @ObservationIgnored private var olderRequestIds: Set<String> = []
+    /// The older pages asked for and not answered, in the order the server answers them.
+    @ObservationIgnored private var olderRequests: [(id: String, beforeEntryId: Int)] = []
     @ObservationIgnored private var waiters: [String: CheckedContinuation<Bool, Never>] = [:]
 
     init() {
@@ -131,7 +134,7 @@ final class ConversationStreamDriver {
     func olderRequest(limit: Int? = nil) -> (message: ClientMessage, requestId: String)? {
         guard replica.hasOlder, let before = replica.oldestEntryId, !awaitingSnapshot else { return nil }
         let requestId = "older-\(UUID().uuidString)"
-        olderRequestIds.insert(requestId)
+        olderRequests.append((requestId, before))
         return (.conversationOlder(.init(beforeEntryId: before, limit: limit, requestId: requestId)), requestId)
     }
 
@@ -160,7 +163,8 @@ final class ConversationStreamDriver {
 
     /// Our `command_result`s, nil for any other.
     func commandResult(requestId: String, success: Bool, error: String?) -> CommandOutcome? {
-        if olderRequestIds.remove(requestId) != nil {
+        if let index = olderRequests.firstIndex(where: { $0.id == requestId }) {
+            olderRequests.removeSubrange(...index)
             resolve(requestId, success)
             return .older
         }
@@ -190,6 +194,11 @@ final class ConversationStreamDriver {
         if awaitingSnapshot {
             guard case .snapshot = frame else { return .ignored }
         }
+        // A snapshot (a reconnect's, a compaction's) overtook the page: in front of the
+        // replica's new first entry it would hide the entries between.
+        if case .older = frame, let asked = olderRequests.first, asked.beforeEntryId != replica.oldestEntryId {
+            return .ignored
+        }
         let previousCount = replica.entries.count
         let previousCursor = replica.resumeCursor
         do {
@@ -200,7 +209,7 @@ final class ConversationStreamDriver {
             awaitingSnapshot = true
             return .applyFailed(String(describing: error))
         }
-        awaitingSnapshot = false
+        if awaitingSnapshot { awaitingSnapshot = false }
         if hasOlder != replica.hasOlder { hasOlder = replica.hasOlder }
         indexChildren(frame, previousCount: previousCount, previousCursor: previousCursor)
         let running = replica.docs["pi.live"]?.objectValue?["run"].map { $0 != .null } ?? false
@@ -267,7 +276,7 @@ final class ConversationStreamDriver {
             awaitingSnapshot = true
             return .applyFailed(String(describing: error))
         }
-        awaitingSnapshot = false
+        if awaitingSnapshot { awaitingSnapshot = false }
         liveTail = live.tail(from: replica.docs["pi.live"])
         return .applied
     }
@@ -358,7 +367,7 @@ final class ConversationStreamDriver {
         attachRequestId = nil
         freshAttachRetried = false
         supersededAttachIds.removeAll()
-        olderRequestIds.removeAll()
+        olderRequests.removeAll()
         for requestId in Array(waiters.keys) { resolve(requestId, false) }
     }
 

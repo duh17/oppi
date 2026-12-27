@@ -160,6 +160,28 @@ final class ChatSessionManager {
         return tracePage?.hasOlder == true && tracePage?.olderCursor != nil
     }
 
+    /// A fresh attach still waits for its snapshot, so no older page can be asked for.
+    var awaitsConversationSnapshot: Bool { conversationStream?.awaitingSnapshot == true }
+
+    /// What the next older page continues, and on which connection. A page that did not
+    /// come is worth asking for again by itself only once this changed.
+    struct OlderHistoryPosition: Equatable {
+        let cursor: String?
+        let oldestEntryId: Int?
+        let connections: Int
+    }
+
+    var olderHistoryPosition: OlderHistoryPosition {
+        OlderHistoryPosition(
+            cursor: conversationStream == nil ? tracePage?.olderCursor : nil,
+            oldestEntryId: conversationStream?.replica.oldestEntryId,
+            connections: connections
+        )
+    }
+
+    /// Counts the focused stream's `connected` messages: the first and each reconnect's.
+    private var connections = 0
+
     /// The one busy rule for this chat, read by the timeline, composer, stop
     /// button, and footer: an attached durable replica's `pi.live.run` once this
     /// socket has shown it, else the session status. The status fallback covers
@@ -1136,6 +1158,7 @@ final class ChatSessionManager {
 
                 hasReceivedConnected = true
                 unexpectedStreamExitCount = 0
+                connections += 1
                 transitionTo(.streaming)
 
             }
@@ -1175,6 +1198,7 @@ final class ChatSessionManager {
                 scheduleStateSync(generation: generation)
                 hasReceivedConnected = true
                 unexpectedStreamExitCount = 0
+                connections += 1
             }
 
             if let seq = inboundMeta?.seq {
@@ -2403,16 +2427,18 @@ final class ChatSessionManager {
             return reducer.items.contains { $0.id == rowID }
         }
         guard !holdsEntry() else { return .reached }
-        var rowCount = reducer.items.count
-        while await loadOlderHistoryPage(jump: true) {
-            if holdsEntry() { return .reached }
-            // A page that added no row would be asked for again forever.
-            guard reducer.items.count != rowCount else { return .failed }
-            rowCount = reducer.items.count
+        // A page already on its way may continue a history that has moved since.
+        _ = await olderHistoryLoad?.value
+        while !holdsEntry() {
+            let position = olderHistoryPosition
+            _ = await loadOlderHistoryPage(jump: true)
+            // A page that was dropped or added no row still counts while the history moves.
+            guard !holdsEntry(), olderHistoryPosition == position else { continue }
+            // Only a history the server said is complete can rule the entry out; anything else
+            // (a refused page, a stream still waiting for its snapshot) is worth another try.
+            return holdsWholeHistory && !olderHistoryLoadFailed ? .notInHistory : .failed
         }
-        // Only a history the server said is complete can rule the entry out; anything else
-        // (a refused page, a stream still waiting for its snapshot) is worth another try.
-        return holdsWholeHistory && !olderHistoryLoadFailed ? .notInHistory : .failed
+        return .reached
     }
 
     /// The server said nothing is older than the loaded history.
@@ -2470,6 +2496,9 @@ final class ChatSessionManager {
                 targetEvents: jump ? Self.traceJumpPageEvents : nil,
                 previewBytes: Self.tracePagePreviewBytes
             )
+            // A reload's newest page or a durable stream replaced the rows this page
+            // continues. In front of the new ones it would hide the turns between.
+            guard conversationStream == nil, tracePage?.olderCursor == cursor else { return false }
             return applyPrependedTracePage(response)
         } catch {
             olderHistoryLoadFailed = true
@@ -2495,12 +2524,13 @@ final class ChatSessionManager {
         }
 
         effectsStatePort.upsert(response.session)
+        // Also for a page already held: the next one continues it.
+        tracePage = page
         let didPrepend = reducer.prependTracePage(response.trace)
         guard didPrepend else { return false }
         if !response.session.status.isRunning {
             reducer.finalizeTerminalArtifactsAsInterrupted()
         }
-        tracePage = page
 
         let cacheEvents = reducer.traceEventsForCache()
         Task { @MainActor [historyPort, sessionId] in

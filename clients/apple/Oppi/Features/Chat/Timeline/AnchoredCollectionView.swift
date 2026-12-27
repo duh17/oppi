@@ -39,6 +39,7 @@ final class AnchoredCollectionView: UICollectionView {
         }
         controller.settleOffscreenUpdates(in: self)
         controller.frameMeter.activityMayHaveStarted()
+        controller.fillShortTimelineIfNeeded()
     }
 
     /// UIKit keeps a touch on `UIControl` unless this returns true, so a
@@ -435,6 +436,7 @@ final class AnchoredCollectionView: UICollectionView {
     override func layoutSubviews() {
         layoutSubviewsDepth += 1
         defer { layoutSubviewsDepth -= 1 }
+        defer { (delegate as? ChatTimelineController)?.fillShortTimelineIfNeeded() }
 
         if isApplyingAnchorCorrection {
             TimelineRowMotion.layout { super.layoutSubviews() }

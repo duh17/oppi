@@ -409,6 +409,107 @@ struct ConversationStreamSessionTests {
         await harness.finish()
     }
 
+    /// The chat opens on its cached rows and asks for the page before them; the durable
+    /// stream attaches before the page lands. The replica owns the timeline then.
+    @Test func cachedChatsOlderPageIsDroppedOnceTheStreamAttached() async throws {
+        let history = FakeChatSessionHistory()
+        let harness = Harness(history: history)
+        func snapshot(_ id: String, cursor: String?) -> ChatSessionTraceSnapshot {
+            ChatSessionTraceSnapshot(
+                session: harness.session,
+                trace: [TraceEvent(
+                    id: id, type: .user, timestamp: "2026-09-06T10:00:00Z", text: id, tool: nil, args: nil,
+                    output: nil, toolCallId: nil, toolName: nil, isError: nil, thinking: nil
+                )],
+                page: TracePageMetadata(
+                    hasOlder: cursor != nil, olderCursor: cursor, traceVersion: "v1", previewBytes: 4_096, staleCursor: false
+                )
+            )
+        }
+        history.latestTrace = { throw URLError(.timedOut) }
+        let cached = snapshot("3", cursor: "c3")
+        await history.saveCachedTrace(sessionId: harness.sessionId, events: cached.trace, page: cached.page)
+        var release: CheckedContinuation<Void, Never>?
+        history.olderTrace = { _ in
+            await withCheckedContinuation { release = $0 }
+            return snapshot("2", cursor: "c2")
+        }
+
+        var late: Task<Bool, Never>?
+        await harness.connect {
+            #expect(await harness.waitForRows(["3"]))
+            late = Task { @MainActor in await harness.manager.loadOlderTracePage() }
+            #expect(await waitForMainActorCondition { release != nil })
+        }
+        _ = try await harness.attach(1)
+        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: true, entries: [Wire.user(10, "newest")], docs: [:])))
+        #expect(await harness.waitForRows(["10"]))
+        release?.resume()
+
+        #expect(await late?.value == false)
+        #expect(!harness.manager.olderHistoryLoadFailed)
+        #expect(harness.manager.reducer.items.map(\.id) == ["10"])
+        #expect(harness.manager.hasOlderTracePage)
+        await harness.finish()
+    }
+
+    /// The chat asks for older rows right after a reconnect's attach, or a compaction comes
+    /// while a page is on its way: the server answers in order, a snapshot that begins later and
+    /// then the page before the old first entry. In front of the snapshot it would hide 100-299.
+    @Test(arguments: [true, false])
+    func olderPageOvertakenByASnapshotIsDropped(reconnects: Bool) async throws {
+        let harness = Harness()
+        await harness.connect()
+        _ = try await harness.attach(1)
+        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: true, entries: [Wire.user(100, "a"), Wire.user(101, "b")], docs: [:])))
+        #expect(await harness.waitForRows(["100", "101"]))
+        if reconnects {
+            harness.yield(.connected(session: harness.session))
+            #expect(try await harness.attach(2).afterEntryId == 101)
+        }
+
+        let late = Task { @MainActor in await harness.manager.loadOlderTracePage() }
+        #expect(await waitForMainActorCondition { harness.olderRequests.map(\.beforeEntryId) == [100] })
+        harness.frame(.snapshot(.init(
+            conversationId: 7, head: reconnects ? 0 : 301, hasOlder: true,
+            entries: (reconnects ? [] : [Wire.user(301, "summary")]) + [Wire.user(300, "c")], docs: [:]
+        )))
+        harness.frame(.older(.init(conversationId: 7, entries: [Wire.user(98, "x"), Wire.user(99, "y")], hasOlder: true)))
+        // The server names a plugin's message of that page once more.
+        harness.frame(.update(.init(conversationId: 7, entries: [Wire.user(99, "y, named")])))
+        harness.yield(.commandResult(command: "older", requestId: harness.olderRequests[0].requestId, success: true, data: nil, error: nil))
+        _ = await late.value
+        await harness.sync()
+        #expect(!harness.manager.olderHistoryLoadFailed)
+        let newest = harness.manager.reducer.items.map(\.id)
+        #expect(Set(newest) == (reconnects ? ["300"] : ["300", "301"]))
+        #expect(harness.manager.hasOlderTracePage)
+
+        let next = Task { @MainActor in await harness.manager.loadOlderTracePage() }
+        #expect(await waitForMainActorCondition { harness.olderRequests.map(\.beforeEntryId) == [100, 300] })
+        harness.frame(.older(.init(conversationId: 7, entries: (98...299).map { Wire.user($0, "\($0)") }, hasOlder: false)))
+        harness.yield(.commandResult(command: "older", requestId: harness.olderRequests[1].requestId, success: true, data: nil, error: nil))
+        #expect(await next.value)
+        #expect(harness.manager.reducer.items.map(\.id) == (98...299).map(String.init) + newest)
+        await harness.finish()
+    }
+
+    /// A page given up on can still come once another was asked for: each answers its own request.
+    @Test func latePageOfAnEarlierRequestIsNotTakenForTheNextOne() throws {
+        let (reducer, driver) = Self.load(.snapshot(.init(conversationId: 7, head: 0, hasOlder: true, entries: [Wire.user(100, "a")], docs: [:])))
+        func receive(_ frame: ConversationStreamServerMessage) -> ConversationStreamDriver.FrameOutcome {
+            driver.receive(frame, into: reducer, presentationPaused: false)
+        }
+        let first = try #require(driver.olderRequest())
+        #expect(receive(.snapshot(.init(conversationId: 7, head: 0, hasOlder: true, entries: [Wire.user(300, "c")], docs: [:]))) == .applied)
+        let second = try #require(driver.olderRequest())
+        #expect(receive(.older(.init(conversationId: 7, entries: [Wire.user(99, "y")], hasOlder: true))) == .ignored)
+        #expect(driver.commandResult(requestId: first.requestId, success: true, error: nil) == .older)
+        #expect(receive(.older(.init(conversationId: 7, entries: [Wire.user(299, "z")], hasOlder: true))) == .applied)
+        #expect(driver.commandResult(requestId: second.requestId, success: true, error: nil) == .older)
+        #expect(reducer.items.map(\.id) == ["299", "300"])
+    }
+
     /// A jump asked for before the attach's snapshot cannot page yet: it is a failure worth
     /// another try, not a missing entry. Once the whole conversation is held, it is.
     @Test func outlineJumpBeforeTheSnapshotFailsAndAfterItKnowsTheEntryIsGone() async throws {
@@ -1402,11 +1503,11 @@ private final class Harness {
     private(set) var sent: [ClientMessage] = []
     private var connectTask: Task<Void, Never>?
 
-    init(engine: SessionEngine = .durable) {
+    init(engine: SessionEngine = .durable, history: FakeChatSessionHistory = FakeChatSessionHistory()) {
         let streams = ScriptedStreamFactory()
         self.streams = streams
         let focused = ScriptedFocusedStreamPort(streamSession: { [streams] _ in streams.makeStream() })
-        manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory(), focusedStreamPort: focused)
+        manager = ChatSessionManager(sessionId: sessionId, historyPort: history, focusedStreamPort: focused)
         var session = makeTestSession(id: sessionId, workspaceId: "w1", status: .ready)
         session.engine = engine
         self.session = session
@@ -1426,11 +1527,13 @@ private final class Harness {
         sent.compactMap { if case .conversationOlder(let older) = $0 { older } else { nil } }
     }
 
-    func connect() async {
+    /// `beforeConnected` runs on the open socket, before the server's hello.
+    func connect(beforeConnected: () async -> Void = {}) async {
         connectTask = Task { @MainActor [manager, connection, store] in
             await manager.connect(connection: connection, sessionStore: store)
         }
         _ = await streams.waitForCreated(1)
+        await beforeConnected()
         yield(.connected(session: session))
         _ = await waitForMainActorCondition { self.manager.entryState == .streaming }
     }

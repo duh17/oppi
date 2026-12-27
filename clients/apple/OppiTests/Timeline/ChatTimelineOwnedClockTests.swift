@@ -595,7 +595,7 @@ struct ChatTimelineOwnedClockTests {
             audioPlayer: windowed.audioPlayer,
             ownsTimelineProjection: true,
             hasOlderServerPage: true,
-            loadOlderPage: {
+            loadOlderPage: { _ in
                 pageRequests += 1
                 windowed.reducer.loadSession(ownedClockTraceEvents(count: 200))
                 return true
@@ -778,6 +778,248 @@ struct ChatTimelineOwnedClockTests {
         return revealedWindows
     }
 
+    // MARK: - Filling a short chat without a pull
+
+    /// A running turn whose steps fold into one row leaves the screen short while older
+    /// pages exist. The chat asks for them by itself, page after page, and stays at its
+    /// end with "Working…" in view.
+    @Test func shortChatLoadsOlderPagesUntilItFillsAndStaysAtItsEnd() async throws {
+        let chat = try await PagedChat([foldedSteps(26)] + (1...12).map { messagePage($0, rows: 3) })
+        defer { chat.end() }
+        let workingID = try #require(chat.coordinator.currentIDs.last)
+
+        #expect(await chat.eventually { chat.isFull }, "the short chat never filled its screen")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect((2..<12).contains(chat.requests), "asked for \(chat.requests) pages")
+        let requestsWhenFull = chat.requests
+        chat.collectionView.setNeedsLayout()
+        chat.collectionView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(chat.requests == requestsWhenFull, "a full chat asked for an older page")
+
+        #expect(chat.windowed.scrollController.isCurrentlyNearBottom, "the chat at its end detached")
+        let index = try #require(chat.coordinator.currentIDs.firstIndex(of: workingID))
+        let working = try #require(chat.collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame)
+        let visible = chat.collectionView.bounds.inset(by: chat.collectionView.adjustedContentInset)
+        #expect(working.minY >= visible.minY - 1 && working.maxY <= visible.maxY + 1, "\(working) left \(visible)")
+        #expect(abs(visible.maxY - chat.collectionView.contentSize.height) <= 1, "the timeline did not stay at its end")
+    }
+
+    /// Everything older loads when all of it together is still short, and then the
+    /// load-more row is gone.
+    @Test func shortChatStopsWhenNothingOlderIsLeft() async throws {
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1), messagePage(2, rows: 1)])
+        defer { chat.end() }
+        #expect(await chat.eventually { chat.coordinator.currentIDs.first != ChatTimelineController.loadMoreID })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(chat.requests == 2)
+        #expect(!chat.isFull)
+    }
+
+    /// The load-more row and its gap go once nothing older is left, so a chat only they
+    /// fill is still short.
+    @Test func loadMoreRowDoesNotCountAsContent() async throws {
+        let rows = messagePage(0, rows: 4)
+        let whole = try await PagedChat([rows])
+        let insets = whole.collectionView.adjustedContentInset
+        let height = whole.collectionView.contentSize.height + insets.top + insets.bottom
+        whole.end()
+
+        let chat = try await PagedChat([rows, messagePage(1, rows: 4)], height: height + 20)
+        defer { chat.end() }
+        #expect(chat.isFull, "fixture: the load-more row must fill the screen")
+        #expect(await chat.eventually { chat.requests == 1 }, "20 pt of empty screen asked for nothing")
+    }
+
+    /// A failed page is not asked for again in a loop. Its row stops spinning, says so
+    /// without a notice nobody asked for, and is a button that asks again.
+    @Test func failedPageWaitsForATap() async throws {
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1)], failsOlderPages: true)
+        defer { chat.end() }
+        #expect(await chat.eventually { chat.requests == 1 && chat.showsRetry })
+        for index in 0..<5 {
+            chat.stream("tick \(index) ")
+            await Task.yield()
+        }
+        chat.collectionView.setNeedsLayout()
+        chat.collectionView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(chat.requests == 1, "a failed page was requested again in a loop")
+        #expect(chat.windowed.connection.extensionToast == nil, "a page nobody asked for raised a notice")
+
+        try #require(chat.retryButton).sendActions(for: .touchUpInside)
+        #expect(await chat.eventually { chat.requests == 2 }, "Tap to retry did nothing")
+        #expect(await chat.eventually { chat.windowed.connection.extensionToast != nil }, "the tap's failure said nothing")
+        #expect(await chat.eventually { chat.showsRetry })
+
+        chat.failsOlderPages = false
+        try #require(chat.retryButton).sendActions(for: .touchUpInside)
+        #expect(await chat.eventually { chat.coordinator.currentIDs.first != ChatTimelineController.loadMoreID })
+    }
+
+    /// The failed row grows with its words instead of cutting them.
+    @Test func failedLoadMoreRowWrapsItsWords() {
+        func height(isFailed: Bool, width: CGFloat) -> CGFloat {
+            LoadMoreTimelineRowConfiguration(onRequestEarlier: {}, isFailed: isFailed).makeContentView().systemLayoutSizeFitting(
+                CGSize(width: width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        #expect(height(isFailed: true, width: 358) == 44)
+        #expect(height(isFailed: false, width: 100) == 44)
+        #expect(height(isFailed: true, width: 100) > 60)
+    }
+
+    /// One more automatic try once the connection is back, and one once the history
+    /// ends at another older page.
+    @Test func failedPageIsAskedForOnceMoreAfterAReconnectOrANewCursor() async throws {
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1), messagePage(2, rows: 1)], failsOlderPages: true)
+        defer { chat.end() }
+        await chat.connect()
+        #expect(await chat.eventually { chat.showsRetry })
+        try await Task.sleep(for: .milliseconds(150))
+        let whileConnected = chat.requests
+
+        chat.sendConnected()
+        #expect(await chat.eventually { chat.requests == whileConnected + 1 }, "the connection came back and nothing asked again")
+        #expect(await chat.eventually { chat.showsRetry })
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(chat.requests == whileConnected + 1)
+
+        chat.newestCursor = 2
+        #expect(await chat.reload())
+        #expect(await chat.eventually { chat.history.olderCursors.last == "c2" }, "a new cursor asked for nothing")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(chat.requests == whileConnected + 2)
+    }
+
+    /// The history reloads while the first older page is on its way: that page is dropped,
+    /// which is no failure, and the chat asks for the one before its new newest page.
+    @Test func pageOvertakenByAReloadIsAskedForAgain() async throws {
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1), messagePage(2, rows: 1)], holdsOlderPages: true)
+        defer { chat.end() }
+        chat.newestCursor = 2
+        #expect(await chat.eventually { chat.requests == 1 })
+        #expect(await chat.reload())
+        chat.releaseOlderPages()
+        #expect(await chat.eventually { chat.coordinator.currentIDs.first != ChatTimelineController.loadMoreID })
+        #expect(chat.history.olderCursors == ["c1", "c2"])
+        #expect(!chat.manager.reducer.items.contains { $0.id == "older-1-0" }, "a dropped page landed")
+    }
+
+    /// A durable chat that attached afresh has nothing to page from before its snapshot: no
+    /// request, and no failure either. The snapshot, even of the same rows, brings the request.
+    @Test func freshAttachHoldsTheRequestUntilItsSnapshot() async throws {
+        let chat = try await PagedChat([messagePage(0, rows: 1)], engine: .durable)
+        defer { chat.end() }
+        var sent: [ClientMessage] = []
+        chat.windowed.connection._sendMessageForTesting = { sent.append($0) }
+        func older() -> [ConversationStreamOlderRequest] {
+            sent.compactMap { if case .conversationOlder(let older) = $0 { older } else { nil } }
+        }
+        func attaches() -> Int { sent.count { if case .conversationAttach = $0 { true } else { false } } }
+        await chat.connect()
+        #expect(await chat.eventually { attaches() == 1 })
+        let snapshot = ServerMessage.conversationStream(.snapshot(.init(
+            conversationId: 7, head: 0, hasOlder: true, entries: [Wire.user(100, "newest")], docs: [:]
+        )))
+        chat.send(snapshot)
+        #expect(await chat.eventually { older().count == 1 })
+
+        // A frame that does not apply starts a fresh attach while the page is on its way.
+        chat.send(.conversationStream(.update(.init(conversationId: 7, docs: ["pi.live": [.append([.key("generation")], "x")]]))))
+        #expect(await chat.eventually { attaches() == 2 })
+        chat.send(.commandResult(command: "older", requestId: older()[0].requestId, success: true, data: nil, error: nil))
+        try await Task.sleep(for: .milliseconds(200))
+        chat.collectionView.setNeedsLayout()
+        chat.collectionView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!chat.showsRetry, "a page that was never asked for shows as failed")
+        #expect(older().count == 1)
+
+        chat.send(snapshot)
+        #expect(await chat.eventually { older().count == 2 }, "the snapshot came and nothing asked again")
+    }
+
+    /// Many streamed updates while an older page is in flight send no other request.
+    @Test func streamedUpdatesDuringAnOlderPageRequestSendOneRequest() async throws {
+        let chat = try await PagedChat([foldedSteps(12), messagePage(1, rows: 1)], holdsOlderPages: true)
+        defer { chat.end() }
+        #expect(await chat.eventually { chat.requests == 1 })
+        for index in 0..<50 {
+            chat.stream("chunk \(index) ")
+            await Task.yield()
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(chat.requests == 1, "streamed updates sent \(chat.requests) requests for one page")
+        chat.releaseOlderPages()
+    }
+
+    /// A taller viewport (a rotation, the keyboard going) leaves a full chat short.
+    @Test func chatAsksForOlderRowsAfterItsViewportGrows() async throws {
+        let chat = try await PagedChat([messagePage(0, rows: 6), messagePage(1, rows: 4)], height: 260)
+        defer { chat.end() }
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(chat.isFull && chat.requests == 0, "a full chat asked for older rows")
+
+        chat.windowed.window.frame.size.height = 1_200
+        chat.collectionView.frame = chat.windowed.window.bounds
+        chat.collectionView.layoutIfNeeded()
+        #expect(await chat.eventually { chat.requests == 1 }, "the taller chat did not ask for its older page")
+    }
+
+    /// Folding a long turn leaves a full chat short.
+    @Test func chatAsksForOlderRowsWhenAFoldShortensIt() async throws {
+        let chat = try await PagedChat([foldedSteps(30), messagePage(1, rows: 1)], expanding: "step-0")
+        defer { chat.end() }
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(chat.isFull && chat.requests == 0, "the full expanded turn asked for older rows")
+
+        chat.coordinator.onQuietWorkLineToggle?("step-0")
+        chat.collectionView.layoutIfNeeded()
+        #expect(await chat.eventually { chat.requests == 1 }, "the folded chat did not ask for its older page")
+    }
+
+    /// Off screen a chat asks for nothing; back on screen it does. A page that fails while
+    /// something covers the chat leaves no spinner behind.
+    @Test func coveredChatAsksOnReturnAndShowsAFailureItMissed() async throws {
+        let chat = try await PagedChat(
+            [foldedSteps(8), messagePage(1, rows: 1)], failsOlderPages: true, holdsOlderPages: true, isCovered: true
+        )
+        defer { chat.end() }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(chat.requests == 0, "an off-screen chat asked for older rows")
+        chat.uncover()
+        #expect(await chat.eventually { chat.requests == 1 }, "the chat did not fill itself when it returned on screen")
+
+        chat.collectionView.removeFromSuperview()
+        chat.releaseOlderPages()
+        try await Task.sleep(for: .milliseconds(100))
+        chat.uncover()
+        #expect(await chat.eventually { chat.showsRetry }, "the row still spins for a page that failed")
+        #expect(chat.requests == 1)
+    }
+
+    /// A finger resting on the chat sends no scroll callback when it lifts.
+    @Test func restingFingerHoldsTheRequestUntilItLifts() async throws {
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1)], isTouched: true)
+        defer { chat.end() }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(chat.requests == 0)
+        (chat.collectionView as? AnchoredCollectionView)?.testIsTracking = false
+        #expect(await chat.eventually { chat.requests == 1 }, "the chat stayed short after the finger lifted")
+    }
+
+    @Test func lockedChatAsksOnceItsLockOpens() async throws {
+        let server = "sha256:locked-short-chat"
+        ScopedLockService.shared.lock(.server(serverId: server))
+        defer { ScopedLockService.shared.forgetServer(server) }
+        let chat = try await PagedChat([foldedSteps(8), messagePage(1, rows: 1)], serverId: server)
+        defer { chat.end() }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(chat.requests == 0, "a locked chat asked for older rows")
+        ScopedLockService.shared.forgetServer(server)
+        #expect(await chat.eventually { chat.requests == 1 }, "the unlocked chat stayed short")
+    }
 
     /// Chat draws no row for a thought with no steps. An outline jump to that
     /// thought lands on the reply after it, not on a row that is not there.
@@ -990,6 +1232,213 @@ private func longToolTurnTraceEvents(toolCalls: Int, trailingMessages: Int) -> [
         events.append(event("tail-\(index)", index.isMultiple(of: 2) ? .user : .assistant, text: "Message \(index)"))
     }
     return events
+}
+
+/// A busy chat in a window on a real session runtime, whose history comes in `pages`,
+/// newest first; page `n` is asked for with cursor `c<n>`.
+@MainActor
+private final class PagedChat {
+    let windowed: WindowedTimelineHarness
+    let history = FakeChatSessionHistory()
+    let manager: ChatSessionManager
+    var failsOlderPages: Bool
+    /// The page the newest one says comes before it.
+    var newestCursor = 1
+    private let pages: [[TraceEvent]]
+    private let engine: SessionEngine
+    private let streams = ScriptedStreamFactory()
+    private let gate: OlderPageGate
+    private var connection: Task<Void, Never>?
+
+    var coordinator: ChatTimelineController { windowed.coordinator }
+    var collectionView: UICollectionView { windowed.collectionView }
+    var requests: Int { history.olderCursors.count }
+
+    init(
+        _ pages: [[TraceEvent]],
+        height: CGFloat = 844,
+        failsOlderPages: Bool = false,
+        holdsOlderPages: Bool = false,
+        isCovered: Bool = false,
+        isTouched: Bool = false,
+        expanding turnID: String? = nil,
+        serverId: String? = nil,
+        engine: SessionEngine = .classic
+    ) async throws {
+        self.engine = engine
+        let sessionId = "paged-chat-\(UUID().uuidString)"
+        self.pages = pages
+        self.failsOlderPages = failsOlderPages
+        gate = OlderPageGate(isOpen: !holdsOlderPages)
+        windowed = makeWindowedTimelineHarness(sessionId: sessionId, frame: CGRect(x: 0, y: 0, width: 390, height: height))
+        manager = ChatSessionManager(
+            sessionId: sessionId,
+            workspaceIdHint: "w1",
+            historyPort: history,
+            focusedStreamPort: ScriptedFocusedStreamPort(streamSession: { [streams] _ in streams.makeStream() })
+        )
+        let connection = windowed.connection
+        connection.sessionStore.upsert(session)
+        // Weak: a page can still be on its way when its test ends.
+        history.latestTrace = { [weak self] in
+            guard let self else { throw CancellationError() }
+            return page(0)
+        }
+        history.olderTrace = { [weak self, gate] cursor in
+            await gate.wait()
+            guard let self else { throw CancellationError() }
+            if self.failsOlderPages { throw URLError(.badServerResponse) }
+            return try page(#require(Int(cursor.dropFirst())))
+        }
+        #expect(await reload())
+
+        if isCovered { collectionView.removeFromSuperview() }
+        (collectionView as? AnchoredCollectionView)?.testIsTracking = isTouched
+        let configuration = makeTimelineConfiguration(
+            items: [],
+            sessionId: sessionId,
+            reducer: manager.reducer,
+            toolOutputStore: manager.reducer.toolOutputStore,
+            toolArgsStore: manager.reducer.toolArgsStore,
+            toolSegmentStore: manager.reducer.toolSegmentStore,
+            connection: connection,
+            scrollController: windowed.scrollController,
+            audioPlayer: windowed.audioPlayer,
+            serverId: serverId,
+            ownsTimelineProjection: true,
+            quietModeEnabled: true,
+            sessionManager: manager,
+            loadOlderPage: { [manager] isAutomatic in
+                await ChatViewController.loadOlderTimelinePage(isAutomatic: isAutomatic, sessionManager: manager, connection: connection)
+            }
+        )
+        coordinator.updateHostChrome(configuration: configuration, to: collectionView)
+        if let turnID { coordinator.onQuietWorkLineToggle?(turnID) }
+        collectionView.layoutIfNeeded()
+    }
+
+    func end() {
+        connection?.cancel()
+        manager.cleanup()
+        gate.open()
+        windowed.window.isHidden = true
+    }
+
+    private var session: Session {
+        var session = makeTestSession(id: manager.sessionId, workspaceId: "w1", status: .busy)
+        session.engine = engine
+        return session
+    }
+
+    private func page(_ index: Int) -> ChatSessionTraceSnapshot {
+        let older = index == 0 ? newestCursor : index + 1
+        return ChatSessionTraceSnapshot(session: session, trace: pages[index], page: TracePageMetadata(
+            hasOlder: older < pages.count,
+            olderCursor: older < pages.count ? "c\(older)" : nil,
+            traceVersion: "v1",
+            previewBytes: 4_096,
+            staleCursor: false
+        ))
+    }
+
+    func reload() async -> Bool {
+        await manager.forceHistoryReload(connection: windowed.connection, sessionStore: windowed.connection.sessionStore)
+    }
+
+    func connect() async {
+        connection = Task { [manager, connection = windowed.connection] in
+            await manager.connect(connection: connection, sessionStore: connection.sessionStore)
+        }
+        #expect(await streams.waitForCreated(1))
+        sendConnected()
+        #expect(await eventually { self.manager.entryState == .streaming })
+    }
+
+    /// The server's hello on the open socket: the first one, or a reconnect's.
+    func sendConnected() {
+        send(.connected(session: session))
+    }
+
+    func send(_ message: ServerMessage) {
+        streams.yield(index: 0, message: message)
+    }
+
+    func stream(_ text: String) {
+        manager.reducer.processBatch([.textDelta(sessionId: manager.sessionId, delta: text)])
+    }
+
+    func releaseOlderPages() { gate.open() }
+
+    func uncover() {
+        windowed.window.addSubview(collectionView)
+        collectionView.frame = windowed.window.bounds
+        windowed.window.layoutIfNeeded()
+    }
+
+    var isFull: Bool {
+        collectionView.contentSize.height >= collectionView.bounds.inset(by: collectionView.adjustedContentInset).height
+    }
+
+    private var loadMoreCell: UICollectionViewCell? {
+        guard coordinator.currentIDs.first == ChatTimelineController.loadMoreID else { return nil }
+        collectionView.layoutIfNeeded()
+        return collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
+    }
+
+    var retryButton: UIControl? {
+        loadMoreCell.flatMap { timelineAllViews(in: $0).lazy.compactMap { $0 as? UIControl }.first { !$0.isHidden } }
+    }
+
+    /// The load-more row says its page failed and nothing in it spins.
+    var showsRetry: Bool {
+        guard let cell = loadMoreCell else { return false }
+        return (cell.contentConfiguration as? LoadMoreTimelineRowConfiguration)?.isFailed == true
+            && !timelineAllViews(in: cell).contains { ($0 as? UIActivityIndicatorView)?.isAnimating == true }
+    }
+
+    func eventually(_ condition: @escaping @MainActor () -> Bool) async -> Bool {
+        await waitForTimelineCondition(timeoutMs: 3_000) { await condition() }
+    }
+}
+
+/// Holds an older-page request open until the test releases it.
+@MainActor
+private final class OlderPageGate {
+    private var isOpen: Bool
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(isOpen: Bool) { self.isOpen = isOpen }
+
+    func wait() async {
+        if !isOpen { await withCheckedContinuation { waiters.append($0) } }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+}
+
+/// A running turn whose steps fold into one work row.
+private func foldedSteps(_ count: Int) -> [TraceEvent] {
+    (0..<count).map { index in
+        TraceEvent(
+            id: "step-\(index)", type: .toolCall, timestamp: "2026-09-07T10:00:00Z", text: nil, tool: "bash",
+            args: ["command": .string("echo \(index)")], output: nil, toolCallId: nil, toolName: nil, isError: nil, thinking: nil
+        )
+    }
+}
+
+/// Plain user and assistant messages, about two lines each.
+private func messagePage(_ page: Int, rows: Int) -> [TraceEvent] {
+    (0..<rows).map { row in
+        TraceEvent(
+            id: "older-\(page)-\(row)", type: row.isMultiple(of: 2) ? .user : .assistant, timestamp: "2026-09-06T10:00:00Z",
+            text: "Page \(page) row \(row). " + String(repeating: "Earlier message text. ", count: 5), tool: nil,
+            args: nil, output: nil, toolCallId: nil, toolName: nil, isError: nil, thinking: nil
+        )
+    }
 }
 
 private func ownedClockTraceEvents(count: Int) -> [TraceEvent] {

@@ -2938,6 +2938,104 @@ struct ChatSessionManagerTests {
         #expect(await manager.loadOlderHistory(through: "gone") == .notInHistory)
     }
 
+    /// A cached chat asks for the page before its cached rows while the reload brings much
+    /// newer ones. In front of those the late page would hide every turn between: it is
+    /// dropped, which is no failure, and the next one continues the newest rows.
+    @Test func olderPageOvertakenByAReloadIsDropped() async throws {
+        let harness = try await makeLivePagingHarness()
+        let manager = harness.manager
+        let history = harness.history
+        defer { manager.cleanup(); harness.connection.disconnectStream() }
+        history.newestEnd = 40
+        #expect(await manager.forceHistoryReload())
+        #expect(manager.reducer.items.map(\.id) == (30..<40).map { "e\($0)" })
+
+        history.holdsNextOlderPage = true
+        let late = Task { await manager.loadOlderTracePage() }
+        for _ in 0..<100 where history.requestedCursors.isEmpty { await Task.yield() }
+        history.newestEnd = 60
+        #expect(await manager.forceHistoryReload())
+        history.releaseHeldPage()
+
+        #expect(!(await late.value))
+        #expect(!manager.olderHistoryLoadFailed)
+        #expect(manager.reducer.items.map(\.id) == (50..<60).map { "e\($0)" })
+        #expect(await manager.loadOlderTracePage())
+        #expect(manager.reducer.items.map(\.id) == (40..<60).map { "e\($0)" })
+        #expect(history.requestedCursors == ["c30", "c50"])
+    }
+
+    /// The entry a jump looks for can come with the reload that dropped the jump's page.
+    @Test func outlineJumpOvertakenByAReloadThatHoldsItsEntryLands() async throws {
+        let harness = try await makeLivePagingHarness(eventCount: 10)
+        let manager = harness.manager
+        let history = harness.history
+        defer { manager.cleanup(); harness.connection.disconnectStream() }
+        history.newestSize = 5
+        #expect(await manager.forceHistoryReload())
+        history.holdsNextOlderPage = true
+        let jump = Task { await manager.loadOlderHistory(through: "e1") }
+        for _ in 0..<100 where history.requestedCursors.isEmpty { await Task.yield() }
+        history.newestSize = 10
+        #expect(await manager.forceHistoryReload())
+        history.releaseHeldPage()
+        #expect(await jump.value == .reached)
+    }
+
+    /// A jump goes on while the history moves: past a page a reload dropped, its own or one
+    /// it waited for, and past pages of rows already held.
+    @Test(arguments: [false, true])
+    func outlineJumpGoesOnAfterADroppedPage(waitsForAScrollsPage: Bool) async throws {
+        let harness = try await makeLivePagingHarness()
+        let manager = harness.manager
+        let history = harness.history
+        defer { manager.cleanup(); harness.connection.disconnectStream() }
+        history.newestEnd = 40
+        #expect(await manager.forceHistoryReload())
+
+        history.holdsNextOlderPage = true
+        let scroll = waitsForAScrollsPage ? Task { await manager.loadOlderTracePage() } : nil
+        let early = waitsForAScrollsPage ? nil : Task { await manager.loadOlderHistory(through: "e7") }
+        for _ in 0..<100 where history.requestedCursors.isEmpty { await Task.yield() }
+        history.newestEnd = 60
+        #expect(await manager.forceHistoryReload())
+        let jump = early ?? Task { await manager.loadOlderHistory(through: "e7") }
+        for _ in 0..<10 { await Task.yield() }
+        history.releaseHeldPage()
+
+        _ = await scroll?.value
+        #expect(await jump.value == .reached)
+        #expect(history.requestedCursors == ["c30", "c50", "c35", "c20"])
+        #expect(manager.reducer.items.map(\.id) == (5..<60).map { "e\($0)" })
+    }
+
+    @Test func outlineJumpGoesOnPastPagesAlreadyHeld() async throws {
+        let harness = try await makeLivePagingHarness()
+        let manager = harness.manager
+        defer { manager.cleanup(); harness.connection.disconnectStream() }
+        #expect(await manager.loadOlderHistory(through: "e36") == .reached)
+        await manager.flushSnapshotIfNeeded(force: true)
+
+        #expect(await manager.loadOlderHistory(through: "e7") == .reached)
+        #expect(harness.history.requestedCursors == ["c50", "c50", "c35", "c20"])
+        #expect(manager.reducer.items.map(\.id) == (5..<60).map { "e\($0)" } + harness.liveIDs)
+    }
+
+    /// Leaving a chat saves its newest page and points the history back at that page's
+    /// older cursor. Pages already held then move the cursor on instead of failing for good.
+    @Test func olderPagesAlreadyHeldMoveOnToTheNextOnes() async throws {
+        let harness = try await makeLivePagingHarness()
+        let manager = harness.manager
+        defer { manager.cleanup(); harness.connection.disconnectStream() }
+        #expect(await manager.loadOlderTracePage())
+        await manager.flushSnapshotIfNeeded(force: true)
+
+        #expect(!(await manager.loadOlderTracePage()))
+        #expect(!manager.olderHistoryLoadFailed)
+        #expect(await manager.loadOlderTracePage())
+        #expect(manager.reducer.items.map(\.id) == (30..<60).map { "e\($0)" } + harness.liveIDs)
+    }
+
     /// A page the server does not deliver ends the jump as a failure the chat reports,
     /// not as a missing entry.
     @Test func outlineJumpWhosePageFailsIsAFailure() async throws {
@@ -3046,6 +3144,9 @@ private final class ScriptedTraceHistory: ChatSessionHistoryPort {
     var holdsNextOlderPage = false
     /// When set, every older page fails as a refused request does.
     var failsOlderPages = false
+    /// Where the history ends now, and how much of it the newest page holds.
+    var newestEnd: Int
+    var newestSize = 10
     private var heldPage: CheckedContinuation<Void, Never>?
     var canFetchRemoteHistory: Bool { true }
 
@@ -3058,13 +3159,14 @@ private final class ScriptedTraceHistory: ChatSessionHistoryPort {
     init(session: Session, events: [TraceEvent]) {
         self.session = session
         self.events = events
+        newestEnd = events.count
     }
 
     func loadCachedTrace(sessionId: String) async -> ChatSessionCachedTrace? { nil }
     func saveCachedTrace(sessionId: String, events: [TraceEvent], page: TracePageMetadata?) async {}
 
     func fetchLatestTrace(scope: SessionRouteScope, sessionId: String, previewBytes: Int) async throws -> ChatSessionTraceSnapshot {
-        page(before: events.count, size: 10)
+        page(before: newestEnd, size: newestSize)
     }
 
     func fetchOlderTracePage(

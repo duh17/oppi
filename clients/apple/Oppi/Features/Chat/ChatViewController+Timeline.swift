@@ -65,28 +65,24 @@ extension ChatViewController {
 
     /// Older history pages load through this chat's own session runtime, rebound to the
     /// connection it already uses. The timeline only decides when to call it.
-    private var olderTimelinePageAction: @MainActor () async -> Bool {
+    private var olderTimelinePageAction: @MainActor (_ isAutomatic: Bool) async -> Bool {
         let sessionManager = sessionManager
         let connection = connection
-        return {
-            let loaded = await sessionManager.loadOlderTracePage(
-                connection: connection,
-                sessionStore: connection.sessionStore
-            )
-            Self.reportOlderHistoryFailure(loaded: loaded, sessionManager: sessionManager, connection: connection)
-            return loaded
-        }
+        return { await Self.loadOlderTimelinePage(isAutomatic: $0, sessionManager: sessionManager, connection: connection) }
     }
 
-    /// An older page the user asked for (Show Earlier, an outline jump) that the server did
-    /// not deliver says so, instead of leaving the tap with no visible result.
-    static func reportOlderHistoryFailure(
-        loaded: Bool,
+    /// An older page the person asked for (a scroll, a tap to retry) that the server did not
+    /// deliver says so. One the timeline asked for by itself only shows in its own row.
+    static func loadOlderTimelinePage(
+        isAutomatic: Bool,
         sessionManager: ChatSessionManager,
         connection: ServerConnection
-    ) {
-        guard !loaded, sessionManager.olderHistoryLoadFailed else { return }
-        connection.extensionToast = Self.olderHistoryFailureMessage
+    ) async -> Bool {
+        let loaded = await sessionManager.loadOlderTracePage(connection: connection, sessionStore: connection.sessionStore)
+        if !loaded, !isAutomatic, sessionManager.olderHistoryLoadFailed {
+            connection.extensionToast = olderHistoryFailureMessage
+        }
+        return loaded
     }
 
     /// An outline jump that could not reach its row says why, so a tap never does nothing.

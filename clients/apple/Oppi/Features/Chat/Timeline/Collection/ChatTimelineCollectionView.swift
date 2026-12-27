@@ -98,8 +98,9 @@ struct ChatTimelineConfiguration {
     /// do nothing.
     let openDestination: ChatTimelineOpenDestination?
     /// Loads the next older trace page through the session runtime chat composition
-    /// already bound. The timeline decides when to call it; nil means no remote paging.
-    let loadOlderPage: (@MainActor () async -> Bool)?
+    /// already bound. The timeline decides when to call it, and says whether it asks by
+    /// itself or for the person; nil means no remote paging.
+    let loadOlderPage: (@MainActor (_ isAutomatic: Bool) async -> Bool)?
     let currentModel: String?
     /// Read by the working row itself; the timeline never diffs it.
     let extensionSurface: SessionExtensionSurface?
@@ -158,7 +159,7 @@ struct ChatTimelineConfiguration {
         sessionContent: SessionContentAccess,
         iconAssetCache: IconAssetCache? = nil,
         openDestination: ChatTimelineOpenDestination? = nil,
-        loadOlderPage: (@MainActor () async -> Bool)? = nil,
+        loadOlderPage: (@MainActor (_ isAutomatic: Bool) async -> Bool)? = nil,
         currentModel: String? = nil,
         extensionSurface: SessionExtensionSurface? = nil,
         extensionHiddenThinkingLabel: String? = nil,
@@ -356,6 +357,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// re-arms, while a page load that fails or stays in flight waits for
     /// the next drag instead of refiring on every scroll frame.
     var earlierRowsRequestMark: EarlierRowsRequestMark?
+    var earlierRowsAutoFill = EarlierRowsAutoFill()
     var streamingAssistantID: String?
     var audioPlayer: AudioPlayerService?
     weak var collectionView: UICollectionView?

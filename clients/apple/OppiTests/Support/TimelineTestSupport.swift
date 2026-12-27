@@ -547,7 +547,7 @@ func makeTimelineConfiguration(
     sessionManager: ChatSessionManager? = nil,
     hasOlderServerPage: Bool = false,
     openDestination: ChatTimelineOpenDestination? = nil,
-    loadOlderPage: (@MainActor () async -> Bool)? = nil,
+    loadOlderPage: (@MainActor (_ isAutomatic: Bool) async -> Bool)? = nil,
     readAloudAvailable: Bool = false,
     extensionSurface: SessionExtensionSurface? = nil
 ) -> ChatTimelineConfiguration {

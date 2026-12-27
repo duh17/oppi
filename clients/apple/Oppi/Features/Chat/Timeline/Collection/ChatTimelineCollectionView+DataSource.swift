@@ -584,7 +584,8 @@ extension ChatTimelineController {
         case .loadMore:
             let configureStartNs = ChatTimelinePerf.timestampNs()
             cell.contentConfiguration = LoadMoreTimelineRowConfiguration(
-                onRequestEarlier: { [weak self] in self?.onShowEarlier?() }
+                onRequestEarlier: { [weak self] in self?.onShowEarlier?() },
+                isFailed: earlierRowsFailed
             )
             cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
             cell.contentView.clipsToBounds = true

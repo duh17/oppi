@@ -1,0 +1,1 @@
+- **Client:** A short chat whose newest page folds into one row now loads earlier turns by itself, page after page, until the screen fills instead of spinning until you pull the timeline. If a page doesn't come, the row says so and a tap tries again.
