@@ -4,20 +4,22 @@
 
 The first release on npm.
 
-- Pair an iPhone or iPad with your Pi Roam and use it in the Oppi app: projects and chats, live, with search, files you can read and change, Git, the Inbox and the Archive.
+- Pair an iPhone or iPad with your Pi Roam and use it in the Oppi app: projects and chats, live, with search, files you can read and change, Git, the Inbox and the Archive. Sending needs app 1.3.0 or newer; an older one is told to update.
 - Set it up on a page in Pi Roam's settings: it finds the address for your phone, shows the code to scan, and lists your devices.
 - Or ask an agent: "Set up Oppi on my phone." It says what is missing and opens a card in the chat with the code to scan, which only you see.
-- If another program holds the port phones come in by, for example an older Pi Roam that is still closing, phones get in by themselves as soon as it is free.
 - Each further device shows a code to compare and waits for your yes, on a paired phone or in Pi Roam.
 - Alerts on your phone when a request waits for you, a chat answers or a session fails. Each is off until you turn it on.
 - Agents can ask you questions with formatted answers, pictures and files to choose from. Off until you turn it on in Settings, Oppi.
 - Approve an agent's request to make a thing, or to be Admin for an hour, on your phone: the Inbox shows all that a yes does, and Face ID or your passcode signs it. What the phone can't show whole waits for you on the computer.
+- Agents can send you a short notice on your phone, such as when a nightly check finds something wrong. Off until you turn on Oppi Notices among a project's agent tools; at most five an hour from a chat and 30 a day.
 - Before your words go to an AI provider you have not allowed on that phone, the app asks.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
+- Comments on the lines of a diff are the same in the app and in Pi Roam's Changes pane, with the agent's replies.
 - A chat you pin in the app is pinned in Pi Roam too, and the other way round.
 - Pin a document, a board or any other thing in the app, beside your pinned chats.
 - "Write for the phone": in the chats you write to from the phone, agents know what the app can draw, such as pictures, charts and tables. Off until you turn it on in Settings, Oppi, where you read what they are told.
 - Add a model provider from the app, or sign in to one again: in your phone's browser, by a code or with an API key. Your computer keeps the key.
+- Views of MCP servers' tools (MCP Apps), such as a map, right in the chat in the app. For servers by address, without a sign-in. Off until you turn it on in Settings, Oppi; the app then asks before a server's views run.
 - An icon for each project, in Pi Roam and in the app. Off until you turn it on in Settings, Oppi.
 - "Open in Oppi…" in Pi Roam: a code to scan and a link that open a chat, a document or a board on your phone.
 - A project's page ends with "Settings": all its agents get, each with whether it is on and which place sets it. Read instructions and skills, see the state of MCP servers, tools, models and plugins, and who has access.

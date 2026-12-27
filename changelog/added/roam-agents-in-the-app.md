@@ -1,1 +1,0 @@
-- **Client:** On [Pi Roam](docs/pi-roam.md#saved-agents-and-other-chats), make saved agents in the app with **+**, and change, duplicate or put away your own on their pages: instructions, model, tools, projects, chat style and picture.

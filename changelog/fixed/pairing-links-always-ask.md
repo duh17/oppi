@@ -1,1 +1,0 @@
-- **Client:** Tapping an `oppi://connect` link asks before it pairs, also with **Confirm New Servers** off: anyone may have written it.

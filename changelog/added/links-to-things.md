@@ -1,4 +1,0 @@
-- **Client:** A link opens any note, board or other item of your Pi Roam (`oppi://thing/…`), beside the chat where there is room. The item's name shows only once the lock of its chat, project or Pi allows.
-- **Client:** A link to an item from another app, a web page or a QR code asks first, such as "Open Board on Orchard?".
-- **Client:** A chat's link can name one place in it (`oppi://session/…?at=…`) and opens the chat there, however far back it is.
-- **Client:** A web address of your own Pi Roam in a chat or note opens the item, chat or project it stands for in Oppi instead of the browser.

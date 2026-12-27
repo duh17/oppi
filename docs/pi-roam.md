@@ -63,7 +63,7 @@ Once the page says that your phone is paired, your projects and chats are in the
 - **Pair another device…:** a code for the next phone or tablet.
 - **Alerts:** turn on [alerts on your devices](notifications.md#on-pi-roam). They are off at first.
 - **Chats from the phone:** **Write for the phone**, off at first, tells agents what the app can draw, in the chats you write to from the phone. The page shows the text they get.
-- **Extras:** two things that change Pi Roam itself, both off at first. **Agents' questions** let agents ask with pictures, files and reasons, and give every agent two more tools and a line in its prompt. **Project icons** replace the folder in Pi Roam's sidebar and show in the app.
+- **Extras:** three things that do something for more than your phone, all off at first. **Agents' questions** let agents ask with pictures, files and reasons, and give every agent two more tools and a line in its prompt. **Project icons** replace the folder in Pi Roam's sidebar and show in the app. **Views of MCP servers** lets a server's tool show its own view, such as a map, in the chat in the app ([what a view gets](mcp.md#views-in-the-chat)).
 
 Each newly paired device also stands in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out a browser doesn't unpair a device. A device that was not used for 30 days must pair again.
 
@@ -157,7 +157,9 @@ Pi Roam itself updates in one of two ways:
 | Project icons, and what you chose on the page **Oppi** | In Pi Roam's data |
 | Settings files you wrote yourself | `oppi.mobile*.json` in Pi Roam's config folder |
 | Your saved agents, and who started which one's session | In Pi Roam's data |
-| The switches of Other chats, which do nothing without the plugin | In Pi Roam's data. Turn them off first if it shouldn't be on when you install it again |
+| What the tools with a [view](mcp.md#views-in-the-chat) were asked and answered, while you had views on | In Pi Roam's data, 90 days at most while the plugin runs |
+| Your comments on diffs | In Pi Roam, which owns them |
+| The switches of Other chats, Oppi Notices and Oppi Phone, which do nothing without their plugin | In Pi Roam's data. Turn them off first if they shouldn't be on when you install it again |
 
 If you made an address for the phone, turn it off where you made it, for example in Tailscale.
 
@@ -169,7 +171,7 @@ An Oppi server has these. Pi Roam with the plugins does not:
 - What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/README.md#say-what-is-left-of-the-model-limits).
 - Live streams of the Simulator, a browser or the screen, and Live Activities.
 - Dictation through the computer, read aloud, and Live Voice. Dictation on the device works, and so does [a dictation server of your own choice](settings.md#dictation-server).
-- A project's settings, except its name, its icon and what its new chats start with. Change the others in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
+- Changing a project's settings, except its name, its icon and what its new chats start with. The app shows the others to read, on the last row of the project's page. Change them in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
 - Incognito chats and sandbox workspaces.
 
 The list of all chats holds the 50 used last; search finds the others. Files that aren't text can be read and not changed.
@@ -208,7 +210,7 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
 | `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 
-Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, Phone Tools, Pi Roam's own pages on the phone and the switch of `oppi-chats` are the person's to turn on, not yours, also when you could.
+Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, Pi Roam's own pages on the phone and the switch of `oppi-chats` are the person's to turn on, not yours, also when you could.
 
 Use these exact names. Don't search npm for Oppi: packages of other people may look alike, and a plugin gets access to all of this Pi's data. `oppi-server` and `oppi-mirror` are ours too, and are not for Pi Roam.
 

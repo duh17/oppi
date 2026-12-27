@@ -80,12 +80,12 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
 - The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
-- What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](#say-what-is-left-of-the-model-limits); without one there is none.
+- What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](#say-what-is-left-of-the-model-limits); without one, Providers says so.
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
 - [Your model providers](#model-providers): the app's Providers page lists them, adds one, and signs in to one again.
 - [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
-- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and two extras.
+- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and three extras.
 
 Not yet: pins of files, folders, links and subagents' chats, changing a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
 
@@ -592,7 +592,7 @@ self.contribute(PhoneRoutes, {
 });
 ```
 
-`feature` names the part of the app to show while your routes under `/<feature>` are there: `schedules`, or `agents`, which the app then lists, shows and starts, and changes [if you serve that](#saved-agents) (`ReadOnlyAgentsCapability` in Oppi's `server/src/shared/types/protocol.ts` has the routes). A handler gets `method`, `path`, `params`, `query`, `json()` (at most 1 MiB) and `bytes(max)`, the body as it came (at most 2 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
+`feature` names the part of the app to show while your routes under `/<feature>` are there: `schedules`, or `agents`, which the app then lists, shows and starts, and changes [if you serve that](#saved-agents) (`ReadOnlyAgentsCapability` in Oppi's `server/src/shared/types/capabilities.ts` has the routes). A handler gets `method`, `path`, `params`, `query`, `json()` (at most 1 MiB) and `bytes(max)`, the body as it came (at most 2 MiB), never the phone's access, and a `ctx` that acts as the phone's person and ends when the phone hangs up. It has 15 seconds. It answers plain JSON and nothing else (leave a field out rather than `undefined`, send a date as a number or text): `undefined` as the whole answer is "Not found", and the words of what it throws are shown in the app.
 
 If a request makes a new session send the person's words to a model, call `requireAllowed(sharing, { place, model })` first, before you make anything. `sharing` is the field of that name in the body, `place` the project's id, and `model` a `ModelChoice`. It refuses when the person hasn't allowed that provider, at the address Pi Roam would use now, or may not start a session there. Let what it throws through as it is: the app then asks the person and sends the same request again. An app older than 1.3.0 sends no `sharing`: it is told to update.
 

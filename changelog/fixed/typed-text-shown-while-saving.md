@@ -1,1 +1,0 @@
-- **Client:** After **Done** in the file editor, the file shows your text at once. It showed the old text until the server had answered, on a slow connection for seconds.

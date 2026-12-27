@@ -84,7 +84,7 @@ None of these send to a model provider until you have allowed that provider in t
 
 ## Attach files and photos
 
-Tap **+** in the composer for **Photo Library**, **Camera**, **Scan Object**, or **Choose File**. Attachments upload on send (cancel before sending to upload nothing). Images go to the model; videos and other files save into the workspace. Tap a failed-upload badge to retry. Size caps are optional ([Attachment uploads](server-admin.md#attachment-uploads)).
+Tap **+** in the composer for **Photo Library**, **Camera**, **Scan Object**, or **Choose File**. On a Pi Roam with the plugin for it, **+** also has [**Canvas**](pi-roam.md#canvas). Attachments upload on send (cancel before sending to upload nothing). Images go to the model; videos and other files save into the workspace. Tap a failed-upload badge to retry. Size caps are optional ([Attachment uploads](server-admin.md#attachment-uploads)).
 
 **Scan Object** (iPhone and iPad models with LiDAR, such as the Pro models) walks you around an object with Apple's Object Capture: tap **Continue** to find the object, **Start Capture**, and move slowly around it. When a pass completes, tap **Scan Another Side** (flip the object or keep it as it is) or **Finish**. The device then builds a USDZ model at real-world scale, which attaches like a chosen file (`scan-2026-12-17-142305.usdz`) and adds a line with its size in millimetres to your message, which you can edit before sending. Once sent, the scan opens in the [3D viewer](viewers.md#3d-models). Keep Oppi open while the model builds; **Cancel** stops at any step.
 
@@ -97,7 +97,7 @@ The chat top bar and **…** menu open four panels (sheet on iPhone, side column
 - **Outline:** Message jump list, plus **Tree** for session branches.
 - **Context:** Context-window usage and exact prompt breakdown in tokens (**Whole prompt**, **Base prompt**, **Oppi additions**, `AGENTS.md`, Skills, tools, MCP servers, and extensions—on-demand MCP tools are listed by server name/description only). Tap a section to inspect or toggle it; reload runs `/reload` (asks first because it invalidates the prompt cache).
 
-**Comments:** Select text in a message, file, or diff and choose **Comment** to attach staged review comments to your next message. File links open in [viewers](viewers.md).
+**Comments:** Select text in a message, file, or diff and choose **Comment** to attach staged review comments to your next message. On a [Pi Roam](pi-roam.md), comments on a diff under **All changes** or a commit are those of Pi Roam's Changes pane: they show on both sides, and **Send** gives them to the agent. File links open in [viewers](viewers.md).
 
 ## Pins
 
