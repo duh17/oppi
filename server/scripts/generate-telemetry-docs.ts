@@ -20,9 +20,9 @@ import {
   fieldSpec,
   type EventDef,
   type SloSpec,
-} from "../src/telemetry/catalog.ts";
-import { GROUPS, type GroupKey } from "../src/telemetry/groups.ts";
-import { TAG_DEFS, type TagDef } from "../src/telemetry/tags.ts";
+} from "../src/shared/telemetry/catalog.ts";
+import { GROUPS, type GroupKey } from "../src/shared/telemetry/groups.ts";
+import { TAG_DEFS, type TagDef } from "../src/shared/telemetry/tags.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const DOCS_PATH = join(repoRoot, "dev/telemetry.md");
@@ -98,7 +98,7 @@ export function renderEventTables(
   tags: Readonly<Record<string, TagDef>> = TAG_DEFS,
 ): string {
   const sections: string[] = [
-    'Generated from `server/src/telemetry/catalog.ts`. A `*` marks a required tag; a field without "(optional)" is always present.',
+    'Generated from `server/src/shared/telemetry/catalog.ts`. A `*` marks a required tag; a field without "(optional)" is always present.',
   ];
   for (const [group, meta] of Object.entries(GROUPS)) {
     const rows = Object.entries(events).filter(([, event]) => event.group === (group as GroupKey));

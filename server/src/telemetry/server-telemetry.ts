@@ -20,9 +20,9 @@ import {
   type EventTags,
   type ServerEventName,
   type StorageSpec,
-} from "./catalog.js";
-import type { TelemetryEventSink } from "./event-writer.js";
-import { validateEvent } from "./validate.js";
+} from "../shared/telemetry/catalog.js";
+import type { TelemetryEventSink } from "../shared/telemetry/event-writer.js";
+import { validateEvent } from "../shared/telemetry/validate.js";
 
 const log = createLogger({ base: { component: "server_telemetry" } });
 

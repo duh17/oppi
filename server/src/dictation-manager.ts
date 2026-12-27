@@ -17,7 +17,7 @@ import {
   type DictationServerMessage,
 } from "./dictation-types.js";
 import { SttSessionCreateError, type SttProvider } from "./stt-provider.js";
-import type { EventTags } from "./telemetry/catalog.js";
+import type { EventTags } from "./shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import { AiSharingRequiredError, requireSharing, voiceRecipient } from "./shared/ai-sharing.js";
 import { createLogger } from "./logger.js";

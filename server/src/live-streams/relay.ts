@@ -49,7 +49,7 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createLogger } from "../logger.js";
-import type { EventTags } from "../telemetry/catalog.js";
+import type { EventTags } from "../shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import type {
   LiveStreamAudioCodec,

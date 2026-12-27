@@ -52,6 +52,8 @@ export {
 } from "../../../server/src/shared/conversation-stream-parse.ts";
 export { isPlainText, MAX_WORKSPACE_FILE_EDIT_BYTES, workspaceFileEtag } from "../../../server/src/shared/text-version.ts";
 export { encodeJson } from "../../../server/src/shared/http-encoding.ts";
+export { TelemetryEventWriter } from "../../../server/src/shared/telemetry/event-writer.ts";
+export { TelemetryUploads } from "../../../server/src/shared/telemetry/uploads.ts";
 export { TraceOutlineRows } from "../../../server/src/shared/trace-outline-rows.ts";
 export { SourceRateLimiter } from "../../../server/src/shared/source-rate-limit.ts";
 export {

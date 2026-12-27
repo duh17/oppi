@@ -30,7 +30,7 @@ import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os"
 import { join } from "node:path";
 
 import { createLogger } from "./logger.js";
-import { round2 } from "./metric-utils.js";
+import { round2 } from "./shared/metric-utils.js";
 import type { HostRecord } from "./server-metrics-history.js";
 
 const log = createLogger({ base: { component: "host_resource_probe" } });

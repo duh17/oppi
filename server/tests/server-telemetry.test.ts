@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TelemetryEventWriter, type TelemetryEventSink } from "../src/telemetry/event-writer.js";
+import { TelemetryEventWriter, type TelemetryEventSink } from "../src/shared/telemetry/event-writer.js";
 import { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
 import type { TelemetryEventRecord } from "../src/types.js";
 

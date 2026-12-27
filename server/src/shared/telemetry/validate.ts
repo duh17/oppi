@@ -14,7 +14,7 @@ import {
 } from "./catalog.js";
 import { NAME_LOCATION_RULES, NAME_TAG_FALLBACK, NAME_TAG_PATTERN } from "./name-tag-rules.js";
 import { TAG_DEFS } from "./tags.js";
-import type { TelemetryDropReason } from "../types.js";
+import type { TelemetryDropReason } from "../types/telemetry.js";
 
 export interface ValidatedEvent {
   name: string;

@@ -30,17 +30,16 @@
  *   client-logs-YYYY-MM-DD.jsonl (OPPI_CHAT_METRICS_RETENTION_DAYS, 14)
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { createLogger } from "../logger.js";
 import {
   dateString,
   jsonlMaxBytesFromEnv,
   pruneOldJsonlFiles,
   retentionDaysFromEnv,
 } from "../metric-utils.js";
-import type { TelemetryEventRecord } from "../types.js";
+import type { TelemetryEventRecord } from "../types/telemetry.js";
 import type { TelemetryOrigin } from "./catalog.js";
 
 const FILE_SUFFIX = ".jsonl";
@@ -101,8 +100,6 @@ const STREAM_FILES = {
   }
 >;
 
-const log = createLogger({ base: { component: "telemetry_event_writer" } });
-
 /** File name of a stream's daily file for a UTC timestamp. */
 export function telemetryEventFileName(stream: TelemetryStream, ts: number): string {
   return `${STREAM_FILES[stream].prefix}${dateString(ts)}${FILE_SUFFIX}`;
@@ -112,23 +109,42 @@ export interface TelemetryEventSink {
   write(origin: TelemetryOrigin, records: readonly TelemetryEventRecord[]): void;
 }
 
+export interface TelemetryLog {
+  warn(event: string, context?: Record<string, unknown>): void;
+  error(event: string, context?: Record<string, unknown>): void;
+}
+
+export interface TelemetryEventWriterOptions {
+  log?: TelemetryLog;
+  /** Instead of what the environment says, for every stream. `maxBytes` counts per daily file. */
+  limits?: { readonly retentionDays: number; readonly maxBytes: number };
+}
+
 export class TelemetryEventWriter implements TelemetryEventSink {
   private readonly cappedFiles = new Set<string>();
   /** Bytes of cap-counted events per daily file, for this process's view of the file. */
   private readonly cappedBytes = new Map<string, number>();
 
-  constructor(private readonly telemetryDir: string) {}
+  constructor(
+    private readonly telemetryDir: string,
+    private readonly options: TelemetryEventWriterOptions = {},
+  ) {}
 
   /** Append records as one write. Best effort: logs and returns on failure. */
   write(origin: TelemetryOrigin, records: readonly TelemetryEventRecord[]): void {
     try {
       this.append(origin, Date.now(), records);
     } catch (err) {
-      log.error("telemetry_events.write.failed", {
+      this.options.log?.error("telemetry_events.write.failed", {
         origin,
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  /** As `write`, but a failure throws: whoever sent the records then keeps them. */
+  writeOrThrow(origin: TelemetryOrigin, records: readonly TelemetryEventRecord[]): void {
+    this.append(origin, Date.now(), records);
   }
 
   /**
@@ -156,17 +172,24 @@ export class TelemetryEventWriter implements TelemetryEventSink {
     }
     if (exemptLines) appendFileSync(filePath, exemptLines, { encoding: "utf8", mode: 0o600 });
     if (lines) {
-      const maxBytes = jsonlMaxBytesFromEnv(STREAM_FILES[stream].maxBytesEnv);
-      if (!this.appendCounted(filePath, lines, maxBytes)) this.warnDailyCapOnce(filePath, maxBytes);
+      const maxBytes =
+        this.options.limits?.maxBytes ?? jsonlMaxBytesFromEnv(STREAM_FILES[stream].maxBytesEnv);
+      if (!this.appendCounted(stream, filePath, lines, maxBytes))
+        this.warnDailyCapOnce(filePath, maxBytes);
     }
     this.prune(stream);
   }
 
   /** Append cap-counted lines unless they would push the file's counted bytes past `maxBytes`. */
-  private appendCounted(filePath: string, lines: string, maxBytes: number | null): boolean {
+  private appendCounted(
+    stream: TelemetryStream,
+    filePath: string,
+    lines: string,
+    maxBytes: number | null,
+  ): boolean {
     const lineBytes = Buffer.byteLength(lines, "utf8");
     if (maxBytes !== null) {
-      const counted = this.countedBytes(filePath);
+      const counted = this.countedBytes(stream, filePath);
       if (lineBytes > maxBytes || counted + lineBytes > maxBytes) return false;
     }
     appendFileSync(filePath, lines, { encoding: "utf8", mode: 0o600 });
@@ -176,12 +199,15 @@ export class TelemetryEventWriter implements TelemetryEventSink {
     return true;
   }
 
-  /** Bytes of the file's cap-counted lines; reads an existing file once per process. */
-  private countedBytes(filePath: string): number {
+  /** Bytes of the file's cap-counted lines; reads an existing file of server events once per process. */
+  private countedBytes(stream: TelemetryStream, filePath: string): number {
     const known = this.cappedBytes.get(filePath);
     if (known !== undefined) return known;
     let counted = 0;
-    if (existsSync(filePath)) {
+    if (stream !== "server") {
+      // Every line of these counts.
+      counted = statSync(filePath, { throwIfNoEntry: false })?.size ?? 0;
+    } else if (existsSync(filePath)) {
       for (const line of readFileSync(filePath, "utf8").split("\n")) {
         if (line && !isCapExemptLine(line)) counted += Buffer.byteLength(line, "utf8") + 1;
       }
@@ -190,10 +216,17 @@ export class TelemetryEventWriter implements TelemetryEventSink {
     return counted;
   }
 
+  /** Remove every stream's files past retention, for when nothing is written any more. */
+  pruneAll(): void {
+    for (const stream of Object.keys(STREAM_FILES) as TelemetryStream[]) this.prune(stream);
+  }
+
   /** Remove a stream's files, and its legacy files, past retention. */
   prune(stream: TelemetryStream): void {
     const spec = STREAM_FILES[stream];
-    const days = retentionDaysFromEnv(spec.retentionEnv, spec.defaultRetentionDays);
+    const days =
+      this.options.limits?.retentionDays ??
+      retentionDaysFromEnv(spec.retentionEnv, spec.defaultRetentionDays);
     for (const prefix of [spec.prefix, ...spec.legacyPrefixes]) {
       pruneOldJsonlFiles(this.telemetryDir, prefix, FILE_SUFFIX, days);
     }
@@ -202,6 +235,6 @@ export class TelemetryEventWriter implements TelemetryEventSink {
   private warnDailyCapOnce(filePath: string, maxBytes: number | null): void {
     if (this.cappedFiles.has(filePath)) return;
     this.cappedFiles.add(filePath);
-    log.warn("telemetry_events.write.daily_file_cap_reached", { filePath, maxBytes });
+    this.options.log?.warn("telemetry_events.write.daily_file_cap_reached", { filePath, maxBytes });
   }
 }

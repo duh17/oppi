@@ -29,7 +29,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { randomBytes } from "node:crypto";
 import { createLogger } from "../logger.js";
-import type { EventTags } from "../telemetry/catalog.js";
+import type { EventTags } from "../shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import { Amf0Error, decodeAmf0, encodeAmf0, type Amf0Encodable, type Amf0Value } from "./amf0.js";
 import { parseAudioTag } from "./flv-audio.js";

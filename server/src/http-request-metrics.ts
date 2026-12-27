@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { EventFields, EventTags } from "./telemetry/catalog.js";
+import type { EventFields, EventTags } from "./shared/telemetry/catalog.js";
 
 /**
  * Decide which HTTP requests become `server.http_request` events.

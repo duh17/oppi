@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { jsonlMaxBytesFromEnv } from "../src/metric-utils.js";
+import { jsonlMaxBytesFromEnv } from "../src/shared/metric-utils.js";
 
 describe("metric JSONL byte caps", () => {
   it("uses only explicit positive-integer env caps", () => {

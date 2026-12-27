@@ -1,4 +1,4 @@
-import type { EventTags } from "./telemetry/catalog.js";
+import type { EventTags } from "./shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 
 /** Map a Pi MCP connection state to a bounded status and error kind. No error text. */

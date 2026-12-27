@@ -5,17 +5,17 @@
  * and extracts actionable app-frame candidates from crash/hang/CPU diagnostics.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { asRecord } from "../src/shared/json-shape.ts";
+import { dailyFiles, reviewDataDirs, telemetryFolders } from "./telemetry-folders.ts";
 import { deviceFamily, parseDeviceFamily, type DeviceFamily } from "./device-family.ts";
 import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./review-cli.ts";
 
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
 const METRICKIT_PREFIX = "metrickit-";
-const JSONL_SUFFIX = ".jsonl";
 
 const DIAGNOSTIC_FIELDS = [
   { field: "crashDiagnostics", summaryKey: "crashDiagnosticCount", label: "crash" },
@@ -121,10 +121,6 @@ interface ParsedArgs extends ReviewArgs {
   device?: DeviceFamily;
 }
 
-function telemetryDir(dataDir: string): string {
-  return join(dataDir, "diagnostics", "telemetry");
-}
-
 function safeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
@@ -150,13 +146,6 @@ function incNested(
 ): void {
   if (!map[outer]) map[outer] = {};
   inc(map[outer], inner, by);
-}
-
-function listFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((file) => file.startsWith(METRICKIT_PREFIX) && file.endsWith(JSONL_SUFFIX))
-    .sort();
 }
 
 function parseJsonLine(line: string): MetricKitRecord | null {
@@ -450,7 +439,7 @@ function diagnosticsFromPayload(
 }
 
 export function buildMetricKitReview(options: {
-  dataDir: string;
+  dataDir: string | readonly string[];
   days?: number;
   hours?: number;
   sinceMs?: number;
@@ -459,7 +448,7 @@ export function buildMetricKitReview(options: {
   match?: RegExp;
   device?: DeviceFamily;
 }): MetricKitReviewResult {
-  const dir = telemetryDir(options.dataDir);
+  const dirs = telemetryFolders(options.dataDir);
   const symbolicationTarget = resolveSymbolicationTarget(options.symbolicatePath);
   const days = Math.max(0, options.days ?? 7);
   const hours = options.hours == null ? undefined : Math.max(0, options.hours);
@@ -477,7 +466,7 @@ export function buildMetricKitReview(options: {
   const countsByDevice: Record<string, Record<string, number>> = {};
   const recentDiagnostics: DiagnosticSummary[] = [];
 
-  const telemetryAvailable = existsSync(dir);
+  const telemetryAvailable = dirs.some((dir) => existsSync(dir));
   let filesRead = 0;
   let malformedRecords = 0;
   let records = 0;
@@ -486,8 +475,8 @@ export function buildMetricKitReview(options: {
   let firstPayloadTs: number | null = null;
   let lastPayloadTs: number | null = null;
 
-  for (const file of listFiles(dir)) {
-    const text = readFileSync(join(dir, file), "utf8");
+  for (const file of dailyFiles(dirs, [METRICKIT_PREFIX])) {
+    const text = readFileSync(file, "utf8");
     filesRead += 1;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
@@ -533,7 +522,7 @@ export function buildMetricKitReview(options: {
     days: Math.max(0, (Date.now() - cutoffMs) / DAY_MS),
     windowLabel,
     requestedSinceMs: cutoffMs,
-    telemetryDir: dir,
+    telemetryDir: dirs.join(", "),
     telemetryAvailable,
     evidenceState:
       !telemetryAvailable || filesRead === 0
@@ -680,7 +669,7 @@ function printHelp(): void {
   bun server/scripts/metrickit-review.ts --symbolicate /path/to/Oppi.xcarchive
 
 Options:
-  --data-dir <path>       Oppi data dir (default: ~/.config/oppi)
+  --data-dir <path>       Read only this data dir (default: the Oppi server's, and oppi-roam's in each Pi Roam)
   --days <n>              Days of MetricKit payloads (default: 7)
   --hours <n>             Hours of MetricKit payloads; overrides --days
   --since <timestamp>     Exact ISO-8601 window start; overrides --days/--hours
@@ -706,9 +695,9 @@ function main(): void {
       },
     },
   );
-  const { dataDir, sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
+  const { sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
   const result = buildMetricKitReview({
-    dataDir,
+    dataDir: reviewDataDirs(args.dataDir),
     days: args.days,
     hours: args.hours,
     sinceMs,

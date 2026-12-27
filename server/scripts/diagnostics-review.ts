@@ -6,8 +6,8 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { reviewDataDirs } from "./telemetry-folders.ts";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -113,7 +113,7 @@ function defaultReportPath(): string {
   return join(repoRoot, ".internal", "reports", `diagnostics-${stamp}.md`);
 }
 
-function buildMarkdown(args: ParsedArgs, dataDir: string, results: CommandResult[]): string {
+function buildMarkdown(args: ParsedArgs, dataDirs: string[], results: CommandResult[]): string {
   const generatedAt = new Date().toISOString();
   const lines: string[] = [
     `# Oppi Diagnostics Snapshot`,
@@ -121,7 +121,7 @@ function buildMarkdown(args: ParsedArgs, dataDir: string, results: CommandResult
     `- Generated: ${generatedAt}`,
     `- Window: last ${args.days} day(s)`,
     `- Device: ${args.device ?? "all"}`,
-    `- Data dir: \`${dataDir}\``,
+    `- Data dirs: ${dataDirs.map((dir) => `\`${dir}\``).join(", ")}`,
     "",
   ];
 
@@ -151,7 +151,7 @@ function printHelp(): void {
   bun server/scripts/diagnostics-review.ts --out .internal/reports/diagnostics.md
 
 Options:
-  --data-dir <path>       Oppi data dir (default: ~/.config/oppi)
+  --data-dir <path>       Read only this data dir (default: the Oppi server's, and oppi-roam's in each Pi Roam)
   --days <n>              Days to include (default: 1)
   --limit <n>             Top/recent rows for subreports (default: 20)
   --out <path>            Markdown report path (default: .internal/reports/diagnostics-*.md)
@@ -168,26 +168,18 @@ function main(): void {
     process.exit(0);
   }
 
-  const dataDir = resolve(
-    args.dataDir ?? process.env.OPPI_DATA_DIR ?? join(homedir(), ".config", "oppi"),
-  );
+  const dataDirs = reviewDataDirs(args.dataDir);
   const deviceArgs = args.device ? ["--device", args.device] : [];
-  const commonArgs = [
-    "--data-dir",
-    dataDir,
-    "--days",
-    String(args.days),
-    "--limit",
-    String(args.limit),
-  ];
+  // Without one given, each review finds the folders itself.
+  const dataDirArgs = args.dataDir ? ["--data-dir", args.dataDir] : [];
+  const commonArgs = [...dataDirArgs, "--days", String(args.days), "--limit", String(args.limit)];
   const commands: Array<{ title: string; command: string; args: string[]; cwd?: string }> = [
     {
       title: "Telemetry SLO review",
       command: bunExecutable,
       args: [
         join(scriptDir, "telemetry-review.ts"),
-        "--data-dir",
-        dataDir,
+        ...dataDirArgs,
         "--days",
         String(args.days),
         "--wide",
@@ -215,7 +207,7 @@ function main(): void {
   const results = commands.map((item) => run(item.title, item.command, item.args, item.cwd));
   const reportPath = resolve(args.out ?? defaultReportPath());
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, buildMarkdown(args, dataDir, results), "utf8");
+  writeFileSync(reportPath, buildMarkdown(args, dataDirs, results), "utf8");
 
   if (args.json) {
     console.log(JSON.stringify({ reportPath, results }, null, 2));

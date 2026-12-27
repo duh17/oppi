@@ -7,7 +7,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { openDurableSqlite } from "../src/durable-sqlite.js";
 import { openDatabase } from "../src/sqlite-compat.js";
 import { onSlowSqliteCall, sqliteOperation, type SlowSqliteCall } from "../src/sqlite-timing.js";
-import { TelemetryEventWriter } from "../src/telemetry/event-writer.js";
+import { TelemetryEventWriter } from "../src/shared/telemetry/event-writer.js";
 import { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
 
 let root: string;

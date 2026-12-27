@@ -6,7 +6,7 @@
  * violations, and provides dictation-focused, model-routing, and HTTP views.
  *
  * Units, groups, and SLOs come from the telemetry catalog
- * (`server/src/telemetry/catalog.ts`). Each event field is one series named
+ * (`server/src/shared/telemetry/catalog.ts`). Each event field is one series named
  * `<event>.<field>` (`app.session_load.duration_ms`). An SLO with a `where`
  * filter keeps only matching events in that field's series. SLO status is per
  * device family (server series once): devices are never pooled into one verdict.
@@ -22,7 +22,6 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { isRecord } from "../src/shared/json-shape.ts";
@@ -32,10 +31,11 @@ import {
   fieldSpec,
   type EventDef,
   type SloSpec,
-} from "../src/telemetry/catalog.ts";
-import { GROUPS } from "../src/telemetry/groups.ts";
-import { tagsMatch } from "../src/telemetry/validate.ts";
+} from "../src/shared/telemetry/catalog.ts";
+import { GROUPS } from "../src/shared/telemetry/groups.ts";
+import { tagsMatch } from "../src/shared/telemetry/validate.ts";
 import { buildLabel } from "./build-label.ts";
+import { dailyFiles, reviewDataDirs, telemetryFolders } from "./telemetry-folders.ts";
 import { deviceFamily, parseDeviceFamily, type DeviceFamily } from "./device-family.ts";
 
 type SloKind = "tm99" | "p1" | "per_minute" | "share";
@@ -474,7 +474,7 @@ export function isCommit(gitCommit: string | undefined, commit: string): boolean
  * build cannot fail a release it is not running). Server events stay.
  */
 export function loadSamples(
-  telemetryDir: string,
+  telemetryDirs: string | readonly string[],
   daysBack: number,
   device?: DeviceFamily,
   commit?: string,
@@ -489,30 +489,8 @@ export function loadSamples(
   const foregroundSamples: Record<string, number> = {};
   let filesRead = 0;
 
-  let files: string[] = [];
-  try {
-    files = readdirSync(telemetryDir)
-      .filter(
-        (file) =>
-          EVENT_FILE_PREFIXES.some((prefix) => file.startsWith(prefix)) && file.endsWith(".jsonl"),
-      )
-      .sort();
-  } catch {
-    return {
-      values,
-      byBuild,
-      buildSummary,
-      samples,
-      records,
-      drops: [],
-      foregroundMinutes: {},
-      totalSamples: 0,
-      filesRead: 0,
-    };
-  }
-
-  for (const file of files) {
-    const text = readFileSync(join(telemetryDir, file), "utf8");
+  for (const file of dailyFiles(telemetryDirs, EVENT_FILE_PREFIXES)) {
+    const text = readFileSync(file, "utf8");
     filesRead += 1;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
@@ -2496,7 +2474,7 @@ Phone-friendly by default. Use --wide for full tables.
   bun server/scripts/telemetry-review.ts --http --days 1
 
 Options:
-  --data-dir <path>     Oppi data dir (default: ~/.config/oppi)
+  --data-dir <path>     Read only this data dir (default: the Oppi server's, and oppi-roam's in each Pi Roam)
   --days <n>            Days of data (default: 7)
   --wide                Full table with all columns
   --dictation           Dictation-focused dashboard (UX + backend + assets)
@@ -2538,16 +2516,16 @@ function main(): void {
     process.exit(0);
   }
 
-  const dataDir = resolve(
-    args.dataDir ?? process.env.OPPI_DATA_DIR ?? join(homedir(), ".config", "oppi"),
-  );
-  const telemetryDir = join(dataDir, "diagnostics", "telemetry");
-  const data = loadSamples(telemetryDir, args.days, args.device, args.commit);
+  // The first is the Oppi server's, whose dictation settings and recordings the review reads too.
+  const dataDirs = reviewDataDirs(args.dataDir);
+  const [dataDir = ""] = dataDirs;
+  const telemetryDirs = telemetryFolders(dataDirs);
+  const data = loadSamples(telemetryDirs, args.days, args.device, args.commit);
 
   if (data.totalSamples === 0 && data.drops.length === 0) {
     const err = {
       error: "no_data",
-      message: `No telemetry data found at ${telemetryDir}`,
+      message: `No telemetry data found at ${telemetryDirs.join(", ")}`,
       hint: "Check that the app is sending telemetry events and the data dir is correct. Try: --data-dir ~/.config/oppi",
       exit_code: 1,
     };

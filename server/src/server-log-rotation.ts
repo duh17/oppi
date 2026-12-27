@@ -22,7 +22,7 @@ import { join } from "node:path";
 
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import { dateString, pruneOldJsonlFiles, retentionDaysFromEnv } from "./metric-utils.js";
+import { dateString, pruneOldJsonlFiles, retentionDaysFromEnv } from "./shared/metric-utils.js";
 
 const log = createLogger({ base: { component: "server_log_rotation" } });
 

@@ -42,7 +42,7 @@ type Served = { readonly plugin: string; readonly method: string; readonly steps
 export type Routes = { readonly features: ReadonlySet<string>; readonly served: readonly Served[] };
 
 /** The first steps of this plugin's own paths, served today or not: nobody else's, so no later path of ours changes theirs. */
-const OURS = new Set(["app", "auth", "files", "health", "host", "icon-assets", "items", "links", "me", "models", "pair", "provider-auth", "requests", "screens", "server", "sessions", "skills", "things", "web-pages", "workspaces"]);
+const OURS = new Set(["app", "auth", "files", "health", "host", "icon-assets", "items", "links", "me", "models", "pair", "provider-auth", "requests", "screens", "server", "sessions", "skills", "telemetry", "things", "web-pages", "workspaces"]);
 const ROUTE = /^(GET|POST|PUT|PATCH|DELETE) ((?:\/(?::[a-zA-Z]+|[a-z0-9][a-z0-9-]*))+)$/;
 const LONGEST_MS = 15_000;
 /** The largest body a plugin's route gets. */

@@ -139,7 +139,19 @@ describe("the calendar's page", { skip: BROWSER_SKIP }, () => {
     await stands("2026-12-17T10");
   });
 
-  it("says once what needs somebody out of sight, and goes to where it began", async () => {
+  it("opens at the server's now in a browser whose clock says shortly before midnight", { timeout: 60_000 }, async () => {
+    const clock = new Date(2026, 11, 27, 23, 57).getTime();
+    const source = `{ const ahead = ${clock} - Date.now(); Date = class extends Date { constructor(...given) { super(...(given.length === 0 ? [Date.now()] : given)); } static now() { return super.now() + ahead; } }; }`;
+    const { identifier } = (await browser.call("Page.addScriptToEvaluateOnNewDocument", { source })) as { identifier: string };
+    try {
+      await show("week");
+      await browser.wait(`[...document.querySelectorAll("[data-edge]")].map((each) => each.textContent).join() === "1 below needs you"`);
+    } finally {
+      await browser.call("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
+  });
+
+  it("says once what needs somebody out of sight, and goes to where it began", { timeout: 60_000 }, async () => {
     const lines = `[...document.querySelectorAll("[data-edge]")].map((each) => each.textContent).join()`;
     const at = (hour: string) => browser.wait(`document.activeElement?.matches('[data-state="failed"][data-at="${hour}"]') && ${lines} === ""`);
     await show("week");

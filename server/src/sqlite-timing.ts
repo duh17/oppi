@@ -4,7 +4,7 @@
  * of call, and its duration, never SQL or a path.
  */
 
-import type { VocabularyValue } from "./telemetry/tags.js";
+import type { VocabularyValue } from "./shared/telemetry/tags.js";
 
 export type SqliteDatabaseName = VocabularyValue<"sqlite_database">;
 type SqliteOperation = VocabularyValue<"sqlite_operation">;

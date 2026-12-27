@@ -185,7 +185,7 @@
       "owner": "SP1 session protocol modules",
       "reason": "Four topics and a 590-line translatePiEvent; a move-only split later."
     },
-    "server/src/telemetry/catalog.ts": {
+    "server/src/shared/telemetry/catalog.ts": {
       "budget": 1546,
       "owner": "server telemetry",
       "reason": "Declared-once event catalog that generates the Swift twin; keep one file. The name-tag rules, review groups, and tag vocabulary (TAGS) moved to their own files (name-tag-rules.ts, groups.ts, tags.ts); lowered from 2080 after extracting tags.ts."

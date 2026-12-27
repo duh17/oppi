@@ -11,7 +11,6 @@ export type * from "./types/config.js";
 export type * from "./types/workspace-files.js";
 export type * from "./types/local-sessions.js";
 export type * from "./types/workspace-requests.js";
-export * from "./types/telemetry.js";
 export * from "./types/server-update.js";
 export type * from "./types/invite.js";
 export type * from "./types/mcp.js";

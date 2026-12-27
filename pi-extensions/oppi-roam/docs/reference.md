@@ -300,6 +300,14 @@ An agent can send you a short notice when something happens that you asked to be
 
 The tool is `oppi__mobile__notice__send`, with a `title` (80 characters) and a `body` (200). It answers whether the notice was sent, to how many devices, or why not: the chat is open, no phone is paired, it is turned off, there were too many. A notice that fails isn't tried again by itself. A chat's newer notice, or an alert of its answer, takes the place of its notice in Notification Center. Its questions and failures don't.
 
+## Diagnostics from the app
+
+**Send Diagnostics** in the app (Settings, Privacy & Security) is off unless you turn it on. With it on, the app sends this Pi what it measured (such as how long a chat took to open), its crash reports and its own log. It sends no words of a chat. Its log can name folders, computers and IP addresses, and what an error said. All of it goes to this computer and nowhere else, and only from a phone that is signed in as the person this Pi was set up for.
+
+- **Where:** `oppi.mobile/diagnostics/telemetry` in Pi's data folder (`pi-roam paths` names it), in files only you can read. The plugin gives them to nobody, the app included.
+- **How long:** 14 days, and at most 50 MB in each of the four files of a day.
+- **To delete them:** delete that folder, or unpair your last phone. Removing the plugin alone leaves them.
+
 ## Write for the phone
 
 Off until you turn it on, on the page [Oppi](#set-it-up) or in the app under Settings, your server, **Write for the Phone**. It holds for the whole Pi. Both show the text agents get, whole; it can't be changed yet.

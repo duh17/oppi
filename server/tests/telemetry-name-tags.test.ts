@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { NAME_LOCATION_RULES } from "../src/telemetry/name-tag-rules.js";
-import { looksLikeLocation, sanitizeNameTag } from "../src/telemetry/validate.js";
+import { NAME_LOCATION_RULES } from "../src/shared/telemetry/name-tag-rules.js";
+import { looksLikeLocation, sanitizeNameTag } from "../src/shared/telemetry/validate.js";
 
 /** The one accept/reject list; the Swift test reads the same file. */
 const FIXTURE = JSON.parse(

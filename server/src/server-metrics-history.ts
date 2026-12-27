@@ -13,8 +13,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { round2 } from "./metric-utils.js";
-import { telemetryEventFileName } from "./telemetry/event-writer.js";
+import { round2 } from "./shared/metric-utils.js";
+import { telemetryEventFileName } from "./shared/telemetry/event-writer.js";
 
 const RESOURCE_EVENT = "server.resources";
 const RESOURCE_EVENT_MARKER = `"name":"${RESOURCE_EVENT}"`;

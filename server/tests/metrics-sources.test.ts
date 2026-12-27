@@ -12,7 +12,7 @@ import {
 } from "../src/server-metrics-history.js";
 import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import type { HostedSource } from "../src/sources.js";
-import { telemetryEventFileName } from "../src/telemetry/event-writer.js";
+import { telemetryEventFileName } from "../src/shared/telemetry/event-writer.js";
 import { checkDocument, NO_RENDERER_REASON } from "../src/view-check/report.js";
 import { SERVER_METRICS_DOCUMENT } from "../plugins/metrics-screen/document.js";
 import { metricsNow, metricsSeries, platformName } from "../plugins/metrics-screen/sources.js";

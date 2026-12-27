@@ -415,3 +415,18 @@ export declare function screenPageToSend(value: unknown, tileLinkProblem?: (link
 
 export declare const oppiVersion: string;
 export declare function fileType(name: string): string;
+
+type TelemetryLog = { warn(event: string, context?: JsonRecord): void; error(event: string, context?: JsonRecord): void };
+/** The daily files of the app's diagnostics in `folder`, made with the first record. Without `limits`, those of an Oppi server's settings. */
+export declare class TelemetryEventWriter {
+  constructor(folder: string, options?: { log?: TelemetryLog; limits?: { retentionDays: number; maxBytes: number } });
+  /** Removes the files past their days. */
+  pruneAll(): void;
+}
+/** Checks an upload as an Oppi server does and hands it to the writer. `strict`: a file goes by the day it came, and what can't be written throws. */
+export declare class TelemetryUploads {
+  constructor(writer: TelemetryEventWriter, options?: { log?: TelemetryLog; strict?: boolean });
+  events(body: unknown): { status: number; body: object };
+  metricKit(body: unknown): { status: number; body: object };
+  clientLogs(body: unknown): { status: number; body: object };
+}

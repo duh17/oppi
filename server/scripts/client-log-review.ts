@@ -5,9 +5,10 @@
  * summarizes warning/error volume, top signatures, and recent examples.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { dailyFiles, reviewDataDirs, telemetryFolders } from "./telemetry-folders.ts";
 import { buildLabel } from "./build-label.ts";
 import { deviceFamily, parseDeviceFamily, type DeviceFamily } from "./device-family.ts";
 import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./review-cli.ts";
@@ -15,7 +16,6 @@ import { parseReviewArgs, resolveReviewCommonArgs, type ReviewArgs } from "./rev
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
 const CLIENT_LOG_PREFIX = "client-logs-";
-const JSONL_SUFFIX = ".jsonl";
 
 type ClientLogLevel = "debug" | "info" | "warn" | "warning" | "error";
 
@@ -131,10 +131,6 @@ function normalizeLevel(level: unknown): string {
   return "unknown";
 }
 
-function telemetryDir(dataDir: string): string {
-  return join(dataDir, "diagnostics", "telemetry");
-}
-
 function safeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
@@ -248,13 +244,6 @@ function addIssue(
   }
 }
 
-function listFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((file) => file.startsWith(CLIENT_LOG_PREFIX) && file.endsWith(JSONL_SUFFIX))
-    .sort();
-}
-
 function parseJsonLine(line: string): ClientLogRecord | null {
   try {
     const parsed = JSON.parse(line) as ClientLogRecord;
@@ -270,7 +259,7 @@ function parseJsonLine(line: string): ClientLogRecord | null {
 }
 
 export function buildClientLogReview(options: {
-  dataDir: string;
+  dataDir: string | readonly string[];
   days?: number;
   hours?: number;
   sinceMs?: number;
@@ -279,7 +268,7 @@ export function buildClientLogReview(options: {
   match?: RegExp;
   device?: DeviceFamily;
 }): ClientLogReviewResult {
-  const dir = telemetryDir(options.dataDir);
+  const dirs = telemetryFolders(options.dataDir);
   const days = Math.max(0, options.days ?? 7);
   const hours = options.hours == null ? undefined : Math.max(0, options.hours);
   const explicitSinceMs = safeNumber(options.sinceMs);
@@ -299,7 +288,7 @@ export function buildClientLogReview(options: {
   const issues = new Map<string, IssueSummary>();
   const recent: RecentEntry[] = [];
 
-  const telemetryAvailable = existsSync(dir);
+  const telemetryAvailable = dirs.some((dir) => existsSync(dir));
   let filesRead = 0;
   let parsedRecords = 0;
   let malformedRecords = 0;
@@ -309,8 +298,8 @@ export function buildClientLogReview(options: {
   let firstTs: number | null = null;
   let lastTs: number | null = null;
 
-  for (const file of listFiles(dir)) {
-    const text = readFileSync(join(dir, file), "utf8");
+  for (const file of dailyFiles(dirs, [CLIENT_LOG_PREFIX])) {
+    const text = readFileSync(file, "utf8");
     filesRead += 1;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
@@ -374,7 +363,7 @@ export function buildClientLogReview(options: {
     days: Math.max(0, (Date.now() - cutoffMs) / DAY_MS),
     windowLabel,
     requestedSinceMs: cutoffMs,
-    telemetryDir: dir,
+    telemetryDir: dirs.join(", "),
     telemetryAvailable,
     evidenceState:
       !telemetryAvailable || filesRead === 0
@@ -511,7 +500,7 @@ function printHelp(): void {
   bun server/scripts/client-log-review.ts --device ipad --days 1
 
 Options:
-  --data-dir <path>     Oppi data dir (default: ~/.config/oppi)
+  --data-dir <path>     Read only this data dir (default: the Oppi server's, and oppi-roam's in each Pi Roam)
   --days <n>            Days of uploaded client logs (default: 7)
   --hours <n>           Hours of uploaded client logs; overrides --days
   --since <timestamp>   Exact ISO-8601 window start; overrides --days/--hours
@@ -542,9 +531,9 @@ function main(): void {
       },
     },
   );
-  const { dataDir, sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
+  const { sinceMs, match } = resolveReviewCommonArgs(args, printHelp);
   const result = buildClientLogReview({
-    dataDir,
+    dataDir: reviewDataDirs(args.dataDir),
     days: args.days,
     hours: args.hours,
     sinceMs,

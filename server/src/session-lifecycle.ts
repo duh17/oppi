@@ -1,6 +1,6 @@
 import { clearExtensionUIState, type ExtensionUIState } from "./extension-ui-state.js";
 import type { AgentBackend } from "./agent-backend.js";
-import type { EventTags } from "./telemetry/catalog.js";
+import type { EventTags } from "./shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 
 type SessionEndReason = EventTags<"server.session_end">["reason"];

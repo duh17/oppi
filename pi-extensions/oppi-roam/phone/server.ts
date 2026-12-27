@@ -43,6 +43,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
 import { defaultsRoutes } from "./defaults.ts";
 import { Devices, type Phone } from "./devices.ts";
+import { Diagnostics } from "./diagnostics.ts";
 import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
 import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts";
@@ -110,6 +111,7 @@ const PAIRS_GLOBAL_A_MINUTE = 40;
 /** Auth challenges from one address in a minute, matching Oppi's ordinary server. */
 const CHALLENGES_A_MINUTE = 8;
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** The header that marks a request as come by the gate, with a secret of this run. */
 const MARK = "x-forwarded-oppi-gate";
@@ -277,6 +279,17 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       }
     };
     loadDevices();
+    const diagnostics = new Diagnostics(join(runtime.value.dataDir, "oppi.mobile"), (words) => console.error(`oppi.mobile: ${words}`));
+    own.onLive(async (ctx) => {
+      diagnostics.prune();
+      // Kept no longer once the app sends none any more, too.
+      const pruning = setInterval(() => diagnostics.prune(), DAY_MS);
+      try {
+        await untilAborted(ctx);
+      } finally {
+        clearInterval(pruning);
+      }
+    });
     const pairingsNow = (): Pairings => ({ waiting: devices?.pairing.list() ?? [], paired: devices?.newly() ?? [], approving: devices?.approving() ?? [] });
     const pairings = own.writable(pairingsNow());
     own.contribute(PairingNews, pairings);
@@ -400,6 +413,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       pages.end(device);
       providerSignIns?.end(device);
       store.revoke(device, tellPhones);
+      // Roam tells no plugin that it is being removed: with the last phone goes what they sent.
+      if (store.paired().length === 0) diagnostics.clear();
     };
     // Ending a phone's sign-in in Roam unpairs it: Roam closes only its own page's links. Every request reads the sign-in
     // itself (`Authenticators` below); this closes the sockets already open, which else end with their token.
@@ -504,6 +519,14 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       (ctx: Ctx): AsServer =>
       (work) =>
         runtime.value.host.root((root) => work(root as Ctx), ctx) as never;
+    /**
+     * Whether `ctx` acts as the person whose computer this is, whom Pi Roam named at its first start and never changes. Not
+     * by the owner flag, which they can give to others: the app says that diagnostics go only to the person's own server.
+     */
+    const atHome = async (ctx: Ctx) => {
+      const { principal } = ctx;
+      return principal?.kind === "person" && principal.person === (await asServer(ctx)(async (root) => (await root.get(Things, {})).owner({}, root)));
+    };
     own.onLive(async (ctx) => {
       const ask = async (approval: PairingApproval, root: Ctx) => {
         const things = await root.get(Things, {});
@@ -950,6 +973,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
                 sessionSearch: true,
                 pluginScreens: entries.sidebar.length > 0 || entries.chat.length > 0,
                 serverPageFolders: false,
+                diagnostics: await atHome(ctx),
               },
             },
             features: { schedules: others.value.features.has("schedules"), mcp: false, liveStreams: false, providerAuth: false },
@@ -967,6 +991,16 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           };
         }),
 
+        ...Object.fromEntries(
+          Object.entries(diagnostics.routes).map(([path, answer]) => [
+            at("POST", path),
+            route(async (request, ctx) => {
+              if (!(await atHome(ctx))) return undefined;
+              const { status, body } = await answer(request);
+              return json(body, status);
+            }),
+          ]),
+        ),
         ...Object.fromEntries(Object.entries(pinRoutes).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         ...Object.fromEntries(Object.entries(linkRoutes(screens, origins, screens.server)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         ...Object.fromEntries(

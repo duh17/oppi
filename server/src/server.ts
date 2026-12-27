@@ -68,7 +68,7 @@ import { serveUsageToPlugins } from "./server-stats.js";
 import { serveDeviceHostToPlugins } from "./invite.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
 import { SearchIndex } from "./search-index.js";
-import { TelemetryEventWriter } from "./telemetry/event-writer.js";
+import { TelemetryEventWriter } from "./shared/telemetry/event-writer.js";
 import { onSlowSqliteCall } from "./sqlite-timing.js";
 import { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import { WsMessageHandler } from "./ws-message-handler.js";
@@ -449,7 +449,9 @@ export class Server {
     this.identityFingerprint = identity.fingerprint;
     this.identityPublicKey = identity.publicKeyRaw;
     // Server telemetry events (catalog-typed latencies, counts, resource samples).
-    this.telemetryWriter = new TelemetryEventWriter(join(dataDir, "diagnostics", "telemetry"));
+    this.telemetryWriter = new TelemetryEventWriter(join(dataDir, "diagnostics", "telemetry"), {
+      log: createLogger({ base: { component: "telemetry_event_writer" } }),
+    });
     this.opsMetrics = new ServerTelemetry(this.telemetryWriter);
 
     // Scan both host skills (~/.pi/agent/skills/) and bundled skills (server/skills/).

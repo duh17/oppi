@@ -58,6 +58,11 @@ export interface ServerSurfacesCapability {
    * offers no Outline.
    */
   sessionOutline?: boolean;
+  /**
+   * Keeps the app's diagnostics, which it sends only with Send Diagnostics on: `POST /telemetry/events`,
+   * `/telemetry/metrickit` and `/telemetry/client-logs`. Absent on a host with `places`: it doesn't.
+   */
+  diagnostics?: boolean;
 }
 
 /**

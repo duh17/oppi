@@ -10,7 +10,7 @@
  * unbounded gap (`.*`) between two terms and no two adjacent quantifiers over the same class.
  */
 
-import type { EventTags } from "./catalog.js";
+import type { EventTags } from "../shared/telemetry/catalog.js";
 
 export type TurnErrorKind = NonNullable<EventTags<"server.turn">["error_kind"]>;
 

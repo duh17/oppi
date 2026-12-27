@@ -10,10 +10,10 @@
  */
 
 import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
-import { round2 } from "./metric-utils.js";
+import { round2 } from "./shared/metric-utils.js";
 import { createLogger } from "./logger.js";
 import type { HostRecord, ServerResourceRecord } from "./server-metrics-history.js";
-import type { EventFields, EventTags } from "./telemetry/catalog.js";
+import type { EventFields, EventTags } from "./shared/telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 
 const DEFAULT_INTERVAL_MS = 30_000; // 30s

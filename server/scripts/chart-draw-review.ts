@@ -13,9 +13,9 @@
  * It never sees a chart's spec, title, or data.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+
+import { dailyFiles, reviewDataDirs, telemetryFolders } from "./telemetry-folders.ts";
 
 export const CHART_DRAW_EVENT = "app.chart_draw";
 export const CHART_LOAD_EVENT = "app.chart_load";
@@ -99,23 +99,15 @@ function isDebugBuild(record: unknown): boolean {
  * `engine_ms` say nothing, so they are not runs here).
  */
 export function readChartEvents(
-  telemetryDir: string,
+  telemetryDirs: string | readonly string[],
   cutoffMs: number,
 ): { draws: ChartDraw[]; engineRuns: EngineRun[]; files: number } {
-  let files: string[] = [];
-  try {
-    files = readdirSync(telemetryDir).filter(
-      (file) => file.startsWith("app-events-") && file.endsWith(".jsonl"),
-    );
-  } catch {
-    return { draws: [], engineRuns: [], files: 0 };
-  }
   const draws: ChartDraw[] = [];
   const engineRuns: EngineRun[] = [];
   let read = 0;
-  for (const file of files.sort()) {
+  for (const file of dailyFiles(telemetryDirs, ["app-events-"])) {
     read += 1;
-    for (const line of readFileSync(join(telemetryDir, file), "utf8").split("\n")) {
+    for (const line of readFileSync(file, "utf8").split("\n")) {
       if (!line.trim()) continue;
       let record: unknown;
       try {
@@ -186,13 +178,13 @@ function tally(
 
 /** The window's chart draws and engine runs, summarised; `releaseOnly` leaves Debug builds out. */
 export function buildChartDrawReview(options: {
-  dataDir: string;
+  dataDir: string | readonly string[];
   days: number;
   now?: number;
   releaseOnly?: boolean;
 }): ChartDrawReview {
   const cutoffMs = (options.now ?? Date.now()) - options.days * 24 * 60 * 60 * 1000;
-  const read = readChartEvents(join(options.dataDir, "diagnostics", "telemetry"), cutoffMs);
+  const read = readChartEvents(telemetryFolders(options.dataDir), cutoffMs);
   const releaseOnly = options.releaseOnly === true;
   const kept = <T extends { debug: boolean }>(records: T[]): T[] =>
     releaseOnly ? records.filter((record) => !record.debug) : records;
@@ -345,10 +337,10 @@ function usage(): string {
 
 function parseArgs(
   argv: string[],
-): { days: number; dataDir: string; json: boolean; releaseOnly: boolean } | null {
+): { days: number; dataDir: string[]; json: boolean; releaseOnly: boolean } | null {
   const options = {
     days: 7,
-    dataDir: resolve(process.env.OPPI_DATA_DIR ?? join(homedir(), ".config", "oppi")),
+    dataDir: reviewDataDirs(undefined),
     json: false,
     releaseOnly: false,
   };
@@ -372,7 +364,7 @@ function parseArgs(
           throw new Error(`--days must be a positive number: ${value}`);
         options.days = days;
       } else {
-        options.dataDir = resolve(value);
+        options.dataDir = reviewDataDirs(value);
       }
       continue;
     }
@@ -394,8 +386,9 @@ function main(): void {
     console.log(usage());
     return;
   }
-  if (!existsSync(join(options.dataDir, "diagnostics", "telemetry"))) {
-    console.error(`No telemetry directory: ${join(options.dataDir, "diagnostics", "telemetry")}`);
+  const looked = telemetryFolders(options.dataDir);
+  if (!looked.some((dir) => existsSync(dir))) {
+    console.error(`No telemetry directory: ${looked.join(", ")}`);
     process.exit(1);
   }
   const review = buildChartDrawReview(options);

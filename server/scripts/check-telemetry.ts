@@ -5,7 +5,7 @@
  *
  *   bun server/scripts/check-telemetry.ts
  *
- * Every consumer of the telemetry catalog (`server/src/telemetry/catalog.ts`)
+ * Every consumer of the telemetry catalog (`server/src/shared/telemetry/catalog.ts`)
  * must agree with it. Each check below returns violations; any violation
  * fails the run.
  *
@@ -29,9 +29,9 @@ import {
   eventOrigin,
   fieldSpec,
   type EventDef,
-} from "../src/telemetry/catalog.ts";
-import { NAME_LOCATION_RULES, type NameLocationRule } from "../src/telemetry/name-tag-rules.ts";
-import { TAG_DEFS, type FieldUnit, type TagDef } from "../src/telemetry/tags.ts";
+} from "../src/shared/telemetry/catalog.ts";
+import { NAME_LOCATION_RULES, type NameLocationRule } from "../src/shared/telemetry/name-tag-rules.ts";
+import { TAG_DEFS, type FieldUnit, type TagDef } from "../src/shared/telemetry/tags.ts";
 import { DOCS_PATH, withGeneratedTables } from "./generate-telemetry-docs.ts";
 import { GENERATED_SWIFT_PATH, generateSwift } from "./generate-telemetry-catalog.ts";
 

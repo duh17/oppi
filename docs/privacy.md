@@ -132,8 +132,11 @@ Two more plugins, if you install them, change what an agent sends. With the one 
 - **Delete** on a chat in the app moves it to Pi Roam's archive. Delete it for good in Pi Roam on your computer.
 - **Remove Server** in the app ends the device's sign-in on your computer and deletes what the device kept for that Pi Roam. If the computer doesn't answer within two seconds, or refuses, the app deletes its part anyway and says that the sign-in may remain there. The same holds for an Oppi server. Version 1.2.1 never ends the sign-in.
 - To end a sign-in that remained, or that of a device you lost, open **Settings → Oppi** in Pi Roam on your computer and press **Unpair**. A device that was not used for 30 days must pair again.
+- Unpairing your last device also deletes the diagnostics kept in that Pi Roam.
 
-**Not available with Pi Roam:** dictation through the paired server, read aloud, Live Voice, Incognito sessions, live streams, and render previews. What this policy says about them is for an Oppi server. [Your own dictation server](#your-own-dictation-server) does work, because the app reaches it directly. The plugin also takes no diagnostics from the app.
+**Not available with Pi Roam:** dictation through the paired server, read aloud, Live Voice, Incognito sessions, live streams, and render previews. What this policy says about them is for an Oppi server. [Your own dictation server](#your-own-dictation-server) does work, because the app reaches it directly.
+
+**Diagnostics.** Only with **Send Diagnostics** on, and only from a device signed in as the person the Pi Roam was set up for, the plugin keeps [what the app sends](#optional-diagnostics): for that person, in files on that computer, for 14 days and at most 50 MB in each of a day's four files. It gives them to nobody. To delete them, delete `oppi.mobile/diagnostics` in Pi's data folder, or unpair your last device.
 
 **What Oppi's developer gets:** nothing from your Pi Roam. If you turn alerts on, the relay gets what [Push notifications](#push-notifications) lists.
 
@@ -324,9 +327,13 @@ After pairing, Oppi uses authenticated HTTPS/WSS. Automatic routing evaluates ve
 
 ## Optional diagnostics
 
-Public release builds upload no Oppi diagnostics until you enable **Settings → Privacy & Security → Send Diagnostics**. The destination is the currently paired Oppi server, and no external crash-reporting service is linked in public iOS builds.
+Public release builds upload no Oppi diagnostics until you enable **Settings → Privacy & Security → Send Diagnostics**. They go to the server selected in the app, which is your own: an Oppi server, or a [Pi Roam](#pi-roam) whose Oppi plugin takes them. No external crash-reporting service is linked in public iOS builds.
 
-Diagnostics can include bounded MetricKit summaries, crash, hang, CPU, disk, and app-launch information, app and OS/build details, the device's hardware model identifier (for example `iPhone17,1`), resource samples, connection and lifecycle outcomes, how long charts, embedded files, and live streams took to load and why one failed, which of a fixed list of features (such as the session outline, Vim mode, or the markup canvas) you opened and when, low-cardinality session, workspace, and app-instance identifiers, and redacted client logs. They exclude prompt text, assistant output, tool arguments, command output, dictation transcript text, relay URLs and hosts, IP addresses, tokens, tickets, node IDs, endpoint IDs, secrets, credentials, raw URLs, and local file paths.
+Diagnostics can include bounded MetricKit summaries, crash, hang, CPU, disk, and app-launch information, app and OS/build details, the device's hardware model identifier (for example `iPhone17,1`), resource samples, connection and lifecycle outcomes, how long charts, embedded files, and live streams took to load and why one failed, which of a fixed list of features (such as the session outline, Vim mode, or the markup canvas) you opened and when, low-cardinality session, workspace, and app-instance identifiers, and redacted client logs. They exclude prompt text, assistant output, tool arguments, command output, dictation transcript text, tokens, tickets, secrets, and credentials.
+
+**The app's log** can name folders of your projects, computers, and IP addresses, for example when a folder doesn't open, and what an error said.
+
+On an Oppi server:
 
 | Diagnostic data | Default retention | Operator override |
 | --- | ---: | --- |

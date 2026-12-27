@@ -18,7 +18,7 @@ import {
 import { resolveWorkspaceWorktree } from "./worktrees.js";
 import { splitCanonicalModelId } from "./canonical-model-id.js";
 import type { MobileRendererRegistry } from "./shared/mobile-renderer.js";
-import type { EventTags } from "./telemetry/catalog.js";
+import type { EventTags } from "./shared/telemetry/catalog.js";
 import { classifyTurnError } from "./telemetry/turn-error-kind.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {

@@ -263,7 +263,9 @@ function useOpening(scroller: RefObject<HTMLDivElement | null>, top: RefObject<H
     if (moved) return void (opened.current = true);
     const earliest = Math.min(...days.flatMap((day) => onDay(items ?? [], day)).map(({ at }) => minuteOf(at)));
     const minute = today ? minuteOf(now) : Number.isFinite(earliest) ? earliest : 8 * 60;
-    element.scrollTop = Math.max(0, (minute / 60) * HOUR - (today ? (element.clientHeight - top.current!.offsetHeight) / 2 : HOUR / 2));
+    const seen = element.clientHeight - top.current!.offsetHeight;
+    // Never past midnight: there the line of now sticks out below the hours, and once it goes the browser scrolls back, which would look like somebody had.
+    element.scrollTop = Math.max(0, Math.min((minute / 60) * HOUR - (today ? seen / 2 : HOUR / 2), HOURS.length * HOUR - seen));
     opened.current = ready || element.scrollTop;
   });
 }

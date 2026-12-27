@@ -4,7 +4,7 @@
  *
  * Pure functions — no side effects — so we can unit-test without HTTP.
  */
-import { round2 } from "./metric-utils.js";
+import { round2 } from "./shared/metric-utils.js";
 import type { Session, Workspace } from "./types.js";
 import { resolveCacheWriteForModelBreakdown } from "./token-usage.js";
 

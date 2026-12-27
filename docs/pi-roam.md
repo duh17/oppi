@@ -35,6 +35,8 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
 3. The agent looks what is missing, says the one next step and offers to run the command if one is missing. Then it opens a card in the chat. If the card asks, press **Use this address**. Then press **Show code** and scan the code in the Oppi app or with your phone's camera. Only you see the code: the agent doesn't, nor does anybody else who reads the chat.
 
+**Pair only phones that are yours:** a paired phone acts as you.
+
 You can do all of it without an agent too, on the page **Settings → Oppi**:
 
 1. In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees this page, because every phone paired here acts as them; other owners don't. Open it on your computer; it doesn't work inside the Oppi app.
@@ -140,7 +142,7 @@ Pi Roam itself updates in one of two ways:
 
 ## Remove
 
-1. Unpair your phones while the plugin is still there. In the app, open this Pi's server settings and choose **Remove Server**: this signs the phone out on the computer too. If the computer doesn't answer, the app removes the server anyway and says that the sign-in may remain. End it then in Pi Roam, under **Settings → Oppi**, with **Unpair**; that also works for a phone you don't have at hand. A phone you leave paired can connect again if the plugin comes back.
+1. Unpair your phones while the plugin is still there. In the app, open this Pi's server settings and choose **Remove Server**: this signs the phone out on the computer too, and with your last phone deletes the diagnostics kept there. If the computer doesn't answer, the app removes the server anyway and says that the sign-in may remain. End it then in Pi Roam, under **Settings → Oppi**, with **Unpair**; that also works for a phone you don't have at hand. A phone you leave paired can connect again if the plugin comes back.
 2. Remove the plugin on Pi Roam's **Plugins** page, or name it as you installed it:
 
    ```sh

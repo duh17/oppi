@@ -125,7 +125,7 @@ An agent can't pair a phone, add a model provider or change your alerts through 
 
 ## Remove
 
-First unpair your phones, on the page Oppi under **Phones and iPads**, or with **Remove Server** in the app on each. Then:
+First unpair your phones, on the page Oppi under **Phones and iPads**, or with **Remove Server** in the app on each. With the last one go the [diagnostics](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#diagnostics-from-the-app) the app sent. Then:
 
 ```sh
 pi-roam plugin remove npm:oppi-roam
