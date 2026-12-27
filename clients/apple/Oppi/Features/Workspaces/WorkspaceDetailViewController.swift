@@ -432,7 +432,7 @@ final class WorkspaceDetailViewController: UIViewController {
         searchStore = SessionSearchStore()
         observed = nil
         errorAlerts.dismiss()
-        if let gitPanel {
+        if let gitPanel, !Router.keepsOpen(from: self) {
             Router.finish(gitPanel)
         }
         progressPanel.isHidden = true

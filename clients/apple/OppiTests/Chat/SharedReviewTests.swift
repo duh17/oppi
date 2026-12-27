@@ -159,17 +159,88 @@ struct SharedReviewTests {
 
     /// Comment on the row with `words`, as the edit menu's Comment does.
     private func write(_ body: String, on words: String, in rig: Rig) async throws {
-        let text = try #require(timelineAllTextViews(in: rig.review.view).first { $0.text.contains(words) })
-        let reader = try #require(timelineAllViews(in: rig.review.view).compactMap { $0 as? DiffReaderView }.first)
+        try begin(body, on: words, in: rig.review).save.sendActions(for: .touchUpInside)
+    }
+
+    /// The same, not saved yet.
+    private func begin(_ body: String, on words: String, in review: UIViewController) throws -> (field: UITextView, save: UIButton) {
+        let text = try #require(timelineAllTextViews(in: review.view).first { $0.text.contains(words) })
+        let reader = try #require(timelineAllViews(in: review.view).compactMap { $0 as? DiffReaderView }.first)
         let menu = reader.textView(text, editMenuForTextIn: (text.text as NSString).range(of: words), suggestedActions: [])
         let comment = try #require(menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Comment" })
         comment.performWithSender(nil, target: nil)
-        let bubble = try #require(timelineAllViews(in: rig.review.view).compactMap { $0 as? ReviewCommentInlineDraftView }.first)
+        let bubble = try #require(timelineAllViews(in: review.view).compactMap { $0 as? ReviewCommentInlineDraftView }.first)
         let field = try #require(timelineAllTextViews(in: bubble).first)
         field.text = body
         field.delegate?.textViewDidChange?(field)
         let save = try #require(timelineAllViews(in: bubble).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "review-comment.inline-save" })
-        save.sendActions(for: .touchUpInside)
+        return (field, save)
+    }
+
+    /// The Git sheet of a chat, a file pushed in it, a comment half written on a line, and the lock falls: under the
+    /// chat's cover the sheet stays with the words, and after the unlock they are saved and it closes as before.
+    @Test(arguments: [true, false])
+    func aCommentHalfWrittenOnAChatsGitSheetOutlivesTheLock(shared: Bool) async throws {
+        let server = Server()
+        let routes = routes(server)
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(readyServerId: Self.serverId, apiClient: makeTestURLProtocolClient(host: "shared-review.test"))
+        let connection = try #require(root.coordinator.connection(for: Self.serverId))
+        connection.setSplitStreamCapabilitiesForTesting()
+        connection.serverCapabilities?.sessionGit = .init(version: 1)
+        connection.serverCapabilities?.reviewComments = shared ? .init(version: 1) : nil
+        connection.apiClient?.aiSharing = AISharingGate(serverId: Self.serverId)
+        connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w", status: .stopped))
+        let locks = ScopedLockService.shared, project = ScopedLockTarget.workspace(serverId: Self.serverId, workspaceId: "w")
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = root
+        let route = ChatRouteViewController(target: .init(serverId: Self.serverId, sessionId: "s", workspaceId: "w"), root: root)
+        window.rootViewController = UINavigationController(rootViewController: route)
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            locks.forgetServer(Self.serverId)
+        }
+        func eventually(_ is: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(10)) {
+                window.layoutIfNeeded()
+                return `is`()
+            }
+        }
+        func sheet() -> UINavigationController? { window.rootViewController?.presentedViewController as? UINavigationController }
+        #expect(await eventually { route.chat != nil })
+        // Not kept by the test: a chat that ends takes its sheets along.
+        weak var chat = route.chat
+        chat?.showPanel(.git)
+        #expect(await eventually { sheet()?.topViewController is GitPanelViewController && sheet()?.isBeingPresented == false })
+        let git = try #require(sheet())
+        let file = WorkspaceReviewFileDetailViewController(
+            configuration: .init(
+                workspaceId: "w", selectedSessionId: "s",
+                file: GitFileStatus(status: " M", path: "beds.md", addedLines: 2, removedLines: 1).toReviewFile(),
+                reviewCommentSelectionScope: .activeSession(try #require(chat?.reviewCommentSelectionRouter))
+            ),
+            connection: connection, apiClient: connection.apiClient, navigation: root.navigation, hostedInPanel: true
+        )
+        Router.push(file, from: try #require(git.topViewController))
+        #expect(await eventually { timelineAllTextViews(in: file.view).contains { $0.text.contains("carrots") } && git.transitionCoordinator == nil })
+        let comment = try begin("Half a thought", on: "carrots", in: file)
+        func isCovered() -> Bool { git.view.subviews.contains { $0.accessibilityIdentifier == "scopedLock.cover" } }
+
+        locks.lock(project.scope)
+        #expect(await eventually { route.chat == nil && isCovered() })
+        locks.noteCreated(project)
+        #expect(await eventually { route.chat != nil && !isCovered() })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            sheet() === git && !git.isBeingDismissed && git.topViewController === file && comment.field.window != nil && comment.field.text == "Half a thought"
+        })
+        #expect(chat != nil && route.chat === chat, "the sheet's ways lead to this chat")
+
+        comment.save.sendActions(for: .touchUpInside)
+        #expect(await eventually { shared ? server.changes.withLock { $0.last?["body"] == "Half a thought" } : chat?.reviewComments.stagedComments.map(\.body) == ["Half a thought"] })
+        chat?.closePanel(.git)
+        #expect(await eventually { sheet() == nil })
     }
 
     @Test func aCommentIsSavedOnTheServerShownUnderItsLineAndSentFromTheSheet() async throws {

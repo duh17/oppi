@@ -2,8 +2,8 @@ import UIKit
 
 /// The shell's `.session` route: the session's lock gate, its server's
 /// connection, then the chat. While the session is locked it shows the lock
-/// cover and no chat exists, so nothing of the session loads; unlocking builds
-/// a new `ChatViewController`. "Connecting…" shows until the server is ready.
+/// cover and no chat runs, so nothing of the session loads; unlocking builds
+/// a new `ChatViewController` (`heldChat` is the exception). "Connecting…" shows until the server is ready.
 /// The chat writes its bar items to this screen's navigation item, and its
 /// Back and `finish()` close this screen.
 @MainActor
@@ -18,6 +18,9 @@ final class ChatRouteViewController: UIViewController {
 
     private let root: AppRootEnvironment
     private(set) var chat: ChatViewController?
+    /// The chat under a lock while a sheet of its own stays open for what is being written there: the sheet's ways
+    /// lead to this chat, and would end with it. The unlock shows this one again.
+    private var heldChat: ChatViewController?
     private var leaf: UIViewController?
     private var shown: Content?
     private var scopedConnection: ServerConnection?
@@ -96,6 +99,7 @@ final class ChatRouteViewController: UIViewController {
         if locks.isLocked(lockTarget) {
             // The question's large sheet, and a file opened from it, stand over the window, not in the chat.
             chat?.composer.bar.askCard?.tearDown()
+            if let chat, Router.keepsOpen(from: chat) { heldChat = chat }
             show(.lockCover) {
                 ShellRouteScreens.sessionLockCover(
                     target: lockTarget,
@@ -135,7 +139,7 @@ final class ChatRouteViewController: UIViewController {
     private func showChat(connection: ServerConnection) {
         guard shown != .chat else { return }
         removeCurrent()
-        let chat = ChatViewController(
+        let chat = heldChat.flatMap { $0.connection === connection ? $0 : nil } ?? ChatViewController(
             sessionId: target.sessionId,
             connection: connection,
             navigation: root.navigation,
@@ -146,6 +150,7 @@ final class ChatRouteViewController: UIViewController {
             ),
             routeScope: connection.sessionStore.routeScope(for: target.sessionId) ?? target.routeScope
         )
+        heldChat = nil
         embed(chat)
         self.chat = chat
         shown = .chat

@@ -33,6 +33,11 @@ extension Router {
         presentation.follow()
     }
 
+    /// Whether something that `page` presented stays while the page is locked, and so still needs it.
+    static func keepsOpen(from page: any LockedPage) -> Bool {
+        presentations.objectEnumerator()?.contains { ($0 as? Presentation)?.stays(from: page) == true } == true
+    }
+
     @MainActor
     private final class Presentation {
         /// `lock` as it was last, for a page that a cover has taken apart since.
@@ -97,6 +102,10 @@ extension Router {
             where below.isBeingDismissed || presentations.object(forKey: below)?.closes == true { return }
             if closes { return Router.dismiss(container) }
             coverUp()
+        }
+
+        func stays(from page: any LockedPage) -> Bool {
+            pages.contains { $0.screen === page } && container?.presentingViewController != nil && !closes
         }
 
         /// It goes, with all that lies above it.
