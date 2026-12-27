@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseVitestList, selectHarness, selectIos, selectServerExtras, topLevelDeclarations, type IosTestFile } from "./affected-tests";
+import { selectHarness, selectIos, selectServer, topLevelDeclarations, type IosTestFile } from "./affected-tests";
 
 const testFiles: IosTestFile[] = [
   { path: "clients/apple/OppiTests/Settings/SettingsViewTests.swift", text: "struct SettingsViewTests {\n    @Test func a() {}\n}\n" },
@@ -132,30 +132,66 @@ describe("affected iOS tests", () => {
 });
 
 describe("affected server tests", () => {
-  const serverTests = [
-    { path: "server/tests/plugin-bg.test.ts", text: 'import "../plugins/background-jobs/server.js";\nconst name = "background-jobs";\n' },
+  const serverFiles = [
+    { path: "server/src/ansi.ts", text: "export const ansi = 1;\n" },
+    { path: "server/src/table.ts", text: 'import { ansi } from "./ansi.js";\n' },
+    { path: "server/src/screen.ts", text: 'import type { Ansi } from "./ansi.js";\nimport { table } from "./table.js";\n' },
+    { path: "server/src/scan-worker.ts", text: "postMessage(1);\n" },
+    { path: "server/src/pairing-code.ts", text: "export const code = 1;\n" },
+    { path: "server/src/routes.ts", text: 'import { code } from "./pairing-code.js";\n' },
+    { path: "server/src/server.ts", text: 'import "./routes.js";\n' },
+    { path: "server/src/oppi-v1.ts", text: "export const v1 = 1;\n" },
+    { path: "server/tests/ansi.test.ts", text: 'import { ansi } from "../src/ansi.ts";\n' },
+    { path: "server/tests/table.test.ts", text: 'import { table } from "../src/table.js";\n' },
+    { path: "server/tests/screen.test.ts", text: 'import { screen } from "../src/screen.js";\n' },
+    { path: "server/tests/types-only.test.ts", text: 'import type { Ansi } from "../src/ansi.js";\n' },
+    { path: "server/tests/scan.test.ts", text: 'new Worker(new URL("../src/scan-worker.ts", import.meta.url));\n' },
+    { path: "server/tests/server.test.ts", text: 'import "../src/server.js";\n' },
+    { path: "server/tests/helper.ts", text: 'readFileSync(new URL("../../protocol/links.json", import.meta.url));\n' },
+    { path: "server/tests/links.test.ts", text: 'import { links } from "./helper.js";\n' },
+    { path: "server/tests/settings.test.ts", text: 'join(root, "protocol", "settings.json");\n' },
+    { path: "server/tests/mirror.test.ts", text: 'import "../../pi-extensions/oppi-mirror/extensions/oppi-mirror.ts";\n' },
+    { path: "server/plugins/ask/ask.test.ts", text: 'import { v1 } from "oppi/v1";\n' },
+    { path: "server/plugins/subagents/own.test.ts", text: 'import { v1 } from "oppi/v1";\n' },
+    { path: "server/e2e/pair.test.ts", text: 'import { code } from "../src/pairing-code.js";\n' },
+    { path: "server/tests/plugin-bg.test.ts", text: 'const name = "background-jobs";\n' },
     { path: "server/tests/notify-name.test.ts", text: 'const plugin = "oppi-notify";\n' },
-    { path: "server/tests/ask-unrelated.test.ts", text: 'const text = "ask";\n' },
     { path: "server/tests/plugin-host-boot.test.ts", text: "beforeAll(bootDurablePlugins);\n" },
-    { path: "server/tests/check-home-paths.test.ts", text: 'import "../scripts/check-home-paths.ts";\n' },
-    { path: "server/tests/ai-review-script.test.ts", text: 'const file = "ServerMessage.swift";\n' },
-    { path: "server/tests/declaration-only.test.ts", text: 'const name = "ServerMessage";\n' },
+    { path: "server/tests/check-home-paths.test.ts", text: 'join(scripts, "check-home-paths.ts");\n' },
+    { path: "server/tests/ai-review-script.test.ts", text: 'const files = ["ServerMessage.swift", "server.ts"];\n' },
+    { path: "server/tests/formats.test.ts", text: "// FormatTable.generated.swift\n" },
     { path: "server/tests/extension-ui-contract.test.ts", text: 'const url = "../../docs/extensions/native-ui.md";\n' },
     { path: "server/tests/oppi-docs.test.ts", text: 'import { getOppiDocsPath } from "../src/oppi-docs.js";\n' },
-    { path: "server/tests/other.test.ts", text: "export const other = 1;\n" },
   ];
 
   test.each([
-    ["plugin id/package/path and host-boot suites", ["server/plugins/notify/server.ts"], ["tests/notify-name.test.ts", "tests/plugin-host-boot.test.ts"], [], map([["notify", "oppi-notify"]])],
-    ["script name", ["server/scripts/check-home-paths.ts"], ["tests/check-home-paths.test.ts"], [], undefined],
-    ["Swift basename only, never declarations", ["clients/apple/OppiCore/Models/ServerMessage.swift"], ["tests/ai-review-script.test.ts"], [], undefined],
-    ["doc basename", ["docs/extensions/native-ui.md"], ["tests/extension-ui-contract.test.ts"], [], undefined],
-    ["docs/oppi also selects oppi-docs", ["docs/oppi/index.md"], ["tests/oppi-docs.test.ts"], [], undefined],
-    ["generic basenames select nothing", ["README.md", "docs/index.md", "package.json", "tsconfig.json", "LICENSE", "CHANGELOG.md", "changelog/fixed/x.md"], [], [], undefined],
-    ["named files are always added", ["server/src/ansi.ts"], ["tests/named.test.ts"], ["tests/named.test.ts"], undefined],
-  ] as const)("%s", (_name, changedPaths, expected, named, packages) => {
-    const result = selectServerExtras({ changedPaths: [...changedPaths], serverTests, pluginPackageNames: packages, namedServerFiles: named });
-    expect(result.extra).toEqual([...expected].sort());
+    ["a changed test runs, a deleted one doesn't", ["server/tests/ansi.test.ts", "server/tests/gone.test.ts"], ["tests/ansi.test.ts"]],
+    ["the tests that load a changed file, and those that load what loads it; no further, and no types", ["server/src/ansi.ts"], ["tests/ansi.test.ts", "tests/table.test.ts"]],
+    ["a pairing file runs every test that reaches it, but no E2E test", ["server/src/pairing-code.ts"], ["tests/server.test.ts"]],
+    ["a worker started by its path", ["server/src/scan-worker.ts"], ["tests/scan.test.ts"]],
+    ["the plugin API by its name; plugins with bun tests run those themselves", ["server/src/oppi-v1.ts"], ["plugins/ask/ask.test.ts"]],
+    ["a protocol file through a test helper", ["protocol/links.json"], ["tests/links.test.ts"]],
+    ["a protocol file by its name", ["protocol/settings.json"], ["tests/settings.test.ts"]],
+    ["the mirror extension", ["pi-extensions/oppi-mirror/extensions/oppi-mirror.ts"], ["tests/mirror.test.ts"]],
+    ["another extension's file named like one of the server's selects nothing", ["pi-extensions/oppi-roam/server.ts"], []],
+    ["an app file selects nothing, but the table the server's test checks", ["clients/apple/OppiCore/Models/ServerMessage.swift", "clients/apple/OppiCore/Models/FormatTable.generated.swift"], ["tests/formats.test.ts"]],
+    ["a script by its name", ["server/scripts/check-home-paths.ts"], ["tests/check-home-paths.test.ts"]],
+    ["a doc by its name", ["docs/extensions/native-ui.md"], ["tests/extension-ui-contract.test.ts"]],
+    ["docs/oppi also selects oppi-docs", ["docs/oppi/index.md"], ["tests/oppi-docs.test.ts"]],
+    ["generic names select nothing", ["README.md", "docs/index.md", "protocol/README.md", "CHANGELOG.md", "changelog/fixed/x.md"], []],
+  ] as const)("%s", (_name, changedPaths, expected) => {
+    expect(selectServer({ changedPaths: [...changedPaths], serverFiles }).extra).toEqual([...expected]);
+  });
+
+  test("a plugin selects tests with its id, package or path, and the host-boot suites", () => {
+    const result = selectServer({ changedPaths: ["server/plugins/notify/server.ts"], serverFiles, pluginPackageNames: new Map([["notify", "oppi-notify"]]) });
+    expect(result.extra).toEqual(["tests/notify-name.test.ts", "tests/plugin-host-boot.test.ts"]);
+  });
+
+  test("named tests are always added, and a change no test is near is said", () => {
+    const result = selectServer({ changedPaths: ["server/package-lock.json"], serverFiles, namedServerFiles: ["tests/named.test.ts"] });
+    expect(result.extra).toEqual(["tests/named.test.ts"]);
+    expect(result.notes).toContain("no test near, left to the nightly suite: server/package-lock.json");
   });
 });
 
@@ -184,22 +220,5 @@ describe("affected harness tests", () => {
     ["guard baseline runs its guard", ["scripts/uikit-structure-baseline.json"], { guards: ["scripts/uikit-structure-guard.ts"] }],
   ] as const)("%s", (_name, changedPaths, expected) => {
     expect(selectHarness({ changedPaths: [...changedPaths], harnessTests })).toMatchObject(expected);
-  });
-});
-
-describe("vitest list parsing", () => {
-  const root = "/repo/server";
-  test.each([
-    ["string rows", '["/repo/server/tests/a.test.ts"]', ["tests/a.test.ts"]],
-    ["object rows", '[{"file":"/repo/server/tests/b.test.ts"}]', ["tests/b.test.ts"]],
-    ["invalid JSON", "not json", /not JSON/],
-    ["not an array", "{}", /not an array/],
-    ["row without file", '[{"file":""}]', /no file/],
-  ] as const)("%s", (_name, text, expected) => {
-    if (typeof expected === "string" || Array.isArray(expected)) {
-      expect(parseVitestList(root, text)).toEqual([...(expected as readonly string[])]);
-    } else {
-      expect(() => parseVitestList(root, text)).toThrow(expected as RegExp);
-    }
   });
 });

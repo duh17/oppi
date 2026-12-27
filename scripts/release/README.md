@@ -21,6 +21,8 @@ These scripts contain release-critical logic that must remain reviewable from a 
 
 Xcode Cloud builds use the Xcode version selected for the workflow. Set that version to 27.1 in App Store Connect (workflow Environment). `clients/apple/ci_scripts/ci_post_clone.sh` fails the build when the selected Xcode is not 27.1.
 
+**A release that ships `oppi-server`** (0.61.0 is the last planned one) first needs the server's whole suite green on the release commit: landings run only the tests near each change. From `server/`: `npm run check && npm run test:bun && npm test`. A green `server-bun` and `server-coverage` of the nightly extended suite counts when it ran on exactly that commit. An app or Pi Roam plugin release doesn't need it.
+
 For an internal candidate, run these commands in order:
 
 ```bash

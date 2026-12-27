@@ -3,7 +3,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-export type ServerGateMode = "none" | "changed" | "full";
+/** `changed`: the server's static checks and the tests of what changed. The whole suite runs at night and before a release. */
+export type ServerGateMode = "none" | "changed";
 export type AppleGateMode = "none" | "unit" | "all";
 
 export type PrePushPlan = {
@@ -15,7 +16,7 @@ export type PrePushPlan = {
   /** Folders in pi-extensions/ whose own `npm run check` runs. */
   roamPlugins: string[];
   changedPaths: string[];
-  /** Paths no rule classified: full lanes on both sides (fail closed). */
+  /** Paths no rule classified: the app lane runs, with the suites that name them. */
   unknownPaths: string[];
 };
 
@@ -33,7 +34,7 @@ function affectsChangelog(path: string): boolean {
     || path === "scripts/release/changelog.ts";
 }
 
-const SERVER_RANK: ServerGateMode[] = ["none", "changed", "full"];
+const SERVER_RANK: ServerGateMode[] = ["none", "changed"];
 const APPLE_RANK: AppleGateMode[] = ["none", "unit", "all"];
 
 function stronger<T extends string>(rank: readonly T[], lhs: T, rhs: T): T {
@@ -52,12 +53,12 @@ function isDocumentation(path: string): boolean {
 
 const GENERIC_SERVER_BASENAMES = new Set(["README.md", "index.md", "package.json", "tsconfig.json", "LICENSE"]);
 
-/** Basename with extension for server-test name matching (outside server/, not changelog/generic). */
+const READ_BY_SERVER_TESTS = /^(?:protocol|docs|dev|scripts|clients\/apple\/scripts)\/|\.generated\.swift$/;
+
+/** The basename by which server tests name a file outside server/ that they read; null when they read no such file. */
 export function serverBasenameCandidate(path: string): string | null {
-  if (path.startsWith("server/")) return null;
-  if (path.startsWith("changelog/") || path === "CHANGELOG.md") return null;
   const base = basename(path);
-  return GENERIC_SERVER_BASENAMES.has(base) ? null : base;
+  return READ_BY_SERVER_TESTS.test(path) && !GENERIC_SERVER_BASENAMES.has(base) ? base : null;
 }
 
 export function isProtocolBoundaryPath(path: string): boolean {
@@ -124,44 +125,10 @@ export function guardForPath(path: string): string | null {
   return GUARD_BASELINES[path] ?? (GUARDS.has(path) ? path : null);
 }
 
-const SERVER_CRITICAL_BASENAMES = /^(?:pairing-code|auth-module|stream-auth-renewal|invite|request-principal|request-trust|sessions|stream|event-ring|project-trust|durable-conversation-stream|sdk-backend|sdk-ui-bridge)\.ts$/;
-const SERVER_CRITICAL_PREFIXES = ["session", "durable-session", "durable-store", "local-sessions", "storage", "credential-", "ws-", "provider-auth", "pair", "tailscale"];
-
-export function isServerCriticalSource(path: string): boolean {
-  if (!path.startsWith("server/src/")) return false;
-  const rel = path.slice("server/src/".length);
-  // The oppi-roam plugin runs this code too: pairing, push, credentials, chat frames.
-  if (rel.startsWith("shared/")) return true;
-  const base = rel.split("/").pop() ?? rel;
-  if (SERVER_CRITICAL_BASENAMES.test(base)) return true;
-  if (SERVER_CRITICAL_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
-  if (/approval/i.test(base) || /auth/i.test(base) || /pairing/i.test(base)) return true;
-  if (rel.startsWith("storage/") || rel.startsWith("state-store")) return true;
-  if (rel === "provider-auth" || rel.startsWith("provider-auth/")) return true;
-  if (/^routes\/(?:identity|sessions|session-[^/]+)\.ts$/.test(rel)) return true;
-  if (rel === "app-event-stream.ts") return true;
-  if (base.endsWith("-worker.ts")) return true;
-  return false;
-}
-
-const SERVER_FULL_CONFIG = new Set([
-  "server/package.json",
-  "server/package-lock.json",
-  "server/.bun-version",
-  "server/tsconfig.json",
-]);
-
-export function serverFullReason(path: string): string | null {
-  if (isProtocolBoundaryPath(path)) return `${path} is the protocol boundary`;
-  if (isServerCriticalSource(path)) return `${path} is a critical server source`;
-  if (SERVER_FULL_CONFIG.has(path) || path === "server/tsconfig.v1-types.json" || path.startsWith("server/vitest")) {
-    return `${path} is a server configuration input`;
-  }
-  if (path.startsWith("server/tests/harness/")) return `${path} is the server test harness`;
-  if (path.startsWith("server/plugins/") && !/^server\/plugins\/[^/]+\//.test(path)) {
-    return `${path} is a shared plugin input`;
-  }
-  return null;
+/** Pairing, sign-in, keys and who may do what: every test that reaches such a file runs, however far away. */
+export function isServerSecuritySource(path: string): boolean {
+  return path.startsWith("server/src/")
+    && /pair|auth|credential|secret|security|approval|trust|invite|principal|tailscale|sandbox|hpke/i.test(path.slice("server/src/".length));
 }
 
 export const PI_ROAM = "@earendil-works/pi-roam";
@@ -218,13 +185,12 @@ type PathClass = {
 function classifyPath(path: string): PathClass {
   const none = (harness = false): PathClass => ({ server: "none", apple: "none", harness });
 
-  if (isProtocolBoundaryPath(path)) return { server: "full", apple: "unit", harness: false };
-  if (isGateCodePath(path)) return { server: "full", apple: "unit", harness: true };
+  if (isProtocolBoundaryPath(path)) return { server: "changed", apple: "unit", harness: false };
+  if (isGateCodePath(path)) return { server: "none", apple: "unit", harness: true };
 
-  if (path.startsWith("server/")) {
-    return { server: serverFullReason(path) ? "full" : "changed", apple: "none", harness: false };
-  }
+  if (path.startsWith("server/")) return { server: "changed", apple: "none", harness: false };
 
+  // The server's static checks hold oppi-roam to its architecture rules, and server tests import oppi-mirror.
   if (path.startsWith("pi-extensions/")) return { server: "changed", apple: "none", harness: false };
 
   if (path.startsWith("clients/apple/")) {
@@ -251,7 +217,7 @@ function classifyPath(path: string): PathClass {
 
   if (isDocumentation(path)) return none();
 
-  return { server: "full", apple: "unit", harness: false, unknown: true };
+  return { server: "none", apple: "unit", harness: false, unknown: true };
 }
 
 export function planForPaths(inputPaths: Iterable<string>, plugins: readonly string[] = roamPlugins()): PrePushPlan {

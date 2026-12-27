@@ -3,7 +3,7 @@
 // Named selectors arrive in OPPI_PRE_PUSH_NAMED_TESTS.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 import { scanTestTypes, TEST_SECONDS, unaccountedTestReason } from "../clients/apple/scripts/unit-shards";
 import {
   APPLE_APP_DIRS,
@@ -13,9 +13,9 @@ import {
   isGateCodePath,
   isIosCriticalPath,
   isProtocolBoundaryPath,
+  isServerSecuritySource,
   planForPaths,
   serverBasenameCandidate,
-  serverFullReason,
 } from "./pre-push-plan";
 
 export type IosTestFile = { path: string; text: string; types?: string[] };
@@ -200,60 +200,82 @@ const plural = (count: number) => `${count} suite${count === 1 ? "" : "s"}`;
 
 const HOST_BOOT_SUITE = /bootDurablePlugins|installDurableSessionsHooks|installServerDurableHooks|new DurableHarness\(/;
 
-export type ServerTestFile = { path: string; text: string };
+export type ServerFile = { path: string; text: string };
 
-export function selectServerExtras(input: {
+/** Vitest's tests: not the E2E and proxy suites, nor the plugins' own that run in `bun test`. */
+const VITEST_FILE = /^server\/(?:tests|src|scripts|plugins\/(?!background-jobs\/|subagents\/|rex-panes\/)[^/]+)\/.*\.test\.ts$/;
+const TYPE_IMPORT = /^\s*(?:import|export)\s+type\s[^;"']*from\s*["'][^"']+["']/gm;
+const RELATIVE_LITERAL = /["'`](\.{1,2}\/[^"'`\n$]+)["'`]/g;
+const PLUGIN_API: Record<string, string> = { "oppi/v1": "server/src/oppi-v1.ts", "oppi/v1/schema": "server/src/oppi-v1-schema.ts" };
+
+/** The files of `known` that `file` loads: imports that are more than types, workers and fixtures by relative path. */
+function loadedFiles(file: ServerFile, known: ReadonlySet<string>): string[] {
+  const text = file.text.replace(TYPE_IMPORT, "");
+  const found: string[] = [];
+  for (const { 1: literal } of text.matchAll(RELATIVE_LITERAL)) {
+    const path = posix.join(posix.dirname(file.path), literal!);
+    const hit = [path, path.replace(/\.js$/, ".ts"), `${path}.ts`, `${path}/index.ts`].find((candidate) => known.has(candidate));
+    if (hit) found.push(hit);
+  }
+  for (const [name, path] of Object.entries(PLUGIN_API)) if (text.includes(`"${name}"`)) found.push(path);
+  return unique(found);
+}
+
+/** A test runs when it loads a changed file (1) or a file that loads one (2). The nightly suite has the rest. */
+const SERVER_STEPS = 2;
+
+export function selectServer(input: {
   changedPaths: string[];
-  serverTests: ServerTestFile[];
+  /** The code in server/: sources, plugins, scripts, tests and their helpers. */
+  serverFiles: ServerFile[];
   pluginPackageNames?: ReadonlyMap<string, string>;
   namedServerFiles?: readonly string[];
 }): { extra: string[]; notes: string[] } {
-  const tests = input.serverTests.map((file) => ({ ...file, words: wordSet(file.text) }));
+  const known = new Set([...input.serverFiles.map((file) => file.path), ...input.changedPaths]);
+  const loadedBy = new Map<string, string[]>();
+  for (const file of input.serverFiles) {
+    for (const path of loadedFiles(file, known)) loadedBy.set(path, [...(loadedBy.get(path) ?? []), file.path]);
+  }
+  const present = new Set(input.serverFiles.map((file) => file.path));
+  const isTest = (path: string) => present.has(path) && VITEST_FILE.test(path);
+  const inTests = input.serverFiles.filter((file) => file.path.startsWith("server/tests/")).map((file) => ({ ...file, words: wordSet(file.text) }));
+  const naming = (candidates: readonly string[]) =>
+    inTests.filter((file) => candidates.some((candidate) => namesCandidate(candidate, file.text, file.words))).map((file) => file.path);
+  const hostSuites = inTests.filter((file) => HOST_BOOT_SUITE.test(file.text)).map((file) => file.path).filter(isTest);
+
   const extra = new Set<string>();
   const notes: string[] = [];
-  const add = (files: string[]) => { for (const file of files) extra.add(file); };
-  const selectByName = (candidates: readonly string[]): string[] =>
-    tests
-      .filter((file) => candidates.some((candidate) => namesCandidate(candidate, file.text, file.words)))
-      .map((file) => file.path.replace(/^server\//, ""));
-
-  const hostSuites = tests.filter((file) => HOST_BOOT_SUITE.test(file.text)).map((file) => file.path.replace(/^server\//, ""));
+  const without: string[] = [];
   const pluginIds = new Set<string>();
   for (const path of input.changedPaths) {
     const plugin = /^server\/plugins\/([^/]+)\//.exec(path)?.[1];
-    if (plugin) {
-      pluginIds.add(plugin);
-      continue;
+    if (plugin) pluginIds.add(plugin);
+    const base = path.startsWith("server/scripts/") ? basename(path) : serverBasenameCandidate(path);
+    const names = [...(base ? [base] : []), ...(path.startsWith("docs/oppi/") ? ["oppi-docs"] : [])];
+    const reached = new Set([path]);
+    let last = [path];
+    const steps = isServerSecuritySource(path) ? Infinity : SERVER_STEPS;
+    for (let step = 1; step <= steps && last.length > 0; step += 1) {
+      const next = last.flatMap((file) => loadedBy.get(file) ?? []);
+      if (step === 1 && names.length > 0) next.push(...naming(names));
+      last = unique(next).filter((file) => !reached.has(file));
+      for (const file of last) reached.add(file);
     }
-    const script = /^server\/scripts\/([^/]+)$/.exec(path)?.[1];
-    const base = serverBasenameCandidate(path);
-    const oppiDocs = path.startsWith("docs/oppi/");
-    const candidates = [
-      ...(script ? [script, script.replace(/\.[^.]+$/, "")] : []),
-      ...(base ? [base] : []),
-      ...(oppiDocs ? ["oppi-docs"] : []),
-    ];
-    if (candidates.length === 0) continue;
-    const hits = selectByName(candidates);
-    add(hits);
-    if (hits.length > 0) notes.push(`changed: ${short(path)} -> ${hits.length} test${hits.length === 1 ? "" : "s"} naming it`);
+    const tests = [...reached].filter(isTest);
+    for (const file of tests) extra.add(file);
+    if (tests.length > 0) notes.push(`changed: ${short(path)} -> ${tests.length} test file${tests.length === 1 ? "" : "s"}`);
+    else if (path.startsWith("server/") && !plugin && !path.endsWith(".md")) without.push(path);
   }
   for (const id of pluginIds) {
     const pkg = input.pluginPackageNames?.get(id);
-    const named = selectByName([
-      `plugins/${id}`,
-      `"${id}"`,
-      `'${id}'`,
-      ...(pkg && pkg !== id ? [`"${pkg}"`, `'${pkg}'`] : []),
-    ]);
-    add(named);
-    add(hostSuites);
+    const named = naming([`plugins/${id}`, `"${id}"`, `'${id}'`, ...(pkg && pkg !== id ? [`"${pkg}"`, `'${pkg}'`] : [])]).filter(isTest);
+    for (const file of [...named, ...hostSuites]) extra.add(file);
     notes.push(`changed: plugin ${id} -> ${named.length} naming it, ${hostSuites.length} host-boot suite${hostSuites.length === 1 ? "" : "s"}`);
   }
+  if (without.length > 0) notes.push(`no test near, left to the nightly suite: ${without.join(", ")}`);
   const named = (input.namedServerFiles ?? []).map((file) => file.replace(/^server\//, ""));
-  add(named);
   if (named.length > 0) notes.push(`named server tests: ${named.join(", ")}`);
-  return { extra: [...extra].sort(), notes: unique(notes) };
+  return { extra: unique([...[...extra].map((file) => file.replace(/^server\//, "")), ...named]).sort(), notes };
 }
 
 export type HarnessTestFile = { path: string; text: string };
@@ -358,36 +380,8 @@ function candidatesFor(path: string, before: string | undefined, after: string |
   ]);
 }
 
-export function parseVitestList(root: string, text: string): string[] {
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`vitest list output is not JSON: ${(error as Error).message}`);
-  }
-  if (!Array.isArray(data)) throw new Error("vitest list output is not an array");
-  return data.map((row) => {
-    const file = typeof row === "string" ? row : (row as { file?: unknown } | null)?.file;
-    if (typeof file !== "string" || file === "") throw new Error("vitest list row has no file");
-    return relative(root, file).replace(/\\/g, "/");
-  });
-}
-
 if (import.meta.main) {
   const argv = process.argv.slice(2);
-  if (argv[0] === "--parse-vitest-list") {
-    if (!argv[1]) {
-      console.error("usage: affected-tests.ts --parse-vitest-list <server-root>");
-      process.exit(2);
-    }
-    try {
-      for (const file of parseVitestList(argv[1], readFileSync(0, "utf8"))) console.log(file);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exit(1);
-    }
-    process.exit(0);
-  }
   const at = (flag: string) => {
     const index = argv.indexOf(flag);
     return index >= 0 ? argv[index + 1] : undefined;
@@ -410,14 +404,12 @@ if (import.meta.main) {
   const changedSwift = changedPaths.filter((path) => path.startsWith("clients/apple/") && path.endsWith(".swift") && !path.startsWith("clients/apple/scripts/"));
   const changedPluginIds = unique(changedPaths.map((path) => /^server\/plugins\/([^/]+)\//.exec(path)?.[1]).filter((id): id is string => id !== undefined));
   const needIos = plan.apple !== "none" || namedIos.length > 0;
-  const needServerScan = plan.server !== "full" && (changedPluginIds.length > 0
-    || changedPaths.some((path) => path.startsWith("server/scripts/"))
-    || changedPaths.some((path) => serverBasenameCandidate(path) !== null || path.startsWith("docs/oppi/"))
-    || namedServer.length > 0);
+  const needServerScan = plan.server !== "none" || namedServer.length > 0
+    || changedPaths.some((path) => serverBasenameCandidate(path) !== null);
   const needHarness = plan.harness;
 
   const iosPaths = needIos ? lsTree(root, tip, ["clients/apple/OppiTests"]).filter((path) => path.endsWith(".swift")) : [];
-  const serverTestPaths = needServerScan ? lsTree(root, tip, ["server/tests"]).filter((path) => path.endsWith(".test.ts")) : [];
+  const serverPaths = needServerScan ? lsTree(root, tip, ["server"]).filter((path) => /\.(?:ts|mjs|js)$/.test(path)) : [];
   const harnessTestPaths = needHarness
     ? lsTree(root, tip, ["scripts", "clients/apple/scripts"]).filter((path) => path.endsWith(".test.ts"))
     : [];
@@ -425,7 +417,7 @@ if (import.meta.main) {
     ...changedSwift.flatMap((path) => [`${base}:${path}`, `${tip}:${path}`]),
     ...changedPluginIds.map((id) => `${tip}:server/plugins/${id}/package.json`),
     ...iosPaths.map((path) => `${tip}:${path}`),
-    ...serverTestPaths.map((path) => `${tip}:${path}`),
+    ...serverPaths.map((path) => `${tip}:${path}`),
     ...harnessTestPaths.map((path) => `${tip}:${path}`),
   ];
   const objects = readObjects(root, specs);
@@ -456,11 +448,7 @@ if (import.meta.main) {
     if (selection.kind === "affected") emit("ios_suite", selection.suites);
   }
 
-  if (plan.server === "full") {
-    const reasons = unique(changedPaths.map((path) => serverFullReason(path)).filter((reason): reason is string => reason !== null));
-    emit("server_note", [...reasons.map((reason) => `full: ${reason}`), ...plan.unknownPaths.map((path) => `full: ${path} is unknown to the planner`)]);
-    if (reasons.length === 0 && plan.unknownPaths.length === 0) console.log("server_note=full: the change requires the whole suite");
-  } else if (needServerScan) {
+  if (needServerScan) {
     const pluginPackageNames = new Map<string, string>();
     for (const id of changedPluginIds) {
       const pkg = objects.get(`${tip}:server/plugins/${id}/package.json`);
@@ -470,16 +458,15 @@ if (import.meta.main) {
         if (name) pluginPackageNames.set(id, name);
       } catch {}
     }
-    const serverTests = serverTestPaths.map((path) => ({ path, text: fileText(path) ?? "" }));
-    const extras = selectServerExtras({
+    const serverFiles = serverPaths.map((path) => ({ path, text: fileText(path) ?? "" }));
+    const extras = selectServer({
       changedPaths,
-      serverTests,
+      serverFiles,
       pluginPackageNames,
       namedServerFiles: namedServer,
     });
     emit("server_note", extras.notes);
     emit("server_extra", extras.extra);
-    if (plan.server === "changed" && extras.notes.length === 0) console.log("server_note=changed: Vitest --changed only");
   }
 
   if (needHarness) {

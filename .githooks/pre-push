@@ -225,52 +225,6 @@ FAIL_FAST
   }
   rm -rf "$lane_fixture" "$sync_dir"
 
-  # A failed or unparsable `vitest list --changed` fails the selection, never an empty union.
-  local list_fixture list_src
-  list_fixture="$(mktemp -d -t oppi-pre-push-list.XXXXXX)"
-  mkdir -p "$list_fixture/server/node_modules/vitest"
-  ln -s "$REPO_ROOT/scripts" "$list_fixture/scripts"
-  list_src="$(awk '/^(list_changed_vitest_files)\(\) \{/,/^\}/' "$REPO_ROOT/.githooks/pre-push")"
-  case "$list_src" in
-    *'list_changed_vitest_files() {'*'vitest list --changed failed'*'could not parse vitest list'*) ;;
-    *)
-      echo "pre-push self-test: could not extract the vitest list selection function" >&2
-      exit 1
-      ;;
-  esac
-  printf '%s\n' "$list_src" > "$list_fixture/list-src.sh"
-  cat > "$list_fixture/run.sh" <<'LIST_FIXTURE'
-set -euo pipefail
-REPO_ROOT="$1"
-run_without_git_local_env() { "$@"; }
-source "$2"
-want="$3"
-if list_changed_vitest_files HEAD >"$REPO_ROOT/out" 2>"$REPO_ROOT/err"; then
-  echo "vitest list fixture: expected failure" >&2
-  exit 1
-fi
-grep -q "$want" "$REPO_ROOT/err" || {
-  echo "vitest list fixture: stderr did not contain '$want':" >&2
-  cat "$REPO_ROOT/err" >&2
-  exit 1
-}
-LIST_FIXTURE
-  printf 'process.exit(1);\n' > "$list_fixture/server/node_modules/vitest/vitest.mjs"
-  bash "$list_fixture/run.sh" "$list_fixture" "$list_fixture/list-src.sh" "vitest list --changed failed" >/dev/null 2>"$list_fixture.log" || {
-    echo "pre-push self-test: a failing vitest list must fail the selection" >&2
-    cat "$list_fixture.log" >&2 || true
-    rm -rf "$list_fixture" "$list_fixture.log"
-    exit 1
-  }
-  printf 'process.stdout.write("not json\\n");\n' > "$list_fixture/server/node_modules/vitest/vitest.mjs"
-  bash "$list_fixture/run.sh" "$list_fixture" "$list_fixture/list-src.sh" "output is not JSON" >/dev/null 2>"$list_fixture.log" || {
-    echo "pre-push self-test: unparsable vitest list output must fail the selection" >&2
-    cat "$list_fixture.log" >&2 || true
-    rm -rf "$list_fixture" "$list_fixture.log"
-    exit 1
-  }
-  rm -rf "$list_fixture" "$list_fixture.log"
-
   # A real push runs git's installed copy, which must hand over to the checkout copy.
   local push_fixture push_status
   push_fixture="$(mktemp -d -t oppi-pre-push-install.XXXXXX)"
@@ -573,11 +527,6 @@ if [[ -z "${OPPI_PRE_PUSH_EVENTS:-}" && "$APPLE_MODE" != "none" ]]; then
   IOS_NOTES=("a direct push needs the green full app run of its commit")
 fi
 
-SERVER_SRC_CHANGED=0
-while IFS= read -r -d '' changed_path; do
-  if [[ "$changed_path" == server/src/* ]]; then SERVER_SRC_CHANGED=1; break; fi
-done < "$PATHS_FILE"
-
 # The Node versions the Roam plugins run on: part of what their lane proves.
 ROAM_NODES=""
 if [[ -n "$ROAM_PLUGINS" ]]; then
@@ -772,22 +721,8 @@ run_harness_gate() {
 }
 
 # The server's only push lane: static checks, plugin `bun test` suites, and Vitest under the pinned
-# Bun; the Node suite runs nightly. Prints changed Vitest files since $1; a failed or unparsable
-# list fails the lane rather than silently dropping every changed test.
-list_changed_vitest_files() {
-  local base="$1" changed_json listed
-  if ! changed_json="$(cd "$REPO_ROOT/server" && run_without_git_local_env \
-    bun --bun node_modules/vitest/vitest.mjs list --changed "$base" --filesOnly --json)"; then
-    echo "vitest list --changed failed; refusing to run a partial selection" >&2
-    return 1
-  fi
-  if ! listed="$(printf '%s' "$changed_json" | run_without_git_local_env bun "$REPO_ROOT/scripts/affected-tests.ts" --parse-vitest-list "$REPO_ROOT/server")"; then
-    echo "could not parse vitest list --changed output; refusing to run a partial selection" >&2
-    return 1
-  fi
-  printf '%s\n' "$listed"
-}
-
+# Bun, for the tests of what changed (scripts/affected-tests.ts, selectServer). The whole suite runs at
+# night (scripts/extended-suite/run.sh), before a release of the server, and by hand.
 run_server_gate() {
   local lane=server-bun
   # Beside unit shards, Vitest runs at 4 workers to leave cores to the shards; else 8 (an explicit
@@ -800,26 +735,7 @@ run_server_gate() {
 
   local server_full=0
   if [[ "$SERVER_MODE" == "full" ]]; then server_full=1; fi
-  local -a vitest_files=()
-  if [[ "$server_full" -eq 0 ]]; then
-    # Vitest --changed cannot take extra files in one run: list its affected files, add the
-    # plugin/script/basename/named ones, and run the union once. A failed list or parse fails the
-    # lane; an extras-only union after a list failure would silently drop every changed test.
-    local listed union_file
-    if ! listed="$(list_changed_vitest_files "$BASE_SHA")"; then
-      return 1
-    fi
-    while IFS= read -r union_file; do
-      [[ -n "$union_file" ]] && vitest_files+=("$union_file")
-    done < <(printf '%s\n' "$listed" ${SERVER_EXTRA[@]+"${SERVER_EXTRA[@]}"} | sort -u)
-    # Judged on the import graph alone: an unrelated extra must not hide an untested source change.
-    if [[ -z "$listed" && "$SERVER_SRC_CHANGED" -eq 1 ]]; then
-      echo "[$lane] no test imports the server/src change; running the full suite"
-      server_full=1
-    elif [[ ${#vitest_files[@]} -eq 0 ]]; then
-      echo "[$lane] no affected Vitest files"
-    fi
-  fi
+  local -a vitest_files=(${SERVER_EXTRA[@]+"${SERVER_EXTRA[@]}"})
 
   # Classic plugin entries keep `bun test` suites (Vitest excludes them): all on full, else --changed.
   local plugin
@@ -975,10 +891,7 @@ if [[ "$APPLE_MODE" != "none" ]]; then
 fi
 if [[ "$SERVER_MODE" != "none" ]]; then
   for note in ${SERVER_NOTES[@]+"${SERVER_NOTES[@]}"}; do echo "[server-bun] $note"; done
-  if [[ ${#SERVER_NOTES[@]} -eq 0 ]]; then
-    if [[ "$SERVER_MODE" == "full" ]]; then echo "[server-bun] full: the change requires the whole suite"
-    else echo "[server-bun] changed: Vitest --changed only"; fi
-  fi
+  if [[ "$SERVER_MODE" == "changed" ]]; then echo "[server-bun] changed: static checks, ${#SERVER_EXTRA[@]} test files"; fi
 fi
 if [[ "$HARNESS_CHANGED" -eq 1 ]]; then
   for note in ${HARNESS_NOTES[@]+"${HARNESS_NOTES[@]}"}; do echo "[harness] $note"; done
