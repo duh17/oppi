@@ -33,18 +33,24 @@ The `notify` tool comes from the built-in `oppi-notify` plugin. Sessions without
 
 ## On Pi Roam
 
-Alerts from your Pi Roam go through the same push relay, encrypted on your computer for one phone. They are off until you turn them on in three places:
+Alerts from your Pi Roam go through the same push relay, encrypted on your computer for one phone. They are off until you turn them on in two places:
 
 1. In Pi Roam, open **Settings → Oppi** and turn on **Alerts on your devices**.
 2. On each device, open **Settings → Servers** in the app, choose this Pi, and turn on **Push Notifications**.
-3. In the app's **Inbox**, under **Alerts**, choose what to hear of:
 
-| Alert | When |
-|---|---|
-| **A request is waiting for me** | An agent or a plugin asks something you can answer |
-| **A session I wrote to answers, or one of mine fails** | Its run ends |
+The app's **Inbox**, under **Alerts**, then has a switch for each kind. With your first device they are:
 
-News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam says only that something needs you or has ended.
+| Alert | When | At first |
+|---|---|---|
+| **A request is waiting for me** | An agent or a plugin asks something you can answer | On |
+| **A session of mine fails** | Its run stops with an error, after the retries. One that only your agents gave work to is listed in the Inbox instead | On |
+| **A session I wrote to answers** | Its run ends | Off |
+
+What you choose holds on all your devices, also on one you pair later or pair again. If you chose before, or had push on when all were off at first, nothing changes.
+
+The first two read as an Oppi server's **Needs you** and **Failed** do, each at most once a minute for a session, and only what waits for you is Time Sensitive. A request that comes sooner waits for its turn. When more than three sessions fail at about the same time, one alert says how many. The third is an alert an Oppi server doesn't have; it holds the beginning of the answer.
+
+News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam says only what kind of thing waits, or that a session failed or answered.
 
 An agent can also send you a notice by itself, once you turn on **Oppi Notices** in a project's Settings in Pi Roam, under **Agent tools**: [Notices from agents](../pi-extensions/oppi-roam/README.md#notices-from-agents). Live Activities need an Oppi server. The plugin's README has [the details](../pi-extensions/oppi-roam/README.md#alerts).
 

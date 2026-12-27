@@ -327,6 +327,9 @@ function pushPlaintext(notification: PushNotification, ts: number): PushPlaintex
         ...(notification.kind ? { kind: notification.kind } : {}),
         sessionId: notification.sessionId,
         ...(notification.workspaceId ? { workspaceId: notification.workspaceId } : {}),
+        ...(notification.parentSessionIds
+          ? { parentSessionIds: notification.parentSessionIds }
+          : {}),
         ...text,
       };
   }

@@ -173,6 +173,22 @@ describe("PushSender", () => {
     expect(readFileSync(join(dataDir, "config.json"), "utf8")).toBe(configBefore);
   });
 
+  it("names a subagent's parents to the phone, whose locks hide its words", async () => {
+    storage.mutateConfig(() => ({ push: { mode: "relay", relays: [PRIMARY] } }));
+    const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+    const push = sender(fetchImpl);
+    const [registration] = push.registrations();
+    if (!registration) throw new Error("missing registration");
+
+    await push.send(registration, { ...notification, parentSessionIds: ["lead", "top"] });
+
+    const opened = await openPushEnvelopeForTest(calls[0]?.body.envelope ?? "", {
+      recipientPrivateKey,
+      serverPublicKey: signing.publicKey,
+    });
+    expect(opened).toMatchObject({ sessionId: "s1", parentSessionIds: ["lead", "top"] });
+  });
+
   it("seals and relays nothing for an event the phone did not list", async () => {
     storage.mutateConfig(() => ({ push: { mode: "relay", relays: [PRIMARY] } }));
     const [registered] = storage.getPushRegistrations();

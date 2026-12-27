@@ -246,7 +246,7 @@ export const messages = oppiMobile.messages({
     alertsSwitch: "Alerts on your devices",
     alertsWhat: "They go through a relay and Apple, sealed for each phone. Both see that one was sent, when, and to which device, never what it says.",
     alertsThrough: (relay: string) => `Through ${relay}.`,
-    alertsNext: "One thing is left, on each device: in Oppi, Settings, Servers, this Pi, turn on Push Notifications. Then choose in the Inbox, under Alerts, what to hear of.",
+    alertsNext: "One thing is left, on each device: in Oppi, Settings, Servers, this Pi, turn on Push Notifications. With your first device you then hear when something waits for you and when a session of yours fails. Change that in the Inbox, under Alerts.",
     alertsFromFile: "From your file oppi.mobile.alerts.json.",
     alertsOverFile: (relay: string) => `Chosen here. Your file oppi.mobile.alerts.json says ${relay}. What is chosen here counts until the file's relay changes.`,
     alertsOffOverFile: (relay: string) => `Turned off here, though your file oppi.mobile.alerts.json says ${relay}. It stays off until the file's relay changes.`,

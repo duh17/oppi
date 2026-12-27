@@ -9,21 +9,21 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
-import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord } from "../core/oppi.js";
+import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord, type SessionPush } from "../core/oppi.js";
 import { Alerts } from "../inbox/alerts.ts";
-import { dueNow, failuresDue } from "../inbox/due.ts";
+import { dueNow, failuresDue, wordless } from "../inbox/due.ts";
 import { lasting } from "../inbox/lasting.ts";
 import { markReading } from "../inbox/reading.ts";
-import { answer } from "../inbox/requests.ts";
+import { answer, openInbox, waitingNow } from "../inbox/requests.ts";
 import { AlertStore, NOTICES, type Switch } from "../inbox/store.ts";
 import { lookBack } from "../inbox/whose.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions, placesNow, sessionNow, whyFailed } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
 import { openPush, registration, standInRelay, VECTORS } from "./relay.ts";
-import { changing, GLOBAL, type Roam, roam } from "./roam.ts";
+import { changing, GLOBAL, heldRun, type Roam, roam } from "./roam.ts";
 
-const PACE = { quiet: 300, looking: 1200, again: 400 };
+const PACE = { quiet: 300, looking: 1200, again: 400, apart: 0 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (what: string, is: () => unknown | Promise<unknown>) => {
   for (const end = Date.now() + 20_000; !(await is()); await wait(20)) if (Date.now() > end) throw new Error(`Never came: ${what}`);
@@ -73,6 +73,8 @@ async function away(...wanted: Switch[]) {
   const phones = changing<readonly PairedPhone[] | undefined>([paired]);
   const pairings = changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] });
   const shown = { inbox: false };
+  // Somebody who has chosen to hear of nothing, and then of `wanted`.
+  writeFileSync(join(folder, "alerts.json"), JSON.stringify({ phones: {}, wants: { [ann.person]: {} }, failures: {} }), { mode: 0o600 });
   const start = () => {
     const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: pi.server.host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => shown.inbox, log: () => {}, pace: PACE });
     alerts.setRelay(relay.origin);
@@ -90,7 +92,7 @@ async function away(...wanted: Switch[]) {
   const signed = (sendToken: string, to = relay.origin) => registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: to, sendToken });
   const body = (change: JsonRecord = {}) => ({ ...signed("osp1.r.p.one"), ...change });
   let running = start();
-  assert.equal((running.alerts.register("s1" as never, body()) as { status: number }).status, 200);
+  assert.equal((await running.alerts.register("s1" as never, body(), context as Ctx)).status, 200);
   for (const each of wanted) await pi.as(ann, (ctx) => running.alerts.want(each, true, ctx));
   return {
     folder,
@@ -98,7 +100,7 @@ async function away(...wanted: Switch[]) {
     pairings,
     shown,
     body,
-    registers: (sendToken: string, to?: string) => (running.alerts.register("s1" as never, signed(sendToken, to)) as { status: number }).status,
+    registers: (sendToken: string, to?: string) => pi.as(ann, async (ctx) => (await running.alerts.register("s1" as never, signed(sendToken, to), ctx as Ctx)).status),
     get alerts() {
       return running.alerts;
     },
@@ -131,16 +133,16 @@ it("reads and refuses the app's own test envelopes as the app does", async () =>
 it("registers only a paired phone, by its own key and for this relay", async () => {
   const phone = await away();
   try {
-    const status = (signIn: string, body: JsonRecord) => (phone.alerts.register(signIn as never, body) as { status: number }).status;
+    const status = (signIn: string, body: JsonRecord) => phone.alerts.register(signIn as never, body, context as Ctx).then(({ status }) => status);
     assert.deepEqual(
-      [status("s2", phone.body()), status("s1", phone.body({ sendToken: "osp1.r.p.other" })), status("s1", phone.body({ events: "blocked" })), phone.alerts.reach("s1" as never), phone.alerts.reach("s2" as never)],
+      [await status("s2", phone.body()), await status("s1", phone.body({ sendToken: "osp1.r.p.other" })), await status("s1", phone.body({ events: "blocked" })), phone.alerts.reach("s1" as never), phone.alerts.reach("s2" as never)],
       [403, 401, 400, "on", "phoneOff"],
     );
     assert.equal(statSync(join(phone.folder, "alerts.json")).mode & 0o777, 0o600);
     phone.alerts.setRelay("https://other.example");
-    assert.deepEqual([phone.alerts.reach("s1" as never), status("s1", phone.body())], ["phoneOff", 409]);
+    assert.deepEqual([phone.alerts.reach("s1" as never), await status("s1", phone.body())], ["phoneOff", 409]);
     phone.alerts.setRelay(undefined);
-    assert.deepEqual([phone.alerts.reach("s1" as never), status("s1", phone.body())], ["noRelay", 409]);
+    assert.deepEqual([phone.alerts.reach("s1" as never), await status("s1", phone.body())], ["noRelay", 409]);
     phone.alerts.setRelay(phone.relay.origin);
     // The phone part not being there says nothing; a phone it no longer lists is unpaired.
     phone.phones.set(undefined);
@@ -223,9 +225,9 @@ it("tries again what the relay didn't take, also after a restart, and never twic
     Object.assign(phone.relay.how, { slow: 0, status: 410 });
     await ask("Is the phone gone?");
     await until("the phone forgotten", () => phone.alerts.reach("s1" as never) === "phoneOff");
-    assert.deepEqual((phone.alerts.register("s1" as never, phone.body()) as { value: unknown }).value, { error: "send_token_gone" });
+    assert.deepEqual(((await phone.alerts.register("s1" as never, phone.body(), context as Ctx)) as { value: unknown }).value, { error: "send_token_gone" });
     phone.relay.how.status = 200;
-    assert.equal(phone.registers("osp1.r.p.two"), 200);
+    assert.equal(await phone.registers("osp1.r.p.two"), 200);
     await until("the request still open", () => phone.relay.pushed.length === 3);
     await wait(1000);
     assert.deepEqual((await phone.read()).map(({ body }) => body), ["Is the relay down?", "In the middle of an update?", "Is the phone gone?"]);
@@ -236,7 +238,7 @@ it("tries again what the relay didn't take, also after a restart, and never twic
 
 it("tells of sessions the person wrote to, once each, when they have not read them", async () => {
   const [mine, read, theirs] = [await session("Fix login", "All fixed.", "Fixed again."), await session("Read here", "You saw this."), await session("Eve's", "Not for Ann.")];
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     await say(theirs, "Hello", eve);
     await say(read, "Hello");
@@ -269,7 +271,7 @@ it("takes a failed run once, one under way when alerts were turned on too, an an
     row("answered", 2000, { run: "idle", answeredAt: 3000 }, 2999),
     row("read", 2000, { run: "idle", answeredAt: 3000 }, 3000),
   ];
-  const sources = { person: "p", wants: { sessions: { since, working: ["was-working", "stopped"] } }, sessions: sessions as never, host: pi.server.host as never };
+  const sources = { person: "p", wants: { failures: { since, working: ["was-working", "stopped"] }, answers: { since } }, sessions: sessions as never, host: pi.server.host as never };
   const due = [...failuresDue({ ...sources, failedAt: () => 1500 }), ...(await dueNow({ ...sources, inbox: {} as never }, context as Ctx))];
   assert.deepEqual(due.filter(({ at }) => at === 1500).length, 2);
   assert.deepEqual(due.map(({ key }) => key).sort(), ["session:answered:3000", "session:failed:failed:2000", "session:subagent-working:2000:early", "session:was-working:failed:500"]);
@@ -283,7 +285,7 @@ it("says why a run failed in words, and nothing for a code it doesn't know", () 
 
 it("tells a session's question, and not also that it answered", async () => {
   const asking = await session("Clean up", calls("ask", { question: "Delete the old table?", choices: ["Keep", "Delete"] }), "I asked.");
-  const phone = await away("requests", "sessions");
+  const phone = await away("requests", "failures", "answers");
   try {
     await say(asking, "Clean up");
     await until("an alert", () => phone.relay.pushed.length > 0);
@@ -297,7 +299,7 @@ it("tells a session's question, and not also that it answered", async () => {
 
 it("leaves no session's process running for its alert", async () => {
   const chats = [await session("One", "First."), await session("Two", "Second.")];
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     for (const chat of chats) await say(chat, "Hello");
     await until("both alerts", () => phone.relay.pushed.length === 2);
@@ -309,19 +311,19 @@ it("leaves no session's process running for its alert", async () => {
 
 it("tells a failure once, and not to a phone that registers after it", async () => {
   const chat = await session("Broken", "Never said.");
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     await pi.at(ann, GLOBAL, (held, ctx) => held.removeThing({ thing: providers.get(chat) ?? "" }, ctx));
     await say(chat, "Hello");
     await until("the failure", () => phone.relay.pushed.length === 1);
     const [{ event, title, subtitle, body } = {}] = await phone.read();
-    assert.deepEqual([event, title, subtitle, body], ["error", "Failed", "Broken", "Its model isn't available"]);
+    assert.deepEqual([event, title, subtitle, body], ["error", "Session Failed", "Broken", "Stopped with an error."]);
     const { mark, reason } = await pi.as(ann, (ctx) => sessionNow(ctx, chat));
     assert.deepEqual([mark, reason], ["failed", "Its model isn't available"]);
     // Push turned off and on again in the app: nothing it was told is kept, and what is old stays untold.
     phone.alerts.unregister("s1" as never);
     await wait(500);
-    assert.equal(phone.registers("osp1.r.p.two"), 200);
+    assert.equal(await phone.registers("osp1.r.p.two"), 200);
     await phone.restart();
     await wait(1500);
     assert.equal(phone.relay.pushed.length, 1);
@@ -348,15 +350,13 @@ it("sends nothing for what was dealt with, or is wanted no more, while the alert
   }
 });
 
-it("says why a question is asked, short and without secrets, in its alert and once it is answered", async () => {
+it("says why a question is asked once it is answered, short and without secrets, and not in its alert", async () => {
   const phone = await away("requests");
   try {
     const why = `The old key Bearer s3cr3t is out ${"again and ".repeat(25)}\nA second line`;
     const { request } = (await pi.at(eve, shop, (held, ctx) => held.raise({ type: Question.name, input: { question: "Change the key?", choices: ["Yes", "No"] }, why }, ctx))) as { request: string };
     await until("the alert", () => phone.relay.pushed.length === 1);
-    const body = String((await phone.read())[0]?.body);
-    assert.match(body, /^Change the key\?\nThe old key Bearer \[REDACTED\] is out again and .*…$/);
-    assert.equal([...body].length, 200);
+    assert.equal((await phone.read())[0]?.body, "Change the key?");
     await pi.as(ann, (ctx) => answer(request, undefined, { choice: 0 }, ctx));
     const page = await (await pi.phone(ann)).watch("oppi.inbox", "list").until(({ sections }) => sections?.some(({ id, rows }: { id: string; rows: JsonRecord[] }) => id === "history" && rows.some(({ title }) => title === "Change the key?")));
     const { subtitle } = page.sections.at(-1).rows.find(({ title }: JsonRecord) => title === "Change the key?");
@@ -378,7 +378,7 @@ it("tells a request its open chat can't show", async () => {
     phone.opens();
     await until("an alert", () => phone.relay.pushed.length === 1);
     const [{ kind, title, sessionId } = {}] = await phone.read();
-    assert.deepEqual([kind, title, sessionId], ["permission", "Request", chat]);
+    assert.deepEqual([kind, title, sessionId], ["permission", "Needs Approval", chat]);
   } finally {
     await phone.close();
   }
@@ -406,7 +406,7 @@ it("redacts push alerts for projects marked Private in Pi Roam, not normal unsha
   const inVault = (await pi.at(ann, vault, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Vault chat", input: { model: { provider: prov1, model: "faux-1", thinking: "off" } } }, ctx))).workspace;
   const prov2 = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Normal personal answer."], name: `Faux ${(models += 1)}` }, context);
   const unshared = (await pi.at(ann, shop, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Personal chat", input: { model: { provider: prov2, model: "faux-1", thinking: "off" }, shared: false } }, ctx))).workspace;
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     await say(inVault, "Hello");
     await until("vault alert", () => phone.relay.pushed.length === 1);
@@ -435,7 +435,7 @@ it("redacts every alert under Global once it is Private, which it isn't on a fre
     });
   assert.equal(await isPrivate(), false);
   const chat = await session("Hedges", "Open answer.", "Closed answer.");
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     await say(chat, "One");
     await until("an alert", () => phone.relay.pushed.length === 1);
@@ -506,7 +506,7 @@ it("marks a session read in Roam when the phone opens it, and an answer when it 
 
 it("sends what is due in the order it happened", async () => {
   const chats = [await session("One", "1."), await session("Two", "2."), await session("Three", "3.")];
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     for (const chat of chats) {
       await say(chat, "Hello");
@@ -543,7 +543,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const paired: PairedPhone = { device: "dev_1", person: ann.person, name: "Ann", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: publicKey.export({ format: "jwk" }), open: [] };
   const store = new AlertStore(join(folder, "alerts.json"));
-  store.want(ann.person, "sessions", { since });
+  store.want(ann.person, "answers", { since });
 
   const stop = new AbortController();
   const readCtx = withAbortSignal(stop.signal, context);
@@ -596,7 +596,7 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
   });
   setupAlerts.setRelay(relay.origin);
   assert.equal(
-    (setupAlerts.register("s1" as never, registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: relay.origin, sendToken: "osp1.r.p.batch" })) as { status: number }).status,
+    (await setupAlerts.register("s1" as never, registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: relay.origin, sendToken: "osp1.r.p.batch" }), context as Ctx)).status,
     200,
   );
   // Make registration `from` older than the three answers so all three are due immediately in one batch.
@@ -634,6 +634,114 @@ it("reads alerts of one batch side by side, and sends them in their order", asyn
   }
 });
 
+it("says what waits by its kind, as an Oppi server does, and never what stands under its first line", async () => {
+  const view = { request: "r1", type: "acme.plants.water", asker: "Eve", place: "Root › Shop", workspace: shop, description: "Water the plants?\npump --all", why: "", input: {}, raisedAt: 2, canWithdraw: false };
+  const says = async (more: object) => {
+    const [due] = await dueNow({ person: "p", wants: { requests: { since: 1 } }, inbox: { actionablePage: async () => ({ rows: [{ ...view, ...more }] }) } as never, sessions: [], host: pi.server.host as never }, context as Ctx);
+    const push = (await pi.as(ann, (ctx) => due!.words(ctx as Ctx)))!.push as SessionPush;
+    const { title, body } = wordless(push);
+    return [push.event, push.kind, push.title, push.body, title, body];
+  };
+  const asks = (question: string) => says({ type: Question.name, input: { question }, description: question });
+  assert.deepEqual(
+    [await says({}), await asks("Run this?\n\n```sh\nrm old.db\n```"), await asks("```sh\nrm old.db\n```"), await says({ type: "pi.mcp.sign-in", description: "Sign in to MCP server 0190" })],
+    [
+      ["blocked", "permission", "Needs Approval", "Water the plants?", "Needs Approval", "Waiting for your approval."],
+      ["blocked", "question", "Question", "Run this?", "Question", "Waiting for your answer."],
+      ["blocked", "question", "Question", "Waiting for your answer.", "Question", "Waiting for your answer."],
+      ["blocked", "auth", "Sign-in Needed", "Waiting for you to sign in.", "Sign-in Needed", "Waiting for you to sign in."],
+    ],
+  );
+});
+
+it("tells of no answer to who had the one switch for both, and leaves their choice to the version before", () => {
+  const folder = mkdtempSync(join(tmpdir(), "oppi-roam-wants-"));
+  const file = join(folder, "alerts.json");
+  const had = { requests: { since: 1 }, sessions: { since: 2, working: ["s1"] } };
+  const write = (wants: object) => writeFileSync(file, JSON.stringify({ phones: {}, wants, failures: {} }));
+  /** What a version with the one switch reads. */
+  const before = () => JSON.parse(readFileSync(file, "utf8")).wants.ann.sessions?.since;
+  const now = () => Object.entries(new AlertStore(file).wants("ann")).flatMap(([which, wanted]) => (wanted ? [[which, wanted.since]] : []));
+  try {
+    write({ ann: had, eve: { requests: { since: 1 } } });
+    assert.deepEqual([now(), new AlertStore(file).wants("ann").failures?.working, before()], [[["requests", 1], ["failures", 2]], ["s1"], 2]);
+    // Each switch leaves the others alone, and the old one is on while either is.
+    for (const [which, wanted, all, old] of [
+      ["answers", { since: 3 }, [["requests", 1], ["failures", 2], ["answers", 3]], 2],
+      ["failures", undefined, [["requests", 1], ["answers", 3]], 3],
+      ["requests", undefined, [["answers", 3]], 3],
+      ["answers", undefined, [], undefined],
+      ["failures", { since: 4 }, [["failures", 4]], 4],
+    ] as const) {
+      new AlertStore(file).want("ann", which, wanted);
+      assert.deepEqual([now(), before()], [all, old]);
+    }
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+it("turns requests and failures on with a person's first phone, and never against what they chose", async () => {
+  const phone = await away();
+  const file = join(phone.folder, "alerts.json");
+  const held = heldRun();
+  const chat = await session("Sow", held.call);
+  const on = () => (["requests", "failures", "answers"] as const).filter((which) => phone.alerts.wants(ann.person, which));
+  /** Push turned off, and on again on a Pi that has stored `more`. */
+  const anew = async (more: object) => {
+    phone.alerts.unregister("s1" as never);
+    await phone.restart(() => writeFileSync(file, JSON.stringify({ phones: {}, wants: {}, failures: {}, ...more }), { mode: 0o600 }));
+    assert.equal(await phone.registers("osp1.r.p.one"), 200);
+    return on();
+  };
+  try {
+    assert.deepEqual(on(), []);
+    await say(chat, "Go");
+    await until("it to work", async () => (await markOf(chat)) === "working");
+    assert.deepEqual(await anew({}), ["requests", "failures"]);
+    // One under way then may still fail.
+    assert.ok(new AlertStore(file).wants(ann.person).failures?.working?.includes(chat));
+    for (const which of ["requests", "failures"] as const) await pi.as(ann, (ctx) => phone.alerts.want(which, false, ctx));
+    phone.alerts.unregister("s1" as never);
+    await phone.restart();
+    assert.equal(await phone.registers("osp1.r.p.two"), 200);
+    assert.deepEqual(on(), [], "off stays off");
+    assert.deepEqual(await anew({ wants: { [ann.person]: { sessions: { since: 1 } } } }), ["failures"]);
+    assert.deepEqual(await anew({ noNotices: [ann.person] }), [], "who turned notices off saw the others");
+    // Their first phone has push on since a version that turned on nothing: a second one changes nothing.
+    const first = JSON.parse(readFileSync(file, "utf8")).phones.dev_1;
+    phone.phones.set([...phone.phones.value!, { ...phone.phones.value![0]!, device: "dev_0", signIn: "s0" as never }]);
+    assert.deepEqual(await anew({ phones: { dev_0: first } }), []);
+  } finally {
+    held.release();
+    await phone.close();
+  }
+});
+
+it("tells of what one session asks at most once a minute, the rest after it unless it was dealt with", async () => {
+  const asks = ["The first?", "The second?", "The third?"].map((question) => `await tools.pi__things__workspace__ask(${JSON.stringify({ question })});`);
+  const chat = await session("Paint", callAnswer("codemode", { code: asks.join("\n") }), "Asked.");
+  const phone = await away("requests");
+  PACE.apart = 3000;
+  try {
+    await say(chat, "Go");
+    await until("the first", () => phone.relay.pushed.length === 1);
+    const first = performance.now();
+    // What no session asked has no turn to wait for.
+    await ask("From somebody else?");
+    await until("the other", () => phone.relay.pushed.length === 2);
+    await until("the second", () => phone.relay.pushed.length === 3);
+    assert.ok(performance.now() - first > 2500, "it came too soon");
+    const third = await pi.as(ann, async (ctx) => (await waitingNow(await openInbox(ctx as Ctx), ctx as Ctx)).find(({ description }) => description === "The third?"));
+    await pi.as(ann, (ctx) => answer(String(third?.request), undefined, "decline", ctx));
+    await wait(4000);
+    assert.deepEqual((await phone.read()).map(({ body }) => body), ["The first?", "From somebody else?", "The second?"]);
+  } finally {
+    PACE.apart = 0;
+    await phone.close();
+  }
+});
+
 it("takes a request of a session Roam hides for a private one", async () => {
   const view = { request: "r1", type: "acme.plants.water", asker: "Agent", place: "Root › Shop", workspace: shop, description: "Secret words", why: "", input: {}, raisedAt: 2, canWithdraw: false };
   const from = async (more: object) => (await dueNow({ person: "p", wants: { requests: { since: 1 } }, inbox: { actionablePage: async () => ({ rows: [{ ...view, ...more }] }) } as never, sessions: [], host: pi.server.host as never }, context as Ctx))[0]?.from;
@@ -645,7 +753,7 @@ it("releases a send token only at the relay it was made for", async () => {
   const second = await standInRelay();
   try {
     phone.alerts.setRelay(second.origin);
-    assert.equal(phone.registers("osp1.r.p.two", second.origin), 200);
+    assert.equal(await phone.registers("osp1.r.p.two", second.origin), 200);
     await until("the first relay's release", () => phone.relay.released.length > 0);
     phone.alerts.unregister("s1" as never);
     await until("the second's", () => second.released.length > 0);
@@ -789,7 +897,7 @@ it("cuts a long notice to what a push holds, with the chat's name in it, and sen
     // Eve's phone, once the chat is closed to her.
     await pi.at(ann, chat, (held, ctx) => (held as unknown as { setPrivate(args: object, ctx: unknown): Promise<unknown> }).setPrivate({ private: true }, ctx));
     phone.phones.set([{ ...phone.phones.value![0]!, person: eve.person, name: "Eve" }]);
-    phone.registers("osp1.r.p.one");
+    await phone.registers("osp1.r.p.one");
       const { chat: ofChat } = NOTICES;
     NOTICES.chat = [];
     try {
@@ -844,7 +952,7 @@ it("leaves a phone room for other alerts, however many chats send notices", asyn
 it("does not duplicate or block alerts when alerts.json cannot be written, and retries writing later", async () => {
   const broken = await session("Readonly fail", "Never said.");
   await pi.at(ann, GLOBAL, (held, ctx) => held.removeThing({ thing: providers.get(broken) ?? "" }, ctx));
-  const phone = await away("requests", "sessions");
+  const phone = await away("requests", "failures", "answers");
   try {
     chmodSync(phone.folder, 0o500);
     await say(broken, "Hello");

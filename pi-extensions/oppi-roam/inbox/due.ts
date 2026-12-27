@@ -1,18 +1,18 @@
-// What a person is to be told of now: requests that wait for them, and their sessions that answered
-// or failed. Read from Roam as that person, whole each time: nothing is missed for not having listened, after a restart
-// either, and what they answered or read meanwhile is no longer in it.
+// What a person is to be told of now: requests that wait for them, and their sessions that failed or answered, in the words
+// of an Oppi server (`server/src/session-push-notifier.ts`). Read from Roam as that person, whole each time: nothing is
+// missed for not having listened, after a restart either, and what they answered or read meanwhile is no longer in it.
 
 import { type Ctx, type Host, type PiRoamPrincipal, type SelectionRow } from "@earendil-works/pi-roam/v1";
 import { ReadAt, type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
-import { askOf } from "../ask/phone.ts";
-import type { DevicePush, PushNotification, SessionPush } from "../core/oppi.js";
+import { askOf, titleOf } from "../ask/phone.ts";
+import { type DevicePush, fitPushBody, oneLine, type PushNotification, type SessionPush } from "../core/oppi.js";
 import { refused } from "../phone/follow.ts";
 import { timeOf } from "../phone/new-devices.ts";
 import type { Pairings } from "../phone/phones.ts";
-import { errorOf } from "../phone/places.ts";
 import { sessionAt } from "../phone/session.ts";
 import { SessionFailed } from "./failed-request.ts";
-import { askedIn, hidesSession, type Inbox, questionOf, sourceOf, waitingNow, whyOf } from "./requests.ts";
+import { headlineOf } from "./grants.ts";
+import { askedIn, hidesSession, type Inbox, questionOf, sourceOf, waitingNow } from "./requests.ts";
 import type { Switch, Wanted } from "./store.ts";
 import { lookAt, whoseIs } from "./whose.ts";
 
@@ -27,6 +27,8 @@ export type Due = {
   readonly request?: true;
   /** A failed session: many at once are told as one (`Alerts`). */
   readonly failure?: true;
+  /** The session whose failures, and whose requests, are each told at most once a minute. */
+  readonly session?: string;
   /**
    * News of the paired devices themselves: no switch turns it off, it goes at once and also to an open app, and its words
    * name a device and a time, nothing private. `about`: the device it tells of, which isn't told itself.
@@ -49,42 +51,58 @@ export const manyFailed = ({ sessionId, workspaceId }: SessionPush, count: numbe
   event: "error",
   sessionId,
   ...(workspaceId ? { workspaceId } : {}),
-  title: "Failed",
-  body: `${count} sessions failed. Your Inbox lists them.`,
+  title: "Sessions Failed",
+  body: `${count} sessions stopped with an error. Your Inbox lists them.`,
 });
 
-/** `words` without a word of its session's: only that something needs the person or has ended. */
-export function wordless({ event, kind, sessionId, workspaceId }: SessionPush, { request }: Due): PushNotification {
-  const [title, body] = request
-    ? ["Needs you", "Something is waiting for you."]
-    : event === "error"
-      ? ["Failed", "A session's last run failed."]
-      : ["Answered", "A session has answered."];
-  return { event, ...(kind ? { kind } : {}), sessionId, ...(workspaceId ? { workspaceId } : {}), title, body };
+/** What waits, by its kind: the title, and the body where there is nothing else to say. The app says the same under a lock. */
+const WAITS = {
+  permission: { title: "Needs Approval", body: "Waiting for your approval." },
+  question: { title: "Question", body: "Waiting for your answer." },
+  auth: { title: "Sign-in Needed", body: "Waiting for you to sign in." },
+} as const;
+/** Never the error itself: that stands in the Inbox and in the chat. */
+const FAILED = { title: "Session Failed", body: "Stopped with an error." } as const;
+
+/** `words` without a word of its session's: only what kind of thing waits, or that a session failed or answered. */
+export function wordless({ event, kind = "question", sessionId, workspaceId }: SessionPush): SessionPush {
+  const { title, body } = event === "blocked" ? WAITS[kind] : event === "error" ? FAILED : { title: "Answered", body: "A session has answered." };
+  return { event, ...(event === "blocked" ? { kind } : {}), sessionId, ...(workspaceId ? { workspaceId } : {}), title, body };
 }
 
 /** An agent's notice in a private project, without a word of it. */
 export const WORDLESS_NOTICE = { title: "Notice", body: "An agent has something for you to read." };
 
 const WORDS_MAX = 200;
-/** Fewer characters than this say nothing of a reason. */
-const WHY_MIN = 20;
-const clip = (words: string, max = WORDS_MAX) => {
+const clip = (words: string) => {
   const line = [...words.replaceAll(/\s+/g, " ").trim()];
-  return line.length > max ? `${line.slice(0, max - 1).join("")}…` : line.join("");
+  return line.length > WORDS_MAX ? `${line.slice(0, WORDS_MAX - 1).join("")}…` : line.join("");
 };
-/** `question` and, on a line of its own, as much of `why` as fits after it. */
-const withWhy = (question: string, why: string | undefined) => {
-  const asked = clip(question);
-  const room = WORDS_MAX - [...asked].length - 1;
-  return why && room >= WHY_MIN ? `${asked}\n${clip(why, room)}` : asked;
+/** The first line of `words`: a command, a diff or what else is asked about stands on the lines below. Undefined for code. */
+const firstLine = (words: string) => {
+  const line = words.trim().split(/\r\n|[\r\n\u2028\u2029]/, 1)[0]!;
+  return /^(?:```|~~~)/.test(line) ? undefined : oneLine(line);
 };
+
+/** The longest beginning of `words` of at most `most` characters that takes at most `bytes` in a push, which has 510 for everything. */
+export function within(words: string, bytes: number, most = Number.POSITIVE_INFINITY): string {
+  const all = [...words].slice(0, most);
+  while (Buffer.byteLength(JSON.stringify(all.join(""))) - 2 > bytes) all.pop();
+  return all.join("").trim();
+}
+/** A session's name, or who asks: capped, so that the words beside it have room. */
+const nameOf = (words: string) => within(clip(words), 96, 40);
+/** `words` as a push with `fields` holds them: shortened, never the name beside them. */
+export function fitted(fields: Omit<SessionPush, "body">, words: string): string {
+  const whole = fitPushBody(fields, words, "");
+  return whole === words ? words : fitPushBody(fields, words, "…");
+}
 
 /** What every alert of session `id` says of it; undefined when the person can't open it any more. */
 export async function about(id: string, ctx: Ctx) {
   try {
     const { name, parent } = (await sessionAt(ctx, id)).info.value;
-    return { sessionId: id, subtitle: clip(name), ...(parent ? { workspaceId: parent as string } : {}) };
+    return { sessionId: id, subtitle: nameOf(name), ...(parent ? { workspaceId: parent as string } : {}) };
   } catch (error) {
     if (refused(error)) return undefined;
     throw error;
@@ -112,6 +130,9 @@ export function devicesDue({ waiting, paired, approving }: Pairings, now = Date.
   ];
 }
 
+/** Roam's request for a sign-in at an MCP server, which it exports to nobody. */
+const MCP_SIGN_IN = "pi.mcp.sign-in";
+
 type Sources = {
   readonly person: string;
   readonly wants: Partial<Record<Switch, Wanted>>;
@@ -121,8 +142,8 @@ type Sources = {
 
 /** The failed sessions `person` wants to hear of, the oldest first. `failedAt`: when the failure of a key was first seen, as Roam keeps no time of one. */
 export function failuresDue({ person, wants, sessions, host, failedAt }: Sources & { readonly failedAt: (key: string) => number }): Due[] {
-  if (wants.sessions === undefined) return [];
-  const { since, working = [] } = wants.sessions;
+  if (wants.failures === undefined) return [];
+  const { since, working = [] } = wants.failures;
   const due = sessions.flatMap(({ row, touchedAt, summary }): Due[] => {
     if ((summary as Partial<SessionSummary> | null)?.run !== "failed" || (touchedAt <= since && !working.includes(row))) return [];
     const key = `session:${row}:failed:${touchedAt}`;
@@ -130,13 +151,15 @@ export function failuresDue({ person, wants, sessions, host, failedAt }: Sources
       const session = await about(row, ctx);
       if (session === undefined) return undefined;
       const look = await lookAt(row, person, ctx);
+      // One that only other sessions' agents wrote to works for those. The Inbox lists it.
+      if (look.wrote === false && look.sessions.size > 0) return undefined;
       if ((await whoseIs(row, person, host, ctx, look)) === "another's") return undefined;
       // Failing again without a whole answer or a message of theirs in between is the same trouble for a while.
       const spell = `session:${row}:failed-since:${look.since}`;
       const as = `${spell}:${Math.max(0, Math.floor((failedAt(key) - failedAt(spell)) / SPELL_MS))}`;
-      return { push: { event: "error", title: "Failed", ...session, body: clip((await errorOf(row, ctx)) ?? "The last run failed") }, as };
+      return { push: { event: "error", ...session, ...FAILED }, as };
     };
-    return [{ key, at: failedAt(key), from: row, chat: row, failure: true, words }];
+    return [{ key, at: failedAt(key), from: row, chat: row, failure: true, session: row, words }];
   });
   return due.sort((a, b) => a.at - b.at);
 }
@@ -160,24 +183,29 @@ export async function dueNow({ person, wants, inbox, sessions, host }: Sources &
         // The chat shows questions only (`asks.ts`).
         chat: asked ? session : undefined,
         request: true,
+        ...(session ? { session } : {}),
         words: async (ctx) => {
           const source = await sourceOf(view, ctx);
           const place = source.session ? await about(source.session, ctx) : undefined;
+          const kind: keyof typeof WAITS = asked ? "question" : view.type === MCP_SIGN_IN ? "auth" : "permission";
+          const { title, body } = WAITS[kind];
+          // Only a session's agent writes Markdown. A sign-in names its server by an id.
+          const line = kind === "auth" ? undefined : firstLine(asked ? asked.question : headlineOf(view));
           const push = {
             event: "blocked" as const,
-            kind: asked ? ("question" as const) : ("permission" as const),
-            title: asked ? "Question" : "Request",
+            kind,
+            title,
             // The app needs a session to open. A place's id opens none, and the app says so. Without the project the phone
             // takes it for a locked one's while it has any.
-            ...(place ?? { sessionId: view.workspace, ...(source.home.workspace ? { workspaceId: source.home.workspace } : {}), subtitle: clip(`${source.who} · ${source.place}`) }),
-            body: asked ? withWhy(asked.question, whyOf(view)) : clip(view.description),
+            ...(place ?? { sessionId: view.workspace, ...(source.home.workspace ? { workspaceId: source.home.workspace } : {}), subtitle: nameOf(`${source.who} · ${source.place}`) }),
+            body: (line && clip(asked && session ? titleOf(line).title : line)) || body,
           };
           return { push };
         },
       });
     }
-  if (wants.sessions) {
-    const { since } = wants.sessions;
+  if (wants.answers) {
+    const { since } = wants.answers;
     for (const { row, summary, marks } of sessions) {
       const { run, busy, answeredAt } = (summary ?? {}) as Partial<SessionSummary>;
       // One that asks something too has its alert for that; one that failed since, for that (`failuresDue`).

@@ -107,10 +107,8 @@ check("the empty Inbox", first?.state?.title === "All caught up" || first?.secti
 const alerts = app.watch("alerts");
 const switches = await alerts.until(({ sections }) => sections);
 console.log(JSON.stringify(switches));
-check("every alert is off at first, but for notices, which a project's switch holds back", switches?.sections[0].rows.every(({ id, value }: Row) => value === (id === "notices")), switches);
+check("requests and failures came on with push, answers did not; a project's switch holds notices back", switches?.sections[0].rows.every(({ id, value }: Row) => value === (id !== "answers")), switches);
 check("and this phone can get them", /Gets alerts/.test(switches?.sections[1].rows[0].text), switches?.sections[1]);
-for (const row of ["requests", "sessions"]) await alerts.act("switch", row, { [row]: true });
-check("turned on, one by one", await alerts.until(({ sections }) => sections[0].rows.every(({ value }: Row) => value === true)));
 
 const desk = await desktop(await signIn());
 const run = Date.now().toString(36);
@@ -149,7 +147,13 @@ const news = async (what: string, count: number, prove: (all: Frame[]) => unknow
   for (const each of all) console.log(JSON.stringify(each));
 };
 // The session whose question was answered goes on, and he wrote to it.
-await news("put away, what he answered is answered: one alert", 1, ([each]) => each?.event === "notify" && each.sessionId === asked && each.title === "Plan the beds" && each.subtitle === "Answered");
+await news("put away, an answer sends nothing by itself", 0, () => true);
+app = await open("/screens/stream");
+const more = app.watch("alerts");
+await more.until(({ sections }) => sections);
+await more.act("switch", "answers", { answers: true });
+check("answers turned on too", await more.until(({ sections }) => sections[0].rows.every(({ value }: Row) => value === true)));
+app.close();
 const away = await session(`ask {"question":"Water the ferns?"}`, "Ferns");
 await news("away, its question is one alert", 1, ([each]) => each?.event === "blocked" && each.sessionId === away && each.body === "Water the ferns?");
 await session("hello", "Say hello");

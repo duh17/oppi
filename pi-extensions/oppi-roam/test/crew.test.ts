@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it as test } from "node:test";
@@ -26,7 +26,7 @@ import { changing, GLOBAL, heldRun, LOCAL, NO_AGENTS, type Roam, roam } from "./
 
 /** Each ends by itself, also when it waits for what never comes: this file must not hold up the next. */
 const it = (name: string, work: () => Promise<void>) => test(name, { timeout: 240_000 }, work);
-const PACE = { quiet: 300, looking: 1200, again: 400, crowd: 1500 };
+const PACE = { quiet: 300, looking: 1200, again: 400, crowd: 1500, apart: 0 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async <T>(what: string, is: () => T | Promise<T>, ms = 90_000): Promise<NonNullable<T>> => {
   for (const end = Date.now() + ms; ; await wait(30)) {
@@ -100,6 +100,8 @@ async function awayOf(who: PagePerson, host: object, ...wanted: Switch[]) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const paired: PairedPhone = { device: "dev_1", person: who.person, name: "Theirs", signIn: "s1" as never, called: "Phone", at: 0, used: 0, fresh: false, key: publicKey.export({ format: "jwk" }), open: [] };
   const phones = changing<readonly PairedPhone[] | undefined>([paired]);
+  // Somebody who has chosen to hear of nothing, and then of `wanted`.
+  writeFileSync(join(folder, "alerts.json"), JSON.stringify({ phones: {}, wants: { [who.person]: {} }, failures: {} }), { mode: 0o600 });
   const start = () => {
     const pairings = changing<Pairings | undefined>({ waiting: [], paired: [], approving: [] });
     const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => false, log: () => {}, pace: PACE });
@@ -114,7 +116,7 @@ async function awayOf(who: PagePerson, host: object, ...wanted: Switch[]) {
     await relay.close();
     rmSync(folder, { recursive: true });
   };
-  running.alerts.register("s1" as never, registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: relay.origin, sendToken: "osp1.r.p.one" }));
+  await running.alerts.register("s1" as never, registration({ device: "dev_1", key: privateKey, fingerprint: identity.fingerprint, relay: relay.origin, sendToken: "osp1.r.p.one" }), context as Ctx);
   try {
     for (const each of wanted) await pi.as(who, (ctx) => running.alerts.want(each, true, ctx));
   } catch (error) {
@@ -139,24 +141,22 @@ const inbox = async (who = ann) => {
   return (page.sections as { id: string; rows: JsonRecord[] }[]).filter(({ id }) => id !== "history").flatMap(({ rows }) => rows.flatMap(({ kind, title }) => (kind === "item" ? [String(title)] : [])));
 };
 
-it("tells of a failed session an agent of theirs started, with its error, until it works again", async () => {
-  const phone = await away("sessions");
+it("lists a failed session an agent of theirs started, with its error, until it works again, and sends no alert", async () => {
+  const phone = await away("failures");
   try {
     const boss = await session("Desk", [await starts("Lead: stamps", failing("Bearer s3cr3t\nnext")), "Handed over."]);
     await say(boss, "Get the stamps done");
     const id = await lead("Lead: stamps");
-    await until("both alerts", async () => (await phone.pushed()).length === 2);
-    const [title, subtitle, body] = (await phone.pushed()).find(([first]) => first === "Failed") ?? [];
-    assert.deepEqual([title, subtitle], ["Failed", "Lead: stamps"]);
-    assert.match(String(body), /Bearer \[REDACTED\]/);
-    assert.doesNotMatch(String(body), /s3cr3t|next/);
-    // The same words on its row.
-    assert.deepEqual([(await inShop()).find((row) => row.id === id)?.reason, (await pi.as(ann, (ctx) => sessionNow(ctx as Ctx, id))).reason], [body, body]);
     await until("the entry", async () => (await inbox()).includes("Failed: “Lead: stamps”"));
+    const reason = String((await inShop()).find((row) => row.id === id)?.reason);
+    assert.match(reason, /Bearer \[REDACTED\]/);
+    assert.doesNotMatch(reason, /s3cr3t|next/);
+    // The same words in its chat.
+    assert.equal((await pi.as(ann, (ctx) => sessionNow(ctx as Ctx, id))).reason, reason);
     assert.deepEqual(await inbox(kim), []);
     await phone.restart();
     await wait(1500);
-    assert.deepEqual([await notices(boss), (await phone.pushed()).length, (await inbox()).length], [[], 2, 1]);
+    assert.deepEqual([await notices(boss), await phone.pushed(), (await inbox()).length], [[], [], 1]);
     const good = await model("Done now.");
     await pi.as(ann, async (ctx) => {
       const open = await openSession(ctx as Ctx, id);
@@ -170,11 +170,11 @@ it("tells of a failed session an agent of theirs started, with its error, until 
 });
 
 it("tells again of a session that fails anew after the person wrote there, not after its agents did", async () => {
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     const id = await session("Coins", [failing("no coins")]);
     const boss = await session("Bank", [writes(id, "Go on"), "Told it.", writes(id, "Once more"), "Told it again."]);
-    const failures = async () => (await phone.pushed()).filter(([title]) => title === "Failed").length;
+    const failures = async () => (await phone.pushed()).filter(([title]) => title === "Session Failed").length;
     await say(id, "Get the coins");
     await until("the first", async () => (await failures()) === 1);
     for (const words of ["Look after it", "And again"]) {
@@ -196,7 +196,7 @@ it("tells again of a session that fails anew after the person wrote there, not a
 });
 
 it("takes an entry back when they come to Roam's page, not when a page left open connects again", async () => {
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     const id = await session("Tab", [failing("no tab")]);
     /** Ann's page showing the session, until it is left. */
@@ -230,13 +230,13 @@ it("takes an entry back when they come to Roam's page, not when a page left open
 });
 
 it("tells of many failures at once by their number, and shows questions before them", async () => {
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     const names = Array.from({ length: 30 }, (_, at) => `Out ${at}`);
     const chats = await Promise.all(names.map((name) => session(name, [failing("overcast")])));
     await pi.at(kim, shop, (held, ctx) => held.raise({ type: Question.name, input: { question: "Shall we wait?" }, why: "" }, ctx));
     await Promise.all(chats.map((id) => say(id, "Go")));
-    const told = async () => (await phone.pushed()).reduce((sum, [, , body]) => sum + Number(/^(\d+) sessions failed/.exec(String(body))?.[1] ?? 1), 0);
+    const told = async () => (await phone.pushed()).reduce((sum, [, , body]) => sum + Number(/^(\d+) sessions stopped/.exec(String(body))?.[1] ?? 1), 0);
     // Each starts a process of its own to be read: slow on a busy computer.
     await until("all of them", async () => (await told()) === 30, 120_000);
     assert.ok((await phone.pushed()).length <= 12, `${(await phone.pushed()).length} alerts`);
@@ -273,16 +273,16 @@ it("counts only a whole answer as one, though Roam counts what broke off", async
 });
 
 it("leaves another person's sessions alone", async () => {
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     const hers = await session("Kim's desk", [await starts("Kim's lead", failing("hers")), "Handed over."], kim);
     await say(hers, "Go", kim);
     const broken = await session("Kim's own", [failing("hers too")], kim);
     await say(broken, "Go", kim);
     await lead("Kim's lead");
-    const boss = await session("Post", [await starts("Lead: letters", failing("no letters")), "Handed over."]);
-    await say(boss, "Go");
-    await until("the alert", async () => (await phone.pushed()).some(([, subtitle]) => subtitle === "Lead: letters"));
+    const own = await session("Letters", [failing("no letters")]);
+    await say(own, "Go");
+    await until("the alert", async () => (await phone.pushed()).some(([, subtitle]) => subtitle === "Letters"));
     await wait(1500);
     assert.ok((await phone.pushed()).every(([, subtitle, body]) => !/Kim|hers/.test(`${subtitle} ${body}`)));
     assert.deepEqual([(await inbox()).filter((title) => /Kim/.test(title)), await notices(hers)], [[], []]);
@@ -293,7 +293,7 @@ it("leaves another person's sessions alone", async () => {
 
 it("tells an answer to the person while a subagent still works, and the end once it is done", async () => {
   const held = heldRun();
-  const phone = await away("sessions");
+  const phone = await away("answers");
   try {
     const worker = await model(held.call, "Worker is done.");
     const boss = await session("Mill", [calls(`return await tools.pi__subagents__tools__spawn(${JSON.stringify({ name: "worker", task: "Grind.", model: worker })})`), "The worker grinds.", "All ground."]);
@@ -358,7 +358,7 @@ it("tells an app that opened a subagent when that is done", async () => {
 
 it("tells once of a session that fails again with each report of its subagents", async () => {
   const held = heldRun();
-  const phone = await away("sessions");
+  const phone = await away("failures");
   try {
     const worker = await model(held.call, "Dug.");
     const id = await session("Quarry", [calls(`return await tools.pi__subagents__tools__spawn(${JSON.stringify({ name: "digger", task: "Dig.", model: worker })})`), failing("no stone")]);
@@ -367,7 +367,7 @@ it("tells once of a session that fails again with each report of its subagents",
         const page = await (await openSession(ctx as Ctx, id)).feed.entries?.({ order: "ascending", limit: 100 } as never, ctx);
         return ((page?.items ?? []) as { model?: JsonRecord[] }[]).filter(({ model }) => model?.[0]?.stopReason === "error").length;
       });
-    const failures = async () => (await phone.pushed()).filter(([title]) => title === "Failed").length;
+    const failures = async () => (await phone.pushed()).filter(([title]) => title === "Session Failed").length;
     await say(id, "Get stones");
     await until("the first", async () => (await failures()) === 1);
     const before = await errors();
@@ -399,7 +399,7 @@ it("tells a question while failed sessions can't be read, and those once they ca
       },
     });
   const host = { root: (work: (own: object) => unknown, ctx: never, options?: never) => pi.server.host.root((own) => work(quiet(own)) as never, ctx, options) };
-  const phone = await awayOf(ann, host, "requests", "sessions");
+  const phone = await awayOf(ann, host, "requests", "failures");
   try {
     const names = Array.from({ length: 8 }, (_, at) => `Far ${at}`);
     const chats = await Promise.all(names.map((name) => session(name, [failing("too far")])));
@@ -409,7 +409,7 @@ it("tells a question while failed sessions can't be read, and those once they ca
     await wait(PACE.quiet + 1000);
     await pi.at(kim, shop, (held, ctx) => held.raise({ type: Question.name, input: { question: "Is anybody there?" }, why: "" }, ctx));
     await until("the question", async () => (await phone.pushed()).some(([, , body]) => body === "Is anybody there?"));
-    assert.ok((await phone.pushed()).every(([title]) => title !== "Failed"));
+    assert.ok((await phone.pushed()).every(([title]) => title !== "Session Failed"));
     // The machine is back: what waited for an answer of it is given up, and asked anew.
     silent.clear();
     await until("their entries", async () => {
@@ -425,7 +425,7 @@ it("tells a question while failed sessions can't be read, and those once they ca
 it("tells nobody of a failed session that a private one of another person's started", async () => {
   // Pi Roam lists sessions only to somebody with a role in Global; an editor there doesn't see private ones.
   const lou = await person(pi.server, { name: "Lou", in: [global as never], role: "editor" }, context);
-  const phone = await awayOf(lou, pi.server.host, "sessions");
+  const phone = await awayOf(lou, pi.server.host, "failures");
   try {
     const { workspace: desk } = await pi.at(ann, shop, async (held, ctx) =>
       held.makeWorkspace({ kind: SessionWorkspace.name, name: "Ann's closed desk", input: { model: await model(await starts("Ann's lead", failing("no luck")), "Handed over."), shared: false } }, ctx),

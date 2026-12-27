@@ -59,7 +59,7 @@ Your chats and projects are Pi Roam's own and stay. So do the settings files abo
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. A session's question also shows in its chat. An answer to an agent goes only to a model provider, and a host, that you allowed on that phone: else it isn't kept, and the app asks and then sends it. The same holds for a run your answer to a plugin starts, if the plugin [says which model it uses](#say-who-asks), as [`oppi-schedule`](https://www.npmjs.com/package/oppi-schedule) does for **Run again**. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer) by an app that has a key for it.
 - [Questions with more to them](#questions-from-agents), off until you tick them: formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
 - [Write for the phone](#write-for-the-phone), off until you turn it on: agents know what the app can draw.
-- Alerts when the app is closed, each off until you turn it on (Inbox → Alerts). They need a push relay: see [Alerts](#alerts).
+- Alerts when the app is closed, once you turn on Push Notifications for this Pi in the app. A switch for each kind is in the Inbox, under Alerts. They need a push relay: see [Alerts](#alerts).
 - Why a session failed, by the first line of its error, wherever it is listed.
 - A session read on the phone is read in Pi Roam too, and its mark (`mark`: `needs_you`, `failed`, `working`, `unread` or null; a failure also has a `reason` in words) comes with it wherever sessions are listed. One session read by itself, past the 50 newest, has no `mark` when only its read mark could tell.
 - Git, read only, in an app that knows `capabilities.sessionGit`: a project's folder on its page, a chat's own folder in the chat. Status, diffs, the graph of all branches, commits and old pictures, as an Oppi server shows them, and in a chat the files its own edits touched. The folder must be the repository's root. It needs what Pi Roam's own Changes pane needs: Use on the computer, or Read with the repository inside the session's folder.
@@ -274,20 +274,38 @@ Instead of the switch you can write `"questions": true` or `false` in `oppi.mobi
 
 ## Alerts
 
-Turn on **Alerts on your devices** on the page [Oppi](#set-it-up). They go through Oppi's own push relay, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](https://github.com/duh17/oppi/blob/main/relay/README.md), which you can name there. Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi), and in the Inbox, under Alerts, choose what to hear of:
+Turn on **Alerts on your devices** on the page [Oppi](#set-it-up). They go through Oppi's own push relay, which App Store and TestFlight builds need; a build you sign yourself needs [one you run](https://github.com/duh17/oppi/blob/main/relay/README.md), which you can name there. Then turn on Push Notifications for this Pi in the app (Settings → Servers → this Pi). In the Inbox, under Alerts, each kind has its switch:
 
-| Alert | When |
-| --- | --- |
-| A request is waiting for me | An agent or a plugin asks something you can answer |
-| A session I wrote to answers, or one of mine fails | Its run ends. Not when it asks you something: that is one alert, not two. Yours are also those you made and those your agents gave work to |
+| Alert | When | At first |
+| --- | --- | --- |
+| A request is waiting for me | An agent or a plugin asks something you can answer | On |
+| A session of mine fails | Its run stops with an error, after the retries. Yours are those you wrote to and those you made. One that only your agents gave work to sends none: your Inbox lists it | On |
+| A session I wrote to answers | Its run ends. Not when it asks you something: that is one alert, not two | Off |
+
+They are as in the last column when you turn on Push Notifications on your first device here. What you choose then holds for you on every device, also for one you pair later or pair again. Nothing changes for somebody who chose before, or had push on, when all of them were off at first.
 
 News of your devices has no switch: see [Pairing another device](#pairing-another-device).
 
-Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway, with its error's first line. One that fails again without having answered in between is told again after 10 minutes, or at once when you wrote to it. When more than three sessions fail at about the same time, as when a provider is out, one alert says how many. A question comes with as much of why it is asked as fits. While a session's subagents work, only an answer to a message of yours is told; the rest waits until they are done. A session's newer alert takes the older one's place. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
+They say what an Oppi server's alerts say:
+
+| What happened | Title | Text |
+| --- | --- | --- |
+| A question | Question | Its first line |
+| An approval | Needs Approval | What it asks for, its first line |
+| A sign-in at an MCP server | Sign-in Needed | Waiting for you to sign in. |
+| A failure | Session Failed | Stopped with an error. |
+| More than three failures at about the same time, as when a provider is out | Sessions Failed | How many |
+| An answer | The session's name | Its beginning |
+
+Each but the last two also names the session, or who asks. What stands below a request's first line, as a command does, stays out of the alert, and so does the error of a failure: open the session to read them. The first three are Time Sensitive, so they can break through a Focus, and count in the number on Oppi's icon.
+
+Each comes once, 5 seconds after it happened, unless you answered or read it by then; Pi Roam keeps no mark of a failure you have seen, so a failure comes anyway. A session tells of its requests at most once a minute, and of its failures too: the next waits, and is dropped if you dealt with it meanwhile. A session that fails again without having answered in between is told again after 10 minutes. While a session's subagents work, only an answer to a message of yours is told; the rest waits until they are done. A session's newer question or failure takes the older one's place in Notification Center, and a newer answer the older answer's. While the app is open, a request waits until you leave the app; a chat open on the phone for 40 seconds more counts as read. What couldn't be sent is tried again, after a restart too. An alert you have dealt with elsewhere stays in Notification Center until you open its session in the app.
+
+Before there were two switches, one stood for failures and answers. Where it was on, failures are on now and answers are off.
 
 This Pi seals each alert for one phone; the relay and Apple see that one was sent, when, and to which device, never what it says (`protocol/push/spec.md`). It keeps the phone's registration and what it was told in `oppi.mobile/alerts.json` in the Pi's data folder.
 
-An alert from a project you made Private in Pi Roam says only that something needs you or has ended.
+An alert from a project you made Private in Pi Roam says only what kind of thing waits, or that a session failed or answered, without its name.
 
 Without a relay nothing leaves this computer.
 
@@ -313,7 +331,7 @@ An agent can send you a short notice when something happens that you asked to be
 - **What it shows:** the agent's title and text, with the chat's name. From a project you made Private it says only that an agent has something for you, and under a lock in the app the app hides the words, as with every alert. The text goes sealed, as other alerts do, and isn't written to a log. It does stand in the chat, with the call that sent it.
 - **To have none:** in the app's Inbox, under Alerts, turn off "An agent sends me a notice". That is for you, in every project.
 
-The tool is `oppi__mobile__notice__send`, with a `title` (80 characters) and a `body` (200). It answers whether the notice was sent, to how many devices, or why not: the chat is open, no phone is paired, it is turned off, there were too many. A notice that fails isn't tried again by itself. A chat's newer alert takes the place of its notice in Notification Center, as with other alerts.
+The tool is `oppi__mobile__notice__send`, with a `title` (80 characters) and a `body` (200). It answers whether the notice was sent, to how many devices, or why not: the chat is open, no phone is paired, it is turned off, there were too many. A notice that fails isn't tried again by itself. A chat's newer notice, or an alert of its answer, takes the place of its notice in Notification Center. Its questions and failures don't.
 
 ## Write for the phone
 

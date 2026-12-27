@@ -167,11 +167,11 @@ describe("paired phones", () => {
     const alertsFile = join(dir, "alerts.json");
     try {
       const store = new AlertStore(alertsFile);
-      store.want("p1", "sessions", { since: 10 });
+      store.want("p1", "failures", { since: 10 });
       chmodSync(dir, 0o500);
 
       assert.throws(() => store.want("p1", "requests", { since: 20 }));
-      assert.deepEqual(store.wants("p1"), { sessions: { since: 10 } });
+      assert.deepEqual(store.wants("p1"), { failures: { since: 10 } });
 
       assert.throws(() =>
         store.register(

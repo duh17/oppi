@@ -307,7 +307,8 @@ const answerPage =
 
 const SWITCHES = [
   ["requests", "A request is waiting for me"],
-  ["sessions", "A session I wrote to answers, or one of mine fails"],
+  ["failures", "A session of mine fails"],
+  ["answers", "A session I wrote to answers"],
   ["notices", "An agent sends me a notice"],
 ] as const satisfies readonly (readonly [Switch | "notices", string])[];
 
@@ -324,7 +325,7 @@ const alertsPage =
           {
             id: "events",
             header: "Tell me when",
-            footer: "One alert for each, and none for what you have open here or have read in Pi Roam. A session's newer alert takes the older one's place. Agents send notices only where Oppi Notices is on, in a project's Settings in Pi Roam. One from a private project says only that something waits or has ended.",
+            footer: "One alert for each, and none for what you have open here or have read in Pi Roam. A session's newer question or failure takes the older one's place, and a newer answer the older answer's. Agents send notices only where Oppi Notices is on, in a project's Settings in Pi Roam. One from a private project says only that something waits, has failed or has answered.",
             rows: SWITCHES.map(([id, label]) => ({ kind: "toggle", id, label, value: alerts.wants(person, id), action: "switch" })),
           },
           { id: "phone", header: "This device", rows: [{ kind: "text", id: "phone", ...REACH[reach], style: "footnote" }] },

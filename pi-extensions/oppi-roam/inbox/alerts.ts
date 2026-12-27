@@ -6,11 +6,11 @@ import { createPrivateKey } from "node:crypto";
 import { awaitWithContext, type Ctx, type Host, Locate, type NativeWatchable, NOT_ASKED, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, Workspace, type WorkspaceId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { checkPushRegistration, fitPushBody, type IdentityMaterial, type JsonRecord, oneLine, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
+import { checkPushRegistration, type IdentityMaterial, type JsonRecord, oneLine, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
 import { keep } from "../phone/follow.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions } from "../phone/places.ts";
-import { about, devicesDue, type Due, dueNow, failuresDue, manyFailed, type Said, wordless, WORDLESS_NOTICE } from "./due.ts";
+import { about, devicesDue, type Due, dueNow, failuresDue, fitted, manyFailed, type Said, within, wordless, WORDLESS_NOTICE } from "./due.ts";
 import { watchFailures } from "./failures.ts";
 import { atMost, lasting, over, READ_MS } from "./lasting.ts";
 import { openInbox } from "./requests.ts";
@@ -29,6 +29,8 @@ export type Pace = {
   readonly again: number;
   /** How long a phone that heard of `FEW` failures waits for the next, which then come as one; a minute when left out. */
   readonly crowd?: number;
+  /** Between two requests of one session, or two failures of it, as on an Oppi server; a minute when left out. */
+  readonly apart?: number;
 };
 export const PACE: Pace = { quiet: 5_000, looking: 40_000, again: 30_000 };
 const RARELY_MS = 15 * 60_000;
@@ -37,6 +39,9 @@ const AT_ONCE = 8;
 /** Failures told one by one: with more at once, as when a provider is out, one alert says how many. */
 const FEW = 3;
 const CROWD_MS = 60_000;
+const APART_MS = 60_000;
+
+type JsonAnswer = Extract<HttpResponse, { kind: "json" }>;
 
 type Needs = {
   readonly store: AlertStore;
@@ -73,6 +78,8 @@ export class Alerts {
   readonly #readingFailures = atMost(AT_ONCE);
   /** When each phone was told of a failure lately. */
   readonly #failures = new Map<string, readonly number[]>();
+  /** When each phone was last told of what comes at most once a minute (`turnOf`). */
+  readonly #turns = new Map<string, number>();
 
   constructor(needs: Needs) {
     this.#needs = needs;
@@ -134,11 +141,14 @@ export class Alerts {
       this.#needs.store.hearNotices(person, on);
       return this.#tellChange();
     }
-    // A failure has no time of its own, only its run's start: a run under way now may still fail.
-    const working =
-      on && which === "sessions" ? (await until(await openSessions(ctx), () => true, ctx)).rows.flatMap(({ row, attention }) => (attention === "working" ? [row as string] : [])) : undefined;
+    const working = on && which === "failures" ? await this.#working(ctx) : undefined;
     this.#needs.store.want(person, which, on ? { since: Date.now(), ...(working?.length ? { working } : {}) } : undefined);
     this.#tellChange();
+  }
+
+  /** The sessions at work: a failure has no time of its own, only its run's start, so a run under way now may still fail. */
+  async #working(ctx: Ctx): Promise<string[]> {
+    return (await until(await openSessions(ctx), () => true, ctx)).rows.flatMap(({ row, attention }) => (attention === "working" ? [row as string] : []));
   }
 
   /** Whether alerts reach the phone that signed in so. */
@@ -153,9 +163,12 @@ export class Alerts {
     return phone?.registration && phone.relay === this.#relay?.origin ? { ...phone, registration: phone.registration } : undefined;
   }
 
-  /** `PUT /me/push-registration`, as Oppi's server answers it. */
-  register(signIn: SignInId | undefined, body: JsonRecord): HttpResponse {
-    const answer = (status: number, value: JsonRecord): HttpResponse => ({ kind: "json", status, value: value as never });
+  /**
+   * `PUT /me/push-registration`, as Oppi's server answers it. The first phone of a person who has chosen nothing turns on
+   * what an Oppi server sends then: requests and failures.
+   */
+  async register(signIn: SignInId | undefined, body: JsonRecord, ctx: Ctx): Promise<JsonAnswer> {
+    const answer = (status: number, value: JsonRecord): JsonAnswer => ({ kind: "json", status, value: value as never });
     const phone = this.#needs.phones.value?.find((each) => each.signIn === signIn);
     if (phone === undefined) return answer(403, { error: "Push registration requires a paired device credential" });
     if (this.#relay === undefined) return answer(409, { error: "push_disabled" });
@@ -167,7 +180,14 @@ export class Alerts {
     if (sender.isSendTokenGone(checked.sendToken)) return answer(410, { error: "send_token_gone" });
     const { keyId, publicKey, sendToken, events, suites, pq } = checked;
     const registration = { deviceId: phone.device, keyId, publicKey, sendToken, registeredAt: now, events, suites, ...(pq ? { pqKeyId: pq.keyId, pqPublicKey: pq.publicKey } : {}) };
-    this.#release(this.#needs.store.register(registration, origin));
+    const { store, phones, host, log } = this.#needs;
+    const { person } = phone;
+    const isNew = () => store.isNew(person, (phones.value ?? []).flatMap((each) => (each.person === person ? [each.device] : [])));
+    const working = isNew()
+      ? await host.root((own) => this.#working(own as Ctx), withAbortSignal(AbortSignal.timeout(READ_MS), ctx), { principal: ctx.principal as PiRoamPrincipal }).catch((error: unknown) => (log(`sessions at work: ${error instanceof Error ? error.message : String(error)}`), []))
+      : [];
+    // Asked again: they may have chosen meanwhile.
+    this.#release(store.register(registration, origin, isNew() ? { person, working } : undefined));
     this.#tellChange();
     return answer(200, { serverPublicKey: publicKeyRaw, keyId });
   }
@@ -272,9 +292,16 @@ export class Alerts {
         const turns = activePhones
           .flatMap((phone) => due.map(async (each) => ({ id: idOf(phone.device, each), device: phone.device, due: each, again: await this.#turn(phone, each, heard.get(each.key) ?? now, failed, ctx) })));
         const ready: Ready[] = [];
-        for (const { again, ...each } of await Promise.all(turns))
-          if (again === undefined) ready.push(each);
-          else next = Math.min(next, again);
+        const taken = new Set<string>();
+        for (const { again, ...each } of await Promise.all(turns)) {
+          const turn = turnOf(each.device, each.due);
+          // The second of two at once has its turn after the first.
+          if (again !== undefined || (turn !== undefined && taken.has(turn))) next = Math.min(next, again ?? now + this.#apart);
+          else {
+            ready.push(each);
+            if (turn !== undefined) taken.add(turn);
+          }
+        }
         next = Math.min(next, ...(await this.#sendAll(ready, failed, look, ctx)));
         if (next !== Number.POSITIVE_INFINITY && !over(ctx)) timer = setTimeout(() => this.#tellChange(), Math.max(100, next - performance.now()));
         return {};
@@ -282,6 +309,10 @@ export class Alerts {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  get #apart(): number {
+    return this.#needs.pace.apart ?? APART_MS;
   }
 
   /** When to look again at `due` for `phone`, first heard of at `heard`; undefined when it is to be told now. */
@@ -310,6 +341,8 @@ export class Alerts {
       // The app is in front, where it shows no alert for a request: it goes once the app is put away.
       return now + pace.again;
     }
+    const turn = this.#turns.get(turnOf(device, due) ?? "");
+    if (turn !== undefined && now < turn + this.#apart) return turn + this.#apart;
     const crowd = pace.crowd ?? CROWD_MS;
     const lately = due.failure ? (this.#failures.get(device) ?? []).filter((at) => at > now - crowd) : [];
     return lately.length < FEW ? undefined : lately[0]! + crowd;
@@ -377,7 +410,7 @@ export class Alerts {
       });
       if (news.length === 0) return unread;
       const push = news.length === 1 ? news[0]!.said.push : manyFailed(news.at(-1)!.said.push as SessionPush, news.length);
-      if (over(ctx) || phone === undefined || !(await this.#push(phone.registration, push, true))) return [...unread, ...news];
+      if (over(ctx) || phone === undefined || !(await this.#push(phone.registration, push, news.map(({ due }) => due)))) return [...unread, ...news];
       for (const { due, said } of news) for (const key of [due.key, ...(said.as ? [said.as] : [])]) store.told(device, key);
       return unread;
     } catch (error) {
@@ -387,11 +420,18 @@ export class Alerts {
   }
 
   /** Whether the relay took `push`, or the app can't show it, which is as good. */
-  async #push(registration: PushRegistration, push: PushNotification, failure: boolean): Promise<boolean> {
-    if (failure) this.#failures.set(registration.deviceId, [...(this.#failures.get(registration.deviceId) ?? []).slice(1 - FEW), performance.now()]);
+  async #push(registration: PushRegistration, push: PushNotification, dues: readonly Due[]): Promise<boolean> {
+    if (dues.some(({ failure }) => failure)) this.#failures.set(registration.deviceId, [...(this.#failures.get(registration.deviceId) ?? []).slice(1 - FEW), performance.now()]);
     const result = await this.#relay?.sender.send(registration, push);
     // Null: an app that can't show it. Gone: the phone registers anew when it next connects, and hears then.
-    return result === null || result?.status === "delivered";
+    if (result !== null && result?.status !== "delivered") return false;
+    const now = performance.now();
+    for (const [turn, at] of this.#turns) if (now >= at + this.#apart) this.#turns.delete(turn);
+    for (const due of dues) {
+      const turn = turnOf(registration.deviceId, due);
+      if (turn !== undefined) this.#turns.set(turn, now);
+    }
+    return true;
   }
 
   #read(due: Due, ctx: Ctx): Promise<Words> {
@@ -405,7 +445,8 @@ export class Alerts {
       const said = await host.root((own) => due.words(own as Ctx), reading, { principal: ctx.principal as PiRoamPrincipal });
       if (said === undefined) return "nothing";
       if (due.security) return said;
-      return (await this.#isPrivate(due.from, reading)) ? { ...said, push: wordless(said.push as SessionPush, due) } : said;
+      const push = said.push as SessionPush;
+      return { ...said, push: (await this.#isPrivate(due.from, reading)) ? wordless(push) : { ...push, body: fitted(push, push.body) } };
     } catch (error) {
       this.#logFailed(error, ctx);
       return "unread";
@@ -433,7 +474,7 @@ export class Alerts {
     }
     const phone = this.#registered(device);
     if (over(ctx) || phone === undefined) return "failed";
-    return isOld(words, phone.told) || (await this.#push(phone.registration, words.push, due.failure === true)) ? "told" : "failed";
+    return isOld(words, phone.told) || (await this.#push(phone.registration, words.push, [due])) ? "told" : "failed";
   }
 
   /**
@@ -524,20 +565,13 @@ export type NoticeOutcome =
   | { readonly status: "too_many"; readonly retryAfterSeconds?: number }
   | { readonly status: "chat_open" | "no_phone" | "off" | "failed" };
 
-/** The longest beginning of `words` that takes at most `bytes` in a push, which has 510 for everything. */
-function within(words: string, bytes: number): string {
-  const all = [...words];
-  while (Buffer.byteLength(JSON.stringify(all.join(""))) - 2 > bytes) all.pop();
-  return all.join("").trim();
-}
 /** Room for the body stays beside the longest title and session name, as on an Oppi server (`session-push-notifier.ts`). */
 const TITLE_BYTES = 160;
-const NAME_BYTES = 96;
 function noticePush({ subtitle, ...session }: { readonly sessionId: string; readonly subtitle: string; readonly workspaceId?: string }, title: string, body: string, isPrivate: boolean) {
   const [head, words] = isPrivate ? [WORDLESS_NOTICE.title, WORDLESS_NOTICE.body] : [oneLine(title) ?? "Notice", oneLine(body) ?? ""];
-  const fields = { event: "notify" as const, ...session, title: within(head, TITLE_BYTES), ...(isPrivate ? {} : { subtitle: within(subtitle, NAME_BYTES) }) };
-  const whole = fitPushBody(fields, words, "");
-  return { push: { ...fields, body: whole === words ? words : fitPushBody(fields, words, "…") }, shortened: fields.title !== head || whole !== words };
+  const fields = { event: "notify" as const, ...session, title: within(head, TITLE_BYTES), ...(isPrivate ? {} : { subtitle }) };
+  const said = fitted(fields, words);
+  return { push: { ...fields, body: said }, shortened: fields.title !== head || said !== words };
 }
 
 /** An alert to be sent to a phone now. */
@@ -547,6 +581,8 @@ type Words = Said | "nothing" | "unread";
 /** Whether a phone was `told` of this already, under another key. */
 const isOld = ({ as }: Said, told: readonly string[]) => as !== undefined && told.includes(as);
 const idOf = (device: string, { key }: Due) => `${device} ${key}`;
+/** What a phone hears of at most once a minute: one session's failures, or its requests. */
+const turnOf = (device: string, { session, failure }: Due) => (session === undefined ? undefined : `${device} ${failure ? "failed" : "asks"} ${session}`);
 /** The pushes that did not go out, by phone and alert: how often, and when to try again. */
 type Failed = Map<string, { readonly tries: number; readonly again: number }>;
 

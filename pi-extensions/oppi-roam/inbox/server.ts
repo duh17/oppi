@@ -169,7 +169,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
         side.value?.asks(request) ? answer(request, ctx) : { kind: "json", status: 401, value: { error: "Unauthorized" } };
     own.contribute(Http, {
       routes: {
-        [`PUT ${BASE}/me/push-registration`]: route(async (request, ctx) => openAlerts()?.register(signInOf(ctx), await body(request)) ?? unavailable()),
+        [`PUT ${BASE}/me/push-registration`]: route(async (request, ctx) => (await openAlerts()?.register(signInOf(ctx), await body(request), ctx)) ?? unavailable()),
         [`DELETE ${BASE}/me/push-registration`]: route(async (_request, ctx) => openAlerts()?.unregister(signInOf(ctx)) ?? unavailable()),
       },
     });

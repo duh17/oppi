@@ -5,9 +5,17 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { PushRegistration } from "../core/oppi.js";
 
-export type Switch = "requests" | "sessions";
+export type Switch = "requests" | "failures" | "answers";
 /** An alert someone wants: of what comes after `since`. `working`: the sessions with a run under way then. */
 export type Wanted = { readonly since: number; readonly working?: readonly string[] };
+/**
+ * What a person wants as it is stored. `sessions` was one switch for failures and answers, and stays on while either is, so
+ * that a version from before still finds it. It alone, as from there, means failures.
+ */
+type StoredWants = {
+  readonly requests?: Wanted;
+  readonly sessions?: Wanted & { readonly answers?: Wanted; readonly noFailures?: true };
+};
 type PhoneAlerts = {
   /** None since the relay retired its send token: the app registers anew when it next connects, and hears then. */
   readonly registration?: PushRegistration;
@@ -22,7 +30,7 @@ type PhoneAlerts = {
 export type Retired = { readonly registration: PushRegistration; readonly relay: string };
 type Stored = {
   readonly phones: Readonly<Record<string, PhoneAlerts>>;
-  readonly wants: Readonly<Record<string, Partial<Record<Switch, Wanted>>>>;
+  readonly wants: Readonly<Record<string, StoredWants>>;
   /** When each failed run was first seen, by its alert's key, the newest last. */
   readonly failures: Readonly<Record<string, number>>;
   /** What was done about each failed session, by `failures.ts`'s key, the newest last; and since when each person's are watched. */
@@ -164,11 +172,21 @@ export class AlertStore {
     return Object.hasOwn(this.#stored.phones, device) ? this.#stored.phones[device] : undefined;
   }
 
-  /** Keeps `registration` for `relay` in place of the phone's earlier one, which it returns when its send token is another. */
-  register(registration: PushRegistration, relay: string): Retired | undefined {
+  /** Whether `person`, whose phones are `devices`, has chosen no alert yet, off neither, and no phone of theirs had push on. */
+  isNew(person: string, devices: readonly string[]): boolean {
+    return !Object.hasOwn(this.#stored.wants, person) && this.hearsNotices(person) && devices.every((device) => this.phone(device) === undefined);
+  }
+
+  /**
+   * Keeps `registration` for `relay` in place of the phone's earlier one, which it returns when its send token is another.
+   * `begins`: a new person (`isNew`), who hears of requests and failures from now on, with the sessions at work.
+   */
+  register(registration: PushRegistration, relay: string, begins?: { readonly person: string; readonly working: readonly string[] }): Retired | undefined {
     const before = this.phone(registration.deviceId);
-    const kept = { registration, relay, from: before?.from ?? Date.now(), told: before?.told ?? [] };
-    this.#save({ phones: { ...this.#stored.phones, [registration.deviceId]: kept } });
+    const now = Date.now();
+    const kept = { registration, relay, from: before?.from ?? now, told: before?.told ?? [] };
+    const wants = begins && { ...this.#stored.wants, [begins.person]: { requests: { since: now }, sessions: { since: now, ...(begins.working.length ? { working: begins.working } : {}) } } };
+    this.#save({ phones: { ...this.#stored.phones, [registration.deviceId]: kept }, ...(wants ? { wants } : {}) });
     return before?.registration && before.registration.sendToken !== registration.sendToken ? { registration: before.registration, relay: before.relay } : undefined;
   }
 
@@ -258,12 +276,22 @@ export class AlertStore {
   }
 
   wants(person: string): Partial<Record<Switch, Wanted>> {
+    const { requests, sessions } = this.#storedWants(person);
+    const { answers, noFailures, ...failures } = sessions ?? {};
+    return { ...(requests ? { requests } : {}), ...(sessions && !noFailures ? { failures: failures as Wanted } : {}), ...(answers ? { answers } : {}) };
+  }
+
+  #storedWants(person: string): StoredWants {
     return Object.hasOwn(this.#stored.wants, person) ? (this.#stored.wants[person] ?? {}) : {};
   }
 
   /** Turns alert `which` of `person` on, or off without `wanted`. */
   want(person: string, which: Switch, wanted: Wanted | undefined): void {
-    const { [which]: _before, ...others } = this.wants(person);
-    this.#save({ wants: { ...this.#stored.wants, [person]: { ...others, ...(wanted ? { [which]: wanted } : {}) } } });
+    const { requests: _requests, sessions: _sessions, ...others } = this.#storedWants(person);
+    const now: Partial<Record<Switch, Wanted | undefined>> = { ...this.wants(person), [which]: wanted };
+    const { requests, failures, answers } = now;
+    const either = failures ?? answers;
+    const sessions = either && { ...either, ...(answers ? { answers } : {}), ...(failures ? {} : { noFailures: true as const }) };
+    this.#save({ wants: { ...this.#stored.wants, [person]: { ...others, ...(requests ? { requests } : {}), ...(sessions ? { sessions } : {}) } } });
   }
 }

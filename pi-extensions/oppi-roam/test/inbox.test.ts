@@ -67,11 +67,11 @@ it("offers a switch for each kind of alert", async () => {
   const switches = (page: any) => rowsOf(page).filter(({ kind }) => kind === "toggle").map((row) => [row.id, (row as JsonRecord).value]);
   const page = await alerts.until(({ sections }) => sections);
   // Notices come once a project's own switch lets agents send any.
-  assert.deepEqual(switches(page), [["requests", false], ["sessions", false], ["notices", true]]);
+  assert.deepEqual(switches(page), [["requests", false], ["failures", false], ["answers", false], ["notices", true]]);
   assert.match(page.sections[0].footer, /One from a private project says only/);
   for (const on of [false, true]) {
     await alerts.act("switch", "notices", { notices: on });
-    await alerts.until((now) => now.sections && switches(now)[2]?.[1] === on);
+    await alerts.until((now) => now.sections && switches(now)[3]?.[1] === on);
   }
 });
 
