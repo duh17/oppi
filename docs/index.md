@@ -7,8 +7,8 @@ For an Oppi server, Pi owns the coding-agent manual: slash commands, skills, com
 ## Start here
 
 - **You have Pi Roam, or neither yet:** [Oppi for Pi Roam](pi-roam.md): one sentence in a chat, then scan a code. It also has [a part for agents](pi-roam.md#for-agents).
-- **You have an Oppi server:** [what this means for you](pi-roam.md#i-have-an-oppi-server). It goes on working and gets fixes.
-- **You want to set up an Oppi server:** [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
+- **You have an Oppi server:** [what this means for you](pi-roam.md#i-have-an-oppi-server). It keeps working; 0.61.0 is its last planned version, and new things come to Pi Roam.
+- **You want to set up an Oppi server anyway:** [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
 
 Then:
 

@@ -30,7 +30,7 @@ flowchart LR
 - **Oppi's plugins** run inside it, as `oppi-mirror` runs inside Pi's terminal app. `oppi-roam` has the phone gate, pairing, push, the page stream, the app's chat frames, and what Roam lacks for a phone. `oppi-schedule` has schedules, and a third plugin agents' roles and icons. Each does one job and needs none of the others.
 - **The app** is the native client of that. Dictation, the terminal, Rex, and the document viewers are on the device alone.
 - **Shared code** (`server/src/shared/`, package `oppi-shared`) is what the Oppi server and the plugin both use. The push relay serves both.
-- **The Oppi server** serves the app too, for whoever runs it. It gets fixes for faults, security, and what the shared code needs.
+- **The Oppi server** serves the app too, for whoever runs it. It is being retired step by step, without a date: 0.61.0 is its last planned version, and its work goes on in the plugins.
 
 Rules for new work:
 

@@ -108,7 +108,7 @@ It is off until you turn it on in a place's **Settings**, under **Agent tools â†
 
 ## Canvas
 
-**[Canvas](../pi-extensions/oppi-canvas/README.md)** puts a canvas behind the **+** of each chat in the app. You draw with Apple Pencil or a finger on a board of Pi Roam's, and your agent sees it and draws on it too. It needs `oppi-roam` in the same Pi:
+**[Canvas](../pi-extensions/oppi-canvas/README.md)** puts a canvas behind the **+** of each chat in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It needs `oppi-roam` in the same Pi:
 
 ```sh
 pi-roam plugin install npm:oppi-canvas
@@ -178,7 +178,7 @@ The list of all chats holds the 50 used last; search finds the others. Files tha
 
 ## I have an Oppi server
 
-It goes on working, and it gets fixes. [Update it](server-admin.md#update); this release fixes security problems. Nothing else changes: your phone stays paired, and your chats, saved agents and schedules stay where they are. You don't have to move to Pi Roam.
+It keeps working. We are retiring it step by step, and its work goes on in the plugins for Pi Roam: 0.61.0 is its last planned version, and new things come to Pi Roam. [Update](server-admin.md#update) as usual: your phone stays paired, and your chats, saved agents and schedules stay where they are. You can move to Pi Roam when it suits you; there is no date by which you must.
 
 **You can run Pi Roam beside it,** on the same computer too. They use different ports and different data folders. In the app, your Pi Roam is a second server with its own pairing and address, and you switch between the two at the top of the sidebar.
 

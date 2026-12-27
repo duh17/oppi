@@ -25,13 +25,13 @@ You need Pi Roam 1.10 or newer on a Mac or Linux computer, [Tailscale](https://t
 Install the plugin npm:oppi-roam and set up Oppi on my phone.
 ```
 
-The agent says what is still missing and opens a card with the code to scan. The page **Settings → Oppi** in Pi Roam does the same without an agent. [Oppi for Pi Roam](docs/pi-roam.md) has each step, the plugins for schedules, saved agents, other chats and a shared canvas, what is not there yet, and [a part for agents](docs/pi-roam.md#for-agents).
+The agent says what is still missing and opens a card with the code to scan. The page **Settings → Oppi** in Pi Roam does the same without an agent. [Oppi for Pi Roam](docs/pi-roam.md) has each step, the plugins for schedules, saved agents, other chats and the canvas you share with your agent, what is not there yet, and [a part for agents](docs/pi-roam.md#for-agents).
 
 ## Oppi server
 
 **Using Pi Roam? You don't need this:** install `npm:oppi-roam` there, as above.
 
-Oppi also has a server of its own. If you run one, it goes on working and gets fixes: [update it](docs/server-admin.md#update) and carry on. [I have an Oppi server](docs/pi-roam.md#i-have-an-oppi-server) says what changes when you add Pi Roam (nothing in your server) and what doesn't come along.
+Oppi also has a server of its own, which came before the plugin. It is being retired step by step, and its work goes on in the plugins for Pi Roam. If you run one, it keeps working, and 0.61.0 is its last planned version ([update](docs/server-admin.md#update)). New things come to Pi Roam, so start there if you are new. [I have an Oppi server](docs/pi-roam.md#i-have-an-oppi-server) says what changes when you add Pi Roam (nothing in your server) and what doesn't come along.
 
 `oppi-server` runs on your Mac or Linux machine and embeds the [Pi](https://github.com/earendil-works/pi) SDK, which executes tools, streams events, and serves standard Pi extension UI. Pi still owns extension behavior, tools, providers, and session files. The app connects over authenticated HTTPS/WSS (Tailscale supported), shows Pi's messages and tool calls, and draws extension prompts, confirmations, editor requests, status, widgets, and plugin views as native cards, sheets, and drawers. The [`oppi-mirror`](docs/oppi-mirror.md) extension mirrors a Pi session you run in a terminal into Oppi.
 

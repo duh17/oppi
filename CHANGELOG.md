@@ -20,7 +20,7 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 
 Target: iOS `1.3.0` Build `69`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, `oppi-agents@0.61.0`, `oppi-chats@0.61.0`, and `oppi-canvas@0.61.0` (Pi and pi-durable 1.11.0).
 
-Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it goes on working and gets fixes; this release fixes security problems in it, so please [update](docs/server-admin.md#update). HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; the plugin `oppi-canvas` puts a shared one into the chats of a Pi Roam.
+Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and new things come to Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; with the plugin `oppi-canvas`, you and your agent share one in the chats of a Pi Roam.
 
 ### Added
 
@@ -40,9 +40,9 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Pi Roam:** The plugin `oppi-schedule` runs a prompt [at the times you choose](docs/pi-roam.md#schedules), also as one of your saved agents, and shows the runs in Pi Roam and in the app. When a run fails, the Inbox asks whether to **Run again**.
 - **Pi Roam:** The plugin `oppi-agents` keeps [saved agents](docs/pi-roam.md#saved-agents-and-other-chats) in your Pi Roam, each with its role, model, thinking level and tools. Make and change them there or in the app, start one by name in a project, and let it give work to others you name.
 - **Pi Roam:** With the plugin `oppi-chats`, agents in Pi Roam find and read your [other chats](docs/pi-roam.md#saved-agents-and-other-chats), archived ones too, with your rights. It is off until you turn it on for a place, and Private places stay closed from outside.
-- **Pi Roam:** The plugin `oppi-canvas` puts a [**Canvas**](docs/pi-roam.md#canvas) behind a chat's **+** in the app: Pi Roam's own board, which your agent sees and draws on. It needs iOS 26.2 and `"pages": true`, which is off at first and lets the app open Pi Roam's own pages.
+- **Pi Roam:** The plugin `oppi-canvas` puts a [**Canvas**](docs/pi-roam.md#canvas) behind a chat's **+** in the app. You and your agent share it, and it is the same one as in Pi Roam. It needs iOS 26.2 and `"pages": true`, which is off at first and lets the app open Pi Roam's own pages.
 - **Client:** Send a board or a document of your Pi Roam to a chat with your next message. The agent gets it, and the chat shows a card that opens it.
-- **Client:** Views of MCP servers' tools ([MCP Apps](docs/mcp.md#views-in-the-chat)), such as a map, run right in a Pi Roam chat. Off until you turn them on there, in **Settings → Oppi**. The app then asks once for each server and names every website its view may send to.
+- **Client:** [MCP Apps](docs/mcp.md#views-in-the-chat): on a Pi Roam, an MCP server's tool can show a live view in the chat, such as a map. Turn on **Views of MCP servers** there, in **Settings → Oppi** under **Extras**. The app asks before a server's views run and names every website they may send to.
 - **Client:** Two more extras for Pi Roam are off until you turn them on there, in **Settings → Oppi**: agents' questions with pictures and files to pick from, and an icon for each project.
 - **Client:** **Open in Oppi…** in Pi Roam on your computer shows a code and a link that open a chat, a document or a board on your phone. Links to one place in a chat work too, and a web address of your own Pi Roam opens in Oppi ([Deep links](docs/deeplinks.md#links-to-items)).
 - **Client:** Plugins of a Pi Roam can put pages of their own into the app: in a chat's **…** menu, as a pill above the message field, in the sidebar, on a project's page and in the server's settings.
@@ -101,9 +101,13 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Client:** Calls made from a code mode script show what they do, how they stand and how long they took. A subagent that a script starts shows its work under the script's row.
 - **Client:** The title of a plugin's page that is a list, such as the Inbox, stands large over it and shrinks into the bar as you scroll.
 
+### Deprecated
+
+- **Server:** The Oppi server is being retired step by step, and its work goes on in the plugins for [Pi Roam](docs/pi-roam.md). It keeps working, and your chats stay in it. 0.61.0 is its last planned version; new things come to Pi Roam ([what this means for you](docs/pi-roam.md#i-have-an-oppi-server)).
+
 ### Fixed
 
-- **Server:** Fixes security problems in earlier versions of the Oppi server. Please [update](docs/server-admin.md#update).
+- **Server:** Fixes security problems in earlier versions of the Oppi server.
 - **Client:** Edits to a file whose save was refused stay in the editor when you go back and open the file again. The editor could open empty there, and **Replace Disk Version** then emptied the file. Saving an empty text over a file that has text now asks first.
 - **Client:** After **Done** in the file editor, the file shows your text at once. It showed the old text until the server had answered.
 - **Client:** When a file can't be saved, its page says so, with the reason, and marks text that is only on your device. A refused save looked like a saved one. Tap the note to edit or review your changes.
