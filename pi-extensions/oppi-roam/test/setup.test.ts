@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, type PersonId, type PiRoamPrincipal, Request, RequestInbox, type RequestView, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { waitingNow } from "../inbox/requests.ts";
 import { PhoneAddress, PhoneAlerts, PhonePairing } from "../pairing/contract.ts";
 import { DevicePaired } from "../pairing/paired-request.ts";
@@ -67,7 +68,7 @@ describe("a fresh Pi", () => {
     assert.equal(await raw("/health"), "closed");
     await assert.rejects(its.page(({ pairing, ctx }) => pairing.newCode(ctx)), /addressFirst/);
     await assert.rejects(oppiPair(its), /Settings, Oppi/);
-    assert.deepEqual(await state(its, "address", "now", (now) => now), { url: null, from: "none", file: null, port: gate, roam: its.roam.server.port, portTaken: false, pages: false });
+    assert.deepEqual(await state(its, "address", "now", (now) => now), { url: null, from: "none", file: null, port: gate, roam: its.roam.server.port, portTaken: false, pages: true });
   });
 
   it("lets nothing but the question through while an address is tried, and closes when the page goes", async () => {
@@ -600,5 +601,64 @@ describe("a Pi set up by files", () => {
     const now = await state(its, "address", "now", (now) => !now.portTaken && now.port !== theirs && now);
     await until("the gate", async () => (await fetch(`http://127.0.0.1:${now.port}/health`).catch(() => undefined))?.ok);
     taken.close();
+  });
+
+  it("has pages on with no line, off when the line says false, and off when the file can't be read cleanly", async () => {
+    const runtime = (await its.roam.server.host.registry(ServerRuntime, context)).value;
+    const at = { url: "https://pi.example:9443/", port };
+    const front = await namedFront(() => port);
+    try {
+      await its.write("oppi.mobile.json", at);
+      await until("on by default", async () => (await its.settings())?.pages === true);
+      await its.write("oppi.mobile.json", { ...at, pages: true });
+      await until("on when true", async () => (await its.settings())?.pages === true);
+      await its.write("oppi.mobile.json", { ...at, pages: false });
+      await until("off when false", async () => (await its.settings())?.pages === false);
+      await its.write("oppi.mobile.json", { ...at, pages: true });
+      await until("on again", async () => (await its.settings())?.pages === true);
+      await its.write("oppi.mobile.json", { ...at, pages: "false" });
+      await until("off for a wrong type", async () => (await its.settings())?.pages === false);
+      const report = await runtime.config.check(context);
+      assert.ok(report.files.find((f) => f.name === "oppi.mobile.json")?.problems.length, "refused as not a boolean");
+      await its.write("oppi.mobile.json", { ...at, pages: true });
+      await until("on before a syntax error", async () => (await its.settings())?.pages === true);
+      await its.write("oppi.mobile.json", `{ "url": "https://pi.example:9443/", "port": ${port}, `);
+      await until("off for a syntax error", async () => (await its.settings())?.pages === false);
+      const broken = await runtime.config.check(context);
+      assert.ok(broken.files.find((f) => f.name === "oppi.mobile.json")?.problems.length, "refused as a syntax error");
+      // With an address saved on the page, a broken file still leaves pages off after a restart.
+      await its.write("oppi.mobile.json", { ...at, pages: true });
+      await until("on before saving the address", async () => (await its.settings())?.pages === true);
+      await its.page(async ({ address, ctx }) => {
+        assert.equal((await address.check({ url: front.url }, ctx)).result, "here");
+        await address.save({ url: front.url }, ctx);
+      });
+      await until("the page's address", async () => (await its.settings())?.chosen.includes("address") && (await its.settings())?.address?.url === front.url);
+      // Keep a port of the page's own, so the restarted Pi does not try the default one.
+      const taken = createServer().listen(0, "127.0.0.1");
+      await new Promise((resolve) => taken.once("listening", resolve));
+      const { port: theirs } = taken.address() as AddressInfo;
+      await its.write("oppi.mobile.json", { ...at, port: theirs, pages: true });
+      await its.page(({ address, ctx }) => address.look(ctx));
+      await state(its, "address", "now", ({ portTaken }) => portTaken);
+      await its.page(({ address, ctx }) => address.otherPort(ctx));
+      const own = await until("another port", async () => {
+        const now = (await its.settings())?.port;
+        return now !== undefined && now !== theirs ? now : false;
+      });
+      taken.close();
+      await until("the page's port", async () => (await its.settings())?.port === own && (await its.settings())?.chosen.includes("port"));
+      await its.write("oppi.mobile.json", `{ "url": "https://pi.example:9443/", "port": ${port}, `);
+      await its.roam.restart();
+      await until("off after a restart with a broken file", async () => (await its.settings())?.pages === false);
+      const restarted = await its.settings();
+      assert.equal(restarted?.address?.url, front.url, "the address saved on the page stays");
+      assert.equal(restarted?.port, own, "the port saved on the page stays");
+      assert.equal(await state(its, "address", "now", (now) => (now.pages === false ? "off" : undefined)), "off");
+    } finally {
+      await its.write("oppi.mobile.json", mobile);
+      await front.close();
+    }
+    await until("back to the file", async () => (await its.settings())?.pages === true);
   });
 });

@@ -68,10 +68,10 @@ A tool is called only when its `visibility` has `app`, as it has when nothing is
 
 | Request | Answers |
 | --- | --- |
-| `GET /sessions/<id>/offers` | `{ offers: [{ id, title, symbol }] }`: what other plugins [offer there](docs/plugins.md#offer-something-in-a-chat), for this person. Empty without `"pages": true` |
+| `GET /sessions/<id>/offers` | `{ offers: [{ id, title, symbol }] }`: what other plugins [offer there](docs/plugins.md#offer-something-in-a-chat), for this person. Empty with `"pages": false` in `oppi.mobile.json` |
 | `POST /sessions/<id>/offers/<offer>` | `{ link }`: it is found or made, and this link opens it. However often it is tapped, it is one |
 | `GET /things/<id>/mention`, with `?session=<chat>` for the chat it is to go to | `{ chip: { title, symbol, type, link } }`. 404 as above, or 400 in words when that chat's agents can't read it: Pi Roam gives agents nothing of its kind, or they have no right to it. Known only with a chat, that or the one it lives in |
-| `GET /sessions/<id>/things` | `{ things: [{ title, symbol, type, link }] }`: every thing living in that chat itself, of every kind this Pi knows, that this person may see and that isn't hidden, by kind in the kinds' order, then as listed. At most 50. Empty without `"pages": true` |
+| `GET /sessions/<id>/things` | `{ things: [{ title, symbol, type, link }] }`: every thing living in that chat itself, of every kind this Pi knows, that this person may see and that isn't hidden, by kind in the kinds' order, then as listed. At most 50. Empty with `"pages": false` in `oppi.mobile.json` |
 
 A message in the chat's stream (`prompt`, `steer`, `follow_up`) takes `mentions`, at most 20 chips as they were given: `[{ "link": …, "title": … }]`. They go to the agent as Pi Roam's own mentions, after the words: a board with its picture and items, a document with its text. Each is looked up again as the person when the message is sent. If one is gone by then, or the chat's agents can't read it, the command fails in words, nothing is sent, and the app still has the message.
 

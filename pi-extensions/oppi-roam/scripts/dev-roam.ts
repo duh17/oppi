@@ -51,7 +51,7 @@ writeFileSync(
 const fresh = process.env.OPPI_ROAM_DEV_FRESH !== undefined;
 // OPPI_ROAM_DEV_URL: a real address that leads to the plugin (Tailscale), instead of the front below.
 const url = process.env.OPPI_ROAM_DEV_URL;
-writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify(fresh ? { port: gatePort } : { port: gatePort, pages: true, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
+writeFileSync(join(dir, "pi", "oppi.mobile.json"), JSON.stringify(fresh ? { port: gatePort } : { port: gatePort, ...(url ? { url } : { url: `https://localhost:${tlsPort}`, tlsCertFingerprint: pin }) }));
 
 /** OPPI_ROAM_DEV_SCRIPT: a JSON file, read at each request, of what the model does when it is told those words. */
 type Scripted = { readonly code?: string; readonly answer: string; /** Its provider refuses instead, with these words. */ readonly error?: string };

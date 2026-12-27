@@ -100,6 +100,14 @@ export const valueOf = <T>(state: ConfigState<T, T>): T | undefined => {
   const layer = state.layers.pi;
   return layer.kind === "read" ? layer.value : layer.kind === "unreadable" ? layer.held?.value : undefined;
 };
+/** Pages are on only while the file is absent, or reads cleanly with a newest value that does not say false. */
+const pagesOf = (state: ConfigState<AddressValue, AddressValue>): boolean => {
+  const layer = state.layers.pi;
+  if (layer.kind === "absent") return true;
+  if (layer.kind === "unreadable") return false;
+  if (layer.sources.some(({ kept }) => kept)) return false;
+  return layer.value.pages !== false;
+};
 /** `url` when it is an https address. */
 export const isAddress = (url: string | undefined): url is string => url !== undefined && URL.canParse(url) && new URL(url).protocol === "https:";
 
@@ -172,8 +180,7 @@ export function settings(host: FacetHost<PiRoamPrincipal>): void {
     const says = () => filed(valueOf(address.value), valueOf(alerts.value));
     const tell = () => {
       const file = says();
-      const value = valueOf(address.value);
-      now.set({ ...inForce(file, store.rows.value as never), pages: value?.pages === true, file });
+      now.set({ ...inForce(file, store.rows.value as never), pages: pagesOf(address.value), file });
     };
     const report = () => {
       const entries = (part: Trouble["part"]) => {

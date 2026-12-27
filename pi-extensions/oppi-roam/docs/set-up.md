@@ -23,7 +23,7 @@ It is done when the person sees their projects in the app.
 
 ## Everything else is the person's choice
 
-Setting up Oppi means this one plugin. Once a phone is paired, you may say in one sentence that there is more, such as `oppi-schedule` for prompts at set times; install one only when the person asks for it by name or says yes to that one. Alerts, Phone Tools and Pi Roam's own pages on the phone are off until the person turns them on: say where, and don't do it for them. So are agents' questions, project icons and views of MCP servers: switches under **Settings**, **Oppi**, **Extras**.
+Setting up Oppi means this one plugin. Once a phone is paired, you may say in one sentence that there is more, such as `oppi-schedule` for prompts at set times; install one only when the person asks for it by name or says yes to that one. Pi Roam's own pages on the phone are on by default: such a page is signed in as the person and can do in Pi Roam what they can. If they want them off, they write `"pages": false` in `oppi.mobile.json`; don't change that file for them. Alerts and Phone Tools are off until the person turns them on: say where, and don't do it for them. Agents' questions, project icons and views of MCP servers are switches under **Settings**, **Oppi**, **Extras**, also the person's to change.
 
 ## What the person does
 

@@ -1,4 +1,4 @@
-// Roam's own pages on a paired phone (`"pages": true` in `oppi.mobile.json`). The app signs a challenge for one page with
+// Roam's own pages on a paired phone (on by default; `"pages": false` in `oppi.mobile.json` turns them off). The app signs a challenge for one page with
 // the key the phone is paired by, which an access token can't stand for, and gets a one-use link. The link's page trades
 // the code for two secrets: a cookie, which opens the gate (`gate.ts`) and nothing in Roam, and a token, which signs the
 // page in to Roam as the phone and opens nothing at the gate. All of it is in memory only.

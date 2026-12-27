@@ -79,6 +79,10 @@ const SYMBOLS: Readonly<Record<Exclude<PartName, "above">, string>> = {
 const LIST_MAX = 200;
 const LIST_FIRST = 20;
 const COMPUTER = "on your computer";
+/** What an app says in `draws` when it draws Pi Roam's own page in the app's look (iOS 26.2 and newer). */
+const DRAWS_PAGES = "dressed";
+/** Whether the app this page is for draws Roam's own pages, and this Pi shows them. */
+const drawsPages = (draws: readonly unknown[], roam: Texts): boolean => draws.includes(DRAWS_PAGES) && roam.webPages();
 
 const keyOf = (text: string): string => createHash("sha256").update(text).digest("base64url").slice(0, 16);
 
@@ -519,7 +523,7 @@ const said = (text: string): JsonRecord => ({ kind: "text", id: "says", text, to
 
 /** `<id>/settings`: every section, the longer ones by their first rows. */
 const settingsPage =
-  (id: string, roam: Texts): Page =>
+  (id: string, roam: Texts, draws: readonly unknown[]): Page =>
   async (ctx, tell, tries) => {
     const held = await hold(ctx, id, roam);
     const names = Object.keys(PARTS) as PartName[];
@@ -551,14 +555,14 @@ const settingsPage =
       return {
         title: "Settings",
         note: [
-          `What agents here get, and where it is set. To change it, use Pi Roam${roam.webPages() ? "" : " on your computer"}.`,
+          `What agents here get, and where it is set. To change it, use Pi Roam${drawsPages(draws, roam) ? "" : " on your computer"}.`,
           ...(held.inherits() ? [] : ["This project takes nothing from the places above it."]),
         ].join(" "),
         sections: [
           ...sections,
           ...(access ? [{ id: "access", header: "Who has access", rows: access.section(id) }] : []),
           ...(off.length ? [{ id: "off", header: "Disabled here", rows: off.slice(0, LIST_MAX).map((row) => ({ kind: "value", id: `off-${row.thing}`, label: plain(row.name, 60) || wordOf(row.kind, roam), value: from(held, { row }) })) }] : []),
-          ...(rest ? [{ id: "rest", rows: [{ kind: "item", id: "rest", title: `${rest} more from above`, ...(roam.webPages() ? {} : { subtitle: "On your computer" }), symbol: "list.bullet", push: `${id}/settings/rest` }] }] : []),
+          ...(rest ? [{ id: "rest", rows: [{ kind: "item", id: "rest", title: `${rest} more from above`, ...(drawsPages(draws, roam) ? {} : { subtitle: "On your computer" }), symbol: "list.bullet", push: `${id}/settings/rest` }] }] : []),
         ],
       };
     }, tell, undefined, () => access?.next());
@@ -698,7 +702,7 @@ async function openSetting(held: Held, shown: Shown, ctx: Ctx, tries: number): P
 
 /** `<id>/setting/<thing>`: one setting that counts here. */
 const settingPage =
-  (id: string, thing: string, roam: Texts): Page =>
+  (id: string, thing: string, roam: Texts, draws: readonly unknown[]): Page =>
   async (ctx, tell, tries) => {
     const held = await hold(ctx, id, roam);
     const find = () => held.shown().find(({ row }) => row.thing === thing);
@@ -726,7 +730,7 @@ const settingPage =
             ...(drawn?.footer ? { footer: drawn.footer } : {}),
           },
           ...(drawn?.sections ?? []),
-          ...(roam.webPages() && row.letIn ? [{ id: "roam", rows: [{ kind: "item", id: "roam", title: "Change it in Pi Roam", symbol: "arrow.up.right", place: id, placeItem: thing }] }] : []),
+          ...(drawsPages(draws, roam) && row.letIn ? [{ id: "roam", rows: [{ kind: "item", id: "roam", title: "Change it in Pi Roam", symbol: "arrow.up.right", place: id, placeItem: thing }] }] : []),
         ],
       };
     }, tell);
@@ -764,16 +768,16 @@ const pluginPage =
   };
 
 /** The page of `oppi.place.page` that `name` is, when it is one of these. */
-export function settingsScreen(name: string, roam: Texts): Page | undefined {
+export function settingsScreen(name: string, roam: Texts, draws: readonly unknown[] = []): Page | undefined {
   const [id = "", kind, which, from = "0", more] = name.split("/");
   if (more !== undefined) return undefined;
   if (kind === "settings") {
-    if (which === undefined) return settingsPage(id, roam);
+    if (which === undefined) return settingsPage(id, roam, draws);
     if (which === "rest" && from === "0") return restPage(id, roam);
     return Object.hasOwn(PARTS, which) && /^\d{1,6}$/.test(from) ? partPage(id, which as PartName, Number(from), roam) : undefined;
   }
   if (which === undefined || from !== "0") return undefined;
-  return kind === "setting" ? settingPage(id, which, roam) : kind === "plugin" ? pluginPage(id, which, roam) : undefined;
+  return kind === "setting" ? settingPage(id, which, roam, draws) : kind === "plugin" ? pluginPage(id, which, roam) : undefined;
 }
 
 

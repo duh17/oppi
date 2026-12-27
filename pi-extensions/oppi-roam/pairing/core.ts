@@ -54,7 +54,7 @@ export const addressNow = (now: PhoneSettings | undefined, core: Core | undefine
   port: now?.port ?? 0,
   roam: roam ?? 0,
   portTaken: core?.portTaken ?? false,
-  pages: now?.pages ?? false,
+  pages: now?.pages ?? true,
 });
 
 export type Core = {

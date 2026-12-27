@@ -363,7 +363,8 @@ it("moves an open item when web pages are turned off or on", async () => {
   const item = (await pi.phone(ann, { webPages: pages })).watch("oppi.item", cress);
   await item.until(({ show }) => show === "dressed");
   pages.set(false);
-  await item.until(({ show }) => show === "elsewhere");
+  const off = await item.until(({ show }) => show === "elsewhere");
+  assert.equal(off.message, "Open it in Pi Roam on your computer.");
   pages.set(true);
   await item.until(({ show }) => show === "dressed");
 });

@@ -116,7 +116,7 @@ It is off until you turn it on in a place's **Settings**, under **Agent tools â†
 pi-roam plugin install npm:oppi-canvas
 ```
 
-The board opens as Pi Roam's own page in the app, so it shows only with [`"pages": true`](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app), which is off at first. [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says where to write that and what you allow with it: such a page can do in Pi Roam what you can. In Pi Roam itself, boards look and work as before.
+The board opens as Pi Roam's own page in the app, which is on by default. Such a page is signed in as you and can do in Pi Roam what you can; write `"pages": false` in `oppi.mobile.json` to turn Pi Roam's own pages off ([what they allow, and what they keep out](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app)). [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says more. In Pi Roam itself, boards look and work as before.
 
 ## Update
 
@@ -214,7 +214,7 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
 | `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 
-Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, Pi Roam's own pages on the phone and the switch of `oppi-chats` are the person's to turn on, not yours, also when you could.
+Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, Pi Roam's own pages on the phone (on by default; `"pages": false` in `oppi.mobile.json` turns them off) and the switch of `oppi-chats` are the person's to change, not yours, also when you could.
 
 Use these exact names. Don't search npm for Oppi: packages of other people may look alike, and a plugin gets access to all of this Pi's data. `oppi-server` and `oppi-mirror` are ours too, and are not for Pi Roam.
 

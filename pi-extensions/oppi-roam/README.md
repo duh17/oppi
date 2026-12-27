@@ -55,7 +55,7 @@ Only the person this Pi was set up for sees the page, because every paired phone
 - **Open in Oppi…** in Pi Roam: a code and a link that open a chat or a thing on your phone.
 - With their own plugins: [schedules](https://www.npmjs.com/package/oppi-schedule), [saved agents](https://www.npmjs.com/package/oppi-agents) and a [canvas](https://www.npmjs.com/package/oppi-canvas).
 
-The app shows Pi Roam's own page only where it has no view of its own, and only if you [allow that](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app). [The whole list](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#what-the-app-does-here) also says what is not there yet.
+The app shows Pi Roam's own page where it has no view of its own. That is on by default; such a page is signed in as you and can do in Pi Roam what you can, and `"pages": false` in `oppi.mobile.json` [turns it off](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app). [The whole list](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#what-the-app-does-here) also says what is not there yet.
 
 ## What it changes in Pi Roam
 
@@ -80,7 +80,8 @@ Nothing else, until you turn it on:
 | [Project icons](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#project-icons) | Icons replace the folders in the sidebar, for everybody who uses this Pi | Settings → Oppi, Extras |
 | [Views of MCP servers](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#views-of-mcp-servers) | This Pi asks such a server for its tools and a page, and keeps what its tools were asked and answered | Settings → Oppi, Extras |
 | [Write for the phone](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#write-for-the-phone) | A text of about 230 tokens in the prompt of chats you write to from the phone | Settings → Oppi |
-| [Pi Roam's own pages](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app) in the app | A phone can then do all that you can in Pi Roam | `"pages": true` in `oppi.mobile.json` |
+
+[Pi Roam's own pages](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app) in the app are on by default: a page is signed in as you and can do in Pi Roam what you can. To turn them off, write `"pages": false` in `oppi.mobile.json`.
 
 ## What leaves this computer, and to whom
 

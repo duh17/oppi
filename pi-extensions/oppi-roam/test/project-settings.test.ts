@@ -485,6 +485,12 @@ it("leads to Roam's own page of a setting where those may show", async () => {
   assert.deepEqual([rowsIn(own, "text")[0]?.placeItem, rowsIn(own, "roam")[0]?.placeItem], [`text.${greenhouse}.${ids["House rules"]}`, ids["House rules"]]);
   await phone.watch("oppi.item", ids["House rules"]!).until(({ show }) => show === "dressed");
   assert.deepEqual(linesIn(page, "rest"), ["5 more from above"]);
+  // An app that draws no such page is told it is on the computer, and gets no way there.
+  const older: Page = await phone.watch("oppi.place.page", `${greenhouse}/settings`, ["file", "page"]).until(isRead);
+  assert.equal(older.note, "What agents here get, and where it is set. To change it, use Pi Roam on your computer.");
+  assert.deepEqual(linesIn(older, "rest"), ["5 more from above | On your computer"]);
+  const olderOwn: Page = await phone.watch("oppi.place.page", rules.push!, ["file", "page"]).until(isRead);
+  assert.deepEqual(rowsIn(olderOwn, "roam"), []);
 });
 
 it("follows changes while it is open", async () => {

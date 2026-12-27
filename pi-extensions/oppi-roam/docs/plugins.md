@@ -6,7 +6,7 @@ For authors of Pi Roam plugins: how what you make shows on an iPhone or iPad. Th
 
 | You have | In the app it is | You do |
 | --- | --- | --- |
-| A page made for Pi Roam | That page, in the app's colors, as a web page. Only where the owner wrote [`"pages": true`](reference.md#pi-roams-own-pages-in-the-app); else a line that says to open it on the computer | Nothing. [Tune it](#a-page-in-the-apps-look) |
+| A page made for Pi Roam | That page, in the app's colors, as a web page. On by default, off with [`"pages": false`](reference.md#pi-roams-own-pages-in-the-app) in `oppi.mobile.json`; else a line that says to open it on the computer | Nothing. [Tune it](#a-page-in-the-apps-look) |
 | A thing that is a text, a table, a picture, a file | The app's own reader, native | One line: [`displays`](#show-your-plugins-things-natively) |
 | A list, a status, a count | A native page, pill or sidebar row | [`views`](#add-a-view-to-the-app) |
 | Something that belongs behind a chat's **+** | An entry there that opens your thing | [`chat-offers`](#offer-something-in-a-chat) |
@@ -25,7 +25,7 @@ A thing of your plugin is shown at the first of these that fits:
 
 1. **A file** in the app's reader, when a display names its content. At most 20 MB.
 2. **A native page** of labelled values, when a display lists them.
-3. **Its own Pi Roam page**, with `"pages": true`: alone and [in the app's look](#a-page-in-the-apps-look), on iOS 26.2 or newer.
+3. **Its own Pi Roam page**, on by default (off with `"pages": false` in `oppi.mobile.json`): alone and [in the app's look](#a-page-in-the-apps-look), on iOS 26.2 or newer.
 4. **A line** that says to open it on the computer.
 
 Things are held by their kind's name, never by an imported contract, so a plugin can be installed, change or go while a phone is connected. When a change takes away what a display reads, the thing goes a step down.
@@ -82,7 +82,7 @@ function Knife({ workspace, thing, pencilOnly, onPencil, run }) {
 
 ## Offer something in a chat
 
-In a chat, the app's "+" lists what plugins contribute to the registry `oppi.mobile.chat-offers`, from `server.ts`. A tap opens your thing in the app, as [its own page](#a-page-in-the-apps-look), so without `"pages": true` nothing is offered.
+In a chat, the app's "+" lists what plugins contribute to the registry `oppi.mobile.chat-offers`, from `server.ts`. A tap opens your thing in the app, as [its own page](#a-page-in-the-apps-look), so it is offered by default; with `"pages": false` in `oppi.mobile.json` nothing is offered.
 
 ```ts
 const ChatOffers = plugin("oppi.mobile").registry<readonly object[], unknown>("chat-offers", { version: 1 });

@@ -110,8 +110,12 @@ it("says why nothing opened, in the plugin's words or its own, and 404 for what 
   assert.deepEqual(await boards(session), []);
 });
 
-it("offers nothing without Roam's own pages in the app", async () => {
+it("offers with Roam's own pages on, by default, and nothing when the file says false", async () => {
   const { session } = await chat("Cellar");
+  await its.write("oppi.mobile.json", { url: "https://pi.example:8443", port: gate });
+  await until("offers with no line", async () => (await ask("GET", `/sessions/${session}/offers`)).json.offers.length > 0);
+  await its.write("oppi.mobile.json", settings(true));
+  await until("offers when true", async () => (await ask("GET", `/sessions/${session}/offers`)).json.offers.length > 0);
   await its.write("oppi.mobile.json", settings(false));
   await until("no offers", async () => (await ask("GET", `/sessions/${session}/offers`)).json.offers.length === 0);
   assert.equal((await ask("POST", `/sessions/${session}/offers/acme.trellis.plan`)).status, 404);

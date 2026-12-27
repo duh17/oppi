@@ -103,11 +103,15 @@ it("lists at most 50 things, newest first", async () => {
   assert.equal(titles.includes("Board 0"), false);
 });
 
-it("lists nothing without Roam's own pages in the app", async () => {
+it("lists with Roam's own pages on, by default, and nothing when the file says false", async () => {
   const { session } = await chat("Cellar");
   await make(BoardKind.name, "Unseen", session);
-  await its.write("oppi.mobile.json", settings(false));
+  await its.write("oppi.mobile.json", { url: "https://pi.example:8443", port: gate });
   try {
+    await until("things with no line", async () => (await ask("GET", `/sessions/${session}/things`)).json.things.length > 0);
+    await its.write("oppi.mobile.json", settings(true));
+    await until("things when true", async () => (await ask("GET", `/sessions/${session}/things`)).json.things.length > 0);
+    await its.write("oppi.mobile.json", settings(false));
     await until("no things", async () => (await ask("GET", `/sessions/${session}/things`)).json.things.length === 0);
     assert.deepEqual((await ask("GET", `/sessions/${session}/things`)).json, { things: [] });
   } finally {

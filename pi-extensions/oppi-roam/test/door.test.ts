@@ -30,7 +30,7 @@ const WRONG = { status: 401, json: { error: "The signature isn't right." } };
 let its: Pi;
 let gate = 0;
 let front: Awaited<ReturnType<typeof httpsFront>>;
-const file = (pages: boolean) => ({ url: front.url, port: gate, pages });
+const file = (pages?: boolean) => ({ url: front.url, port: gate, ...(pages === undefined ? {} : { pages }) });
 before(async () => {
   gate = await freePort();
   front = await httpsFront(certificate(), () => gate);
@@ -176,6 +176,15 @@ it("opens a page for a phone that signs for it, once", async () => {
   assert.ok(page);
   assert.equal(await redeem(json.url), undefined);
   assert.deepEqual(await statuses(["/", SIGNED], page), [200, 200]);
+});
+
+it("opens with no pages line in the file, closes when it says false, and opens when it says true", async () => {
+  await its.write("oppi.mobile.json", file());
+  (await openPage(first)).socket.destroy();
+  await its.write("oppi.mobile.json", file(false));
+  await until("pages off", async () => (await first.call("POST", "/web-pages/challenge", { path: PATH })).status === 404);
+  await its.write("oppi.mobile.json", file(true));
+  await until("pages on", async () => (await first.call("POST", "/web-pages/challenge", { path: PATH })).status === 200);
 });
 
 it("opens pages at a port that another program had first, and keeps those that were open", async () => {

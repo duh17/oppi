@@ -146,7 +146,7 @@ function resolvePage(frame: JsonRecord, screens: Screens): Resolved {
     if (entryId === "oppi.places") return page === "tree" ? { page: treePage(screens, draws) } : { ended: "gone" };
     if (entryId === "oppi.place") return { page: placePage(page, screens) };
     if (entryId === "oppi.place.page") {
-      const found = archiveScreen(page, screens.server()) ?? settingsScreen(page, screens) ?? accessScreen(page) ?? placeScreen(page, screens, draws);
+      const found = archiveScreen(page, screens.server()) ?? settingsScreen(page, screens, draws) ?? accessScreen(page) ?? placeScreen(page, screens, draws);
       return found ? { page: found } : { ended: "gone" };
     }
     if (entryId === "oppi.item") return { page: textPage(page, draws, screens) ?? itemPage(page, draws, screens) };

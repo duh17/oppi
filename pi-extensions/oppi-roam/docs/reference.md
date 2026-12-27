@@ -5,7 +5,7 @@ Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part b
 - **Set up:** [Set it up](#set-it-up) · [Settings files](#settings) · [Reach it from a phone](#reach-it-from-a-phone) · [Pairing another device](#pairing-another-device)
 - **In the app:** [What the app does here](#what-the-app-does-here) · [Archived chats](#archived-chats) · [Changing files](#changing-files) · [Paths in messages](#paths-in-messages) · [What a project's agents get](#what-a-projects-agents-get) · [Links](#links) · [Model providers](#model-providers)
 - **From agents to you:** [Questions](#questions-from-agents) · [Approvals](#approving-more-than-an-answer) · [Alerts](#alerts) · [Notices](#notices-from-agents) · [Your phone, for agents](#your-phone-for-agents)
-- **Off at first:** [Pi Roam's own pages](#pi-roams-own-pages-in-the-app) · [Write for the phone](#write-for-the-phone) · [Views of MCP servers](#views-of-mcp-servers) · [Project icons](#project-icons)
+- **Off at first:** [Write for the phone](#write-for-the-phone) · [Views of MCP servers](#views-of-mcp-servers) · [Project icons](#project-icons)
 
 ## What the app does here
 
@@ -61,6 +61,8 @@ In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person 
 5. **Chats from the phone** has [Write for the phone](#write-for-the-phone), off until you turn it on, with the text agents then get.
 6. **Extras** do something for more than your phone, so each is off until you tick it: [agents' questions](#questions-from-agents) give every agent two more tools and a line in its prompt, [project icons](#project-icons) replace the folder in Pi Roam's sidebar, and for [views of MCP servers](#views-of-mcp-servers) this Pi asks those servers something of its own and keeps what their tools answered. Turned off again, they lose nothing.
 
+[Pi Roam's own pages in the app](#pi-roams-own-pages-in-the-app) are on by default. Such a page is signed in as you and can do in Pi Roam what you can; `"pages": false` in `oppi.mobile.json` turns them off.
+
 What your files say of the extras comes first.
 
 The page saves what you choose in Pi Roam's database and never writes a file. The files named below still count: a file's value applies until you choose another on the page, and again when that value changes in the file. The page says which one is in use and has a way back to the file's.
@@ -69,7 +71,7 @@ An address such as `https://localhost` works on this computer alone. The page sa
 
 If Tailscale Funnel is on for the first address, the whole internet can reach it. Then the page doesn't take it by itself and asks you first, also when Tailscale can't say whether it is so.
 
-The page doesn't work inside the Oppi app, not even with `"pages": true`: a phone can't pair another one that way.
+The page doesn't work inside the Oppi app: a phone can't pair another one that way.
 
 ### Ask an agent
 
@@ -85,7 +87,7 @@ The page doesn't work inside the Oppi app, not even with `"pages": true`: a phon
 
 ## Settings
 
-The phone's address, alerts, [Write for the phone](#write-for-the-phone), agents' questions, project icons and views of MCP servers are set on the page [Oppi](#set-it-up), without a file. The rest, and those too if you prefer (but Write for the phone), are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
+The phone's address, alerts, [Write for the phone](#write-for-the-phone), agents' questions, project icons and views of MCP servers are set on the page [Oppi](#set-it-up), without a file. Pi Roam's own pages in the app are on by default, and `oppi.mobile.json` turns them off with `"pages": false`. The rest, and those too if you prefer (but Write for the phone), are files in the Pi's config folder; `pi-roam paths` says where that is. Each is read again as you save it.
 
 | File | What it sets |
 | --- | --- |
@@ -114,7 +116,7 @@ Both name the device, the address it comes from and a code. The name is the devi
 
 A yes on a phone counts at once, and the request here stays open until its two minutes are over: Decline then undoes nothing. To put a device out, press **Unpair** on the page Oppi, or end its sign-in, "Oppi · <device>", under Your settings, Sign-ins and security. Signing out a browser doesn't unpair a device that was paired from it.
 
-**Every new device stands in Pi Roam's Inbox**, the first one too, until you press "It's mine" or "Unpair" there, for 90 days at most. Only Unpair disconnects the device. Decline, in the entry's menu, only closes it. It stays there through a restart, however the device was paired. A real one comes from Oppi: Pi Roam names a plugin as its sender, never a person or an agent. The page Oppi lists the real devices; look there when in doubt. The app doesn't show the request, because the phone could be the very one it is about. But with `"pages": true` Pi Roam's own page, opened on a phone, does, and can answer it.
+**Every new device stands in Pi Roam's Inbox**, the first one too, until you press "It's mine" or "Unpair" there, for 90 days at most. Only Unpair disconnects the device. Decline, in the entry's menu, only closes it. It stays there through a restart, however the device was paired. A real one comes from Oppi: Pi Roam names a plugin as its sender, never a person or an agent. The page Oppi lists the real devices; look there when in doubt. The app doesn't show the request, because the phone could be the very one it is about. But Pi Roam's own page, opened on a phone, does, and can answer it.
 
 Your other devices hear of both, "wants to pair" and "was paired". With a [push relay](#alerts) that is an alert, even with every switch off, which says the device's name and a time. Without one, the app asks as soon as it is open, and lists "New Device Paired" in its sidebar until you say OK there, each device for itself. Somebody who unpaired all your devices could pair their own that way; each of yours then says that it is no longer paired.
 
@@ -126,11 +128,11 @@ An agent can ask you to make a thing for it, or to make it Admin of a place. The
 
 The yes is signed by a key the app makes for this alone, so that iOS asks for Face ID or your passcode at each use. It counts once, for the request as it was shown: when that has changed, you see the new one. A page names such a request by `approval` on a text row; everything the app shows and signs comes from `/requests/<id>/approval`. The app makes the key the first time you approve on a device, and enrols it once, with your face or passcode; from then on only a yes by the old key changes it, or unpairing the phone and pairing it again. With a push relay all your phones hear of a new one. If a phone says it has another key than you gave it, unpair it.
 
-This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With `"pages": true`, whoever holds the unlocked phone can also open [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where requests need no such key.
+This keeps out who has a phone's access token, or an unlocked phone without its passcode. It does not keep out a program running as your user on this computer, nor a plugin in this Pi, and this Pi can't see for itself that a key asks for your face: it relies on the app. With Pi Roam's own pages on (the default), whoever holds the unlocked phone can also open [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where requests need no such key.
 
 ## Pi Roam's own pages in the app
 
-Off until you write `"pages": true` in `oppi.mobile.json`. A thing the app has no view of its own for then opens there as its Pi Roam page.
+On by default. A thing the app has no view of its own for opens there as its Pi Roam page. To turn it off, write `"pages": false` in `oppi.mobile.json`. If that file can't be read cleanly, as with a syntax error, a wrong type or a typo elsewhere in it, pages are off.
 
 **What such a page can do:** all that you can do in Pi Roam on this computer. It shows one thing, but it is Pi Roam's page, signed in as you: it can use terminals, install plugins, invite people, say yes to another device. What was made with it outlives the phone, so after losing a phone also check your other sign-ins and invites.
 
@@ -152,7 +154,7 @@ Pi Roam's sign-in, invite and sign-out pages stay closed to a page.
 - A program that runs as your user on this computer, such as an agent that can run shell commands. It needs no phone for any of this.
 - A plugin in this Pi: what it draws is part of Pi Roam's page.
 
-**When it ends:** at once, with all it has open, when you unpair the phone, end its sign-in or switch pages off. Else about ten minutes after the app was last in use; a computer that slept meanwhile adds nothing to that. The page's sign-in is never saved on this computer.
+**When it ends:** at once, with all it has open, when you unpair the phone, end its sign-in or turn pages off (`"pages": false` in `oppi.mobile.json`). Else about ten minutes after the app was last in use; a computer that slept meanwhile adds nothing to that. The page's sign-in is never saved on this computer.
 
 A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
 
@@ -177,7 +179,7 @@ The app's **Providers** page lists the model providers new sessions can use. **A
 - **A phone's access alone isn't enough.** A provider somebody else added would get what you write from then on. So the phone signs each start with the key it is paired by, for this place, provider and address, once. You aren't asked for Face ID, except with App Lock on.
 - **An address of your own** (a compatible endpoint) is added in Pi Roam: it needs its models written there too. Once it is there, its key can be replaced from the phone. The sheet names the address the key is used at, and a key typed for one is never used at another. Where a model of the provider has an address of its own, you sign in to it in Pi Roam, and the app says so.
 
-This keeps out who has a phone's access token, also with `"pages": true`: [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where providers can be added too, opens only for a phone that signs with its key. It does not keep out who holds the unlocked phone, a program running as your user on this computer, nor an agent that can write files there: Pi Roam also takes providers from its `models.json`.
+This keeps out who has a phone's access token, also with Pi Roam's own pages on: [Pi Roam's own page](#pi-roams-own-pages-in-the-app), where providers can be added too, opens only for a phone that signs with its key. It does not keep out who holds the unlocked phone, a program running as your user on this computer, nor an agent that can write files there: Pi Roam also takes providers from its `models.json`.
 
 ## Changing files
 
@@ -204,7 +206,7 @@ Two things differ from Pi Roam's page. A folder outside doesn't open. And a chat
 **Settings**, at the end of a project's page, lists what its agents get from the project itself and from the places above it: instructions and AGENTS.md files, skills, prompts, plugins, MCP servers, tools, models and providers, machines, and whatever else Pi Roam or a plugin has as a setting. It is what Pi Roam's own Settings of that project lists, and it follows changes while it is open. It is there to read: to change something, use Pi Roam on your computer. Only [Session defaults](#what-the-app-does-here) can be changed here, on their own page.
 
 - **Each row** says whether it is on, and "Set here" or "From" and the place, a folder for a file. What a nearer setting replaces isn't listed. What is disabled here has a list of its own, at the end. A long list shows its first rows, those set here before the others, and "All 12 skills" leads to the rest, with a search. The last row leads to what comes from above and is only a name here, such as the vault.
-- **A tap** opens the text of instructions, a skill, a prompt or an AGENTS.md file in the app's reader (of a skill and a prompt without the front matter, which the row says), and for the others a page: which tools are on, an MCP server's state and tools, a provider's models, a plugin's version. What the phone knows no more of than its name says "on your computer". With `"pages": true` that opens Pi Roam's own page, and every setting's page has a way there.
+- **A tap** opens the text of instructions, a skill, a prompt or an AGENTS.md file in the app's reader (of a skill and a prompt without the front matter, which the row says), and for the others a page: which tools are on, an MCP server's state and tools, a provider's models, a plugin's version. What the phone knows no more of than its name says "on your computer". That opens Pi Roam's own page by default; with `"pages": false` it opens on the computer only. Every setting's page has a way there.
 - **Who has access** is there too, as Pi Roam's own Share says it: people, groups and sessions' agents, each with the role and where it is set, and a line when the place is Private. More than two sessions' agents stand behind one row. Whoever may share the place also sees that invite links are open and until when, by this computer's clock, never the link, its note or who made it.
 - **You see what you may see in Pi Roam**, and no more: plugins are for owners.
 - **No secrets.** Of an MCP server's address you see the host, of its program the bare name. Keys, headers, variables, what a program is started with, and an error's own words stay on the computer, and a file that holds credentials isn't shown. The text of instructions and of such files comes as it was written, so a key somebody wrote into one shows, as it does to every agent there.
@@ -397,7 +399,7 @@ By hand, instead of the page, write `oppi.mobile.json` in the Pi's config folder
 { "url": "https://my-mac.example.ts.net:8443" }
 ```
 
-`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": true` also shows a thing's [own Pi Roam page](#pi-roams-own-pages-in-the-app) inside the app where nothing native fits; without it such a thing opens on the computer only. `tlsCertFingerprint` pins a self-signed certificate.
+`"questions": false` takes [their question tools](#questions-from-agents) from agents. `"pages": false` stops showing a thing's [own Pi Roam page](#pi-roams-own-pages-in-the-app) inside the app where nothing native fits; such a thing then opens on the computer only. It is on by default. `tlsCertFingerprint` pins a self-signed certificate.
 
 ### Without a browser
 
