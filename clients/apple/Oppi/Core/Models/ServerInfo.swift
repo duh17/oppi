@@ -499,6 +499,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var pluginScreens: Bool? = nil
         /// Nil from Oppi servers, which serve an HTML page's folder reads through the server.
         var serverPageFolders: Bool? = nil
+        /// Whether the server keeps this app's diagnostics (`POST /telemetry/*`). Nil from Oppi servers, which do, and
+        /// from a server with places before it did (`ServerConnection.takesDiagnostics`).
+        var diagnostics: Bool? = nil
     }
 
     /// `capabilities.sessionCommands`: the client command types a host runs (`SessionCommandsCapability`).

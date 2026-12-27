@@ -51,7 +51,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
 
     // MARK: - Sections
 
-    private var takesDiagnostics: Bool { root.coordinator.someServerTakes { _ in false } }
+    private var takesDiagnostics: Bool { root.coordinator.someServerTakes(\.takesDiagnostics) }
 
     override func sections() -> [ListSection<Section, Item>] {
         [

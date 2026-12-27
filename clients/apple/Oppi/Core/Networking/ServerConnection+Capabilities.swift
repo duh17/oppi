@@ -167,9 +167,11 @@ extension ServerConnection {
     var offersSessionOutline: Bool { serverCapabilities?.offersSessionOutline ?? !hasPlaces }
     /// Whether this server serves Server Settings routes (`capabilities.surfaces.serverSettings`).
     var offersServerSettings: Bool { serverCapabilities?.offersServerSettings ?? !hasPlaces }
-    /// Whether this app's diagnostics may go to this server. One with places has no address for them, and nothing is
-    /// tried before the server said which it is.
-    var takesDiagnostics: Bool { streamCapabilitiesLoaded && !hasPlaces }
+    /// Whether this app's diagnostics may go to this server (`capabilities.surfaces.diagnostics`). One with places that
+    /// doesn't say so has no address for them, and nothing is tried before the server said which it is.
+    var takesDiagnostics: Bool {
+        streamCapabilitiesLoaded && (serverCapabilities?.surfaces?.diagnostics ?? !hasPlaces)
+    }
     /// Whether this server lists prompt templates to start a session with and theme files to import.
     /// One with places serves neither.
     var offersPromptTemplates: Bool { !hasPlaces }

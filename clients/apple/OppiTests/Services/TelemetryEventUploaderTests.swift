@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Oppi
 
-/// Answers every request through `handler` and keeps what it saw. Own state, so
+/// Answers every request through `handler`, or never for a status of 0, and keeps what it saw. Own state, so
 /// suites that share the global mock protocol cannot interleave with it.
 private final class UploaderURLProtocol: URLProtocol, @unchecked Sendable {
     struct Seen {
@@ -33,6 +33,7 @@ private final class UploaderURLProtocol: URLProtocol, @unchecked Sendable {
             return (Self.seen.count, Self.handler)
         }
         let (status, json) = handler?(index) ?? (500, "")
+        guard status != 0 else { return }
         let response = testUnwrap(HTTPURLResponse(
             url: testUnwrap(request.url), statusCode: status, httpVersion: nil,
             headerFields: ["Content-Type": "application/json"]
@@ -215,6 +216,26 @@ struct TelemetryEventUploaderTests {
         #expect(UploaderURLProtocol.requests.map(\.path) == ["/telemetry/events", "/telemetry/events"])
         let secondBody = UploaderURLProtocol.requests.last?.body ?? Data()
         #expect(Self.events(in: secondBody)?.count == 2)
+    }
+
+    /// A path change gives the server a new client while an upload hangs on the old route. A person who leaves that
+    /// server seconds later left every event behind when the uploader waited for the old one to time out.
+    @Test func aNewClientTakesOverAnUploadThatHangs() async throws {
+        UploaderURLProtocol.reset { index in
+            index == 1 ? (0, "") : (200, #"{"ok":true,"accepted":2,"dropped":{}}"#)
+        }
+        let uploader = makeUploader()
+        await uploader.enqueue(event(1))
+        await uploader.enqueue(event(2))
+        await uploader.setUploadClient(makeClient())
+        #expect(await waitUntil { UploaderURLProtocol.requests.count == 1 })
+
+        await uploader.setUploadClient(makeClient())
+
+        try #require(await waitUntil { UploaderURLProtocol.requests.count == 2 })
+        #expect(await waitUntil { await uploader.pendingCount == 0 })
+        let requests = UploaderURLProtocol.requests
+        #expect(Self.events(in: requests[0].body) == Self.events(in: requests[1].body))
     }
 
     @MainActor

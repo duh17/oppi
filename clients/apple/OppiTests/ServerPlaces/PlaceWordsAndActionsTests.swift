@@ -408,6 +408,12 @@ struct PlaceWordsAndActionsTests {
         #expect(switches() == (places ? [] : [.renderPreviews, .diagnostics]))
         connection.serverCapabilities?.renderPreview = .init(version: 1)
         #expect(switches() == (places ? [.renderPreviews] : [.renderPreviews, .diagnostics]), "by the server's own word")
+        connection.serverCapabilities?.surfaces?.diagnostics = places
+        #expect(switches() == [.renderPreviews, .diagnostics], "by the server's own word")
+        AppPreferences.Telemetry.setEnabled(true)
+        let diagnostics = SettingsPrivacyViewController(root: root).sections().first { $0.id == .diagnostics }
+        #expect(diagnostics?.footer == "Diagnostics are sent only to your server.")
+        #expect(connection.takesDiagnostics)
 
         let host = try #require(root.coordinator.serverStore.server(for: Self.serverId)).host
         let session = SSHTerminalConnectSession()

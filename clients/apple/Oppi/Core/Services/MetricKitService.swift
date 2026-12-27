@@ -438,12 +438,11 @@ private actor MetricKitUploadQueue {
         uploading = true
         defer { uploading = false }
 
-        guard let apiClient else {
-            metricKitLog.debug("Skipping upload: no API client")
-            return
-        }
-
         while !backlog.isEmpty {
+            guard let client = apiClient else {
+                metricKitLog.debug("Skipping upload: no API client")
+                return
+            }
             guard TelemetrySettings.allowsRemoteDiagnosticsUpload else {
                 clear()
                 return
@@ -458,12 +457,13 @@ private actor MetricKitUploadQueue {
             )
 
             do {
-                try await apiClient.uploadMetricKitPayload(request: request)
+                try await client.uploadMetricKitPayload(request: request)
                 metricKitLog.debug("Uploaded metrickit batch size=\(batch.count)")
             } catch {
                 backlog = batch + backlog
                 metricKitLog.error("MetricKit upload failed: \(error.localizedDescription, privacy: .public)")
-                break
+                // A client that came meanwhile found this upload on its way and started none; nothing else would.
+                if apiClient === client { break }
             }
         }
     }

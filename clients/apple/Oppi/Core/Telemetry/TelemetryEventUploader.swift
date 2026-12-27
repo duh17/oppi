@@ -11,12 +11,16 @@ private let uploaderLog = Logger(subsystem: AppIdentifiers.subsystem, category: 
 /// keeps the batch for the next flush. A 2xx never requeues: the server stored
 /// the accepted events, and the ones it refused, which it reports by reason,
 /// cannot succeed on retry, so they are logged and not resent.
+///
+/// A new client takes over an upload still on its way: that one goes over a route the app has
+/// just left, and would hold every event back until it timed out.
 actor TelemetryEventUploader {
     static let shared = TelemetryEventUploader()
 
     private var apiClient: APIClient?
     private var backlog: [TelemetryEventPayload] = []
     private var flushing = false
+    private var upload: Task<TelemetryEventUploadResponse?, any Error>?
     private var flushTask: Task<Void, Never>?
 
     private let isUploadAllowed: @Sendable () -> Bool
@@ -48,8 +52,10 @@ actor TelemetryEventUploader {
             return
         }
 
+        let isNew = client !== apiClient
         apiClient = client
         if client != nil {
+            if isNew { upload?.cancel() }
             flushIfNeeded()
         } else {
             flushTask?.cancel()
@@ -112,9 +118,11 @@ actor TelemetryEventUploader {
                 events: batch
             )
 
+            let upload = Task { try await client.uploadTelemetryEvents(request: request) }
+            self.upload = upload
+            defer { self.upload = nil }
             do {
-                if let response = try await client.uploadTelemetryEvents(request: request),
-                   !response.dropped.isEmpty {
+                if let response = try await upload.value, !response.dropped.isEmpty {
                     onDrops(response, batch.count)
                 }
             } catch {
