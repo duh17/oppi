@@ -116,7 +116,7 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 66 · Changes since Build 65.
+    /// Build 70 · Changes since Build 65.
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
             id: "piRoam",
@@ -124,6 +124,13 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             iconColor: \.fg,
             title: String(localized: "Pi Roam"),
             description: String(localized: "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “\(OnboardingRoamCard.sentence)”")
+        ),
+        WhatsNewFeature(
+            id: "namedFiles",
+            icon: .icon(.role(.fileDocument)),
+            iconColor: \.green,
+            title: String(localized: "File Names Are Links"),
+            description: String(localized: "Tap a file or folder your agent names in backticks to open it. No Markdown link needed.")
         ),
         WhatsNewFeature(
             id: "scanObject",

@@ -54,6 +54,7 @@
       "",
       "• Plugins for Pi Roam add more to the app: agents with a role of their own, prompts at set times, and a canvas you and your agent share, the same one as in Pi Roam.",
       "• MCP Apps: an MCP server's tool can show a live view in the chat, such as a map. Turn on “Views of MCP servers” in Pi Roam, in Settings > Oppi. HTML pages your agent makes run right in the chat too.",
+      "• A file or folder your agent names in backticks, such as `src/app.ts:12`, is a link: tap it and it opens. No Markdown link needed.",
       "• Scan an object with LiDAR and send it as a 3D model.",
       "• GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.",
       "• Dictate straight to a server of your own.",
