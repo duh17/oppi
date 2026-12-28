@@ -26,7 +26,7 @@ import { openSession } from "../phone/session.ts";
 import { appEvents, sessionSocket } from "../phone/socket.ts";
 import { Extras } from "../pairing/extras.ts";
 import { BASE } from "../plugin.ts";
-import { ALLOWED, beforeTicks, GLOBAL, LOCAL, NO_AGENTS, phonePort, type Roam, roam, switchable } from "./roam.ts";
+import { asServerAt, ALLOWED, beforeTicks, GLOBAL, LOCAL, NO_AGENTS, phonePort, type Roam, roam, switchable } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -401,7 +401,7 @@ it("names a project's open questions to the app once its events stream has broug
     events.close();
   });
   // Only of the sessions right in it.
-  assert.deepEqual(await asAnn((ctx) => cardsIn(GLOBAL, ctx)), []);
+  assert.deepEqual(await asAnn((ctx) => cardsIn(GLOBAL, ctx, asServerAt(pi))), []);
 });
 
 it("brings the app no question while it takes in an answer that lacks it, and knows older ones after an update", async () => {
@@ -432,7 +432,7 @@ it("counts a question as known once the phone answers on the stream that brought
   const signIn = await pi.server.host.root(async (ctx) => (await ctx.get(SignIns, {})).issue({ person: ann.person as never, name: "Ann", provider: "test", subject: "ann-2", label: "Test", kind: "device" } as never, ctx), context);
   await pi.as({ ...ann, signIn: signIn.signIn } as PagePerson, async (own) => {
     const ctx = own as Ctx;
-    const named = async () => (await cardsIn(shop, ctx)).some((each) => each.id === id);
+    const named = async () => (await cardsIn(shop, ctx, asServerAt(pi))).some((each) => each.id === id);
     const stream = async (ping: (pong: () => void) => void) => {
       const frames: JsonRecord[] = [];
       const socket: EventEmitter & { readyState: number } = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (words: string) => void frames.push(JSON.parse(words) as JsonRecord), ping: () => ping(() => socket.emit("pong")) });

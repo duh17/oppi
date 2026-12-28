@@ -3,17 +3,21 @@
 // that the request is still the one the phone showed.
 
 import { createHash } from "node:crypto";
-import { checkValue, type Ctx, Question, Request, type RequestId, RequestInbox, type RequestView, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type Ctx, Question, type Reference, Request, type RequestId, RequestInbox, type RequestView, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, AskedFiles, type AskInput, answerWords } from "../ask/contract.ts";
+import { askOf } from "../ask/phone.ts";
 import { errorLine, redactLogString } from "../core/oppi.js";
 import { DevicePaired } from "../pairing/paired-request.ts";
 import { refused } from "../phone/follow.ts";
 import { chatLink } from "../phone/link-to.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { type AskedBy, askers } from "./askers.ts";
-import { allowed, sessionAt } from "../phone/session.ts";
+import { sessionAt } from "../phone/session.ts";
 import { SessionFailed } from "./failed-request.ts";
+
+/** What a phone says of a request only Roam's own form can answer. */
+export const ELSEWHERE = "Answer it in Pi Roam on your computer.";
 
 /** How Roam names a session's agent: after the session's name. */
 const AGENT = "'s agent";
@@ -33,11 +37,62 @@ export const hidesSession = (view: RequestView) => askedIn(view) === undefined &
  * one that was: the phone it is about could answer that away. The app tells each phone of the others itself.
  */
 export const onPhone = ({ type }: Pick<RequestView, "type">) => type !== PairDevice.name && type !== DevicePaired.name;
+type Here = { readonly workspace: string; readonly name: string; readonly parent?: string };
+/** What was found out of one request: the session a plugin asks it for, and the chat that shows it (`due.ts`). */
+type Found = { asked?: { readonly session: Here | undefined }; shown?: Promise<string | undefined> };
+/**
+ * By the ctx it was read with, while the request waits. A ctx keeps every reference it got until it ends, a released one
+ * too, and one that follows the Inbox lasts for days: what is looked at again and again is asked for once.
+ */
+const found = new WeakMap<Ctx, Map<string, Found>>();
+export function foundOf({ request }: RequestView, ctx: Ctx): Found {
+  const all = found.get(ctx) ?? new Map<string, Found>();
+  found.set(ctx, all);
+  const one = all.get(request) ?? {};
+  all.set(request, one);
+  return one;
+}
 /** What waits for `ctx`'s person, the newest first. */
-export const waitingNow = async (inbox: Inbox, ctx: Ctx): Promise<RequestView[]> => (await inbox.actionablePage({ limit: 100 }, ctx)).rows.filter(onPhone);
+export async function waitingNow(inbox: Inbox, ctx: Ctx): Promise<RequestView[]> {
+  const rows = (await inbox.actionablePage({ limit: 100 }, ctx)).rows.filter(onPhone);
+  const [known, open] = [found.get(ctx), new Set<string>(rows.map(({ request }) => request))];
+  for (const id of known?.keys() ?? []) if (!open.has(id)) known?.delete(id);
+  return rows;
+}
 /** The sessions something waiting for `ctx`'s person comes from. */
-export const sessionsAsking = async (inbox: Inbox, ctx: Ctx): Promise<ReadonlySet<string>> =>
-  new Set((await waitingNow(inbox, ctx)).flatMap((view) => askedIn(view) ?? []));
+export const sessionsAsking = async (inbox: Inbox, ctx: Ctx): Promise<ReadonlySet<string>> => chatsOf(await waitingNow(inbox, ctx), ctx);
+/** The chats `views` belong to (`chatOfRequest`). */
+export const chatsOf = async (views: readonly RequestView[], ctx: Ctx): Promise<ReadonlySet<string>> =>
+  new Set((await Promise.all(views.map((view) => chatOfRequest(view, ctx)))).flatMap((chat) => chat ?? []));
+/** The chat `view` belongs to: the session that asks, or the one a plugin says it asks for. */
+export const chatOfRequest = async (view: RequestView, ctx: Ctx): Promise<string | undefined> => askedIn(view) ?? (await askedFor(view, ctx))?.workspace;
+/**
+ * The session a plugin says it asks `view` for, where `ctx`'s person may open that. Only one in the place the request is
+ * about: any other would take the request out from behind that place's lock on the phone.
+ */
+async function askedFor(view: RequestView, ctx: Ctx) {
+  const chat = askedByPlugin(view) ? askers.now(view.request)?.chat : undefined;
+  if (chat === undefined) return undefined;
+  const found = foundOf(view, ctx);
+  if (found.asked === undefined) {
+    const session = await sessionHere(chat, ctx);
+    // It may open later, as while Roam starts, and a refused one leaves nothing in `ctx`.
+    if (session === undefined) return undefined;
+    // Asked about the session itself, or about a place it is in.
+    found.asked = { session: session.workspace === view.workspace || (await isWithin(session.parent, view.workspace, ctx)) ? session : undefined };
+  }
+  return found.asked.session;
+}
+async function isWithin(place: string | undefined, above: string, ctx: Ctx): Promise<boolean> {
+  try {
+    for (let at = place; at !== undefined; at = (await ctx.get(Workspace, { workspace: at as WorkspaceId })).info.value.parent ?? undefined) if (at === above) return true;
+  } catch {
+    // Not theirs to see: the request stays where it is.
+  }
+  return false;
+}
+/** Whether this sign-in's phone has the Inbox open; set while the Inbox part runs. */
+export const inboxOpen: { now: (signIn: string | undefined) => boolean } = { now: () => false };
 
 export type Asked = { readonly question: string; readonly choices?: readonly string[] };
 /** What `view` asks when it is Roam's own question; undefined for any other type, whose answer only its own page knows. */
@@ -46,6 +101,11 @@ export function questionOf({ type, input }: RequestView): Asked | undefined {
   const { question, choices } = input as unknown as Asked;
   return { question, ...(choices ? { choices: [...new Set(choices)] } : {}) };
 }
+
+/** Roam's request for a sign-in at an MCP server, which it exports to nobody. */
+const MCP_SIGN_IN = "pi.mcp.sign-in";
+/** What `view` waits for, in the words of an Oppi server's alerts. */
+export const waitsFor = (view: RequestView): "question" | "auth" | "permission" => (questionOf(view) ?? askOf(view) ? "question" : view.type === MCP_SIGN_IN ? "auth" : "permission");
 
 /** Why `view`'s question is asked, in one line, without what looks like a secret; undefined when it doesn't say. */
 export const whyOf = (view: RequestView): string | undefined => (questionOf(view) ? errorLine(view.why, redactLogString) : undefined);
@@ -78,7 +138,7 @@ export async function sourceOf(view: RequestView, ctx: Ctx, server?: string): Pr
   const name = asker.endsWith(AGENT) ? asker.slice(0, -AGENT.length) : undefined;
   const steps = place.split(STEP);
   if (steps[0] === "Root") steps.shift();
-  const asking = await sessionHere(conversation?.session ?? workspace, ctx);
+  const asking = (await askedFor(view, ctx)) ?? (await sessionHere(conversation?.session ?? workspace, ctx));
   // A session's own request waits in the session, as does the word that it failed: its project is the step above.
   const own = failed ? asking?.name : name;
   if (own !== undefined && steps.at(-1) === own) steps.pop();
@@ -91,7 +151,7 @@ export async function sourceOf(view: RequestView, ctx: Ctx, server?: string): Pr
   return { who, place: steps.join(STEP) || "Global", home, ...(session ? { session, link: chatLink(session, server) } : {}), ...(project ? { project } : {}), ...(plugin ? { plugin } : {}) };
 }
 /** `workspace` when it is a session: where a plugin's or a person's request in a chat leads, and the project it is in. */
-async function sessionHere(workspace: string, ctx: Ctx): Promise<{ readonly workspace: string; readonly name: string; readonly parent?: string } | undefined> {
+async function sessionHere(workspace: string, ctx: Ctx): Promise<Here | undefined> {
   try {
     const { workspace: session, name, parent } = (await sessionAt(ctx, workspace)).info.value;
     return { workspace: session, name, ...(parent ? { parent } : {}) };
@@ -108,15 +168,22 @@ export async function subagentOf({ session, key }: NonNullable<RequestView["conv
   }
 }
 
-/** Request `id` as the person may read it now; undefined for one gone, or not theirs. */
-export async function readRequest(id: string, ctx: Ctx): Promise<RequestView | undefined> {
-  try {
-    return await allowed((await ctx.get(Request, { request: id as RequestId })).read, "read it")({}, ctx);
-  } catch (error) {
-    if (refused(error)) return undefined;
-    throw error;
-  }
+/** Reads request `id` as the person may read it at that moment, each time by the same reference (`found`); undefined for one gone, or not theirs. */
+export function readerOf(id: string, ctx: Ctx): () => Promise<RequestView | undefined> {
+  let held: Promise<Reference<typeof Request>> | undefined;
+  return async () => {
+    try {
+      held ??= ctx.get(Request, { request: id as RequestId });
+      return await (await held).read?.({}, ctx);
+    } catch (error) {
+      held = undefined;
+      if (refused(error)) return undefined;
+      throw error;
+    }
+  };
 }
+/** Request `id` as the person may read it now; undefined for one gone, or not theirs. */
+export const readRequest = (id: string, ctx: Ctx): Promise<RequestView | undefined> => readerOf(id, ctx)();
 
 /** An answer in the person's words, the choice at a place of the question's, one to a question of our kind (`ask/`), or a decline. */
 export type Reply = { readonly text: string } | { readonly choice: number } | AskAnswer | "decline";

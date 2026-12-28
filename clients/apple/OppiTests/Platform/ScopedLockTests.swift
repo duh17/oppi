@@ -896,6 +896,10 @@ struct ScopedLockSurfaceTests {
         harness.locks.lock(.workspace(serverId: serverId, workspaceId: "w1"))
         #expect(conn.askTextIsLocked(ask(in: nil))() && conn.askTextIsLocked(ask(in: "w1"))())
         #expect(!conn.askTextIsLocked(ask(in: "w2"))())
+        // A subagent's chat, whose session is locked.
+        harness.locks.lock(.session(serverId: serverId, sessionId: "lead"))
+        #expect(!conn.alertTextIsLocked(sessionId: "lead.3", workspaceId: "w2", parentSessionIds: ["other"])())
+        #expect(conn.alertTextIsLocked(sessionId: "lead.3", workspaceId: "w2", parentSessionIds: ["lead"])())
     }
 
     @Test func aWorkspaceAttentionRefreshNeverPutsALockedQuestionInANotification() async throws {

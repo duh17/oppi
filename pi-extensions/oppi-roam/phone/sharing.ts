@@ -6,9 +6,10 @@ import { awaitWithContext, type Api, type Ctx, type FacetHost, lit, method, type
 import { ModelId, ProviderId, type RequestAuth, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import { type AiSharing, type JsonRecord, modelRecipient, readAiSharing, requireSharing } from "../core/oppi.js";
+import { questionAnswer } from "../ask/phone.ts";
 import { askedNow } from "../inbox/asks.ts";
 import { askers, type Start } from "../inbox/askers.ts";
-import { askedByPlugin, hidesSession, openInbox } from "../inbox/requests.ts";
+import { askedByPlugin, hidesSession, openInbox, readRequest } from "../inbox/requests.ts";
 import { oppiMobile } from "../plugin.ts";
 import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, namedProviders, parseChatId, placeForNewSession } from "./session.ts";
 
@@ -189,6 +190,10 @@ export async function requireAnswerAllowed(asServer: AsServer, chat: string, { i
   const target = parseChatId(chat);
   // First of all: only whom a question of this chat waits for learns where its answer would go.
   const open = (await inTime(limit, openInbox(ctx).then((inbox) => askedNow(inbox, ctx)), ctx)).find(({ card }) => card.id === String(id));
+  if (open && !open.conversation && target.kind === "session" && open.session === target.session) {
+    const view = await inTime(limit, readRequest(String(id), ctx), ctx);
+    return view && requireReplyAllowed(asServer, view, questionAnswer(value) ?? "", sharing, ctx);
+  }
   const asker = open?.conversation;
   if (asker === undefined || open?.session !== target.session || (target.kind === "subagent" && asker !== target.conversation)) throw new Error("This question no longer waits for you.");
   await requireAskerAllowed(asServer, given, { session: target.session, key: asker }, ctx, limit);

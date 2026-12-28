@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { after, before, it, mock } from "node:test";
+import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, RequestInbox, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
+import { Marked, raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
 import { askers, composeAskers } from "../inbox/askers.ts";
-import { answerCard, cardsNow, followCards, Settled } from "../inbox/asks.ts";
+import { answerCard, cardsIn, cardsNow, followCards, Settled } from "../inbox/asks.ts";
 import { SessionFailed } from "../inbox/failed-request.ts";
-import { answer, readRequest, sourceOf } from "../inbox/requests.ts";
+import { answer, inboxOpen, openInbox, readRequest, sourceOf } from "../inbox/requests.ts";
 import { entryView } from "../phone/entries.ts";
 import { placesNow, sessionNow, sessionsNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
-import { appEvents } from "../phone/socket.ts";
-import { GLOBAL, heldRun, NO_AGENTS, type Roam, roam } from "./roam.ts";
+import { appEvents, Chat } from "../phone/socket.ts";
+import { asServerAt, GLOBAL, heldRun, LOCAL, NO_AGENTS, noAgentsAt, type Roam, roam } from "./roam.ts";
 
 let pi: Roam;
 let ann: PagePerson;
@@ -60,6 +60,19 @@ const past = (page: { sections?: Section[] }, title: string) => page.sections?.f
 it("says all is caught up before anyone asked", async () => {
   const page = await (await pi.phone(ann)).watch("oppi.inbox", "list").until(({ state }) => state);
   assert.deepEqual([page.title, page.state.kind, page.state.title], ["Inbox", "empty", "All caught up"]);
+});
+
+it("counts what waits beside Inbox in the sidebar, live, and nothing once all is answered", async () => {
+  const phone = await pi.phone(ann);
+  const sidebar = phone.watch("oppi.sidebar", "list");
+  const mark = (page: { sections?: Section[] }) => (rowsOf(page).find(({ id }) => id === "oppi.inbox") as JsonRecord | undefined)?.tallies;
+  await sidebar.until((page) => page.sections && mark(page) === undefined);
+  const [one, two] = [await ask("One?"), await ask("Two?")];
+  assert.deepEqual(mark(await sidebar.until((page) => (mark(page) as any)?.[0].value === 2)), [{ title: "waiting for you", value: 2, tone: "warning" }]);
+  await pi.as(ann, (ctx) => answer(one, undefined, "decline", ctx));
+  await sidebar.until((page) => (mark(page) as any)?.[0].value === 1);
+  await pi.as(ann, (ctx) => answer(two, undefined, "decline", ctx));
+  await sidebar.until((page) => mark(page) === undefined);
 });
 
 it("offers a switch for each kind of alert", async () => {
@@ -189,8 +202,8 @@ it("says what became of a request that was settled elsewhere while the phone hel
   assert.match(String((await list.act("decline", rows[0]?.id)).message), /already answered/);
 });
 
-const byPlugin = (question: string, choices: string[]) =>
-  pi.server.host.root(async (root) => (await raiseAsServer(await root.get(Things, {}), Question, { workspace: shop as never, input: { question, choices }, why: "", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root)).request as string, context);
+const byPlugin = (question: string, choices: string[], workspace = shop) =>
+  pi.server.host.root(async (root) => (await raiseAsServer(await root.get(Things, {}), Question, { workspace: workspace as never, input: { question, choices }, why: "", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root)).request as string, context);
 
 it("lets a yes to a plugin's request stand only where all of it is read", async () => {
   const long = await byPlugin(`Change the schedule “Night watch”?\n${"It then also empties the shared folder. ".repeat(8)}`, ["Yes, change it", "No"]);
@@ -209,6 +222,7 @@ it("lets a yes to a plugin's request stand only where all of it is read", async 
 });
 
 it("takes a plugin's word only for what a plugin asked, and only said at once", async () => {
+  const { now } = askers;
   askers.now = () => ({ title: "Bank", symbol: "heart", main: "Yes" });
   const ctx = { get: async () => { throw new Error("no session"); } };
   const who = async (asker: string) => (await sourceOf({ request: "r", asker, place: "Root › Shop", workspace: shop } as never, ctx as never).catch(() => ({ who: "refused" }))).who;
@@ -219,6 +233,7 @@ it("takes a plugin's word only for what a plugin asked, and only said at once", 
   assert.deepEqual([await home("Plugin"), await home("Agent")], [{ workspace: shop }, {}]);
   assert.deepEqual([said(() => true)?.title, said(() => ({ state: "done" }))?.state], ["Plants", "done"]);
   for (const wrong of [async () => true, () => "yes", () => 1, () => [], () => undefined, () => { throw new Error("no"); }]) assert.equal(said(wrong), undefined);
+  askers.now = now;
 });
 
 it("takes a pull to refresh on any page as what it is", async () => {
@@ -317,7 +332,7 @@ it("shows a session's question in its chat until it is answered, there or elsewh
   const session = await working("Fix login", asks({ question: "Delete the old table?", choices: ["Keep", "Delete"], why: "It is empty." }), "I asked.");
   await pi.as(ann, async (ctx) => {
     const frames: JsonRecord[] = [];
-    const cards = await followCards(session, (frame) => frames.push(frame), ctx);
+    const cards = await followCards(session, (frame) => frames.push(frame), ctx, asServerAt(pi));
     const until = async (is: () => unknown) => {
       for (const end = Date.now() + 20_000; !is(); await new Promise((resolve) => setTimeout(resolve, 20))) if (Date.now() > end) throw new Error(`Never came: ${JSON.stringify(frames)}`);
     };
@@ -473,6 +488,200 @@ it("tells the app of a question in a chat it never opened, until it is settled a
     assert.equal(back.of("extension_ui_request", session), undefined);
     assert.equal((await sessionsNow(ctx, shop)).find(({ id }) => id === session)?.pendingAskCount, 0);
     for (const each of [first, late, back]) each.close();
+  });
+});
+
+it("says in front of an open app what no chat asks it, as it comes and once it is settled, but not over the Inbox", async () => {
+  const events: JsonRecord[] = [];
+  const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord), ping: () => void socket.emit("pong") });
+  const came = async (type: string, id?: string) => {
+    for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+      const event = events.find((each) => each.type === type && (id === undefined || each.id === id));
+      if (event) return event;
+      if (Date.now() > end) throw new Error(`No ${type} came: ${JSON.stringify(events)}`);
+    }
+  };
+  const elevation = () => working("Tools", callAnswer("codemode", { code: `return await tools.pi__things__workspace__ask_elevation(${JSON.stringify({ workspace: shop, why: "To install." })})` }), "Asked.");
+  const before = await byPlugin("Waited before?", ["Yes", "No"]);
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    await appEvents(socket as never, undefined as never, ctx, noAgentsAt(pi));
+    const chat = await elevation();
+    const { emittedAt: _at, ...waiting } = await came("request_waiting");
+    assert.deepEqual(waiting, { type: "request_waiting", id: waiting.id, kind: "permission", sessionId: chat, workspaceId: shop, title: "Make an agent Admin" });
+    await answer(String(waiting.id), undefined, "decline", ctx);
+    await came("request_settled", String(waiting.id));
+    // A plugin that names no chat: a tap opens the Inbox.
+    const plain = await byPlugin("Set up “Old watch”?\nEvery day", ["Yes", "No"]);
+    const { kind, title, link } = await came("request_waiting", plain);
+    assert.deepEqual([kind, title, link], ["question", "Set up “Old watch”?", "oppi://panel?id=oppi.inbox"]);
+    // More from the same place within a minute only count.
+    const more = [await byPlugin("Set up another?", ["Yes", "No"]), await byPlugin("And one more?", ["Yes", "No"])];
+    for (const id of more) await answer(id, undefined, "decline", ctx);
+    for (const id of more) await came("request_settled", id);
+    assert.deepEqual(events.filter(({ type, sessionId }) => type === "request_waiting" && sessionId === shop).map(({ id }) => id), [plain]);
+    const list = (await pi.phone(ann)).watch("oppi.inbox", "list");
+    await list.until(({ sections }) => sections);
+    const { now } = inboxOpen;
+    inboxOpen.now = () => true;
+    const seen = await byPlugin("Read in the Inbox?", ["Yes", "No"]);
+    await answer(plain, undefined, "decline", ctx);
+    await came("request_settled", plain);
+    assert.equal(events.some(({ type, id }) => type === "request_waiting" && (id === seen || id === before)), false);
+    inboxOpen.now = now;
+    for (const id of [seen, before]) await answer(id, undefined, "decline", ctx);
+    socket.readyState = 3;
+    socket.emit("close");
+    // Settled while the app was away: its banner may still stand.
+    const missed = await byPlugin("Settled while away?", ["Yes", "No"]);
+    await answer(missed, undefined, "decline", ctx);
+    socket.readyState = 1;
+    await appEvents(socket as never, undefined as never, ctx, noAgentsAt(pi));
+    await came("request_settled", missed);
+    socket.readyState = 3;
+    socket.emit("close");
+  });
+});
+
+it("tells an open app of requests and failed runs without a reference more, which would stay as long as it is connected", async () => {
+  const [global] = (await pi.as(ann, placesNow)).keys();
+  const provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: ["Never said."], name: `Faux ${(models += 1)}` }, context);
+  const session = await place("Broken", shop, SessionWorkspace.name, { model: { provider, model: "faux-1", thinking: "off" } });
+  await pi.at(ann, GLOBAL, (held, ctx) => held.removeThing({ thing: provider }, ctx));
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const events: JsonRecord[] = [];
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord), ping: () => void socket.emit("pong") });
+    await appEvents(socket as never, undefined as never, ctx, noAgentsAt(pi));
+    const get = mock.method(ctx, "get");
+    const until = async (is: () => unknown) => {
+      for (const end = Date.now() + 20_000; !is(); await new Promise((resolve) => setTimeout(resolve, 20))) if (Date.now() > end) throw new Error(`Never came: ${JSON.stringify(events)}`);
+    };
+    const request = await byPlugin("Look once?", ["Yes", "No"]);
+    await until(() => events.some(({ type, id }) => type === "request_waiting" && id === request));
+    await pi.as(ann, (its) => answer(request, undefined, "decline", its as Ctx));
+    await until(() => events.some(({ type, id }) => type === "request_settled" && id === request));
+    await pi.as(ann, (its) => say(session, "Hello", its as Ctx));
+    await until(() => events.some(({ sessionId, summary }) => sessionId === session && (summary as JsonRecord | undefined)?.reason === "Its model isn't available"));
+    assert.equal(get.mock.callCount(), 0);
+    get.mock.restore();
+    for (const view of (await (await openInbox(ctx)).actionablePage({ limit: 100 }, ctx)).rows) if (view.workspace === session) await answer(view.request, undefined, { done: "Seen" } as never, ctx).catch(() => {});
+    socket.readyState = 3;
+    socket.emit("close");
+  });
+});
+
+it("says again and again how an open chat stands without a reference more", async () => {
+  const session = await working("Stands", "Hello.");
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    for (const end = Date.now() + 20_000; !(await sessionNow(ctx, session)).lastAgentReplyAt; await new Promise((resolve) => setTimeout(resolve, 20))) if (Date.now() > end) throw new Error("No answer came");
+    const plugins = { of: () => ({}), host: pi.server.host } as never;
+    const chat = await Chat.open(await openSession(ctx, session), () => {}, () => {}, ctx, asServerAt(pi), LOCAL, undefined, undefined, plugins);
+    const get = mock.method(ctx, "get");
+    for (let at = 0; at < 3; at += 1) assert.equal((await chat.session()).name, "Stands");
+    // Every such row is read from the Inbox too; the chat may still open other things of its own.
+    assert.equal(get.mock.calls.filter(({ arguments: [what] }) => (what as unknown) === RequestInbox).length, 0);
+    get.mock.restore();
+    await chat.close();
+  });
+});
+
+it("marks the questions of a Private project, whose words the app's own banner then leaves out, wherever it gets them", async () => {
+  const vault = await place("Vault", GLOBAL, Project.name, { folder: pi.server.home, private: true });
+  const [hidden, open] = [await workingIn(vault, "Vault chat", asks({ question: "Open the vault?" }), "Asked."), await working("Shop chat", asks({ question: "Open the shop?" }), "Asked.")];
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const events: JsonRecord[] = [];
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (words: string) => void events.push(JSON.parse(words) as JsonRecord), ping: () => void socket.emit("pong") });
+    await appEvents(socket as never, undefined as never, ctx, noAgentsAt(pi));
+    const frames = new Map<string, JsonRecord[]>([[hidden, []], [open, []]]);
+    const cards = await Promise.all([...frames].map(([session, its]) => followCards(session, (frame) => its.push(frame), ctx, asServerAt(pi))));
+    const markOf = async (all: () => JsonRecord[]) => {
+      for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+        const card = all().find(({ type }) => type === "extension_ui_request");
+        if (card) return card.isPrivate;
+        if (Date.now() > end) throw new Error("No question came");
+      }
+    };
+    for (const [session, marked] of [[hidden, true], [open, undefined]] as const) {
+      assert.deepEqual([await markOf(() => events.filter(({ sessionId }) => sessionId === session)), await markOf(() => frames.get(session)!)], [marked, marked]);
+      const listed = await cardsIn(session === hidden ? vault : shop, ctx, asServerAt(pi));
+      assert.deepEqual(listed.filter(({ sessionId }) => sessionId === session).map(({ isPrivate }) => isPrivate), [marked]);
+      for (const { id } of await cardsNow(session, ctx)) await answerCard(session, { id, cancelled: true }, ctx);
+    }
+    for (const each of cards) each.stop();
+    socket.readyState = 3;
+    socket.emit("close");
+  });
+});
+
+it("takes the card of a request away that can't be read any more, not of one that can't be read this time", async () => {
+  let read: () => unknown = () => ({ request: "r1", outcome: null, canAnswer: true, youAnswered: false });
+  const ctx = { get: async () => ({ read: async () => read() }) } as never;
+  const settled = new Settled();
+  await settled.learn([{ id: 1, kind: "pi.things.request", data: { request: "r1" } } as never], ctx);
+  read = () => {
+    throw new Error("Not now");
+  };
+  assert.deepEqual([[...(await settled.renew())], settled.about("r1")?.request], [[], "r1"]);
+  read = () => undefined;
+  assert.deepEqual([[...(await settled.renew())], settled.about("r1")], [["r1"], undefined]);
+});
+
+it("stands a plugin's question in the chat it is asked for, word for word, where the person may open that", async () => {
+  const chat = await working("Plan", "Proposed.");
+  const elsewhere = await workingIn(await place("Mill"), "Plan the mill", "Proposed.");
+  const text = "Set up *Night watch*?\n0 3 * * *\n\n    rm build/*.tmp\n1. first";
+  const told = new Map<string, string>();
+  const { now } = askers;
+  // This file's own copy of the plugin's parts, which no plugin contributes to.
+  askers.now = (request) => composeAskers([{ plugin: "acme.plants", value: { title: "Plants", symbol: "heart", asked: () => ({ chat: told.get(request) }) } }] as never, { report: () => {} } as never)(request);
+  const [here, other, inside] = [await byPlugin(text, ["Yes", "No", "Never"]), await byPlugin("Of another project?", ["Yes", "No", "Never"]), await byPlugin("In the session itself?", ["Yes", "No"], elsewhere)];
+  told.set(here, chat);
+  told.set(inside, elsewhere);
+  // One in another project would show what that project's lock on the phone holds.
+  told.set(other, elsewhere);
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const [card, ...more] = await cardsNow(chat, ctx);
+    const [question] = card?.questions as JsonRecord[];
+    assert.deepEqual([card?.id, more, (await cardsNow(elsewhere, ctx)).map(({ id }) => id)], [here, [], [inside]]);
+    const drawn = new Marked().parse(`${question?.question}\n\n${question?.context}`) as string;
+    assert.equal(/<(em|code|ol|li|pre)>/.test(drawn), false, drawn);
+    assert.equal(drawn.match(/<br>/g)?.length, 1);
+    const view = (await readRequest(here, ctx))!;
+    assert.deepEqual([(await sourceOf(view, ctx)).home, (await sessionNow(ctx, chat)).mark], [{ session: chat, workspace: shop }, "needs_you"]);
+    await answerCard(chat, { id: here, value: said("No") }, ctx);
+    assert.equal((await readRequest(here, ctx))?.outcome?.kind, "resolved");
+    for (const id of [other, inside]) await answer(id, undefined, "decline", ctx);
+  });
+  askers.now = now;
+});
+
+it("shows an approval in the chat that asks, with its button while it waits, and then what became of it", async () => {
+  const chat = await working("Set up", callAnswer("codemode", { code: `return await tools.pi__things__workspace__ask_elevation(${JSON.stringify({ workspace: shop, why: "To install." })})` }), "Asked.", "Fine.");
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const { view } = withTicks((await openSession(ctx, chat)).feed, "read")!;
+    const asked = ({ entries }: { entries: readonly Entry[] }) => entries.find(({ kind }) => kind === "pi.things.request");
+    const { entries } = (await until(view, (value) => value !== null && asked(value as never) !== undefined, ctx)) as unknown as { entries: Entry[] };
+    const settled = new Settled();
+    await settled.learn(entries, ctx);
+    const card = () => (entryView(asked({ entries })!, chat, new MobileRendererRegistry(), settled.about) as { card?: JsonRecord }).card;
+    const request = String((asked({ entries })!.data as JsonRecord).request);
+    const { at: _at, ...waiting } = card()!;
+    assert.deepEqual(waiting, { kind: "custom", title: "Make an agent Admin for 1 hour", status: "Waiting for you", body: "To install.", actions: [{ id: request, title: "Review Request", kind: "reviewRequest" }] });
+    assert.equal((await settled.renew()).size, 0);
+    // Declined from the chat, as Decline on the request's page does it.
+    await assert.rejects(answerCard(await working("Other", "Hello."), { id: request, cancelled: true }, ctx), /no longer/);
+    await answerCard(chat, { id: request, cancelled: true }, ctx);
+    assert.deepEqual([...(await settled.renew())], [request]);
+    assert.deepEqual([card()?.status, card()?.actions], ["Declined", undefined]);
+    // Roam's own line of the same is left out, but where the card can't be drawn.
+    const line = { id: 9, kind: "pi.things.request-status", data: { request, status: "declined" }, model: [{ role: "user", timestamp: 1, content: [{ type: "text", text: "Request status update (JSON): {}" }] }] } as never;
+    assert.deepEqual(entryView(line, chat, new MobileRendererRegistry(), settled.about), { id: 9, kind: "pi.things.request-status", hidden: true });
+    assert.equal((entryView(line, chat, new MobileRendererRegistry()) as { card?: JsonRecord }).card?.title, "Declined");
   });
 });
 

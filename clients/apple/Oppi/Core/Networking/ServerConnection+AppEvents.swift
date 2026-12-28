@@ -98,6 +98,18 @@ extension ServerConnection {
         case .extensionUINotification(let notification, let sessionId, _, _):
             applyAppEventExtensionNotification(notification, sessionId: sessionId)
 
+        case .requestWaiting(let request):
+            guard !isReplay else { break }
+            AttentionNotificationService.shared.notifyRequestIfNeeded(
+                request, serverId: currentServerId, activeSessionId: focusedSessionId,
+                hidesText: alertTextIsLocked(
+                    sessionId: request.sessionId, workspaceId: request.workspaceId, parentSessionIds: request.parentSessionIds ?? []
+                )
+            )
+
+        case .requestSettled(let id):
+            AttentionNotificationService.shared.cancelRequestNotification(id: id)
+
         case .workspaceGitChanged(let workspaceId, let worktreeId, _, _, _):
             invalidateWorkspaceCaches(workspaceId: workspaceId, worktreeId: worktreeId)
             refreshWorkspaceSidebarGitSummary(workspaceId: workspaceId, worktreeId: worktreeId)

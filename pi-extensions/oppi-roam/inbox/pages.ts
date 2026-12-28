@@ -18,7 +18,7 @@ import { SessionFailed } from "./failed-request.ts";
 import { markSeen } from "./failures.ts";
 import { headlineOf, isGrant } from "./grants.ts";
 import { partSections, partsOf } from "./parts.ts";
-import { answer, type Asked, askedIn, onPhone, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
+import { answer, type Asked, askedIn, ELSEWHERE, onPhone, openInbox, printOf, questionOf, readRequest, type Source, sourceOf, whyOf } from "./requests.ts";
 import type { Switch } from "./store.ts";
 
 export const INBOX = "oppi.inbox";
@@ -29,7 +29,6 @@ const FAILED = 10;
 const READ = 100;
 const HISTORY = 30;
 const CAUGHT_UP = "All caught up";
-const ELSEWHERE = "Answer it in Pi Roam on your computer.";
 
 /** A row's or page's id carries its request and what it said, so a tap on an old page is never taken for the new one. */
 const idOf = (view: RequestView, ...more: (string | number)[]) => [view.request, printOf(view), ...more].join(":");
@@ -193,6 +192,9 @@ function past(view: RequestView, source: Source): JsonRecord {
   };
 }
 
+/** How many wait, by the first page of them and Roam's count of all. */
+const waitingOf = (rows: readonly RequestView[], count: number) => count - rows.length + rows.filter(onPhone).length;
+
 const listPage =
   (alerts: () => Alerts | undefined, opened: (ctx: Ctx) => () => void, server: string | undefined, icons: (() => ChosenIcons) | undefined): Page =>
   async (ctx, tell) => {
@@ -228,7 +230,7 @@ const listPage =
         return {
           title: "Inbox",
           ...(alerts() ? { bar: [{ id: "alerts", title: "Alerts", symbol: "bell", push: "alerts" }] } : {}),
-          ...(sections.length ? { note: "Waiting for me", ...(icons ? { noteCount: count - open.rows.length + asked.length + failures.length } : {}) } : history.length ? {} : { state: { kind: "empty", title: CAUGHT_UP, message: "Requests from your agents show up here." } }),
+          ...(sections.length ? { note: "Waiting for me", ...(icons ? { noteCount: waitingOf(open.rows, count) } : {}) } : history.length ? {} : { state: { kind: "empty", title: CAUGHT_UP, message: "Requests from your agents show up here." } }),
           sections: [
             ...(sections.length || !history.length ? sections : [{ id: "none", rows: [{ kind: "text", id: "none", text: CAUGHT_UP, tone: "secondary" }] }]),
             ...(failedMore > 0 ? [{ id: "failed-more", rows: [{ kind: "text", id: "failed-more", text: `${failedMore} more sessions failed. Their projects' pages show them.`, style: "footnote", tone: "secondary" }] }] : []),
@@ -352,6 +354,13 @@ export const inboxView = (alerts: () => Alerts | undefined, icons: () => ChosenI
   icon: "tray",
   places: ["sidebar"],
   order: 0,
+  live: async (_at, tell, ctx) => {
+    const inbox = await openInbox(ctx);
+    await keep([inbox.revision], ctx, async () => {
+      const [{ rows }, all] = await Promise.all([inbox.actionablePage({ limit: READ }, ctx), inbox.count({}, ctx)]);
+      return { count: waitingOf(rows, all) };
+    }, ({ count }) => tell(count ? { count: count as number, text: "waiting for you", tone: "warning" } : null));
+  },
   page: paged((name, _chat, draws) => {
     const cards = draws.includes(DRAWS_CARDS) ? icons : undefined;
     if (name === "list") return listPage(alerts, opened, server(), cards);

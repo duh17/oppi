@@ -3,15 +3,16 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, it } from "node:test";
+import { after, before, it, mock } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Ctx, MyMarks, Question, until as untilValue, withAbortSignal, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { raiseAsServer, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { ReadAt, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { ensureIdentityMaterial, identityConfigForDataDir, type JsonRecord, type SessionPush } from "../core/oppi.js";
 import { Alerts } from "../inbox/alerts.ts";
-import { dueNow, failuresDue, wordless } from "../inbox/due.ts";
+import { askers } from "../inbox/askers.ts";
+import { dueNow, failuresDue, noticeOf, noticesNow, wordless } from "../inbox/due.ts";
 import { lasting } from "../inbox/lasting.ts";
 import { markReading } from "../inbox/reading.ts";
 import { answer, openInbox, waitingNow } from "../inbox/requests.ts";
@@ -36,6 +37,8 @@ let shop: string;
 let global: string;
 before(async () => {
   pi = await roam(TEST_MODEL_PROVIDER);
+  // This file's own copy of the plugin's parts, which no plugin contributes to.
+  askers.now = (request) => ({ title: "Schedules", symbol: "calendar", ...(chats.has(request) ? { chat: chats.get(request)! } : {}) });
   ann = await owner(pi.server, context);
   global = [...(await pi.as(ann, placesNow)).keys()][0] ?? "";
   shop = (await pi.at(ann, GLOBAL, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Shop", input: { folder: pi.server.home } }, ctx))).workspace;
@@ -168,7 +171,7 @@ it("tells a waiting request once, sealed, and nothing before it is wanted or onc
     await wait(1500);
     const { ts: _ts, ...words } = (await phone.read())[0] ?? {};
     assert.equal(phone.relay.pushed.length, 1);
-    assert.deepEqual(words, { v: 1, event: "blocked", kind: "question", sessionId: shop, workspaceId: shop, title: "Question", subtitle: "Eve · Shop", body: "Shall we open on Sunday?" });
+    assert.deepEqual(words, { v: 1, event: "blocked", kind: "question", sessionId: shop, workspaceId: shop, link: "oppi://panel?id=oppi.inbox", title: "Question", subtitle: "Eve · Shop", body: "Shall we open on Sunday?" });
     assert.ok(!JSON.stringify(phone.relay.pushed).includes("Sunday"));
     await pi.as(ann, (ctx) => phone.alerts.want("requests", false, ctx));
     await ask("After you wanted none?");
@@ -366,7 +369,105 @@ it("says why a question is asked once it is answered, short and without secrets,
   }
 });
 
-it("tells a request its open chat can't show", async () => {
+/** What a plugin asks Ann about the shop; `chat`: the session it says it asks it for. */
+const asksAsPlugin = async (question: string, chat?: string, workspace = shop) => {
+  const { request } = await pi.server.host.root(
+    async (root) => raiseAsServer(await root.get(Things, {}), Question, { workspace: workspace as never, input: { question, choices: ["Yes", "No", "Never"] }, why: "", by: { kind: "plugin", plugin: "acme.plants" as never }, to: [ann.person] }, root),
+    context,
+  );
+  if (chat) chats.set(request, chat);
+  return request as string;
+};
+const chats = new Map<string, string>();
+
+it("tells of each kind of request with the app closed, and once the app is left where another chat was open", async () => {
+  const asks: Record<string, (at: string) => Promise<{ readonly chat?: string }>> = {
+    "Needs Approval: Make an agent Admin": async (at) => ({ chat: await asked(`Set up ${at}`, "ask_elevation", { workspace: shop, why: "To install a tool." }) }),
+    "Needs Approval: Make: document “Menu”": async (at) => ({ chat: await asked(`Write ${at}`, "request", { kind: "pi.markdown-documents.document", workspace: shop, why: "For Sunday.", prefill: { name: "Menu", input: { markdown: "Soup" } } }) }),
+    "Question: Delete the old table?": async (at) => ({ chat: await asked(`Clean ${at}`, "ask", { question: "Delete the old table?" }) }),
+    "Question: New schedule: “Night watch”?": async (at) => {
+      const chat = await session(`Plan ${at}`);
+      await asksAsPlugin("New schedule: “Night watch”?\nEvery day at 3:00", chat);
+      return { chat };
+    },
+    // A plugin from before it named the chat.
+    "Question: New schedule: “Old watch”?": async () => (await asksAsPlugin("New schedule: “Old watch”?\nEvery day at 3:00"), {}),
+  };
+  const asked = async (name: string, tool: string, args: object) => {
+    const chat = await session(name, calls(tool, args), "I asked.");
+    // An agent asks for a thing outside its session only where it has a role.
+    if (tool === "request") await pi.at(ann, shop, (held, ctx) => (held as any).setRole({ party: { kind: "agent", session: chat }, role: "participant" }, ctx));
+    await say(chat, "Go");
+    return chat;
+  };
+  for (const [words, raise] of Object.entries(asks)) {
+    const phone = await away("requests");
+    try {
+      const news = async (at: number) => {
+        await until(`an alert: ${words}`, () => phone.relay.pushed.length > at);
+        const { title, body, sessionId, link } = (await phone.read())[at]!;
+        return [`${title}: ${body}`, sessionId, link];
+      };
+      // What no chat shows opens the Inbox, never a chat that isn't there.
+      const wanted = ({ chat }: { readonly chat?: string }) => [words, chat ?? shop, chat ? undefined : "oppi://panel?id=oppi.inbox"];
+      const closed = await raise("closed");
+      assert.deepEqual(await news(0), wanted(closed));
+      phone.opens(socket("another"));
+      const open = await raise("open");
+      await wait(2000);
+      assert.equal(phone.relay.pushed.length, 1, words);
+      phone.opens();
+      assert.deepEqual(await news(1), wanted(open));
+    } finally {
+      await phone.close();
+    }
+  }
+});
+
+it("looks again and again at what waits without another reference, which would stay as long as a phone is paired", async () => {
+  const chat = await session("Look again", calls("ask_elevation", { workspace: shop, why: "To install a tool." }), "I asked.");
+  await say(chat, "Go");
+  await until("the request", async () => (await markOf(chat)) === "needs_you");
+  const named = await asksAsPlugin("New schedule: “Look again”?", chat);
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const inbox = await openInbox(ctx);
+    const sources = { person: ann.person, wants: { requests: { since: 1 } }, inbox, sessions: [], host: pi.server.host as never };
+    const about = async () => (await dueNow(sources, ctx)).flatMap(({ chat, session }) => (session === undefined ? [] : [[session, chat]]));
+    const first = await about();
+    assert.deepEqual(first.filter(([session]) => session === chat), [[chat, chat], [chat, chat]]);
+    await noticesNow(inbox, ctx);
+    const get = mock.method(ctx, "get");
+    for (let at = 0; at < 5; at += 1) assert.deepEqual([await about(), (await noticesNow(inbox, ctx)).some(({ view }) => view.request === named)], [first, false]);
+    assert.equal(get.mock.callCount(), 0);
+    get.mock.restore();
+    // One settled is forgotten, and one that comes is found out.
+    await answer(named, undefined, "decline", ctx);
+    const next = await asksAsPlugin("New schedule: “Another”?", chat);
+    await until("the other one", async () => (await dueNow(sources, ctx)).some(({ key, chat: shown }) => key === `request:${next}` && shown === chat));
+    for (const view of await waitingNow(inbox, ctx)) await answer(view.request, undefined, "decline", ctx);
+  });
+});
+
+it("tells of a request whose session doesn't come, once the time for a read is over", async () => {
+  const view = { request: "r1", type: "pi.things.elevation", conversation: { session: "s1", key: "7" }, workspace: "s1", raisedAt: 2, canWithdraw: false, input: {}, description: "", why: "" };
+  const inbox = { actionablePage: async () => ({ rows: [view] }) };
+  const host = { root: (_work: unknown, limited: Ctx) => new Promise((_, reject) => limited.abortSignal?.addEventListener("abort", () => reject(new Error("late")), { once: true })) };
+  const timeout = mock.method(AbortSignal, "timeout", () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    return stop.signal;
+  });
+  try {
+    const due = dueNow({ person: ann.person, wants: { requests: { since: 1 } }, inbox: inbox as never, sessions: [], host: host as never }, context as Ctx);
+    const said = await Promise.race([due, wait(3000).then(() => undefined)]);
+    assert.deepEqual(said?.map(({ key, chat }) => [key, chat]), [["request:r1", undefined]]);
+  } finally {
+    timeout.mock.restore();
+  }
+});
+
+it("takes an approval for seen where its own chat stayed open, which shows it", async () => {
   const chat = await session("Set up", calls("ask_elevation", { workspace: shop, why: "To install a tool." }), "I asked.");
   const phone = await away("requests");
   try {
@@ -374,11 +475,9 @@ it("tells a request its open chat can't show", async () => {
     await say(chat, "Set up");
     await until("the request", async () => (await markOf(chat)) === "needs_you");
     await wait(2500);
-    assert.equal(phone.relay.pushed.length, 0);
     phone.opens();
-    await until("an alert", () => phone.relay.pushed.length === 1);
-    const [{ kind, title, sessionId } = {}] = await phone.read();
-    assert.deepEqual([kind, title, sessionId], ["permission", "Needs Approval", chat]);
+    await wait(1000);
+    assert.equal(phone.relay.pushed.length, 0);
   } finally {
     await phone.close();
   }
@@ -423,6 +522,12 @@ it("redacts push alerts for projects marked Private in Pi Roam, not normal unsha
   } finally {
     await phone.close();
   }
+  // Nor does an open app's own banner say it.
+  await asksAsPlugin("Open the vault?", undefined, vault);
+  await asksAsPlugin("Open the shop?");
+  const notices = await pi.as(ann, async (ctx) => Promise.all((await noticesNow(await openInbox(ctx as Ctx), ctx as Ctx)).map((notice) => noticeOf(notice, pi.server.host as never, ctx as Ctx))));
+  assert.deepEqual(notices.filter(({ title }) => title === "Open the shop?").length, 1);
+  assert.deepEqual(notices.filter(({ workspaceId }) => workspaceId === vault).map(({ kind, title }) => [kind, title]), [["question", undefined]]);
 });
 
 it("redacts every alert under Global once it is Private, which it isn't on a fresh Pi", async () => {

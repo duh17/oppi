@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical AppEventMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 38
+    "messageCount": 40
   },
   "messages": {
     "app_events_connected": {
@@ -677,7 +677,8 @@
       ],
       "allowCustom": false,
       "timeout": 30000,
-      "timeoutAt": 1791650130000
+      "timeoutAt": 1791650130000,
+      "isPrivate": true
     },
     "extension_ui_settled": {
       "type": "extension_ui_settled",
@@ -719,6 +720,21 @@
     },
     "live_streams_changed": {
       "type": "live_streams_changed",
+      "emittedAt": 1791650100000
+    },
+    "request_waiting": {
+      "type": "request_waiting",
+      "id": "req_fixture",
+      "kind": "question",
+      "sessionId": "w1",
+      "workspaceId": "w1",
+      "title": "New schedule: “Night watch”?",
+      "link": "oppi://panel?id=oppi.inbox",
+      "emittedAt": 1791650100000
+    },
+    "request_settled": {
+      "type": "request_settled",
+      "id": "req_fixture",
       "emittedAt": 1791650100000
     },
     "pairing_approval_requested": {

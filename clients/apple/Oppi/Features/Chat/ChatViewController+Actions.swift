@@ -59,10 +59,44 @@ extension ChatViewController {
     }
 
     /// A card's action, by kind: `pickModel` opens the model picker at the button, and
-    /// the choice goes to the server's `run_card_action` for that card's entry.
+    /// the choice goes to the server's `run_card_action` for that card's entry;
+    /// `reviewRequest` opens the page of the request it names, as the Inbox does.
     func runCardAction(itemID: String, action: TraceEventPresentation.Action, from source: UIView) {
-        guard let entry = Int(itemID), action.kind == TraceEventPresentation.Action.pickModel else { return }
-        model.openModelPicker(from: source, cardAction: (entry, action.id))
+        switch action.kind {
+        case TraceEventPresentation.Action.pickModel:
+            guard let entry = Int(itemID) else { return }
+            model.openModelPicker(from: source, cardAction: (entry, action.id))
+        case TraceEventPresentation.Action.reviewRequest:
+            review(request: action.id)
+        default: break
+        }
+    }
+
+    private func review(request: String) {
+        let (connection, sessionId) = (connection, sessionId)
+        let about = connection.currentServerId.map {
+            connection.scopedLocks.contentTarget(serverId: $0, sessionId: sessionId, workspaceId: session?.workspaceId)
+        }
+        let send = {
+            _ = Task {
+                do {
+                    try await connection.respondToExtensionUI(id: request, sessionId: sessionId, payload: .cancelled)
+                } catch {
+                    connection.extensionToast = String(localized: "Couldn\u{2019}t decline: \(error.localizedDescription)")
+                }
+            }
+        }
+        // Asked first: a chat has no Undo for it, as the Inbox does.
+        let decline = PageButton(title: String(localized: "Decline"), meaning: .careful, identifier: "requestApproval.decline") { [weak self] in
+            guard let self else { return }
+            Confirmation(
+                title: String(localized: "Decline this request?"), actionTitle: String(localized: "Decline"), style: .alert,
+                actionIdentifier: "requestApproval.decline.confirm"
+            ).present(from: self, anchor: nil, onConfirm: send)
+        }
+        Router.push(RequestApprovalViewController(
+            request: request, connection: connection, about: about, locks: connection.scopedLocks, others: [decline]
+        ), from: self)
     }
 
     func setThinking(_ level: ThinkingLevel) {

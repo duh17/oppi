@@ -1281,6 +1281,7 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     allowCustom: false,
     timeout: 30_000,
     timeoutAt: appEventEmittedAt + 30_000,
+    isPrivate: true,
   },
   extension_ui_settled: { type: "extension_ui_settled", ...appEventSessionBase, id: "ui-1" },
   extension_ui_notification: {
@@ -1314,6 +1315,21 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
   },
   live_streams_changed: {
     type: "live_streams_changed",
+    emittedAt: appEventEmittedAt,
+  },
+  request_waiting: {
+    type: "request_waiting",
+    id: "req_fixture",
+    kind: "question",
+    sessionId: "w1",
+    workspaceId: "w1",
+    title: "New schedule: “Night watch”?",
+    link: "oppi://panel?id=oppi.inbox",
+    emittedAt: appEventEmittedAt,
+  },
+  request_settled: {
+    type: "request_settled",
+    id: "req_fixture",
     emittedAt: appEventEmittedAt,
   },
   pairing_approval_requested: {
@@ -1431,6 +1447,8 @@ const APP_EVENT_MESSAGE_ORDER = [
   "pins_changed",
   "features_changed",
   "live_streams_changed",
+  "request_waiting",
+  "request_settled",
   "pairing_approval_requested",
   "pairing_approval_settled",
   "render_requested",

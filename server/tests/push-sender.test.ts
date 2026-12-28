@@ -180,13 +180,14 @@ describe("PushSender", () => {
     const [registration] = push.registrations();
     if (!registration) throw new Error("missing registration");
 
-    await push.send(registration, { ...notification, parentSessionIds: ["lead", "top"] });
+    const link = "oppi://panel?id=oppi.inbox";
+    await push.send(registration, { ...notification, parentSessionIds: ["lead", "top"], link });
 
     const opened = await openPushEnvelopeForTest(calls[0]?.body.envelope ?? "", {
       recipientPrivateKey,
       serverPublicKey: signing.publicKey,
     });
-    expect(opened).toMatchObject({ sessionId: "s1", parentSessionIds: ["lead", "top"] });
+    expect(opened).toMatchObject({ sessionId: "s1", parentSessionIds: ["lead", "top"], link });
   });
 
   it("seals and relays nothing for an event the phone did not list", async () => {

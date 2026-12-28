@@ -156,6 +156,7 @@ byte before `sig`: `[0, 577)`, or `[0, 1665)` for `0x03`. The signature covers t
 | `sessionId` | Session the push is about; omitted for `pairing_approval`, `device_enrolled`, and `plugin_disabled` |
 | `workspaceId` | Present when the session has a workspace |
 | `parentSessionIds` | Present for a subagent's session: the ids above it, nearest first, at most 4. A lock on one of them redacts the alert (2.6) |
+| `link` | Session events, optional: the page a tap opens instead of the session, for a request that no chat shows (`oppi://panel?…`). The app opens it on the server that sent the push, and ignores any other link. `sessionId` is then the place the request is about |
 | `approvalId` | `pairing_approval` only: the pending approval (`pa_...`) |
 | `deviceId` | `device_enrolled` only: the newly paired device |
 | `plugin` | `plugin_disabled` only: the owner plugin name that crashed and was auto-disabled |

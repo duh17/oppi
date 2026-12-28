@@ -363,12 +363,12 @@ struct ConversationStreamTests {
     /// An action of a kind this app does not know is not drawn: an older app ignores the
     /// field, and a newer server's kinds stay off until the app learns them.
     @Test func cardActionsOfUnknownKindsAreNotRunnable() throws {
-        let data = Data(#"{"kind":"custom","title":"Run failed","accent":"error","at":1,"actions":[{"id":"a","title":"Open","kind":"openSomething"},{"id":"switch-model","title":"Switch model…","kind":"pickModel"}]}"#.utf8)
+        let data = Data(#"{"kind":"custom","title":"Run failed","accent":"error","at":1,"actions":[{"id":"a","title":"Open","kind":"openSomething"},{"id":"r1","title":"Review Request","kind":"reviewRequest"},{"id":"switch-model","title":"Switch model…","kind":"pickModel"}]}"#.utf8)
         let card = try JSONDecoder().decode(ConversationEntryCard.self, from: data)
         let event = ConversationTraceProjector.traceEvents(from: [
             ConversationEntryView(id: 7, kind: "oppi.failure", card: card),
         ])
-        #expect(event.first?.presentation?.runnableActions.map(\.id) == ["switch-model"])
+        #expect(event.first?.presentation?.runnableActions.map(\.id) == ["r1", "switch-model"])
     }
 
     /// A user entry's stored image block projects to `media`, not to inline bytes, and an

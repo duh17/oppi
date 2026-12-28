@@ -106,6 +106,8 @@ export type PushSubject =
       workspaceId?: string;
       /** The sessions above a subagent's, nearest first: a lock on one hides the alert too. */
       parentSessionIds?: string[];
+      /** The page a tap opens instead of the session (`oppi://`, `protocol/links.json`). */
+      link?: string;
     }
   | { event: "pairing_approval"; approvalId: string }
   | { event: "device_enrolled"; deviceId: string }

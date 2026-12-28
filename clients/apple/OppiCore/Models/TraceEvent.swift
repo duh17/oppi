@@ -345,11 +345,13 @@ struct TraceEventPresentation: Codable, Equatable, Sendable {
     var terminalOutput: Output? { output?.kind == "terminal" ? output : nil }
 
     /// The actions this app can run: `pickModel` opens the model picker and sends the
-    /// choice with `run_card_action`. A kind it does not know is left out.
-    var runnableActions: [Action] { actions?.filter { $0.kind == Action.pickModel } ?? [] }
+    /// choice with `run_card_action`; `reviewRequest` opens the page of the request its `id`
+    /// names. A kind it does not know is left out.
+    var runnableActions: [Action] { actions?.filter { [Action.pickModel, Action.reviewRequest].contains($0.kind) } ?? [] }
 
     struct Action: Codable, Equatable, Sendable {
         static let pickModel = "pickModel"
+        static let reviewRequest = "reviewRequest"
         let id: String
         let title: String
         let kind: String

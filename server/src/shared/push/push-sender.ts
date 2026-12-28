@@ -330,6 +330,7 @@ function pushPlaintext(notification: PushNotification, ts: number): PushPlaintex
         ...(notification.parentSessionIds
           ? { parentSessionIds: notification.parentSessionIds }
           : {}),
+        ...(notification.link ? { link: notification.link } : {}),
         ...text,
       };
   }

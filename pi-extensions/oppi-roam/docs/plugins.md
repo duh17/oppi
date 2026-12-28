@@ -257,7 +257,7 @@ const Askers = plugin("oppi.mobile").registry<object, unknown>("askers", { versi
 self.contribute(Askers, { title: "Recipes", symbol: "book", asked: (request: string) => mine.has(request) });
 ```
 
-`symbol` is one of the names in Oppi's `extension-surface-icons.ts`. `asked` gets a request's id, the one `raiseAsServer` gave you, and answers at once, from memory. Instead of `true` it may say more: `{ state: "failed", main: "Run again", mainSymbol: "arrow.clockwise" }`, how it stands (`failed`, `waiting` or `done`) and which choice, word for word, is the main button. Name no `main` where a yes is consent.
+`symbol` is one of the names in Oppi's `extension-surface-icons.ts`. `asked` gets a request's id, the one `raiseAsServer` gave you, and answers at once, from memory. Instead of `true` it may say more: `{ state: "failed", main: "Run again", mainSymbol: "arrow.clockwise" }`, how it stands (`failed`, `waiting` or `done`) and which choice, word for word, is the main button. Name no `main` where a yes is consent. With `chat`, a session's id, your question also stands in that chat, as its agent's own questions do, and its alert opens there: name the session whose agent wanted it asked. It must be the place you asked about or lie in it, and whoever may not open it sees the question in the Inbox alone. Without `chat` an alert opens the Inbox.
 
 A question with choices may also give its `parts`. An app that draws cards then shows facts as rows and words that aren't yours in a card of their own, plain, never as Markdown, and folded when they are long. The buttons stand below. Any other app, and Pi Roam's own page, show the question's text:
 

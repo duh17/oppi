@@ -48,7 +48,7 @@ import { inChat, refusal } from "../archived/chat.ts";
 import { ask, openReader } from "../archived/reader.ts";
 import { askedFile, askedFolder, AskedReads, namesAsked } from "../ask/files.ts";
 import { Chosen } from "../icons/chosen.ts";
-import { answerCard, cardsIn, cardsNow } from "../inbox/asks.ts";
+import { answerCard, cardsIn, cardsNow, sentAs } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { agentPicture, type Agents, agentsChanged, composeAgents, PhoneAgents, sentRows } from "./agents.ts";
 import { approvalRoutes } from "./approvals.ts";
@@ -1054,7 +1054,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         [at("GET", "/workspaces/:workspace/attention")]: route(async (request, ctx) => ({
           workspaceId: request.params.workspace,
           serverNow: Date.now(),
-          attention: { asks: (await cardsIn(placeIn(request), ctx)).map((card) => ({ ...card, workspaceId: request.params.workspace })) },
+          attention: { asks: (await cardsIn(placeIn(request), ctx, asServer(ctx))).map((card) => ({ ...card, workspaceId: request.params.workspace })) },
         })),
         [at("GET", "/workspaces/:workspace/worktrees")]: route(async () => ({ worktrees: [] })),
         [at("GET", "/workspaces/:workspace/contents/*")]: route(async (request, ctx) =>
@@ -1179,7 +1179,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               throw error;
             },
           );
-          const dialogs = archived ? [] : await cardsNow(id, ctx);
+          const dialogs = archived ? [] : await sentAs(id, await cardsNow(id, ctx), asServer(ctx));
           knownTo(ctx).add(dialogs.map((card) => String(card.id)));
           return { dialogs, serverNow: Date.now() };
         }),

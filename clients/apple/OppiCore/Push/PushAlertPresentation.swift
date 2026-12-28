@@ -100,6 +100,7 @@ struct PushAlertPresentation: Equatable, Sendable {
         if let sessionId = plaintext.sessionId { userInfo["sessionId"] = sessionId }
         if let kind = plaintext.kind { userInfo["kind"] = kind.rawValue }
         if let workspaceId = plaintext.workspaceId { userInfo["workspaceId"] = workspaceId }
+        if let link = plaintext.link { userInfo["link"] = link }
         if let approvalId = plaintext.approvalId {
             userInfo["approvalId"] = approvalId
             if plaintext.event == .pairingApproval, let actionTag {

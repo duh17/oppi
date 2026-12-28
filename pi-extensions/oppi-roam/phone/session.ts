@@ -4,6 +4,7 @@
 import {
   awaitWithContext,
   type Ctx,
+  type Host,
   idOf,
   isChordError,
   type PiRoamPrincipal,
@@ -230,6 +231,15 @@ export type Model = {
   readonly contextWindow: number;
   readonly reasoning: boolean;
 };
+
+export type Root = Pick<Host<PiRoamPrincipal>, "root">;
+/**
+ * What `work` reads as `ctx`'s person, in a scope of its own. A ctx keeps every reference it got until it ends, and that of an
+ * open chat or a phone's event stream lasts for hours: what is read there again and again is read apart from it. `limit`:
+ * how long it may take.
+ */
+export const apart = <T>(host: Root, work: (own: Ctx) => Promise<T>, ctx: Ctx, limit?: AbortSignal): Promise<T> =>
+  host.root((own) => work(own as Ctx), limit ? withAbortSignal(limit, ctx) : ctx, { principal: ctx.principal as PiRoamPrincipal });
 
 /** Runs `work` as the server, for the few reads Roam gives only to server code. */
 export type AsServer = <T>(work: (root: Ctx) => Promise<T>) => Promise<T>;

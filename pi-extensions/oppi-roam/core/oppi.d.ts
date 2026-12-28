@@ -273,6 +273,8 @@ export type SessionPush = {
   kind?: "permission" | "question" | "auth";
   sessionId: string;
   workspaceId?: string;
+  /** The page a tap opens, for what no chat shows. */
+  link?: string;
   title: string;
   subtitle?: string;
   body: string;

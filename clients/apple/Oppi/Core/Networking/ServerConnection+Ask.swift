@@ -55,14 +55,19 @@ extension ServerConnection {
     /// Oppi's notification, unlocked or not: the banner outlives the unlock. Nor
     /// does one this device can't place while something of its server is locked.
     func askTextIsLocked(_ ask: AskRequest) -> @MainActor () -> Bool {
+        alertTextIsLocked(sessionId: ask.sessionId, workspaceId: ask.workspaceId)
+    }
+
+    /// The same for any local alert about a session.
+    func alertTextIsLocked(sessionId: String, workspaceId: String?, parentSessionIds: [String] = []) -> @MainActor () -> Bool {
         let locks = scopedLocks
         guard let serverId = currentServerId else { return { locks.mayLockUnknownScope } }
-        let known = sessionStore.session(id: ask.sessionId)
+        let known = sessionStore.session(id: sessionId)
         var target = ScopedLockTarget.session(
             serverId: serverId,
-            workspaceId: known?.workspaceId ?? ask.workspaceId,
-            sessionId: ask.sessionId,
-            parentSessionIds: known?.parentSessionId.map { [$0] } ?? [],
+            workspaceId: known?.workspaceId ?? workspaceId,
+            sessionId: sessionId,
+            parentSessionIds: known?.parentSessionId.map { [$0] } ?? parentSessionIds,
             isIncognito: known?.ephemeral == true
         )
         target.unplacedIn = known == nil ? "alert" : nil

@@ -3,7 +3,7 @@
 
 import { appendedPath, BACKGROUND_CONTEXT, reportError } from "@earendil-works/pi-roam/v1";
 import { INPUT_ENTRY, inputAuthor, inputMentions, saidParts } from "@earendil-works/pi-roam/v1/harness";
-import { type About, ANSWER_FAILED, cardOf, failedAnswer } from "./cards.ts";
+import { type About, ANSWER_FAILED, cardOf, failedAnswer, hasCard } from "./cards.ts";
 import { FILE_MENTION, isPath, type Placed, type Said, SKILL_MENTION, takeComments, takePickedFiles, withPickedFiles } from "./carried.ts";
 import { isSkillCommand } from "./found.ts";
 import type { SenderNames } from "./plugin-senders.ts";
@@ -275,6 +275,8 @@ export function entryView(entry: Entry, session: string, renderers: MobileRender
   const tools = { call, committedCall: () => undefined };
   const sent = sentByAgent(entry, session, own) ?? sentByPlugin(entry, session, names);
   if (sent !== undefined) return projectEntry(sent, renderers, tools);
+  // The request's own card in this chat says the same.
+  if (entry.kind === "pi.things.request-status" && hasCard(entry, about)) return { id: entry.id, kind: entry.kind, hidden: true };
   const card = cardOf(entry, about);
   if (card !== undefined) {
     const thing = things && sentThing(entry, things);

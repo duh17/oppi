@@ -276,6 +276,8 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
     /// A `confirm`'s address to open (an MCP server's URL-mode question): shown whole with its
     /// host named, and opened in a browser the app cannot read.
     var url: String?
+    /// The server keeps its project private: no notification says its words.
+    var isPrivate = false
 
     init(
         id: String,
@@ -293,7 +295,8 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
         extensionDisplayName: String? = nil,
         askQuestions: [AskQuestion]? = nil,
         allowCustom: Bool? = nil,
-        url: String? = nil
+        url: String? = nil,
+        isPrivate: Bool = false
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -311,6 +314,7 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
         self.askQuestions = askQuestions
         self.allowCustom = allowCustom
         self.url = url
+        self.isPrivate = isPrivate
     }
 }
 

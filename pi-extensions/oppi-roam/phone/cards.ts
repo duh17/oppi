@@ -8,8 +8,10 @@ import { type ChatData, ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, type AskInput, answerWords } from "../ask/contract.ts";
 import { askOf, cardFile } from "../ask/phone.ts";
 import type { Entry, JsonRecord } from "../core/oppi.js";
+import { headlineOf, isGrant } from "../inbox/grants.ts";
+import { ELSEWHERE, questionOf } from "../inbox/requests.ts";
 
-export type Card = { readonly title: string; readonly body?: string; readonly status?: string; readonly accent?: "error"; readonly answers?: readonly JsonRecord[]; readonly at: number };
+export type Card = { readonly title: string; readonly body?: string; readonly status?: string; readonly accent?: "error"; readonly answers?: readonly JsonRecord[]; readonly actions?: readonly JsonRecord[]; readonly at: number };
 /** What a request was about, by its id; undefined when it can't be read. */
 export type About = (request: string) => RequestView | undefined;
 
@@ -41,9 +43,10 @@ function byWhom({ outcome, youAnswered }: RequestView): string | undefined {
   return youAnswered ? "You answered" : name ? `${name} answered` : undefined;
 }
 
-/** The request an entry tells the end of; the entry itself has only what the agent needs. */
+export const ASKED = "pi.things.request";
+/** The request an entry stands for or tells the end of; the entry itself has only what the agent needs. */
 export const requestOf = ({ kind, data }: Entry): string | undefined =>
-  kind === "pi.things.reply" || kind === "pi.things.request-status" ? words(record(data).request) || undefined : undefined;
+  kind === ASKED || kind === "pi.things.reply" || kind === "pi.things.request-status" ? words(record(data).request) || undefined : undefined;
 
 /** What was answered to `ask`, for an app that draws an answered question; the card's `body` says the same. */
 const answersOf = (request: string, { questions }: AskInput, { answers }: AskAnswer): JsonRecord[] =>
@@ -53,6 +56,24 @@ const answersOf = (request: string, { questions }: AskInput, { answers }: AskAns
     const file = options[option]?.file;
     return { ...(questions.length > 1 ? { question: headline } : {}), picked, ...(remark ? { remark } : {}), ...(file ? { file: cardFile(request, at, option, file) } : {}) };
   });
+
+/**
+ * The request asked in `entry`, as it stands now: what a yes may be given to on the phone has its button, by which the app
+ * opens the same page as in the Inbox. A question has a card of its own while it waits (`inbox/asks.ts`), and its reply after.
+ */
+function asked(entry: Entry, about: About): Card | undefined {
+  const view = about(requestOf(entry) ?? "");
+  if (view === undefined || questionOf(view) || askOf(view)) return undefined;
+  const { outcome, why, request, raisedAt } = view;
+  const waits = outcome === null && view.canAnswer && !view.youAnswered;
+  const grants = isGrant(view);
+  const status = waits ? "Waiting for you" : outcome === null ? "Waiting for others" : outcome.kind === "resolved" ? (grants ? "Approved" : "Resolved") : outcome.kind === "closed" && outcome.why === "withdrawn" ? "Withdrawn" : REQUEST[outcome.kind];
+  const body = [why, waits && !grants ? ELSEWHERE : ""].filter(Boolean).join("\n\n");
+  return { title: headlineOf(view, waits), status, ...(body ? { body } : {}), ...(waits && grants ? { actions: [{ id: request, title: "Review Request", kind: "reviewRequest" }] } : {}), at: raisedAt };
+}
+
+/** Whether the request `entry` tells of stands in its chat as such a card. */
+export const hasCard = (entry: Entry, about: About): boolean => asked(entry, about) !== undefined;
 
 function settled(entry: Entry, about: About): Omit<Card, "at"> {
   const { request, status, answer } = record(entry.data);
@@ -148,6 +169,7 @@ export function cardOf(entry: Entry, about: About): Card | undefined {
   const at = timeOf(entry);
   const failure = failedAnswer(entry);
   if (failure !== undefined) return hasContent(entry) ? undefined : { title: ANSWER_FAILED, body: failure, accent: "error", at };
+  if (entry.kind === ASKED) return asked(entry, about);
   if (requestOf(entry) !== undefined) return { ...settled(entry, about), at };
   if (entry.kind === "pi.things.elevation-ended") return { title: elevationEnded(entry.data), at };
   if (entry.kind === ChatEntry.kind) {

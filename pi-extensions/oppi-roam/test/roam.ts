@@ -16,6 +16,7 @@ import { Extras } from "../pairing/extras.ts";
 import type { Agents } from "../phone/agents.ts";
 import { type Display, Displays, type Kinds, type Roam as Items } from "../phone/items.ts";
 import { Fingerprint } from "../phone/links.ts";
+import type { AsServer } from "../phone/session.ts";
 import { PhoneSide } from "../phone/phones.ts";
 import { type Screens, screensSocket } from "../phone/screens.ts";
 import { type Checked, composeViews, viewsNow } from "../phone/views.ts";
@@ -163,6 +164,10 @@ export async function phonePort(server: TestServer, pick?: () => Promise<number>
 export const GLOBAL: string = PI_WORKSPACE;
 /** An app event stream's `Agents` where no plugin has any. */
 export const NO_AGENTS: Agents = { host: { root: () => Promise.reject(new Error("nobody to ask")) }, given: () => [] };
+/** Nor here, where Roam itself answers. */
+export const noAgentsAt = ({ server }: Roam): Agents => ({ host: { root: (work, ctx, options) => server.host.root(work as never, ctx, options as never) }, given: () => [] });
+/** Work as the server of `roam`, for a chat's cards. */
+export const asServerAt = ({ server }: Roam): AsServer => (work) => server.host.root((root) => work(root as Ctx), context);
 /** A chat's `LocalMachine` where a test reads no files of it. */
 export const LOCAL = { home: "/none", dataDir: "/none" };
 

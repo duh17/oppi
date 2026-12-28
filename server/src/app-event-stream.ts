@@ -100,8 +100,13 @@ export const APP_EVENT_CONNECTION_TYPES = [
   "app_events_connected",
 ] as const satisfies readonly AppEventMessage["type"][];
 
-/** Sent to one socket (the render preview's chosen device), never broadcast. */
+/**
+ * Sent to one socket (the render preview's chosen device), never broadcast. The `request_` ones only
+ * another host sends, to the app of the person they wait for.
+ */
 export const APP_EVENT_TARGETED_TYPES = [
+  "request_waiting",
+  "request_settled",
   "render_requested",
   "render_settled",
   "phone_mcp",

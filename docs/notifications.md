@@ -48,9 +48,9 @@ The app's **Inbox**, under **Alerts**, then has a switch for each kind. With you
 
 What you choose holds on all your devices, also on one you pair later or pair again.
 
-The first two read as an Oppi server's **Needs you** and **Failed** do, each at most once a minute for a session, and only what waits for you is Time Sensitive. A request that comes sooner waits for its turn. When more than three sessions fail at about the same time, one alert says how many. The third is an alert an Oppi server doesn't have; it holds the beginning of the answer.
+The first two read as an Oppi server's **Needs you** and **Failed** do, each at most once a minute for a session, and only what waits for you is Time Sensitive. A request that comes sooner waits for its turn. While Oppi is open on something else, a new request shows as a banner in the app instead, which needs no push and comes no more often. A request that no chat shows opens the Inbox. When more than three sessions fail at about the same time, one alert says how many. The third is an alert an Oppi server doesn't have; it holds the beginning of the answer.
 
-News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam says only what kind of thing waits, or that a session failed or answered.
+News of your devices has no switch of its own and comes once push is on: a device wants to pair, was paired, or can now approve requests. An alert comes about 5 seconds after it happened, unless you answered or read it by then. One from a project you made Private in Pi Roam, a banner in the app too, says only what kind of thing waits, or that a session failed or answered.
 
 An agent can also send you a notice by itself, once you turn on **Oppi Notices** in a project's Settings in Pi Roam, under **Agent tools**: [Notices from agents](../pi-extensions/oppi-roam/docs/reference.md#notices-from-agents). Live Activities need an Oppi server. The plugin's reference has [the details](../pi-extensions/oppi-roam/docs/reference.md#alerts).
 

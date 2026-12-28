@@ -50,7 +50,8 @@ extension ExtensionUIRequest {
                 questions: questions,
                 allowCustom: allowCustom ?? true,
                 timeout: timeout,
-                workspaceId: workspaceId
+                workspaceId: workspaceId,
+                isPrivate: isPrivate
             )
 
         case .inlineAskCard:
@@ -126,7 +127,8 @@ extension ExtensionUIRequest {
             workspaceId: workspaceId,
             customPlaceholder: customPlaceholder,
             responseEncoding: responseEncoding,
-            link: link
+            link: link,
+            isPrivate: isPrivate
         )
     }
 

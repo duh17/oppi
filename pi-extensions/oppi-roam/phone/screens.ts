@@ -46,7 +46,9 @@ const FIRST_MS = 1_000;
  * say, `chat`'s or the sidebar's. `live`: with other plugins'. It goes on while views change, and starts anew with ours.
  */
 function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, live: boolean, screens: Screens): Page {
-  const here = () => [...screens.views.value.values()].filter(({ places, own }) => places.has(place) && (own ? chat !== undefined : live)).sort(byOrder);
+  const here = () => [...screens.views.value.values()].filter(({ places, own }) => places.has(place) && (own && chat !== undefined ? true : live)).sort(byOrder);
+  /** One of ours in a chat says it on its page; in the sidebar all tell it alike. */
+  const bySummary = ({ own }: Checked) => own !== undefined && chat !== undefined;
   return async (ctx, tell) => {
     const over = new AbortController();
     const running = AbortSignal.any([over.signal, ...(ctx.abortSignal ? [ctx.abortSignal] : [])]);
@@ -76,7 +78,7 @@ function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, liv
     /** Starts what is new and ends what is gone or no more this person's. The item of one that is another stays until that has told. */
     const sync = async () => {
       const mine = (turn += 1);
-      const now = await viewsFor(screens.views, here().filter(({ own }) => !own), ctx);
+      const now = await viewsFor(screens.views, here().filter((view) => !bySummary(view)), ctx);
       // Changed again meanwhile.
       if (mine !== turn || running.aborted) return;
       awaited.delete("");
@@ -108,7 +110,7 @@ function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, liv
     try {
       const left = new Promise<void>((resolve) => running.addEventListener("abort", () => resolve(), { once: true }));
       const mine = here().flatMap((view) => {
-        if (!view.own) return [];
+        if (!bySummary(view)) return [];
         awaited.add(view.id);
         return [ownPage(view, "list", [], chat)(ctx, ({ summary }) => told(view, summary === undefined ? undefined : itemOf(view, summary as JsonRecord)), 0)];
       });

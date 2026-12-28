@@ -3,14 +3,13 @@
 // passes it on and can't read it.
 
 import { createPrivateKey } from "node:crypto";
-import { awaitWithContext, type Ctx, type Host, Locate, type NativeWatchable, NOT_ASKED, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, Workspace, type WorkspaceId, type Writable } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Ctx, type Host, type NativeWatchable, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, type Writable } from "@earendil-works/pi-roam/v1";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { checkPushRegistration, type IdentityMaterial, type JsonRecord, oneLine, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
 import { keep } from "../phone/follow.ts";
 import type { OpenSocket, PairedPhone, Pairings } from "../phone/phones.ts";
 import { openSessions } from "../phone/places.ts";
-import { about, devicesDue, type Due, dueNow, failuresDue, fitted, manyFailed, type Said, within, wordless, WORDLESS_NOTICE } from "./due.ts";
+import { about, APART_MS, devicesDue, type Due, dueNow, failuresDue, fitted, isPrivate, manyFailed, type Said, within, wordless, WORDLESS_NOTICE } from "./due.ts";
 import { watchFailures } from "./failures.ts";
 import { atMost, lasting, over, READ_MS } from "./lasting.ts";
 import { openInbox } from "./requests.ts";
@@ -39,7 +38,6 @@ const AT_ONCE = 8;
 /** Failures told one by one: with more at once, as when a provider is out, one alert says how many. */
 const FEW = 3;
 const CROWD_MS = 60_000;
-const APART_MS = 60_000;
 
 type JsonAnswer = Extract<HttpResponse, { kind: "json" }>;
 
@@ -540,18 +538,7 @@ export class Alerts {
   async #isPrivate(from: string | undefined, ctx: Ctx): Promise<boolean> {
     if (from === undefined) return true;
     try {
-      return await this.#needs.host.root(async (root) => {
-        const { located } = await root.get(Locate, { ...NOT_ASKED, workspace: from as WorkspaceId });
-        const at = await until(located, () => true, root);
-        if (at.kind !== "ready") return true;
-        for (const { workspace, kind } of at.path) {
-          const { info } = await root.get(Workspace, { workspace });
-          const now = await until(info, () => true, root);
-          // Only private projects/containers are redacted here; normal unshared sessions (`shared: false`) are not.
-          if (!now.present || (kind !== SessionWorkspace.name && now.private)) return true;
-        }
-        return false;
-      }, ctx);
+      return await this.#needs.host.root((root) => isPrivate(from, root), ctx);
     } catch (error) {
       if (!over(ctx)) this.#needs.log(`whether a session is private: ${error instanceof Error ? error.message : String(error)}`);
       return true;

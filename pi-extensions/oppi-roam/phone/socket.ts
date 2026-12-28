@@ -1,23 +1,26 @@
 // The app's two sockets: the app event stream (session rows as they change) and one session's focused stream (the chat).
 
-import { type Ctx, reportError, uuidv7, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
+import { type Ctx, reportError, type SelectionRow, uuidv7, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest, WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { ConversationChoice, type Returned, type WhenBusy } from "@earendil-works/pi-roam/v1/sessions";
 import { activeEntries, ChatStream, contextTokens, type Frame, isOwnQueuedItem, Projector, type View } from "./chat.ts";
 import type { LocalMachine } from "./browse.ts";
+import { requestOf } from "./cards.ts";
 import { chatFolders, messageParts, slashCommands } from "./composer.ts";
 import { type AiSharing, AiSharingRequiredError, type JsonRecord, parseConversationStreamAttach, readPromptContext, sharingRefusal } from "../core/oppi.js";
 import { type Agents, followAgents } from "./agents.ts";
 import { ArchivedChat } from "../archived/chat.ts";
 import { orArchived } from "../archived/rights.ts";
-import { answerCard, askedNow, type Cards, followCards, Settled, settledLately } from "../inbox/asks.ts";
+import { answerCard, askedNow, type Cards, followCards, sentAs, Settled, settledLately } from "../inbox/asks.ts";
 import { knownTo } from "../inbox/known.ts";
 import { markSent, sentBefore } from "./consent.ts";
 import { composition, type ContextParts, dropLedger, keepLedger, SessionContext, spent } from "./context.ts";
 import { type ExtractedFileMention, type Folder, splitFileMentions } from "./entries.ts";
 import { type AttachmentRef, consumeUploads, mentionsOf, restageUpload } from "./files.ts";
 import { historyPage, PAGE_MAX, READ } from "./history.ts";
-import { openInbox, sessionsAsking } from "../inbox/requests.ts";
+import { APART_MS, noticeOf, noticesNow } from "../inbox/due.ts";
+import { READ_MS } from "../inbox/lasting.ts";
+import { inboxOpen, openInbox, sessionsAsking } from "../inbox/requests.ts";
 import { answers } from "./phones.ts";
 import { opened, tellOpened } from "./opened.ts";
 import { tellPins } from "./pins.ts";
@@ -29,7 +32,7 @@ import { ownAgents, type OwnAgents } from "./senders.ts";
 import { askedThings, type ChatThings, thingMentions } from "./things.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { checkLimit, inTime, requireAllowed, requireAnswerAllowed, sharingOf } from "./sharing.ts";
-import { allowed, answeringModels, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename } from "./session.ts";
+import { allowed, answeringModels, apart, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename, type Root } from "./session.ts";
 import { jsonOf } from "./text.ts";
 import { writtenOnPhone } from "./writing.ts";
 
@@ -126,6 +129,26 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
   let places = placesOf(tree.value.rows);
   /** The questions the app was told of: what a chat it never opened asks shows in its lists by these. */
   let asked = new Map<string, string>();
+  /** What else waits: the app says so once, as it comes. What waited before is in the Inbox, or was pushed. */
+  let noticed: ReadonlySet<string> | undefined;
+  /** What was settled lately, which a banner from before may still tell of. */
+  let ended: readonly string[] = [];
+  /** By chat or place, when the app was last told: at most once a minute, as pushes are. The number and the Inbox say the rest. */
+  const toldAt = new Map<string, number>();
+  const tellNotices = async () => {
+    const now = await noticesNow(inbox, ctx);
+    const open = new Set<string>(now.map(({ view }) => view.request));
+    const before = noticed;
+    noticed = open;
+    for (const id of before ?? ended) if (!open.has(id)) send({ type: "request_settled", id, emittedAt: Date.now() });
+    if (before === undefined || inboxOpen.now((ctx.principal as { readonly signIn?: string } | undefined)?.signIn)) return;
+    for (const notice of now) {
+      const from = notice.chat ?? notice.view.workspace;
+      if (before.has(notice.view.request) || performance.now() < (toldAt.get(from) ?? Number.NEGATIVE_INFINITY) + APART_MS) continue;
+      toldAt.set(from, performance.now());
+      send({ type: "request_waiting", ...(await noticeOf(notice, agents.host, ctx)), emittedAt: Date.now() });
+    }
+  };
   const phone = knownTo(ctx);
   let [due, told] = [false, false];
   const compareAsked = async () => {
@@ -136,12 +159,13 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     const at = (sessionId: string) => ({ emittedAt: Date.now(), sessionId, workspaceId: known.get(sessionId)?.parent });
     for (const [id, session] of asked) if (!open.has(id)) send({ type: "extension_ui_settled", id, ...at(session) });
     const fresh = now.filter(({ card }) => !asked.has(String(card.id)));
-    for (const { session, card } of fresh) send({ type: "extension_ui_request", ...card, ...at(session) });
+    for (const { session, card } of fresh) for (const each of await sentAs(session, [card], (work) => agents.host.root((root) => work(root as Ctx), ctx))) send({ type: "extension_ui_request", ...each, ...at(session) });
     const first = !told;
     told = true;
     asked = open;
     // The app has them once it answers what comes after them: a phone that is asleep has a stream open for minutes.
     if ((first || fresh.length > 0) && (await answers(socket))) phone.learn(open.keys());
+    await tellNotices();
   };
   /** Those that come while one waits are in it. */
   const tellAsked = async () => {
@@ -149,12 +173,15 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     due = true;
     await phone.next(compareAsked);
   };
+  /** `rows` with why each failed one did (`explained`), as they are where a session doesn't say in time. */
+  const withWhy = async (rows: readonly SelectionRow[]): Promise<readonly SelectionRow[]> =>
+    rows.some(({ attention }) => attention === "failed") ? apart(agents.host, (own) => explained(rows, own), ctx, AbortSignal.timeout(READ_MS)).catch(() => rows) : rows;
   const summarized = (row: Parameters<typeof sessionView>[0]) => ({ type: "session_summary", sessionId: row.row, workspaceId: row.parent, emittedAt: Date.now(), summary: sessionView(row, places, needing, ctx) });
   const askAgents = followAgents(socket, agents, {
     listed: () => [...known.keys()],
     tell: async (ids) => {
       const older = ids.filter((id) => !known.has(id));
-      for (const row of await explained(ids.flatMap((id) => known.get(id) ?? []), ctx)) if (known.has(row.row)) send(summarized(row));
+      for (const row of await withWhy(ids.flatMap((id) => known.get(id) ?? []))) if (known.has(row.row)) send(summarized(row));
       if (older.length === 0) return;
       const read = await sessionReader(ctx);
       for (const id of older) {
@@ -169,7 +196,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     const now = new Map(call.value.rows.map((row) => [row.row as string, row]));
     const emittedAt = Date.now();
     const changed = [...now.values()].filter((row) => known.get(row.row) !== row);
-    for (const row of await explained(changed, ctx)) {
+    for (const row of await withWhy(changed)) {
       const type = known.has(row.row) ? "session_summary" : "session_created";
       send({ type, sessionId: row.row, workspaceId: row.parent, emittedAt, summary: sessionView(row, places, needing, ctx) });
     }
@@ -189,7 +216,7 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
     const before = needing;
     // Refused only while the socket closes.
     needing = await sessionsAsking(inbox, ctx).catch(() => before);
-    for (const row of await explained([...known.values()].filter((row) => before.has(row.row) !== needing.has(row.row)), ctx))
+    for (const row of await withWhy([...known.values()].filter((row) => before.has(row.row) !== needing.has(row.row))))
       send(summarized(row));
     void tellAsked().catch(() => {});
   });
@@ -204,7 +231,9 @@ export async function appEvents(socket: WebSocketHandle, _request: HttpRequest, 
   // Before the app reads its pins, which it does once it is connected.
   await tellPins(socket, send, ctx);
   // Before the open ones: a phone that was away keeps what it was told of until it is told of its end.
-  asked = new Map((await settledLately(inbox, ctx)).map(({ id, session }) => [id, session]));
+  const lately = await settledLately(inbox, ctx);
+  asked = new Map(lately.flatMap(({ id, session }) => (session === undefined ? [] : [[id, session] as const])));
+  ended = lately.flatMap(({ id, session }) => (session === undefined ? [id] : []));
   if (socket.readyState !== socket.OPEN) return stop();
   send({ type: "app_events_connected", serverTime: Date.now(), snapshotRequired: true });
   askAgents([...known.keys()]);
@@ -295,7 +324,7 @@ export async function sessionSocket(
     (stop) => (socket.readyState === socket.OPEN ? void socket.once("close", stop) : stop()),
     (error: unknown) => void (socket.readyState === socket.OPEN && reportError("oppi.mobile: following a chat's comments", error, ctx)),
   );
-  const cards = await followCards(sessionId, send, ctx);
+  const cards = await followCards(sessionId, send, ctx, asServer, () => void chat.requestsChanged());
   chat.cards = cards;
   if (socket.readyState === socket.OPEN) socket.once("close", () => cards.stop());
   else cards.stop();
@@ -314,6 +343,7 @@ export class Chat {
   #models: Model[];
   readonly #projector: Projector;
   readonly #things: ChatThings | undefined;
+  readonly #host: Root | undefined;
   readonly #stream: ChatStream;
   readonly #paths: SaidPaths;
   readonly #settled: Settled;
@@ -378,6 +408,7 @@ export class Chat {
       apps,
     );
     this.#things = plugins?.things;
+    this.#host = plugins?.host;
     this.#paths = SaidPaths.of(ctx, open.id, local);
     this.#paths.begin(activeEntries(view).entries.map((entry) => this.#projector.entry(entry)));
     this.#stream = new ChatStream(Number(open.conversation), view, this.#projector, send, (error) => {
@@ -465,6 +496,17 @@ export class Chat {
     }
   }
 
+  /** Draws the cards of the requests that stand otherwise now. */
+  async requestsChanged(): Promise<void> {
+    try {
+      const changed = await this.#settled.renew();
+      if (changed.size === 0 || this.#closed) return;
+      for (const entry of this.#view.entries) if (changed.has(requestOf(entry) ?? "")) this.#stream.again(entry);
+    } catch (error) {
+      if (!this.#closed) reportError("oppi.mobile: a chat's requests", error, this.#ctx);
+    }
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     this.#stopModels.abort();
@@ -493,7 +535,11 @@ export class Chat {
     if (this.#view !== view) return;
     keepLedger(this.#ctx, this.#open.id, view);
     this.#stream.advance(view);
-    if (fresh) void this.touched();
+    if (fresh) {
+      void this.touched();
+      // One may have ended while it was read.
+      void this.requestsChanged();
+    }
     const running = view.docs["pi.live"]?.run !== undefined;
     if (running === this.#running && context === this.#context && model === this.#model) return;
     this.#running = running;
@@ -532,7 +578,8 @@ export class Chat {
 
   /** The session's record as the app shows it, with what only its conversation knows. */
   async session(): Promise<JsonRecord> {
-    const row = await sessionNow(this.#ctx, this.#open.id);
+    const read = (ctx: Ctx) => sessionNow(ctx, this.#open.id);
+    const row = await (this.#host ? apart(this.#host, read, this.#ctx) : read(this.#ctx));
     const agent = this.#projector.docs(this.#view).get("pi.agent");
     const model = agent?.model as { provider: string; modelId: string } | undefined;
     const id = model && `${model.provider}/${model.modelId}`;

@@ -16,6 +16,8 @@ export type AskedAs = {
   readonly mainSymbol?: string;
   /** The question in its parts (`parts.ts`), for a page that draws them; unchecked. */
   readonly parts?: unknown;
+  /** The session it is asked for, by its id: the question then stands in that chat too, for who may open it. */
+  readonly chat?: string;
 };
 /** A new session an answer would start, and the model it would send to. */
 export type Start = { readonly place: string; readonly model: Pick<ModelChoice, "provider" | "model"> };
@@ -74,13 +76,14 @@ export function composeAskers(table: RegistryTable<Asker>, { report }: ComposeCo
       }
       // No promise either: what is told later says nothing now.
       if (said !== true && !isPlain(said)) continue;
-      const { state, main, mainSymbol, parts } = said as Partial<Record<keyof AskedAs, unknown>>;
+      const { state, main, mainSymbol, parts, chat } = said as Partial<Record<keyof AskedAs, unknown>>;
       return {
         title,
         symbol,
         ...(STATES.includes(state) ? { state: state as AskedState } : {}),
         ...(isText(main) ? { main, ...(isSymbol(mainSymbol) ? { mainSymbol } : {}) } : {}),
         ...(parts === undefined ? {} : { parts }),
+        ...(isText(chat) ? { chat } : {}),
       };
     }
     return undefined;

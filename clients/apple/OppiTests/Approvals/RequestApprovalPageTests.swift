@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import Oppi
@@ -407,6 +408,48 @@ struct RequestApprovalPageTests {
         try screen.sendValue(try PluginScreenCardsTests.page("cardApproval"))
         screen.page.sendHeldAnswers()
         #expect(await screen.shows { screen.actedRows == ["hay.words"] && screen.acts.last?["action"] as? String == "decline" })
+    }
+
+    /// A chat has no Undo for it, so it asks first.
+    @Test func aDeclineFromTheChatAsksFirst() async throws {
+        let sent = OSAllocatedUnfairLock(initialState: [String]())
+        let scope = TestURLProtocol.routeScope { request in
+            let body = String(decoding: request.sentBody, as: UTF8.self)
+            if request.httpMethod == "POST" { sent.withLock { $0.append(body) } }
+            guard request.url?.path == "/requests/\(ApprovalServer.request)/approval" else { return try mockJSONResponse(json: "{}", for: request) }
+            return try mockJSONResponse(json: #"{\#(ApprovalServer.card(.init())),"approvalKey":null}"#, for: request)
+        }
+        defer { scope.end() }
+        let root = try await makeTestAppRoot(readyServerId: ApprovalServer.server, apiClient: makeTestURLProtocolClient())
+        let connection = try #require(root.windowConnection)
+        connection.sessionStore.upsert(makeTestSession(id: "s1", workspaceId: "w1"))
+        let chat = ChatViewController(sessionId: "s1", connection: connection, navigation: root.navigation, historyPort: FakeChatSessionHistory())
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = root
+        let stack = UINavigationController(rootViewController: chat)
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        let declines = { sent.withLock { $0.filter { $0.contains(ApprovalServer.request) } } }
+        for confirms in [false, true] {
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) { stack.topViewController === chat && stack.transitionCoordinator == nil })
+            chat.runCardAction(itemID: "1", action: .init(id: ApprovalServer.request, title: "Review Request", kind: TraceEventPresentation.Action.reviewRequest), from: chat.view)
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) { stack.topViewController is RequestApprovalViewController })
+            let page = try #require(stack.topViewController as? RequestApprovalViewController)
+            let decline = { page.view.descendants(of: UIButton.self).first { $0.accessibilityIdentifier == "requestApproval.decline" } }
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                page.updatePropertiesIfNeeded()
+                window.layoutIfNeeded()
+                return decline() != nil
+            })
+            decline()?.sendActions(for: .primaryActionTriggered)
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) { Router.topPresenter(from: chat) is UIAlertController })
+            #expect(declines().isEmpty)
+            let alert = try #require(Router.topPresenter(from: chat) as? UIAlertController)
+            #expect(alert.title == "Decline this request?")
+            if confirms { try await tapAlertAction("requestApproval.decline.confirm", on: alert) } else { alert.dismiss(animated: false) }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { declines().count == 1 })
     }
 
     @Test func aDeclineOfACardThatWentSaysSo() async throws {

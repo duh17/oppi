@@ -2,17 +2,19 @@
 // of an Oppi server (`server/src/session-push-notifier.ts`). Read from Roam as that person, whole each time: nothing is
 // missed for not having listened, after a restart either, and what they answered or read meanwhile is no longer in it.
 
-import { type Ctx, type Host, type PiRoamPrincipal, type SelectionRow } from "@earendil-works/pi-roam/v1";
-import { ReadAt, type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
-import { askOf, titleOf } from "../ask/phone.ts";
-import { type DevicePush, fitPushBody, oneLine, type PushNotification, type SessionPush } from "../core/oppi.js";
+import { type Ctx, type Host, Locate, NOT_ASKED, type PiRoamPrincipal, type RequestView, type SelectionRow, until, withAbortSignal, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ReadAt, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { titleOf } from "../ask/phone.ts";
+import { type DevicePush, fitPushBody, type JsonRecord, oneLine, type PushNotification, type SessionPush } from "../core/oppi.js";
 import { refused } from "../phone/follow.ts";
 import { timeOf } from "../phone/new-devices.ts";
 import type { Pairings } from "../phone/phones.ts";
-import { sessionAt } from "../phone/session.ts";
+import { INBOX_LINK } from "../phone/link-to.ts";
+import { agentOf, apart, type Root, sessionAt } from "../phone/session.ts";
 import { SessionFailed } from "./failed-request.ts";
 import { headlineOf } from "./grants.ts";
-import { askedIn, hidesSession, type Inbox, questionOf, sourceOf, waitingNow } from "./requests.ts";
+import { READ_MS } from "./lasting.ts";
+import { askedIn, chatOfRequest, foundOf, hidesSession, type Inbox, questionOf, sourceOf, waitingNow, waitsFor } from "./requests.ts";
 import type { Switch, Wanted } from "./store.ts";
 import { lookAt, whoseIs } from "./whose.ts";
 
@@ -65,9 +67,9 @@ const WAITS = {
 const FAILED = { title: "Session Failed", body: "Stopped with an error." } as const;
 
 /** `words` without a word of its session's: only what kind of thing waits, or that a session failed or answered. */
-export function wordless({ event, kind = "question", sessionId, workspaceId }: SessionPush): SessionPush {
+export function wordless({ event, kind = "question", sessionId, workspaceId, link }: SessionPush): SessionPush {
   const { title, body } = event === "blocked" ? WAITS[kind] : event === "error" ? FAILED : { title: "Answered", body: "A session has answered." };
-  return { event, ...(event === "blocked" ? { kind } : {}), sessionId, ...(workspaceId ? { workspaceId } : {}), title, body };
+  return { event, ...(event === "blocked" ? { kind } : {}), sessionId, ...(workspaceId ? { workspaceId } : {}), ...(link ? { link } : {}), title, body };
 }
 
 /** An agent's notice in a private project, without a word of it. */
@@ -109,6 +111,8 @@ export async function about(id: string, ctx: Ctx) {
   }
 }
 
+/** Between two requests of one chat or place that a phone tells of, as on an Oppi server. */
+export const APART_MS = 60_000;
 /** How long a session that fails again and again is one piece of news. */
 const SPELL_MS = 10 * 60_000;
 
@@ -130,8 +134,61 @@ export function devicesDue({ waiting, paired, approving }: Pairings, now = Date.
   ];
 }
 
-/** Roam's request for a sign-in at an MCP server, which it exports to nobody. */
-const MCP_SIGN_IN = "pi.mcp.sign-in";
+/** Whether session or project `from` lies in a place Pi Roam has as Private, Global too, or isn't there to tell. As the server: a person isn't told of every place above. */
+export async function isPrivate(from: string, root: Ctx): Promise<boolean> {
+  const limited = withAbortSignal(AbortSignal.timeout(READ_MS), root);
+  const { located } = await root.get(Locate, { ...NOT_ASKED, workspace: from as WorkspaceId });
+  const at = await until(located, () => true, limited);
+  if (at.kind !== "ready") return true;
+  for (const { workspace, kind } of at.path) {
+    const { info } = await root.get(Workspace, { workspace });
+    const now = await until(info, () => true, limited);
+    // Only private projects and containers count, not sessions nobody else was let into (`shared: false`).
+    if (!now.present || (kind !== SessionWorkspace.name && now.private)) return true;
+  }
+  return false;
+}
+
+/** Not what they asked themselves, nor a failed session, which has the alert of its own. */
+const isNews = (view: RequestView) => !view.canWithdraw && view.type !== SessionFailed.name;
+/** What `view` asks in a line; undefined for one that names nothing a person would know. */
+function lineOf(view: RequestView): string | undefined {
+  const kind = waitsFor(view);
+  // Only a session's agent writes Markdown. A sign-in names its server by an id.
+  const line = kind === "auth" ? undefined : firstLine(kind === "question" ? (questionOf(view)?.question ?? view.description) : headlineOf(view));
+  return line && clip(kind === "question" && askedIn(view) ? titleOf(line).title : line);
+}
+/** The chat that shows `view`: a question's stands over all of its session's, any other request where it was asked. */
+function shownIn(view: RequestView, host: Root, ctx: Ctx): Promise<string | undefined> {
+  if (waitsFor(view) === "question") return chatOfRequest(view, ctx);
+  const { session, key } = view.conversation ?? {};
+  if (session === undefined) return Promise.resolve(undefined);
+  const read = async (own: Ctx) => ((await agentOf(own, session)).main === key ? session : `${session}.${key}`);
+  // Where nobody can tell, or not in time, no open chat counts as showing it: it is told of.
+  const found = foundOf(view, ctx);
+  return (found.shown ??= apart(host, read, ctx, AbortSignal.timeout(READ_MS)).catch(() => (found.shown = undefined)));
+}
+/** A request the app says while it is in front, and the chat it belongs to, if to any. */
+export type Notice = { readonly view: RequestView; readonly chat: string | undefined };
+/** What waits for `ctx`'s person that the app shows as no question of a chat's (`askedNow`), the oldest first. */
+export async function noticesNow(inbox: Inbox, ctx: Ctx): Promise<Notice[]> {
+  const news = (await waitingNow(inbox, ctx)).filter(isNews).reverse();
+  const all = await Promise.all(news.map(async (view) => ({ view, chat: await chatOfRequest(view, ctx) })));
+  return all.filter(({ view, chat }) => chat === undefined || waitsFor(view) !== "question");
+}
+/** `notice` as the app is told of it: a push would come too late there, or not at all. */
+export async function noticeOf({ view, chat }: Notice, host: Root, ctx: Ctx): Promise<JsonRecord> {
+  const [{ home }, hidden, shown] = await Promise.all([
+    apart(host, (own) => sourceOf(view, own), ctx),
+    hidesSession(view) || host.root((root) => isPrivate(chat ?? view.workspace, root as Ctx), ctx).catch(() => true),
+    shownIn(view, host, ctx),
+  ]);
+  // Private in Pi Roam: only what kind of thing waits, as in a push.
+  const line = hidden ? undefined : lineOf(view);
+  // A subagent's chat: the phone's lock on its session holds it too.
+  const above = chat !== undefined && shown !== undefined && shown !== chat ? { parentSessionIds: [chat] } : {};
+  return { id: view.request, kind: waitsFor(view), sessionId: shown ?? chat ?? view.workspace, ...above, ...(home.workspace ? { workspaceId: home.workspace } : {}), ...(line ? { title: line } : {}), ...(chat === undefined ? { link: INBOX_LINK } : {}) };
+}
 
 type Sources = {
   readonly person: string;
@@ -168,42 +225,43 @@ export function failuresDue({ person, wants, sessions, host, failedAt }: Sources
 export async function dueNow({ person, wants, inbox, sessions, host }: Sources & { readonly inbox: Inbox }, ctx: Ctx): Promise<Due[]> {
   const due: Due[] = [];
   const asking = new Set<string>();
-  if (wants.requests)
+  if (wants.requests) {
+    const { since } = wants.requests;
     // A device that wants to pair has its own alert, to every phone (`devicesDue`).
-    for (const view of await waitingNow(inbox, ctx)) {
-      const session = askedIn(view);
+    const waiting = await waitingNow(inbox, ctx);
+    const isDue = (view: RequestView) => view.raisedAt > since && isNews(view);
+    // Side by side: agents that don't come hold it up once.
+    await Promise.all(waiting.filter(isDue).map((view) => shownIn(view, host, ctx)));
+    for (const view of waiting) {
+      const session = await chatOfRequest(view, ctx);
       if (session) asking.add(session);
-      const asked = questionOf(view) ?? (askOf(view) && { question: view.description });
-      // Not what they asked themselves, nor a failed session, which has the alert below.
-      if (view.raisedAt <= wants.requests.since || view.canWithdraw || view.type === SessionFailed.name) continue;
+      if (!isDue(view)) continue;
       due.push({
         key: `request:${view.request}`,
         at: view.raisedAt,
         from: hidesSession(view) ? undefined : (session ?? view.workspace),
-        // The chat shows questions only (`asks.ts`).
-        chat: asked ? session : undefined,
+        chat: await shownIn(view, host, ctx),
         request: true,
         ...(session ? { session } : {}),
         words: async (ctx) => {
           const source = await sourceOf(view, ctx);
           const place = source.session ? await about(source.session, ctx) : undefined;
-          const kind: keyof typeof WAITS = asked ? "question" : view.type === MCP_SIGN_IN ? "auth" : "permission";
+          const kind = waitsFor(view);
           const { title, body } = WAITS[kind];
-          // Only a session's agent writes Markdown. A sign-in names its server by an id.
-          const line = kind === "auth" ? undefined : firstLine(asked ? asked.question : headlineOf(view));
           const push = {
             event: "blocked" as const,
             kind,
             title,
-            // The app needs a session to open. A place's id opens none, and the app says so. Without the project the phone
-            // takes it for a locked one's while it has any.
-            ...(place ?? { sessionId: view.workspace, ...(source.home.workspace ? { workspaceId: source.home.workspace } : {}), subtitle: nameOf(`${source.who} · ${source.place}`) }),
-            body: (line && clip(asked && session ? titleOf(line).title : line)) || body,
+            // A place's id opens no chat: `link` says what a tap opens then. Without the project the phone takes it for a
+            // locked one's while it has any.
+            ...(place ?? { sessionId: view.workspace, ...(source.home.workspace ? { workspaceId: source.home.workspace } : {}), link: INBOX_LINK, subtitle: nameOf(`${source.who} · ${source.place}`) }),
+            body: lineOf(view) || body,
           };
           return { push };
         },
       });
     }
+  }
   if (wants.answers) {
     const { since } = wants.answers;
     for (const { row, summary, marks } of sessions) {

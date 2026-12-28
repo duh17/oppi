@@ -34,6 +34,12 @@ const MARKS = /[\\`*_[\]<>&~$|@]|:(?=[/:])|(?<=\bwww)\.|(?<=^[^\S\n]*)[#+=-]|(?<
  */
 export const plain = (text: string): string => text.replace(/\[(?=\[)/g, "[ ").replace(MARKS, (mark) => `&#${mark.charCodeAt(0)};`);
 
+/** Text of several lines where Markdown is read, each line and its indent as they are. */
+export const asWritten = (text: string): string =>
+  plain(text)
+    .replace(/^[ \t]+/gm, (indent) => "\u00a0".repeat(indent.length))
+    .replace(/(?<=\S)\n(?=\S)/g, "  \n");
+
 const SIMPLE_TAG = /^<(?:\/?(?:b|strong|i|em|s|del|strike|u|sub|sup|kbd|mark)|br\s*\/?)>$/i;
 const DRAWN_FENCES = new Set(["vega-lite", "vega", "geojson", "topojson"]);
 

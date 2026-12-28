@@ -35,7 +35,7 @@ export const NEVER = "No, and nothing more from this session";
 export const AGAIN = "Run again";
 export const LEAVE = "Leave it";
 
-type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number; readonly about?: Pick<Ours, "about" | "run">; readonly parts?: Parts | null };
+type Asked = { readonly key: string; readonly workspace: WorkspaceId; readonly to: readonly PersonId[]; readonly text: string; readonly why: string; readonly choices: string[]; readonly lasts?: number; readonly about?: Pick<Ours, "about" | "run">; readonly parts?: Parts | null; readonly chat?: string };
 /** How a question ended; "nobody": there was nobody to ask, "gone": its place went. */
 type End = RequestOutcome | "nobody" | "gone";
 
@@ -46,7 +46,7 @@ type End = RequestOutcome | "nobody" | "gone";
 type AskerOf = {
   readonly title: string;
   readonly symbol: string;
-  readonly asked: (request: string) => { readonly state?: "failed"; readonly main?: string; readonly mainSymbol?: string; readonly parts?: Parts } | boolean;
+  readonly asked: (request: string) => { readonly state?: "failed"; readonly main?: string; readonly mainSymbol?: string; readonly parts?: Parts; readonly chat?: string } | boolean;
   readonly starts: (request: string, answer: string, ctx: Ctx) => Promise<{ readonly place: string; readonly model: { readonly provider: string; readonly model: string } } | undefined>;
 };
 const PhoneAskers = plugin("oppi.mobile").registry<AskerOf, unknown>("askers", { version: 1 });
@@ -72,12 +72,12 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
     const nameOf = async (person: PersonId, ctx: Ctx) => (await people.named({ person }, ctx))?.name ?? "Somebody";
 
     /** The requests we raised, as the store has them: `asked` answers from here. */
-    const ours = new Map<string, Ours & { readonly parts?: Parts }>();
-    const raise = async ({ key, workspace, to, text, why, choices, lasts, about = { about: "other", run: "" }, parts }: Asked, ctx: Ctx) => {
+    const ours = new Map<string, Ours & { readonly parts?: Parts; readonly chat?: string }>();
+    const raise = async ({ key, workspace, to, text, why, choices, lasts, about = { about: "other", run: "" }, parts, chat }: Asked, ctx: Ctx) => {
       const raised = await raiseAsServer(things, Question, { workspace, input: { question: text, choices }, why, by: BY, key, to: [...to], ...(lasts ? { lasts } : {}) }, ctx);
       const one = { request: raised.request, ...about };
       // At once: a phone that has its Inbox open reads the new request now.
-      ours.set(one.request, { ...one, ...(parts ? { parts } : {}) });
+      ours.set(one.request, { ...one, ...(parts ? { parts } : {}), ...(chat ? { chat } : {}) });
       await store.raised(one, ctx);
       return raised;
     };
@@ -210,12 +210,12 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
       }
     };
     const askPerson = async (asked: KeptProposal, ctx: Ctx) => {
-      const { proposal, place, schedule, fresh, proposed, text, round } = asked;
+      const { proposal, session, place, schedule, fresh, proposed, text, round } = asked;
       const yes = YES[fresh ? "fresh" : "change"];
       const once = proposed.trigger?.type === "at" ? proposed.trigger.at - clock.value() : WEEK_MS;
       const end = await ask({
         key: `${proposal}:${round}`, workspace: place, to: await decidersOf(roam, place, fresh ? undefined : (schedule as ThingId), ctx), text, parts: await store.partsOf({ proposal }, ctx), why: "From Schedules",
-        choices: [yes, NO, NEVER], lasts: Math.max(1, Math.min(WEEK_MS, once)),
+        choices: [yes, NO, NEVER], chat: session, lasts: Math.max(1, Math.min(WEEK_MS, once)),
       }, ctx);
       const no = (words: string, answer: "no" | "never" | "undone" = "no") => store.settle({ proposal, answer, words }, ctx);
       if (end === "nobody") return no("Nobody there may decide about schedules.", "undone");
@@ -313,9 +313,9 @@ export function serveAsker(host: FacetHost<PiRoamPrincipal>): void {
       title: "Schedules",
       symbol: "calendar",
       asked: (request) => {
-        const { about, parts } = ours.get(request) ?? {};
+        const { about, parts, chat } = ours.get(request) ?? {};
         // One that was skipped didn't fail. A yes to a proposal is consent: no choice of it leads.
-        return about === "failed" || about === "skipped" ? { ...(about === "failed" ? { state: about } : {}), main: AGAIN, mainSymbol: "arrow.clockwise" } : parts ? { parts } : about !== undefined;
+        return about === "failed" || about === "skipped" ? { ...(about === "failed" ? { state: about } : {}), main: AGAIN, mainSymbol: "arrow.clockwise" } : parts || chat ? { ...(parts ? { parts } : {}), ...(chat ? { chat } : {}) } : about !== undefined;
       },
       starts: async (request, answer, ctx) => {
         const about = ours.get(request);

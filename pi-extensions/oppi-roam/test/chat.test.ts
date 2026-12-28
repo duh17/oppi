@@ -215,6 +215,27 @@ describe("a phone's chat", () => {
     chat.detach();
   });
 
+  it("draws anew for an app that comes back only the requests among the last it holds", () => {
+    const asked = (id: number): Entry => ({ id, kind: "pi.things.request", data: { request: `r${id}` } });
+    const { chat, frames } = stream({ entries: Array.from({ length: 200 }, (_, at) => (at % 10 === 0 ? asked(at + 1) : answered(at + 1, "Step"))), docs: {} });
+    chat.attach({ afterEntryId: 200 } as never);
+    chat.detach();
+    assert.deepEqual((frames[0]?.entries as { id: number }[]).map(({ id }) => id), [151, 161, 171, 181, 191]);
+  });
+
+  it("says what came of a request whose card is too far back to be drawn anew", () => {
+    const ended = (id: number, request: string): Entry => ({ id, kind: "pi.things.request-status", data: { request, status: "declined" } });
+    const asked = (id: number, request: string): Entry => ({ id, kind: "pi.things.request", data: { request } });
+    const view: View = { entries: [asked(1, "old"), ...Array.from({ length: 68 }, (_, at) => answered(at + 2, "Step")), asked(70, "late"), ended(71, "old"), ended(72, "late")], docs: {} };
+    const frames: Frame[] = [];
+    const about = () => ({ description: "Make an agent Admin", input: {}, outcome: { kind: "declined" }, raisedAt: 1 }) as never;
+    const chat = new ChatStream(1, view, new Projector("s1", String, about), (frame) => frames.push(frame));
+    chat.attach({ afterEntryId: 70 } as never);
+    chat.detach();
+    const shown = frames[0]?.entries as { id: number; hidden?: boolean; card?: { status?: string } }[];
+    assert.deepEqual(shown.map(({ id, hidden, card }) => [id, hidden, card?.status]), [[70, undefined, "Declined"], [71, undefined, "Declined"], [72, true, undefined]]);
+  });
+
   const failedWith = (id: number, content: object[], errorMessage?: string): Entry => ({
     id,
     kind: "pi.assistant",

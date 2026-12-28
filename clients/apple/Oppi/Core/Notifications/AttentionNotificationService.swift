@@ -220,24 +220,47 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             identifier: AttentionNotificationPolicy.askRequestIdentifier(sessionId: ask.sessionId),
             isStillPending: isStillPending
         ) { [self] in
-            let payload = AttentionNotificationPolicy.askPayload(
+            Self.content(AttentionNotificationPolicy.askPayload(
                 for: ask,
                 serverId: serverId,
                 revealsQuestionText: !(_appLockEnabledForTesting ?? AppLockService.shared.isEnabled)
                     && !hidesQuestionText()
-            )
-            let content = UNMutableNotificationContent()
-            content.title = payload.title
-            content.subtitle = payload.subtitle
-            content.body = payload.body
-            content.categoryIdentifier = payload.categoryIdentifier
-            content.userInfo = payload.userInfo
-            content.threadIdentifier = payload.threadIdentifier
-            content.targetContentIdentifier = payload.targetContentIdentifier
-            content.sound = .default
-            content.interruptionLevel = .timeSensitive
-            return content
+            ))
         }
+    }
+
+    /// The same for a request that no chat shows as a question, unless its chat is in front.
+    /// Settled, it is taken back (`cancelRequestNotification`).
+    func notifyRequestIfNeeded(
+        _ request: RequestWaiting,
+        serverId: String?,
+        activeSessionId: String?,
+        hidesText: @escaping @MainActor () -> Bool
+    ) {
+        let appState = _applicationStateForTesting ?? UIApplication.shared.applicationState
+        guard Self.shouldNotify(
+            isAppActive: appState == .active, requestSessionId: request.sessionId, activeSessionId: activeSessionId
+        ) else { return }
+        schedule(identifier: AttentionNotificationPolicy.requestIdentifier(id: request.id)) { [self] in
+            Self.content(AttentionNotificationPolicy.requestPayload(
+                for: request, serverId: serverId,
+                revealsText: !(_appLockEnabledForTesting ?? AppLockService.shared.isEnabled) && !hidesText()
+            ))
+        }
+    }
+
+    private static func content(_ payload: AttentionNotificationPayload) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.subtitle = payload.subtitle
+        content.body = payload.body
+        content.categoryIdentifier = payload.categoryIdentifier
+        content.userInfo = payload.userInfo
+        content.threadIdentifier = payload.threadIdentifier
+        content.targetContentIdentifier = payload.targetContentIdentifier
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        return content
     }
 
     nonisolated static func shouldNotify(
@@ -343,7 +366,14 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
 
     /// Cancel ask notification when the ask is answered or superseded.
     func cancelAskNotification(sessionId: String) {
-        let identifier = AttentionNotificationPolicy.askRequestIdentifier(sessionId: sessionId)
+        cancel(AttentionNotificationPolicy.askRequestIdentifier(sessionId: sessionId))
+    }
+
+    func cancelRequestNotification(id: String) {
+        cancel(AttentionNotificationPolicy.requestIdentifier(id: id))
+    }
+
+    private func cancel(_ identifier: String) {
         activeScheduleTokens.removeValue(forKey: identifier)
         UNUserNotificationCenter.current()
             .removePendingNotificationRequests(withIdentifiers: [identifier])
@@ -391,7 +421,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     /// Local banners carry the same app icon badge as pushes: the sessions waiting on the user.
     private func schedule(
         identifier: String,
-        isStillPending: @escaping @MainActor () -> Bool,
+        isStillPending: @escaping @MainActor () -> Bool = { true },
         content: @escaping @MainActor () -> UNMutableNotificationContent
     ) {
         guard !_skipSchedulingForTesting else {
@@ -586,6 +616,12 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             userInfo: userInfo as [AnyHashable: Any]
         ) else {
             return nil
+        }
+        // What no chat shows names the page it stands on, on the server that alerts.
+        if let url = userInfo["link"].flatMap(URL.init(string:)), case .success(var link)? = PaneLinkCodec.decode(url),
+           case .panel = link.route, let serverId = nonEmptyValue(userInfo["serverId"]) {
+            link.server = serverId
+            return AppOpenRequest(link: link, origin: .external, sourceServerID: serverId)
         }
         return .session(SessionOpen(
             serverId: nonEmptyValue(userInfo["serverId"]),

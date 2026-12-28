@@ -18,7 +18,7 @@ import {
   renderToolCall,
   toolCallsOf,
 } from "../core/oppi.js";
-import { type About, failedAnswer, saidByPlugin } from "./cards.ts";
+import { type About, ASKED, cardOf, failedAnswer, requestOf, saidByPlugin } from "./cards.ts";
 import { type Folder, saidFrom, shownEntry } from "./entries.ts";
 import { restageUpload } from "./files.ts";
 import { failureWords } from "./places.ts";
@@ -187,6 +187,11 @@ export class Projector {
       if ((view.origin as { source?: string } | undefined)?.source !== undefined) this.#signed.set(entry.id, entry);
     }
     return previewBytes === undefined ? view : previewToolOutput(view, previewBytes);
+  }
+
+  /** Roam's own line that a request is settled, for an app whose card of it isn't drawn anew. */
+  settledLine(entry: Entry): EntryView {
+    return { id: entry.id, kind: entry.kind, inputCard: true, card: { kind: "custom", ...cardOf(entry, this.#about) } };
   }
 
   /**
@@ -454,9 +459,17 @@ export class ChatStream {
     }
     const fresh = live ? [] : active.filter(({ id }) => id > this.#sentTip);
     // What the app has from before it was away may lack a name that came, or has another by now.
-    const before = resume ? active.filter(({ id }) => id <= this.#sentTip).slice(-HELD).filter(({ model }) => model?.[0]?.role === "user") : [];
+    const held = resume ? active.filter(({ id }) => id <= this.#sentTip).slice(-HELD) : [];
+    const before = held.filter(({ model }) => model?.[0]?.role === "user");
+    // Nor does it know how a request it has the card of stands by now.
+    const asked = held.filter(({ kind }) => kind === ASKED);
     // A result that lands while attached goes whole: the app may hold its running output.
-    const entries = fresh.map((entry) => this.#projector.entry(entry, resume ? this.#attached?.previewBytes : undefined));
+    const entries = [...asked, ...fresh].map((entry) => this.#projector.entry(entry, resume ? this.#attached?.previewBytes : undefined));
+    if (resume) {
+      const drawn = new Set([...asked, ...fresh].flatMap((entry) => (entry.kind === ASKED ? [requestOf(entry)] : [])));
+      // The card is further back: it stays as the app has it, so the line says what came of it.
+      for (const [at, entry] of fresh.entries()) if (entry.kind === "pi.things.request-status" && !drawn.has(requestOf(entry))) entries[asked.length + at] = this.#projector.settledLine(entry);
+    }
     this.#sentTip = Math.max(this.#sentTip, ...fresh.map(({ id }) => id));
     const next = this.#docs();
     const docs: Record<string, unknown> = {};

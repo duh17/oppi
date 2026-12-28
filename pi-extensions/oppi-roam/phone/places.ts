@@ -26,7 +26,7 @@ import type { Icon } from "../icons/contract.ts";
 import { SURE_SYMBOLS } from "../icons/symbols.ts";
 import { lastAgent } from "./agents.ts";
 import { archivedIn, openFoot } from "./archive.ts";
-import { askedIn, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
+import { chatsOf, openInbox, sessionsAsking, waitingNow } from "../inbox/requests.ts";
 import { BrowseFailure, resolveProjectRoot } from "./browse.ts";
 import { lastTotals } from "./context.ts";
 import { followed, Gone, isGone, keep, orRefused, type Page, picked, refused } from "./follow.ts";
@@ -134,7 +134,7 @@ export async function sessionReader(ctx: Ctx): Promise<(id: string) => Promise<J
     openInbox(ctx).then((inbox) => waitingNow(inbox, ctx)),
     rowsNow(ctx),
   ]);
-  const needing = new Set(waiting.flatMap((view) => askedIn(view) ?? []));
+  const needing = await chatsOf(waiting, ctx);
   const crews = new Map<string, ReturnType<typeof readCrew>>();
   /** A session can have hundreds of subagents: their list is read once for all that are asked for. */
   const crewOf = (session: string) => {

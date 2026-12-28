@@ -23,6 +23,8 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
     let responseEncoding: AskResponseEncoding
     /// The address a `confirm` asks the person to open, when the request carries one.
     let link: AskLink?
+    /// The server keeps its project private: no notification says its words.
+    let isPrivate: Bool
 
     init(
         id: String,
@@ -33,7 +35,8 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         workspaceId: String? = nil,
         customPlaceholder: String? = nil,
         responseEncoding: AskResponseEncoding = .ask,
-        link: AskLink? = nil
+        link: AskLink? = nil,
+        isPrivate: Bool = false
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -44,6 +47,7 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         self.customPlaceholder = customPlaceholder
         self.responseEncoding = responseEncoding
         self.link = link
+        self.isPrivate = isPrivate
     }
 
     init(from decoder: Decoder) throws {
@@ -58,10 +62,11 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         responseEncoding = .ask
         // Built from an extension request rather than decoded: the wire carries no link.
         link = nil
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, sessionId, questions, allowCustom, timeout, workspaceId, customPlaceholder
+        case id, sessionId, questions, allowCustom, timeout, workspaceId, customPlaceholder, isPrivate
     }
 }
 

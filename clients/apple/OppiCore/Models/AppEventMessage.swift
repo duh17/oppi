@@ -24,6 +24,12 @@ enum AppEventMessage: Sendable, Equatable {
     case extensionUISettled(id: String, sessionId: String, workspaceId: String?, emittedAt: Int64)
     case extensionUINotification(notification: ExtensionUINotification, sessionId: String, workspaceId: String?, emittedAt: Int64)
 
+    /// A request of a kind no chat shows as a question (an approval, or one no chat asks) began to
+    /// wait for the person. Told once, as it comes.
+    case requestWaiting(RequestWaiting)
+    /// It was answered, taken back or ran out.
+    case requestSettled(id: String)
+
     case workspaceGitChanged(workspaceId: String, worktreeId: String?, emittedAt: Int64, sessionId: String?, reason: String?)
     /// A workspace was created, changed or deleted (`GET /workspaces` is stale).
     case workspacesChanged(emittedAt: Int64)
@@ -53,6 +59,21 @@ enum AppEventMessage: Sendable, Equatable {
 
     /// Unknown or explicitly focused-stream-only frame types are decoded but ignored.
     case ignored(type: String)
+}
+
+/// What a waiting request says of itself outside the app's own pages.
+struct RequestWaiting: Decodable, Sendable, Equatable {
+    let id: String
+    let kind: PushPlaintext.Kind
+    /// The chat that asks, or the place it is about where no chat does.
+    let sessionId: String
+    let workspaceId: String?
+    /// The sessions above a subagent's, whose locks hold it too.
+    let parentSessionIds: [String]?
+    /// One line; none where the server keeps it to itself.
+    let title: String?
+    /// The page to open instead of the chat.
+    let link: String?
 }
 
 extension AppEventMessage: Decodable {
@@ -187,6 +208,11 @@ extension AppEventMessage: Decodable {
                 workspaceId: try c.decodeIfPresent(String.self, forKey: .workspaceId),
                 emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
             )
+
+        case "request_waiting":
+            self = .requestWaiting(try RequestWaiting(from: decoder))
+        case "request_settled":
+            self = .requestSettled(id: try c.decode(String.self, forKey: .id))
 
         case "workspace_git_changed":
             self = .workspaceGitChanged(

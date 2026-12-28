@@ -630,6 +630,70 @@ struct AttentionNotificationServiceTests {
         #expect(deliveredIdentifiers == [controlId])
     }
 
+    @Test func aWaitingRequestShowsOverAnotherChatAndNotOverItsOwnOrOnceSettled() async throws {
+        let service = AttentionNotificationService.shared
+        defer {
+            service._applicationStateForTesting = nil
+            service._deliverForTesting = nil
+            service._appLockEnabledForTesting = nil
+            service._skipSchedulingForTesting = false
+        }
+        service._skipSchedulingForTesting = false
+        service._applicationStateForTesting = .active
+        service._appLockEnabledForTesting = false
+        var delivered: [UNNotificationRequest] = []
+        service._deliverForTesting = { delivered.append($0) }
+        let conn = ServerConnection()
+        _ = await configureTestConnection(conn, credentials: makeTestCredentials(fingerprint: "sha256:waiting-requests"))
+        let serverId = try #require(conn.currentServerId)
+        func waits(_ id: String, in session: String, _ more: String = "") throws -> AppEventMessage {
+            try .decode(from: #"{"type":"request_waiting","id":"\#(id)","kind":"permission","sessionId":"\#(session)","title":"Make an agent Admin","emittedAt":1\#(more)}"#)
+        }
+        conn.focusedSessionStore.focus(sessionId: "here")
+        conn.handleAppEvent(try waits("own", in: "here"))
+        conn.handleAppEvent(try waits("replayed", in: "there"), isReplay: true)
+        conn.handleAppEvent(try waits("settled", in: "there"))
+        conn.handleAppEvent(try .decode(from: #"{"type":"request_settled","id":"settled","emittedAt":2}"#))
+        conn.handleAppEvent(try waits("shown", in: "there"))
+        conn.handleAppEvent(try waits("page", in: "place", #","link":"oppi://panel?id=oppi.inbox""#))
+        #expect(await waitForMainActorCondition { delivered.count == 2 })
+        #expect(delivered.map(\.identifier) == ["request-shown", "request-page"])
+        let banner = try #require(delivered.first?.content)
+        #expect([banner.title, banner.body] == ["Needs Approval", "Make an agent Admin"])
+        #expect(AttentionNotificationService.foregroundPresentationOptions(
+            categoryIdentifier: banner.categoryIdentifier, title: banner.title, body: banner.body, sessionIsOnScreen: false
+        ).contains(.banner))
+        let taps = delivered.map { request in
+            AttentionNotificationService.openRequest(
+                categoryIdentifier: request.content.categoryIdentifier, actionIdentifier: UNNotificationDefaultActionIdentifier,
+                userInfo: AttentionNotificationService.stringUserInfo(request.content.userInfo)
+            )
+        }
+        #expect(taps[0] == .session(SessionOpen(serverId: serverId, sessionId: "there", origin: .external)))
+        #expect(taps[1] == .pane(PaneLink(server: serverId, route: .panel(session: nil, id: "oppi.inbox")), sourceServerID: serverId))
+
+        // A lock leaves only what kind of thing waits.
+        service._appLockEnabledForTesting = true
+        conn.handleAppEvent(try waits("locked", in: "there"))
+        #expect(await waitForMainActorCondition { delivered.count == 3 })
+        #expect(delivered.last?.content.body == "Waiting for your approval.")
+    }
+
+    /// Its server keeps the project private: the banner has none of the question's words, whichever way it came.
+    @Test func aQuestionOfAPrivateProjectShowsWithoutItsWords() throws {
+        func bodies(_ mark: String) throws -> [String] {
+            let fields = #""id":"q","sessionId":"there","method":"ask","questions":[{"id":"q0","question":"Open the vault?","options":[]}]\#(mark)"#
+            guard case .extensionUIRequest(let request, _, _) = try AppEventMessage.decode(from: "{\"type\":\"extension_ui_request\",\"emittedAt\":1,\(fields)}") else { return [] }
+            let decoder = JSONDecoder()
+            let snapshot = try decoder.decode(ExtensionUIRequest.DialogSnapshot.self, from: Data("{\(fields)}".utf8))
+            let listed = try decoder.decode(AskRequest.self, from: Data("{\(fields)}".utf8))
+            return [request.askRequest, ExtensionUIRequest.fromDialogSnapshot(snapshot, sessionId: "there", workspaceId: nil).askRequest, listed]
+                .compactMap { $0.map { AttentionNotificationPolicy.askPayload(for: $0).body } }
+        }
+        #expect(try bodies("") == Array(repeating: "Open the vault?", count: 3))
+        #expect(try bodies(#","isPrivate":true"#) == Array(repeating: "Open Oppi to answer a question.", count: 3))
+    }
+
     private static func askRequestFrameJSON(
         id: String,
         sessionId: String,

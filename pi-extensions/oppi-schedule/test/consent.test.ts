@@ -126,6 +126,24 @@ describe("a paired phone", { skip }, () => {
     phone.close();
   });
 
+  it("stands a proposal in the chat of the agent that makes it, also after a restart, and takes the answer there", async () => {
+    const agent = await r.agent(await r.project(), "editor");
+    await agent.propose({ name: "Plums", trigger: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } as never, prompt: "Count the plums." });
+    const asked = () => eventually("its question", async () => (await ask("GET", `/sessions/${agent.session}/dialogs`)).json.dialogs?.[0]);
+    const before = await asked();
+    assert.match(before.questions[0].question, /^New schedule: “Plums”/);
+    await r.restart();
+    const { id, questions: [{ id: question }] } = await eventually("the gate", () => asked().catch(() => undefined));
+    assert.equal(id, before.id);
+    const schedules = (await r.schedules()).length;
+    const phone = await inbox();
+    assert.equal((await phone.card("“Plums”")).rows[0].link?.includes(agent.session), true);
+    phone.close();
+    const { json } = await ask("POST", `/sessions/${agent.session}/command`, { type: "extension_ui_response", id, value: JSON.stringify({ [question]: "Yes, run it" }), sharing: NOTHING });
+    assert.equal(json.messages?.[0].success, true, JSON.stringify(json));
+    await eventually("the schedule", async () => (await r.look(), (await r.schedules()).length === schedules + 1));
+  });
+
   it("starts nothing by Run again until the model is allowed, and then one run", async () => {
     const phone = await inbox();
     const schedule = await failed("again", "apple");

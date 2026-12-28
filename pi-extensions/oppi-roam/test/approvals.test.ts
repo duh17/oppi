@@ -8,11 +8,13 @@ import { ServerCommands } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, owner, person, type PagePerson, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
-import { deviceKeyThumbprint, type DevicePublicKey, type JsonRecord } from "../core/oppi.js";
-import { devicesDue } from "../inbox/due.ts";
+import { deviceKeyThumbprint, type DevicePublicKey, type Entry, type JsonRecord, MobileRendererRegistry } from "../core/oppi.js";
+import { Settled } from "../inbox/asks.ts";
+import { devicesDue, noticeOf, noticesNow } from "../inbox/due.ts";
 import { grantOf } from "../inbox/grants.ts";
-import { answer, openRequest } from "../inbox/requests.ts";
+import { answer, openInbox, openRequest } from "../inbox/requests.ts";
 import { quoted, unseenIn } from "../inbox/seen.ts";
+import { entryView } from "../phone/entries.ts";
 import { PairedPhones, PairingNews } from "../phone/phones.ts";
 import { placesNow } from "../phone/places.ts";
 import { openSession } from "../phone/session.ts";
@@ -411,6 +413,18 @@ it("takes no yes under a reason or a name that can't be seen whole, and shows ne
   assert.equal(JSON.stringify(two).includes("Verified"), false);
   const helped = await named("Fences", "scout");
   assert.deepEqual([helped.source.who, helped.blocked], ["“scout”, a subagent of “Fences”", undefined]);
+  // It stands in the subagent's chat, which a notification opens; the lock on its session holds it there too.
+  await pi.as(ann, async (own) => {
+    const ctx = own as Ctx;
+    const notices = await Promise.all((await noticesNow(await openInbox(ctx), ctx)).map((each) => noticeOf(each, pi.server.host as never, ctx)));
+    const [notice] = notices.filter(({ parentSessionIds }) => parentSessionIds);
+    assert.deepEqual([notice?.title, notice?.sessionId], ["Make an agent Admin", `${(notice?.parentSessionIds as string[])[0]}.${String(notice?.sessionId).split(".")[1]}`]);
+    const entries = (await untilWatch(withTicks((await openSession(ctx, String(notice!.sessionId))).feed, "read")!.view, (view) => JSON.stringify(view).includes("pi.things.request"), ctx) as unknown as { entries: Entry[] }).entries;
+    const settled = new Settled();
+    await settled.learn(entries, ctx);
+    const asked = entries.find(({ kind }) => kind === "pi.things.request")!;
+    assert.equal((entryView(asked, String(notice!.sessionId), new MobileRendererRegistry(), settled.about) as { card?: { status?: string } }).card?.status, "Waiting for you");
+  });
   const odd = await named("Gates", "scout\u202E");
   assert.match(odd.blocked, /can't be seen/);
   assert.equal(JSON.stringify(odd).includes("\u202E"), false);

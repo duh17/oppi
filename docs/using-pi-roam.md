@@ -22,6 +22,8 @@ Before your words first go to a model provider, the app names it and asks. **Out
 
 **Inbox** in the sidebar holds what waits for you: questions, approvals, failed sessions. Tap an answer to give it, and take it back within 5 seconds. A longer question opens on a page of its own. When an agent asks to make something, or to be Admin for an hour, the app shows all that a yes does and asks for Face ID or your passcode.
 
+The number beside **Inbox** says how many of these wait, failed sessions too. What an agent asks also stands in its chat: a question as its card, an approval as a card with **Review Request**, which afterwards says what became of it. What a plugin asks for no chat stands in the Inbox alone. While you are in another chat, a banner tells you of a new request, for one chat or project at most once a minute.
+
 To hear of it while the app is closed, turn on [alerts](notifications.md#on-pi-roam). They are off at first.
 
 ## Files and Git

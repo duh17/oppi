@@ -17,6 +17,7 @@ import { notices } from "./notice-server.ts";
 import { askers, AskersOf, composeAskers } from "./askers.ts";
 import { inboxView } from "./pages.ts";
 import { markReading } from "./reading.ts";
+import { inboxOpen } from "./requests.ts";
 import { AlertStore } from "./store.ts";
 
 const REPORTER = oppiMobile.id("alerts");
@@ -59,6 +60,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
   });
 
   notices(host, () => running.alerts);
+  inboxOpen.now = (signIn) => signIn !== undefined && opened.has(signIn as SignInId);
 
   contribute(host, oppiMobile.id("inbox"), (own) => {
     const icons = own.registry(Chosen);

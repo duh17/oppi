@@ -691,6 +691,8 @@ export type AppEventMessage =
       allowCustom?: boolean;
       /** A confirm's address to open, shown whole with its host named. */
       url?: string;
+      /** Its project is private on the server: a notification says none of its words. */
+      isPrivate?: boolean;
       extensionScopeId?: string;
       extensionDisplayName?: string;
     })
@@ -718,6 +720,19 @@ export type AppEventMessage =
       type: "extension_ui_settled";
       id: string;
     })
+  // From a host whose requests aren't all questions of a chat (`oppi-roam`), told once, as one comes:
+  // an approval, or a question that no chat asks. `sessionId`: the chat, or the place it is about,
+  // and then `link` is the page to open. An Oppi server sends neither.
+  | (AppEventSessionBase & {
+      type: "request_waiting";
+      id: string;
+      kind: "permission" | "question" | "auth";
+      /** The sessions above a subagent's, whose locks hold it too. */
+      parentSessionIds?: string[];
+      title?: string;
+      link?: string;
+    })
+  | (AppEventBase & { type: "request_settled"; id: string })
   | (AppEventBase & {
       type: "workspace_git_changed";
       workspaceId: string;
@@ -968,6 +983,8 @@ export type ServerMessage =
         allowCustom?: boolean;
         /** A confirm's address to open, shown whole with its host named. */
         url?: string;
+        /** Its project is private on the server: a notification says none of its words. */
+        isPrivate?: boolean;
         extensionScopeId?: string;
         extensionDisplayName?: string;
       }
@@ -1129,9 +1146,10 @@ export interface ConversationEntryCard {
   };
   /**
    * Buttons, drawn by `kind`: `pickModel` opens the model picker and sends the choice as
-   * `run_card_action` with this entry's id and the action's `id`. Older apps ignore them.
+   * `run_card_action` with this entry's id and the action's `id`; `reviewRequest` opens the page of
+   * the request `id` names (`oppi-roam`). Older apps ignore them.
    */
-  actions?: Array<{ id: string; title: string; kind: "pickModel" }>;
+  actions?: Array<{ id: string; title: string; kind: "pickModel" | "reviewRequest" }>;
   /**
    * What was answered, one for each question: the card is an answered question, and a client that
    * draws these leaves out `body`, which says the same.

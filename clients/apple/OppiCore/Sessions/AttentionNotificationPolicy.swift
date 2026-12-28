@@ -2,7 +2,7 @@ import Foundation
 
 /// UIKit-free attention-notification policy.
 ///
-/// Local banners exist only for agent asks. Every other session alert is a server push
+/// Local banners exist only for agent asks and for requests no chat shows as one. Every other session alert is a server push
 /// (`SESSION_BLOCKED`, `SESSION_FAILED`, `AGENT_MESSAGE`, `LIVE_STREAM_STARTED`), and these
 /// categories also route its tap to the session.
 enum AttentionNotificationPolicy: Sendable {
@@ -63,6 +63,33 @@ enum AttentionNotificationPolicy: Sendable {
         "ask-\(sessionId)"
     }
 
+    static func requestIdentifier(id: String) -> String {
+        "request-\(id)"
+    }
+
+    /// The words the push of such a request has; a lock leaves the fixed ones.
+    static func requestPayload(
+        for request: RequestWaiting,
+        serverId: String?,
+        revealsText: Bool
+    ) -> AttentionNotificationPayload {
+        let fixed = PushAlertPresentation.fixedText(event: .blocked, kind: request.kind)
+        var userInfo = ["kind": request.kind.rawValue, "sessionId": request.sessionId]
+        userInfo["serverId"] = serverId
+        userInfo["workspaceId"] = request.workspaceId
+        userInfo["link"] = request.link
+        return AttentionNotificationPayload(
+            identifier: requestIdentifier(id: request.id),
+            title: fixed.title,
+            subtitle: "",
+            body: revealsText ? request.title ?? fixed.body : fixed.body,
+            categoryIdentifier: askCategoryId,
+            userInfo: userInfo,
+            threadIdentifier: request.sessionId,
+            targetContentIdentifier: request.sessionId
+        )
+    }
+
     /// Body that names no question text.
     static func redactedAskBody(questionCount: Int) -> String {
         questionCount == 1
@@ -74,6 +101,7 @@ enum AttentionNotificationPolicy: Sendable {
     ///   session on that server even when another one is active.
     /// - Parameter revealsQuestionText: false while iOS App Lock is on, so the
     ///   banner, Lock Screen, and Notification Center never show the question.
+    ///   Nor do they one of a project its server keeps private.
     static func askPayload(
         for ask: AskRequest,
         serverId: String? = nil,
@@ -82,7 +110,7 @@ enum AttentionNotificationPolicy: Sendable {
         let questionCount = ask.questions.count
         let firstQuestion = ask.questions.first?.question.trimmingCharacters(in: .whitespacesAndNewlines)
         let body: String
-        if revealsQuestionText, let firstQuestion, !firstQuestion.isEmpty {
+        if revealsQuestionText, !ask.isPrivate, let firstQuestion, !firstQuestion.isEmpty {
             body = firstQuestion
         } else {
             body = redactedAskBody(questionCount: questionCount)

@@ -1,0 +1,1 @@
+- **Client:** On Pi Roam, the sidebar shows beside **Inbox** how many requests wait for you.

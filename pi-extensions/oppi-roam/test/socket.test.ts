@@ -7,8 +7,8 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { createHttp, Http, OneThing, ServerRuntime, WebSocket, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { AgentKind, ConversationChoice, SessionDefaultsKind, SessionMention } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import { AgentKind, ConversationChoice, SessionDefaultsKind, SessionMention, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { callAnswer, owner, type PagePerson, person, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import type { JsonRecord } from "../core/oppi.js";
 import { consumeUploads, createUpload, mentionsOf, receiveUpload, restageUpload } from "../phone/files.ts";
 import { placesNow } from "../phone/places.ts";
@@ -1694,5 +1694,37 @@ it("tells the phone a restored attachment is no longer available once expired or
     const res = await chat.ask({ type: "prompt", message: "Retry old", attachments: [ref], clientTurnId: "exp-1" });
     assert.equal(res.success, false);
     assert.match(String(res.error), /no longer available.*attach it again/i);
+  });
+});
+
+it("draws an approval in the open chat that asked for it, and again as soon as it is declined there", async () => {
+  const [global] = (await pi.as(ann, placesNow)).keys();
+  const { workspace: shop } = await pi.at(ann, PI_WORKSPACE, (held, ctx) => held.makeWorkspace({ kind: Project.name, name: "Shop", input: { folder: pi.server.home } }, ctx));
+  const code = `return await tools.pi__things__workspace__ask_elevation(${JSON.stringify({ workspace: shop, why: "To install." })})`;
+  const provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, name: "Asker", script: [callAnswer("codemode", { code }), "Asked.", "Fine."] }, context);
+  const { workspace: session } = await pi.at(ann, shop, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Set up", input: { model: { provider, model: "faux-1", thinking: "off" } } }, ctx));
+  await chatting(session, async (chat) => {
+    await chat.ask({ type: "attach" });
+    assert.equal((await chat.ask({ type: "prompt", message: "Go", clientTurnId: "asks" })).success, true);
+    await chat.until((frame) => (frame.entries as { kind: string }[] | undefined)?.some(({ kind }) => kind === "pi.things.request"));
+  });
+  let newest = 0;
+  // Opened again, as from its notification.
+  await chatting(session, async (chat) => {
+    await chat.ask({ type: "attach" });
+    type Shown = { readonly kind: string; readonly card?: { readonly status?: string; readonly actions?: readonly { readonly id: string; readonly kind: string }[] } };
+    const cards = () => chat.frames.flatMap(({ entries }) => (Array.isArray(entries) ? (entries as Shown[]) : [])).filter(({ kind }) => kind === "pi.things.request").map(({ card }) => card);
+    await chat.until(() => cards().length > 0);
+    assert.deepEqual([cards()[0]?.status, cards()[0]?.actions?.[0]?.kind], ["Waiting for you", "reviewRequest"]);
+    newest = Math.max(...chat.frames.flatMap(({ entries }) => (Array.isArray(entries) ? (entries as { id: number }[]).map(({ id }) => id) : [])));
+    assert.equal((await chat.ask({ type: "extension_ui_response", id: cards()[0]!.actions![0]!.id, cancelled: true })).success, true);
+    await chat.until(() => cards().at(-1)?.status === "Declined");
+    assert.equal(cards().at(-1)?.actions, undefined);
+  });
+  // An app that comes back holds the card as it was, and asks only for what came after its newest entry.
+  await chatting(session, async (chat) => {
+    await chat.ask({ type: "attach", afterEntryId: newest });
+    const back = (await chat.until(({ type }) => type === "update")).entries as { kind: string; card?: { status?: string } }[];
+    assert.deepEqual(back.filter(({ kind }) => kind === "pi.things.request").map(({ card }) => card?.status), ["Declined"]);
   });
 });

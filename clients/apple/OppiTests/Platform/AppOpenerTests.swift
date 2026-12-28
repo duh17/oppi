@@ -3,6 +3,7 @@ import Foundation
 import LocalAuthentication
 import os
 import Testing
+import UserNotifications
 @testable import Oppi
 
 /// Every entry point delivers one `AppOpenRequest` to one owner. These tests
@@ -122,6 +123,27 @@ struct AppOpenerTests {
             actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
             userInfo: ["plugin": "flaky-plugin"]
         ) == nil)
+    }
+
+    /// A request that no chat shows names its place, which is no chat: a tap opens the page the push names,
+    /// on the server that sent it.
+    @Test func aPushThatNamesAPageOpensItAndNoChat() throws {
+        func tap(_ link: String) throws -> AppOpenRequest? {
+            let plaintext = try JSONDecoder().decode(PushPlaintext.self, from: Data(
+                #"{"v":1,"ts":1,"event":"blocked","kind":"question","sessionId":"place","workspaceId":"place","link":"\#(link)","title":"Question","body":"New schedule?"}"#.utf8
+            ))
+            let alert = PushAlertPresentation.make(serverId: "server-a", plaintext: plaintext, redacted: true, actionTag: nil)
+            return AttentionNotificationService.openRequest(
+                categoryIdentifier: alert.categoryIdentifier, actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: alert.userInfo
+            )
+        }
+        let inbox = PaneLink(server: "server-a", route: .panel(session: nil, id: "oppi.inbox"))
+        #expect(try tap("oppi://panel?id=oppi.inbox") == .pane(inbox, sourceServerID: "server-a"))
+        #expect(try tap("oppi://panel?id=oppi.inbox&server=other") == .pane(inbox, sourceServerID: "server-a"))
+        // Only a page: nothing else a push names is opened.
+        let chat = AppOpenRequest.session(SessionOpen(serverId: "server-a", sessionId: "place", workspaceId: "place", origin: .external))
+        #expect(try tap("oppi://connect?invite=x") == chat)
+        #expect(try tap("https://example.com") == chat)
     }
 
     @Test func urlsMapToTheirOneRequest() throws {
