@@ -1579,7 +1579,7 @@ Target: iOS `1.1.0` build `45`, `oppi-server@0.46.0` with bundled Pi runtime `0.
 
 - **Server:** Existing Pi extensions with their own input, confirm, or approval flows can use the mobile extension UI bridge and should mostly behave as they do in terminal Pi. Existing configs with retired approval keys still start, but approval behavior now belongs to Pi extensions.
 
-## [0.1.2] - 2026-03-31
+## 0.1.2 - 2026-03-31
 
 ### Notes
 
@@ -1596,4 +1596,3 @@ Target: iOS `1.1.0` build `45`, `oppi-server@0.46.0` with bundled Pi runtime `0.
 [0.42.0]: https://github.com/duh17/oppi/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/duh17/oppi/compare/v0.4.0...v0.41.0
 [0.4.0]: https://github.com/duh17/oppi/compare/5c3ba2f4cf23...v0.4.0
-[0.1.2]: https://github.com/duh17/oppi/releases/tag/v0.1.2
