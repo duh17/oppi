@@ -144,7 +144,7 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             icon: .icon(.symbol("cube.transparent")),
             iconColor: \.blue,
             title: String(localized: "Scan an Object"),
-            description: String(localized: "Tap +, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR.")
+            description: String(localized: "Tap + beside the message field, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR.")
         ),
         WhatsNewFeature(
             id: "activityMaps",
@@ -154,11 +154,11 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             description: String(localized: "GPX, KML, TCX and FIT files open as maps, with distance, pace and climb.")
         ),
         WhatsNewFeature(
-            id: "more",
-            icon: .icon(.role(.actionMore)),
-            iconColor: \.comment,
-            title: String(localized: "More"),
-            description: String(localized: "Dictate straight to your own server.")
+            id: "approve",
+            icon: .icon(.role(.actionAllow)),
+            iconColor: \.purple,
+            title: String(localized: "Approve From Your Phone"),
+            description: String(localized: "When an agent asks to be Admin or to make something, approve it in its chat with Face ID or your passcode.")
         ),
     ]
 

@@ -245,6 +245,30 @@ struct ChatTabsChatTests {
         #expect(host.stack.topViewController === host.chat)
     }
 
+    /// The bar is glass, and the tab begins under it: what lies behind the bar is the tab's color, not the chat's text.
+    @Test func theBarOverATabShowsNothingOfTheChat() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        let chat = try #require(host.chat.view)
+        #expect(chat.safeAreaInsets.top > 1)
+        func hidesText() -> Bool {
+            let bar = CGRect(x: 1, y: 1, width: chat.bounds.width - 2, height: chat.safeAreaInsets.top - 2)
+            let text = chat.subviews.firstIndex { $0 is UICollectionView } ?? chat.subviews.count
+            return chat.subviews.dropFirst(text + 1).contains {
+                !$0.isHidden && $0.frame.contains(bar) && $0.backgroundColor == chat.backgroundColor
+            }
+        }
+        #expect(!hidesText(), "at the chat its text runs under the bar")
+
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.tabCoversChat && hidesText() })
+
+        host.chat.showTab(nil)
+        #expect(await host.eventually { !host.chat.tabCoversChat && !hidesText() })
+    }
+
     /// The tab's hold on the stack's back gestures must not end the very swipe that brings the chat back.
     @Test func comingBackToACoveringTabHoldsTheBackGestureOnlyOnceThere() async throws {
         ChatTabsSwitch.override = .everywhere

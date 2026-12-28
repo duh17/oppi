@@ -133,7 +133,7 @@ struct SessionListTalliesTests {
         #expect(watcher.tallies(for: "s-1", connection: connection).isEmpty)
     }
 
-    @Test func sessionRowViewDrawsNonZeroTalliesOnMetricsLineAndKeepsThemWhenLocked() throws {
+    @Test func sessionRowViewDrawsNonZeroTalliesOnMetricsLineAndNoneWhenLocked() throws {
         let session = Self.makeSession(id: "s-row-1", name: "Release")
         let presentation = SessionRowPresentationBuilder.make(
             session: session,
@@ -175,15 +175,15 @@ struct SessionListTalliesTests {
         #expect(tallyLabel.attributedText?.string == "1 Needs you \u{00B7} 3 Working")
         #expect(rowView.accessibilityLabel?.contains("1 Needs you, 3 Working") == true)
 
-        // Locked row hides cost/details but keeps counts visible.
+        // A locked row says its name and that it is locked.
         rowView.apply(
             SessionRowView.Content(presentation: presentation, lockBadge: .locked, hidesDetails: true, tallies: tallies),
             display: .standard,
             themeID: .dark,
             iconAssetCache: nil
         )
-        #expect(!tallyLabel.isHidden)
-        #expect(tallyLabel.attributedText?.string == "1 Needs you \u{00B7} 3 Working")
+        #expect(tallyLabel.isHidden)
+        #expect(rowView.accessibilityLabel?.contains("Working") == false)
 
         // Empty tallies hides the label cleanly (ordinary server look).
         rowView.apply(
@@ -195,7 +195,7 @@ struct SessionListTalliesTests {
         #expect(tallyLabel.isHidden)
     }
 
-    @Test func pluginScreenSessionRowDrawsTalliesAndRedactsReasonWhenLocked() throws {
+    @Test func pluginScreenSessionRowDrawsTalliesAndIsItsNameWhenLocked() throws {
         let row = try JSONDecoder().decode(PluginScreenRow.self, from: JSONEncoder().encode(JSONValue.object([
             "kind": .string("session"),
             "id": .string("s-plug-1"),
@@ -221,8 +221,55 @@ struct SessionListTalliesTests {
             row, lock: .locked, tallies: tallies, large: false, palette: ThemeID.dark.palette
         )
         let lockedLabels = Self.descendants(of: locked).compactMap { $0 as? UILabel }
-        #expect(!lockedLabels.contains { $0.text == "Secret failure detail" })
-        #expect(lockedLabels.contains { $0.attributedText?.string == "1 Needs you \u{00B7} 4 Done" })
+        #expect(lockedLabels.compactMap(\.text).filter { $0.contains(where: \.isLetter) } == ["Deploy"])
+    }
+
+    /// A chat is locked with those under it: a list says the names, and the sidebar counts none of them.
+    @Test func aLockedChatSaysOnlyItsNameInListsAndCountsNowhere() throws {
+        let locks = ScopedLockService.shared
+        let serverId = "locked-row-\(UUID().uuidString)"
+        defer { locks.forgetServer(serverId) }
+        var root = Self.makeSession(id: "locked-root", name: "Diary")
+        root.status = .busy
+        root.cost = 4
+        var child = Self.makeSession(id: "locked-child", name: "Helper")
+        child.status = .busy
+        child.parentSessionId = root.id
+        let connection = ServerConnection()
+        connection.currentServerId = serverId
+        for session in [root, child] { connection.sessionStore.upsert(session) }
+        let workspace = try #require(root.workspaceId)
+        #expect(connection.sidebarStatus(ofWorkspace: workspace).workingCount == 2)
+
+        let entry = SessionListEntry(
+            session: root, thread: SessionThreadRollup(root: root, members: [root, child]), outsideRoot: nil, depth: 0
+        )
+        func says(_ entry: SessionListEntry) -> [String] {
+            let content = SessionListEntryConfiguration(
+                row: SessionListRowContent(
+                    entry: entry,
+                    presentation: SessionRowPresentationBuilder.make(session: entry.session, searchSnippet: nil),
+                    statuses: [:],
+                    lockBadges: SessionListRowContent.lockBadges(of: entry) { .session($0, serverId: serverId) }
+                ),
+                display: .standard, themeID: .dark, iconAssetCache: nil,
+                actions: SessionListRowActions(
+                    open: { _ in }, toggleThread: { _ in }, toggleStoppedMembers: { _ in },
+                    stop: { _ in }, resume: { _ in }, delete: { _ in nil }, lockTarget: { _ in nil }
+                )
+            ).makeContentView()
+            content.frame = CGRect(x: 0, y: 0, width: 360, height: 160)
+            content.layoutIfNeeded()
+            func shown(_ view: UIView) -> [UIView] {
+                view.subviews.filter { !$0.isHidden && $0.alpha > 0 }.flatMap { [$0] + shown($0) }
+            }
+            return shown(content).compactMap { ($0 as? UILabel)?.attributedText?.string }
+                .filter { $0.contains { $0.isLetter || $0.isNumber } }
+        }
+        #expect(says(entry).contains("Working"))
+        locks.lock(.session(serverId: serverId, sessionId: root.id))
+        #expect(says(entry) == ["Diary", "Thread"])
+        #expect(connection.sidebarStatus(ofWorkspace: workspace).workingCount == 0)
     }
 
     @Test(.timeLimit(.minutes(1)))

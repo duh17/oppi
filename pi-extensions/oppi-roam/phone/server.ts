@@ -1011,7 +1011,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           Object.entries(offerRoutes({ offers: () => offers.value, pages: screens.webPages, server: screens.server, host: screens.host })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
         ),
         ...Object.fromEntries(
-          Object.entries(madeRoutes({ things: screens, pages: screens.webPages })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
+          Object.entries(madeRoutes({ things: screens, pages: screens.webPages, offers: () => offers.value })).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)]),
         ),
         ...Object.fromEntries(Object.entries(mcpAppRoutes(mcp)).map(([name, answer]) => [name.replace(" ", ` ${BASE}`), route(answer)])),
         [at("GET", "/items/:item/content")]: route(async (request, ctx) => {

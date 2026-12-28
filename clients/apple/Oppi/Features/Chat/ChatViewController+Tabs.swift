@@ -133,6 +133,7 @@ extension ChatViewController {
     /// outside a pane host there are no tabs.
     func updateTabs() {
         let level = ChatTabsSwitch.level
+        defer { barBacking.isHidden = !tabCoversChat }
         guard level != .off else {
             // The switch is off: panels behave as they always have.
             attachedLeaf.keepLimit = 0

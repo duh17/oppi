@@ -282,6 +282,38 @@ final class ChatTabsUITests: XCTestCase, PreviewUITestCase {
         app.terminate()
     }
 
+    /// A diff, as wide as its lines: in Changes and in a commit, on both devices, also scrolled sideways.
+    func testASwipeFromTheLeftGoesOneBackFromADiff() throws {
+        XCUIDevice.shared.orientation = .portrait
+        launchTabs(environment: ["CHAT_ROUTES_LONG_FILE": "1"])
+        let add = app.buttons["chat.toolbar.add"]
+        XCTAssertTrue(add.waitUntilExists(timeout: 15))
+        add.tap()
+        choose("chat.toolbar.add.git")
+        let tab = app.buttons["chat.tabs.tab.git"]
+        XCTAssertTrue(tab.waitUntilExists(timeout: 5))
+        let file = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "App.swift", "+2")).firstMatch
+        leaveDiffs(of: file, in: "Changes")
+        let commit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Route commit")).firstMatch
+        XCTAssertTrue(commit.waitUntilExists(timeout: 5))
+        commit.tap()
+        leaveDiffs(of: app.buttons["commit-detail.file"].firstMatch, in: "a commit")
+        XCTAssertTrue(tab.exists, "and the tab stays")
+        assertRunning()
+    }
+
+    private func leaveDiffs(of file: XCUIElement, in place: String) {
+        let diff = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "uikit")).firstMatch
+        for (x, scrolls) in [(1, false), (16, false), (1, true), (16, true)] as [(CGFloat, Bool)] {
+            XCTAssertTrue(file.waitUntilExists(timeout: 8), "\(place) lists its file")
+            file.tap()
+            XCTAssertTrue(diff.waitUntilExists(timeout: 8), "\(place) shows the diff")
+            if scrolls { app.windows.firstMatch.swipeLeft() }
+            swipeRight(from: x)
+            XCTAssertTrue(file.waitUntilExists(timeout: 5), "In \(place) a swipe from \(x) goes one back, scrolled: \(scrolls)")
+        }
+    }
+
     func testADragOverTheFilesListOpensNothing() throws {
         launchTabs()
         let add = app.buttons["chat.toolbar.add"]
@@ -304,9 +336,12 @@ final class ChatTabsUITests: XCTestCase, PreviewUITestCase {
 
     private func swipeRight(from x: CGFloat) {
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        // Over half the page: one that follows the finger goes back when it is let go nearer the other side.
+        let length = max(190, window.frame.width * 0.6)
         origin.withOffset(CGVector(dx: x, dy: 300)).press(
-            forDuration: 0.02, thenDragTo: origin.withOffset(CGVector(dx: x + 190, dy: 300)),
+            forDuration: 0.02, thenDragTo: origin.withOffset(CGVector(dx: x + length, dy: 300)),
             withVelocity: .fast, thenHoldForDuration: 0
         )
     }

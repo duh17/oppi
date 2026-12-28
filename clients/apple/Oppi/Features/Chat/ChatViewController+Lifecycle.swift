@@ -29,6 +29,9 @@ extension ChatViewController {
         footerStack.translatesAutoresizingMaskIntoConstraints = false
         footerBacking.translatesAutoresizingMaskIntoConstraints = false
         footerBacking.isHidden = true
+        barBacking.translatesAutoresizingMaskIntoConstraints = false
+        barBacking.isHidden = true
+        view.addSubview(barBacking)
         view.addSubview(footerBacking)
         view.addSubview(footerStack)
         // The timeline's bottom edge effect reaches up behind the whole footer (the strip, an open
@@ -75,6 +78,10 @@ extension ChatViewController {
             footerWidth,
             footerStack.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             footerStack.bottomAnchor.constraint(equalTo: contentBottomGuide.bottomAnchor),
+            barBacking.topAnchor.constraint(equalTo: view.topAnchor),
+            barBacking.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            barBacking.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            barBacking.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             footerBacking.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             footerBacking.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             footerBacking.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -365,6 +372,7 @@ extension ChatViewController {
         let root = root
         view.backgroundColor = root?.themeStore.backgroundColor
         footerBacking.color = root?.themeStore.backgroundColor
+        barBacking.backgroundColor = view.backgroundColor
         timeline.contentRoot = root
         _ = model.chatDisplayRefresh
         _ = model.topBarRefresh

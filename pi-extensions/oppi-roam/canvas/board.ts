@@ -7,6 +7,8 @@ export const COMMANDS = { pen: "pi.canvas.pen", text: "pi.canvas.text", eraser: 
 const SURFACE = "[data-canvas-surface]";
 const BAR = "[data-canvas-bar]";
 const CLEAR = "[data-canvas-clear]";
+/** Ours, on the surface, from its first touch on: Roam's hint on an empty board would stay under the first line. */
+const TOUCHED = "data-oppi-touched";
 
 /** The tool in the person's hand: "pen", "text" or "eraser". */
 export const toolNow = (): string | undefined => document.querySelector<HTMLElement>(`${BAR} [data-tool][aria-pressed="true"]`)?.dataset.tool;
@@ -31,6 +33,7 @@ ${BAR} [data-canvas-who]:not(:has(button)), ${BAR} li[data-canvas-present] { dis
 ${BAR} [data-canvas-who] button { position: relative; border-radius: var(--semantic-dimension-radius-full); inline-size: auto !important; block-size: auto !important; }
 ${BAR} [data-canvas-who] button::after { content: ""; position: absolute; inset: -12px -4px; }
 [data-canvas-send], ${CLEAR} { display: none !important; }
+${SURFACE}[${TOUCHED}]:not([data-cursor="default"]) ~ p { display: none; }
 @media (width < 736px) {
   ${BAR} { justify-content: center; }
   ${BAR} > span:empty { display: none; }
@@ -131,6 +134,7 @@ export function hands(pencilOnly: () => boolean): () => void {
       (event) => {
         const pointer = event as PointerEvent;
         const board = pointer.isTrusted && pointer.target instanceof Element ? pointer.target.closest(SURFACE) : null;
+        if (type === "pointerdown") board?.setAttribute(TOUCHED, "");
         if (board !== null && !goesOn(pointer, board)) pointer.stopImmediatePropagation();
       },
       { capture: true, signal: stop.signal },

@@ -301,7 +301,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
             iconAssetCache: configuration.iconAssetCache
         )
         rowView.accessibilityIdentifier = "session.nav.\(session.id)"
-        rowView.accessibilityValue = status.isBlocked ? status.word(hasPlaces: row.hasPlaces) : ""
+        rowView.accessibilityValue = status.isBlocked && row.lockBadge(of: session) != .locked ? status.word(hasPlaces: row.hasPlaces) : ""
 
         if let thread = entry.thread {
             let strip = strip ?? addThreadControl(SessionThreadStripView()) { $0.toggleThread() }
@@ -313,13 +313,16 @@ final class SessionListEntryContentView: UIView, UIContentView {
             strip.control.accessibilityIdentifier = isBranch
                 ? "thread.branch.\(thread.root.id)"
                 : "thread.nav.\(thread.root.id)"
+            // The strip counts and names no locked member, and those under a locked session are locked with it.
+            let isLocked = { (member: Session) in row.lockBadge(of: member) == .locked }
             strip.control.apply(
                 SessionThreadStripView.Content(
-                    rollup: thread,
+                    rollup: SessionThreadRollup(
+                        root: thread.root, members: thread.members.filter { $0.id == thread.root.id || !isLocked($0) }
+                    ),
                     askCounts: row.askCounts,
                     expiredFailures: row.expiredFailures,
-                    hidesDetails: row.lockBadge(of: thread.root) == .locked,
-                    hidesCost: thread.members.contains { row.lockBadge(of: $0) == .locked },
+                    hidesCost: thread.members.contains(where: isLocked),
                     isExpanded: entry.isExpanded,
                     isBranch: isBranch,
                     hasPlaces: row.hasPlaces

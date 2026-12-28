@@ -632,6 +632,14 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         return copy
     }
 
+    /// Copy of a session's row that shows its name alone, for a chat locked on this device. Its actions stay: they ask.
+    func redactingToName() -> Self {
+        var copy = self
+        (copy.at, copy.since, copy.mark, copy.reason) = (nil, nil, nil, nil)
+        (copy.subtitle, copy.status, copy.progress) = (nil, nil, nil)
+        return copy
+    }
+
     private mutating func redactDetails() {
         subtitle = nil
         since = nil

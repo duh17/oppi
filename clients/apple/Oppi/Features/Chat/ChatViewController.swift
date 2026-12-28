@@ -178,6 +178,8 @@ final class ChatViewController: UIViewController {
     /// another): there is no home-indicator strip there, so the transcript
     /// would otherwise peek between the composer and the divider.
     let footerBacking = ChatFooterBackingView()
+    /// Behind the bar while a tab covers the chat: the tab begins under the bar, whose glass would show the chat's text.
+    let barBacking = UIView()
     /// The one-time "Chat tools are in the menu" hint under the bar, for a chat on the
     /// default bar (`updateTopBarTip`).
     let topBarTip = FeatureEducationTipHostView(

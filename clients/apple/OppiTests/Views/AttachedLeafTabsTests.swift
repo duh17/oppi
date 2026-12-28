@@ -609,6 +609,13 @@ struct AttachedLeafTabsTests {
         stack.view.addGestureRecognizer(swipe)
         #expect(delegate.gestureRecognizerShouldBegin?(swipe) == true)
 
+        // On a page over the first too, a diff lets no swipe of the stack's own through.
+        host.act { stack.pushViewController(UIViewController(), animated: false) }
+        #expect(delegate.gestureRecognizerShouldBegin?(swipe) == true)
+        let pop = try #require(stack.interactiveContentPopGestureRecognizer)
+        #expect(delegate.gestureRecognizer?(side, shouldBeRequiredToFailBy: pop) == true, "one of them, always the same")
+        #expect(delegate.gestureRecognizer?(side, shouldRequireFailureOf: pop) != true)
+
         // On a page over the first both of the stack's own swipes answer, though a chat's tab hides its bar.
         let tab = RouterNavigationController(rootViewController: UIViewController())
         tab.isChatTab = true

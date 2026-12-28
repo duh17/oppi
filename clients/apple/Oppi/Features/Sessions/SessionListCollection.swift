@@ -135,10 +135,12 @@ struct SessionListRowContent: Equatable {
 }
 
 extension ServerConnection {
-    /// What goes on in a workspace's listed sessions, for a row that names it.
+    /// What goes on in a workspace's listed sessions, for a row that names it. A locked session is not counted.
     func sidebarStatus(ofWorkspace id: String) -> WorkspaceSidebarSessionStatus {
         WorkspaceSidebarSessionStatus(
-            sessions: sessionStore.listProjectionSessions(workspaceId: id),
+            sessions: sessionStore.listProjectionSessions(workspaceId: id).filter { session in
+                currentServerId.map { scopedLocks.isLocked(.session(session, serverId: $0)) } != true
+            },
             pendingAskCountForSession: { self.sessionListAskCount(for: $0) }
         )
     }

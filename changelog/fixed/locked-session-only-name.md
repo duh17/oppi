@@ -1,0 +1,1 @@
+- **Client:** A locked session shows only its name in lists: no status, time, or counts, and the sidebar does not count it.

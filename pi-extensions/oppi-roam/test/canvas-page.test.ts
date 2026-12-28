@@ -294,6 +294,20 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
     });
   }
 
+  it("takes the hint off an empty board at the first touch", async () => {
+    const { page, strokes } = await opened({ pencilOnly: false });
+    const hint = `[...document.querySelectorAll("[data-canvas-surface] ~ p")].some((each) => each.checkVisibility())`;
+    assert.equal(await page.evaluate(hint), true);
+    await pen(page, "mousePressed", 100, 300);
+    await page.wait(`!${hint}`);
+    await pen(page, "mouseMoved", 160, 300);
+    assert.equal(await page.evaluate(hint), false, "and it stays away while the line is drawn");
+    await pen(page, "mouseReleased", 160, 300);
+    await until("the line", async () => (await strokes()).length === 1);
+    await page.leave();
+    assert.deepEqual(page.errors, []);
+  });
+
   it("leaves it so in an app of Roam's own, whose page isn't ours", async () => {
     const chat = await newChat("Garden");
     const board = await newBoard(chat, "Garden plan");

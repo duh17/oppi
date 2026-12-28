@@ -159,8 +159,8 @@ extension PluginScreenViewController {
 }
 
 extension PluginScreenStyle {
-    /// A session: its icon, its name, how long ago it did something, its mark, its tallies, and,
-    /// unlocked, why it failed. The name takes two lines beside the time; when `large`, the lines
+    /// A session: its icon, its name, and, unlocked, how long ago it did something, its mark, its
+    /// tallies, and why it failed. The name takes two lines beside the time; when `large`, the lines
     /// it needs, over the time and the mark.
     static func session(
         _ row: PluginScreenRow,
@@ -169,6 +169,8 @@ extension PluginScreenStyle {
         large: Bool,
         palette: ThemePalette
     ) -> UIView {
+        let row = lock == .locked ? row.redactingToName() : row
+        let tallies = lock == .locked ? [] : tallies
         let icon = SessionGridBadgeView(iconSize: SessionRowIdentity.current.side, shape: .circle)
         icon.configure(sessionId: row.id, agentId: nil, agentIcon: nil, iconAssetCache: nil)
         icon.widthAnchor.constraint(equalToConstant: SessionRowIdentity.current.columnWidth).isActive = true
@@ -189,7 +191,7 @@ extension PluginScreenStyle {
         let side = ControlRowViews.stack(end, axis: large ? .horizontal : .vertical, spacing: large ? 8 : 4, alignment: large ? .center : .trailing)
         side.setContentHuggingPriority(.required, for: .horizontal)
         var names = [ControlRowViews.label(row.title, style: .body, color: palette.ui.fg, lines: large ? 0 : 2)]
-        if lock != .locked, let reason = row.reason { names.append(ControlRowViews.label(reason, style: .caption1, color: palette.ui.comment, lines: large ? 0 : 2)) }
+        if let reason = row.reason { names.append(ControlRowViews.label(reason, style: .caption1, color: palette.ui.comment, lines: large ? 0 : 2)) }
         let tallyFont = UIFont.scaled(.caption1, .medium)
         if let tallyText = talliesText(tallies, font: tallyFont, palette: palette) {
             let label = UILabel()

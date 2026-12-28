@@ -209,9 +209,12 @@ final class AttachedLeafController: UIViewController {
         return screenView.convert(CGPoint(x: screenView.bounds.minX, y: top), to: view).y
     }
 
+    /// The panel's own swipe back from anywhere on a page.
+    var contentPop: UIGestureRecognizer? { container?.interactiveContentPopGestureRecognizer }
+
     /// Whether an edge swipe that ended here asks to go back.
     func shouldRequestBack(state: UIGestureRecognizer.State, translationX: CGFloat, velocityX: CGFloat) -> Bool {
-        guard state == .ended, isUnderBar else { return false }
+        guard state == .ended, isUnderBar || frontScreen !== rootScreen else { return false }
         return translationX > 60 || velocityX > 300
     }
 
@@ -603,10 +606,11 @@ final class AttachedLeafController: UIViewController {
     }
 }
 
-/// The swipe from the left that closes a panel under the bar, at the panel's first screen: further in, the panel's own
-/// stack goes back one. Two recognizers hear it. The system's edge is only a few points wide, and a thumb lands beside
-/// it; the second takes the strip the chat's own swipe has. In that strip the swipe is the panel's, also over what
-/// scrolls sideways and over a web page; further in, every stroke is theirs.
+/// The swipe from the left that closes a panel under the bar, at the panel's first screen. Two recognizers hear it. The
+/// system's edge is only a few points wide, and a thumb lands beside it; the second takes the strip the chat's own swipe
+/// has. In that strip the swipe is the panel's, also over what scrolls sideways and over a web page; further in, every
+/// stroke is theirs. On a later screen, also beside the chat, the strip goes back one: a diff lets no swipe of the stack's
+/// own through.
 @MainActor
 final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
     /// The recognizer's name: the system puts others of its kind on a stack.
@@ -651,8 +655,11 @@ final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ pan: UIGestureRecognizer) -> Bool {
-        guard leaf?.isUnderBar == true, leaf?.frontScreen === leaf?.rootScreen else { return false }
-        guard pan.name == Self.sideName, let side = pan as? UIPanGestureRecognizer else { return true }
+        let isFirst = leaf?.frontScreen === leaf?.rootScreen
+        guard pan.name == Self.sideName, let side = pan as? UIPanGestureRecognizer else {
+            return isFirst && leaf?.isUnderBar == true
+        }
+        guard !isFirst || leaf?.isUnderBar == true else { return false }
         return HorizontalBackSwipeGesturePolicy.shouldBegin(velocity: side.velocity(in: side.view))
     }
 
@@ -664,12 +671,18 @@ final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
 
     /// What scrolls sideways in the panel waits for the swipe, as it does for a stack's pop.
     func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer) && isInside(other, pan)
+        other is UIPanGestureRecognizer && !isEdge(other) && isInside(other, pan)
     }
 
     /// A web page's own way back goes first (`WebPageBackSwipe`), and so does the stack's.
     func gestureRecognizer(_ pan: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-        other is UIScreenEdgePanGestureRecognizer && other !== pan && isInside(other, pan)
+        isEdge(other) && other !== pan && isInside(other, pan)
+    }
+
+    /// The stack's swipe from anywhere on a page is of the edge's class too, but it waits: over a diff it takes the
+    /// swipe and goes nowhere.
+    private func isEdge(_ other: UIGestureRecognizer) -> Bool {
+        other is UIScreenEdgePanGestureRecognizer && other !== leaf?.contentPop
     }
 
     private func isInside(_ other: UIGestureRecognizer, _ pan: UIGestureRecognizer) -> Bool {

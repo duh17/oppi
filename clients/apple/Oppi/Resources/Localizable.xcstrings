@@ -18,6 +18,36 @@
         }
       }
     },
+    "File Names Are Links" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件名就是链接"
+          }
+        }
+      }
+    },
+    "Tap a file or folder your agent names in backticks to open it. No Markdown link needed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按 Agent 用反引号写出的文件或文件夹即可打开，无需 Markdown 链接。"
+          }
+        }
+      }
+    },
+    "Approve From Your Phone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用手机批准"
+          }
+        }
+      }
+    },
     "Couldn't read this map" : {
 
     },
@@ -104,11 +134,41 @@
         }
       }
     },
+    "Tap + beside the message field, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按消息框旁的 +，然后选择 Scan Object，即可发送 3D 模型。需要配备 LiDAR 的 iPhone 或 iPad。"
+          }
+        }
+      }
+    },
     "The GeoJSON is not valid." : {
 
     },
     "This GeoJSON has no coordinates to draw." : {
 
+    },
+    "When an agent asks to be Admin or to make something, approve it in its chat with Face ID or your passcode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 Agent 请求成为管理员或创建内容时，在它的聊天里用面容 ID 或密码批准。"
+          }
+        }
+      }
+    },
+    "Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "线程"
+          }
+        }
+      }
     },
     "·" : {
 
@@ -1455,16 +1515,6 @@
         }
       }
     },
-    "Dictate straight to your own server." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接用你自己的服务器听写。"
-          }
-        }
-      }
-    },
     "Dictionary" : {
 
     },
@@ -2389,16 +2439,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "点聊天名称旁的 +，以标签页打开文件、更改等内容。重命名和置顶移到了 … 按钮里。"
-          }
-        }
-      }
-    },
-    "Tap +, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "点按 +，然后选择 Scan Object，即可发送 3D 模型。需要配备 LiDAR 的 iPhone 或 iPad。"
           }
         }
       }

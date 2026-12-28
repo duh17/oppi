@@ -170,9 +170,10 @@ extension PluginScreenViewController {
     }
 
     /// A chat locked on this device shows counts and names only: no question, step, timing, or
-    /// failure reason.
+    /// failure reason. A locked chat's own row in a list is its name.
     func redactedForLock(_ row: PluginScreenRow) -> PluginScreenRow {
-        isScopedChatLocked ? row.redactingDetails() : row
+        if row.kind == "session", sessionLock(row) == .locked { return row.redactingToName() }
+        return isScopedChatLocked ? row.redactingDetails() : row
     }
 
     /// Plain "Locked" row shown when a locked chat page has no visible names or counts (empty,

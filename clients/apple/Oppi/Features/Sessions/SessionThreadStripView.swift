@@ -30,14 +30,13 @@ import UIKit
 /// between working, idle, and stopped otherwise.
 final class SessionThreadStripView: UIControl {
     struct Content: Equatable {
+        /// The thread without its locked members. With none left the strip says "Thread" alone.
         let rollup: SessionThreadRollup
         /// Pending asks per member. With the rollup they give the list's own classification of each
         /// member, without this device's seen state, which only `expiredFailures` carries.
         var askCounts: [String: Int] = [:]
         /// Members whose failure is over: they count as stopped, or idle while not stopped.
         var expiredFailures: Set<String> = []
-        /// Locked root: names and counts only, no dots, Agents, or cost.
-        var hidesDetails = false
         /// A locked member: its cost stays out of the total.
         var hidesCost = false
         /// The thread's child rows are listed under the root.
@@ -125,7 +124,7 @@ final class SessionThreadStripView: UIControl {
         placeAgents(settled: isSettled)
         let blockedMember = content.blockedMember
         headline.setHiddenIfChanged(blockedMember == nil)
-        statusRow.setHiddenIfChanged(isSettled || content.hidesDetails)
+        statusRow.setHiddenIfChanged(isSettled)
 
         if let blocked = blockedMember {
             let status = content.classification(blocked).status
@@ -141,7 +140,7 @@ final class SessionThreadStripView: UIControl {
         dots.pulsesWorking = !content.isBranch
         dots.apply(statusSummary.dots, hiddenCount: statusSummary.hiddenDotCount, style: style)
 
-        let showsAgents = display.showsThreadAgentSummary && !content.hidesDetails
+        let showsAgents = display.showsThreadAgentSummary
         agents.setHiddenIfChanged(!showsAgents)
         if showsAgents {
             agents.apply(SessionThreadAgentGroup.groups(Array(rollup.descendants)), maxGroups: 3, colors: colors, iconAssetCache: iconAssetCache)
@@ -154,7 +153,7 @@ final class SessionThreadStripView: UIControl {
         if let workspacesNote { parts.append(workspacesNote) }
         // Same rule as a row: unknown or zero cost is absent, never "$0.00". It comes last, where the line
         // draws it, beside the chevron.
-        let cost = display.showsCost && !content.hidesDetails && !content.hidesCost && rollup.totalCost > 0
+        let cost = display.showsCost && !content.hidesCost && rollup.totalCost > 0
             ? String(format: "$%.2f", rollup.totalCost)
             : nil
         if let cost { parts.append(cost) }
@@ -164,8 +163,9 @@ final class SessionThreadStripView: UIControl {
         // its idle and stopped members here and leaves working, needs you, and error to the dots. The cost
         // keeps its own room beside them, the cross-workspace note goes first, and only then does the tail
         // truncate. VoiceOver (above) always hears every bucket.
+        let children = rollup.descendants.count
         summaryLabel.setCounts(
-            statusSummary.quietText,
+            children == 0 ? String(localized: "Thread") : statusSummary.quietText,
             note: workspacesNote
         )
         summaryLabel.textColor = colors.comment
@@ -185,8 +185,7 @@ final class SessionThreadStripView: UIControl {
         let statusRollup = rollup.statusRollup { content.classification($0).settledKind }
         let blocked = content.blockedMember.map { "\(content.classification($0).status.label) from \($0.displayTitle). " } ?? ""
         let headlineStatus = statusRollup.headline.map { "\($0.label). " } ?? ""
-        let children = rollup.descendants.count
-        accessibilityLabel = blocked + headlineStatus
+        accessibilityLabel = children == 0 ? String(localized: "Thread") : blocked + headlineStatus
             + "Thread with \(children) child \(children == 1 ? "session" : "sessions"), \(summary)"
         accessibilityValue = content.isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed")
         accessibilityHint = content.isExpanded

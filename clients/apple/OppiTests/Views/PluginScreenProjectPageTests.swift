@@ -198,8 +198,8 @@ struct PluginScreenProjectPageTests {
         #expect(time < .seconds(2))
     }
 
-    /// As the app's own lists have it: the name may show, why it failed may not.
-    @Test func aLockedSessionKeepsWhyItFailedToItself() async throws {
+    /// As the app's own lists have it: the name may show, that and why it failed may not.
+    @Test func aLockedSessionShowsOnlyItsName() async throws {
         let shown = try await show()
         let scope = ScopedLockScope.session(serverId: Self.serverId, sessionId: "s-pump")
         defer {
@@ -213,8 +213,7 @@ struct PluginScreenProjectPageTests {
         #expect(!shown.screen.matches(row))
         shown.screen.query = ""
         shown.screen.tickElapsed(at: Self.now)
-        #expect(await settles(shown) { shown.session("s-pump")?.accessibilityValue?.hasPrefix("Failed, Locked, ") == true })
-        #expect(shown.session("s-pump")?.accessibilityValue?.contains("sign-in") == false)
+        #expect(await settles(shown) { shown.session("s-pump")?.accessibilityValue == "Locked" })
         #expect(labels(try #require(shown.session("s-pump")), in: shown).allSatisfy { $0.text?.contains("sign-in") != true })
     }
 

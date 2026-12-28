@@ -33,7 +33,7 @@ import os
 /// the chat shows its own empty state. `chatRoutes.firstMessage` lands the first user
 /// message in an empty timeline, as a send does; `CHAT_ROUTES_FIRST_MESSAGE=<seconds>`
 /// lands it that many seconds after the screen appears, for a recording.
-/// `CHAT_ROUTES_LONG_FILE=1` serves a long file with wide lines;
+/// `CHAT_ROUTES_LONG_FILE=1` serves a long file with wide lines, and a diff with one;
 /// `CHAT_ROUTES_LONG_FILE=<n>` serves n lines of wrapping code.
 /// `CHAT_ROUTES_PANE_RESIZE=1` adds the live divider resize readout
 /// (`PaneResizeReadout`).
@@ -1397,6 +1397,9 @@ private final class ChatRoutesURLProtocol: URLProtocol {
         ],
     ] }
 
+    private static let addedLine = "let route = \"uikit\""
+        + (ProcessInfo.processInfo.environment["CHAT_ROUTES_LONG_FILE"] == "1" ? String(repeating: " + segment", count: 20) : "")
+
     private static var diff: [String: Any] { [
         "workspaceId": "chat-routes-ws",
         "path": "Sources/App.swift",
@@ -1412,7 +1415,7 @@ private final class ChatRoutesURLProtocol: URLProtocol {
                 "newCount": 1,
                 "lines": [
                     ["kind": "removed", "text": "let route = \"swiftui\"", "oldLine": 1, "newLine": NSNull(), "spans": NSNull()],
-                    ["kind": "added", "text": "let route = \"uikit\"", "oldLine": NSNull(), "newLine": 1, "spans": NSNull()],
+                    ["kind": "added", "text": addedLine, "oldLine": NSNull(), "newLine": 1, "spans": NSNull()],
                 ],
             ],
         ],

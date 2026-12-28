@@ -15,7 +15,7 @@ extension PluginScreenViewController {
             row.mark.flatMap(SessionMark.init).map(ServerPlaceWords.mark),
             reason(of: row),
             row.kind == "session" ? sessionLock(row).accessibilityWord : nil,
-            row.kind == "session" ? sessionTallies.tallies(for: row.id, connection: connection).map { "\($0.value) \($0.title)" }.joined(separator: ", ") : nil,
+            row.kind == "session" && sessionLock(row) != .locked ? sessionTallies.tallies(for: row.id, connection: connection).map { "\($0.value) \($0.title)" }.joined(separator: ", ") : nil,
             row.subtitle,
             row.status?.text,
             row.since == nil ? row.at.map { ElapsedCount.start(epochMilliseconds: $0).relativeString(relativeTo: now) } : nil,

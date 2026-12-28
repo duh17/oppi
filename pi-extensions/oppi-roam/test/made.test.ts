@@ -48,6 +48,7 @@ const routes = async () =>
       server: () => server,
     },
     pages: () => true,
+    offers: () => new Map(),
   });
 const as = async (who: PiRoamPrincipal, session: string) => {
   const made = await routes();
@@ -66,6 +67,16 @@ it("lists a chat's document and board newest first, and nothing for a new chat",
     { title: "Seeds", symbol: "doc.text", type: "Document", link: thingLink(doc, server) },
     { title: "Plan", symbol: "pencil.and.scribble", type: "Board", link: thingLink(board, server) },
   ]);
+});
+
+it("calls a thing named like its chat what the app's + calls it, and no other", async () => {
+  const { session } = await chat("Watering plan");
+  const { link } = (await ask("POST", `/sessions/${session}/offers/oppi.mobile.canvas`)).json;
+  await make(BoardKind.name, "Rows", session);
+  await make(DOCUMENT, "Watering plan", session, { markdown: "Beans" });
+  const { things } = (await ask("GET", `/sessions/${session}/things`)).json;
+  assert.deepEqual(things.map(({ title }: { title: string }) => title), ["Watering plan", "Rows", "Canvas"]);
+  assert.equal(things[2].link, link);
 });
 
 it("lists only the chat's own things: not its project's", async () => {

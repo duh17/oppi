@@ -92,7 +92,7 @@ final class SessionRowView: UIView {
     struct Content: Equatable {
         let presentation: SessionRowPresentation
         var lockBadge: ScopedLockState = .none
-        /// A locked session shows its name, time, and status only: no question
+        /// A locked session shows its name only: no status, time, tallies, question
         /// text, search snippet, model, cost, context, or file counts.
         var hidesDetails = false
         /// Marks a durable-engine session (`Session.showsDurableMark(serverOffersClassic:)`).
@@ -127,6 +127,7 @@ final class SessionRowView: UIView {
         /// Whether the row draws its attention dot and plays the icon burst: a blocked row always does, an
         /// unseen done or error outcome only where the row tracks it (`showsUnseenOutcome`).
         var showsAttention: Bool {
+            guard !hidesDetails else { return false }
             let status = statusKind
             return status.isBlocked || (showsUnseenOutcome && status.needsAttention)
         }
@@ -282,7 +283,7 @@ final class SessionRowView: UIView {
         if layout == .compact {
             applyCompact(presentation, status: status, detail: content.hidesDetails ? nil : content.compactDetail)
         } else if content.hidesDetails {
-            applyLocked(status: status, isIncognito: session.ephemeral == true, sessionId: session.id, tallies: content.tallies)
+            applyLocked(status: status, isIncognito: session.ephemeral == true, sessionId: session.id)
         } else {
             applyDetails(presentation, status: status, tallies: content.tallies)
         }
@@ -313,7 +314,8 @@ final class SessionRowView: UIView {
     /// Whether the row shows its time: as Details › Time says, except on a compact row whose Row Detail is
     /// Time, the one detail that row shows.
     private var showsTime: Bool {
-        display.showsTime || (layout == .compact && content?.compactDetail == .time)
+        guard content?.hidesDetails != true else { return false }
+        return display.showsTime || (layout == .compact && content?.compactDetail == .time)
     }
 
     /// The size this row draws at now: Settings' size, at the compact share on a compact row.
@@ -337,7 +339,7 @@ final class SessionRowView: UIView {
         gauge.setHiddenIfChanged(percent == nil)
         if let percent { gauge.apply(percent: percent, colors: colors) }
         applyCost(detail == .cost ? session.cost : 0)
-        applyModel(presentation.visibleModelSummaries.first)
+        applyModel(content?.hidesDetails == true ? nil : presentation.visibleModelSummaries.first)
         let workspace = detail == .workspace ? presentation.workspaceContext ?? session.workspaceName : nil
         workspaceLabel.setHiddenIfChanged(workspace?.isEmpty != false)
         if let workspace, !workspace.isEmpty { applyWorkspace(workspace) }
@@ -352,7 +354,7 @@ final class SessionRowView: UIView {
         )
     }
 
-    private func applyLocked(status: SessionStatusKind, isIncognito: Bool, sessionId: String, tallies: [PluginScreenTally]) {
+    private func applyLocked(status: SessionStatusKind, isIncognito: Bool, sessionId: String) {
         snippetLabel.setHiddenIfChanged(true)
         contextCluster.setHiddenIfChanged(true)
         mirrorIndicator.setHiddenIfChanged(true)
@@ -361,7 +363,7 @@ final class SessionRowView: UIView {
         filesLabel.setHiddenIfChanged(true)
         incognitoBadge.setHiddenIfChanged(!isIncognito)
         applyIncognito()
-        applyTallies(tallies, sessionId: sessionId)
+        applyTallies([], sessionId: sessionId)
         metricsCluster.setHiddenIfChanged(metricsCluster.arrangedSubviews.allSatisfy(\.isHidden))
         applyStatus(status)
     }
@@ -506,6 +508,11 @@ final class SessionRowView: UIView {
     }
 
     private func applyStatus(_ status: SessionStatusKind) {
+        guard content?.hidesDetails != true else {
+            blockedBadge.setHiddenIfChanged(true)
+            statusLabel.text = nil
+            return
+        }
         let tint = style.tint(status)
         blockedBadge.setHiddenIfChanged(!status.isBlocked)
         if status.isBlocked {
