@@ -15,6 +15,9 @@ import UIKit
 /// access, its section offers Calendars (which ones Schedules shows); refused, it
 /// offers the system Settings page where access is given back.
 ///
+/// Calendar in Schedules shows only while a paired server offers Schedules (`serverOffersSchedules`), and
+/// asks for nothing while it does not. Hiding it keeps the stored choice too.
+///
 /// Live Voice shows only while a server could take a call: hidden once every server
 /// whose capabilities loaded lacks `capabilities.liveVoice`, shown before any has
 /// loaded. Hiding it keeps the stored choice for a server that offers it later.
@@ -33,7 +36,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     /// Live Voice's own key, for the switch this page still writes directly.
     private let defaults: UserDefaults
     private let deviceCalendar: DeviceCalendar
-    /// The servers whose capabilities decide whether Live Voice shows; nil for a test's page.
+    /// The servers whose capabilities decide whether Live Voice and Calendar in Schedules show; nil for a test's page.
     private let coordinator: ConnectionCoordinator?
     /// Set when this page asked for calendar access, so it asks once.
     private var askedCalendarAccess = false
@@ -97,12 +100,18 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         return offered
     }
 
+    /// Whether any paired server offers Schedules (`ServerConnection.offers(_:)`, which says yes until
+    /// that server's capabilities load).
+    static func serverOffersSchedules(_ coordinator: ConnectionCoordinator?) -> Bool {
+        coordinator?.connections.values.contains { $0.offers(.schedules) } ?? true
+    }
+
     /// How many experiments are currently on and shown, for the root row summary.
     @MainActor
     static func enabledCount(_ coordinator: ConnectionCoordinator?) -> Int {
         [
             serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
-            AppPreferenceStore.Experiments.calendarEventsEnabled,
+            serverOffersSchedules(coordinator) && AppPreferenceStore.Experiments.calendarEventsEnabled,
             AppPreferenceStore.Experiments.liveActivityEnabled,
         ].count { $0 }
     }
@@ -110,21 +119,24 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     override func updateProperties() {
         super.updateProperties()
         // The switch just turned on, with no answer yet: the system asks now.
-        guard let settings, DeviceCalendar.isEnabled(settings), deviceCalendar.access == .notDetermined,
-              !askedCalendarAccess else { return }
+        guard let settings, Self.serverOffersSchedules(coordinator), DeviceCalendar.isEnabled(settings),
+              deviceCalendar.access == .notDetermined, !askedCalendarAccess else { return }
         askedCalendarAccess = true
         Task { [deviceCalendar] in await deviceCalendar.requestAccess() }
     }
 
     override func sections() -> [ListSection<Section, Item>] {
-        let calendarEvents = SettingsCatalog.experimentCalendarEvents
-        return liveVoiceSection + [
-            ListSection(
-                .calendarEvents,
-                footer: calendarFooter,
-                items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
-            ),
-        ] + liveActivitySection
+        liveVoiceSection + calendarSection + liveActivitySection
+    }
+
+    /// Left out while no paired server offers Schedules (`serverOffersSchedules`).
+    private var calendarSection: [ListSection<Section, Item>] {
+        guard Self.serverOffersSchedules(coordinator) else { return [] }
+        return [ListSection(
+            .calendarEvents,
+            footer: calendarFooter,
+            items: settingRows(SettingsCatalog.experimentCalendarEvents, .calendarEvents) { .failure($0) } + calendarRows
+        )]
     }
 
     /// Left out once every loaded server lacks Live Voice (`serverOffersLiveVoice`).

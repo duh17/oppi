@@ -57,6 +57,34 @@ struct ListScreenSnapshotStabilityTests {
         #expect(page.items(in: 1) == [1])
     }
 
+    /// A sheet lays its page out when the keyboard goes, and the keyboard goes while the list removes the
+    /// row that had it: UIKit stops the app on an apply inside an apply.
+    @Test("A pass laid out while the list removes the focused field's row shows once that is done")
+    func layoutInsideAnApply() async throws {
+        let page = FieldPage()
+        let window = try show(page)
+        defer { hide(window) }
+        let cell = try #require(page.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? SSHTerminalTextFieldCell)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { cell.textField.becomeFirstResponder() })
+        var ended = 0
+        cell.textField.addAction(UIAction { [weak page] _ in
+            guard let page else { return }
+            ended += 1
+            page.rows = [2, 3]
+            page.setNeedsUpdateProperties()
+            page.updatePropertiesIfNeeded()
+            page.view.layoutIfNeeded()
+        }, for: .editingDidEnd)
+
+        page.rows = [2]
+        page.setNeedsUpdateProperties()
+        page.updatePropertiesIfNeeded()
+        page.view.layoutIfNeeded()
+
+        #expect(ended == 1)
+        #expect(page.shownItems == [2, 3])
+    }
+
     // MARK: - Helpers
 
     private func show(_ page: UIViewController) throws -> UIWindow {
@@ -230,4 +258,27 @@ private final class ChurnPage: ListScreenController<Int, Int> {
     }
 
     final class OtherCell: FittedCell {}
+}
+
+/// A list page of text fields.
+private final class FieldPage: ListScreenController<Int, Int> {
+    var rows = [1]
+
+    init() {
+        super.init(title: "Fields", listIdentifier: "test.fields.list")
+    }
+
+    override func sections() -> [ListSection<Int, Int>] { [ListSection(0, items: rows)] }
+
+    override func inputs(of item: Int) -> AnyHashable { AnyHashable(0) }
+
+    private lazy var fieldRow = UICollectionView.CellRegistration<SSHTerminalTextFieldCell, Int> { cell, _, item in
+        cell.configure(text: "", placeholder: "", identifier: "test.fields.\(item)") { _ in }
+    }
+
+    override func prepareRegistrations() { _ = fieldRow }
+
+    override func dequeue(_ item: Int, at indexPath: IndexPath) -> UICollectionViewCell {
+        collectionView.dequeueConfiguredReusableCell(using: fieldRow, for: indexPath, item: item)
+    }
 }

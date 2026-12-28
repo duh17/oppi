@@ -31,7 +31,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Views in Chats** ([MCP](mcp.md#views-in-the-chat)), **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
-| **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules** (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. Not shown after **Continue Without a Computer** |
+| **Experiments** | **Live Voice**, **Live Activity**, **Calendar in Schedules** where a paired server has schedules (all off by default). [Phone tools](phone-tools.md) are not an experiment: turn them on from **MCP Servers → Phone**. Not shown after **Continue Without a Computer** |
 | **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 
 ### Chat

@@ -322,6 +322,44 @@ struct InvitePairingOverSheetsTests {
         )
     }
 
+    /// The switch removes the field that has the keyboard, and the sheet lays out for the keyboard in the
+    /// middle of that.
+    @Test("Manual entry changes its method while a rejected entry has the keyboard", arguments: [
+        (from: 1, field: "onboarding.manual.link", problem: "onboarding.manual.invalidLink", next: "onboarding.manual.code"),
+        (from: 0, field: "onboarding.manual.code", problem: "onboarding.manual.codeProblem", next: "onboarding.manual.link"),
+    ])
+    func changesMethodWhileTyping(_ way: (from: Int, field: String, problem: String, next: String)) async throws {
+        let shown = try await showManualEntry()
+        let window = shown.window
+        defer { hide(window) }
+        func choose(_ segment: Int) throws {
+            let method = try #require(found("onboarding.manual.method", over: window).first as? UISegmentedControl)
+            method.selectedSegmentIndex = segment
+            method.sendActions(for: .valueChanged)
+        }
+        try choose(way.from)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !found(way.field, over: window).isEmpty })
+        let field = try #require(found(way.field, over: window).first as? UITextField)
+        #expect(field.becomeFirstResponder())
+        field.insertText("oppi://connect?v=3&invite=" + String(repeating: "not-an-invite", count: 40))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !found(way.problem, over: window).isEmpty })
+
+        // What the sheet does as the keyboard leaves, also where a test's simulator shows none.
+        var laidOut = 0
+        field.addAction(UIAction { [weak entry = shown.entry] _ in
+            laidOut += 1
+            entry?.setNeedsUpdateProperties()
+            entry?.updatePropertiesIfNeeded()
+            entry?.view.layoutIfNeeded()
+        }, for: .editingDidEnd)
+        try choose(1 - way.from)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            !found(way.next, over: window).isEmpty && found(way.field, over: window).isEmpty
+        })
+        #expect(laidOut == 1)
+        #expect(found(way.problem, over: window).isEmpty)
+    }
+
     private struct Shown {
         let app: OppiApp
         let root: AppRootViewController

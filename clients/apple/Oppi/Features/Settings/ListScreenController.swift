@@ -469,6 +469,8 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// What the last `updateProperties()` pass built, for the list to take after the pass
     /// (`applyPendingSnapshot`).
     private var pendingSnapshot: (sections: [ListSection<Section, Item>], themeID: ThemeID)?
+    /// The list is taking a pass's rows now (`applyPendingSnapshot`).
+    private var isApplyingSnapshot = false
     /// Which apply's store registration is current (`applyPendingSnapshot`).
     private let storeWatch = ListStoreWatch()
 
@@ -1090,8 +1092,13 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Each apply's store registration replaces the last one, as UIKit's own tracking does for
     /// a pass. A registration stays until a store it watches changes, so a page that applies
     /// every 2 s (the Jobs drawer) would otherwise gather one per apply on a store that never does.
+    ///
+    /// An apply can lay the page out itself: removing the row that has the keyboard sends the keyboard
+    /// away, and the sheet around the page lays out for that at once. UIKit stops the app on an apply
+    /// inside an apply, so a pass that comes then waits until the one under way is done.
     private func applyPendingSnapshot() {
-        guard let pending = pendingSnapshot else { return }
+        guard !isApplyingSnapshot, let pending = pendingSnapshot else { return }
+        isApplyingSnapshot = true
         pendingSnapshot = nil
         // Bumping the generation fires the last registration, which lets go of every store it
         // watched; its pass is skipped as stale.
@@ -1107,6 +1114,8 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             }
         }
         snapshotDidApply()
+        isApplyingSnapshot = false
+        applyPendingSnapshot()
     }
 
     /// The page's sections with the base's own state row in the section that

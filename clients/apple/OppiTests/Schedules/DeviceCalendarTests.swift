@@ -103,4 +103,34 @@ struct DeviceCalendarTests {
             #expect(store.requests == 1, "A later pass does not ask again")
         }
     }
+
+    @Test("Calendar in Schedules shows and asks for access only while a paired server offers Schedules")
+    func needsAServerWithSchedules() async throws {
+        let root = try await makeTestAppRoot(readyServerId: "sha256:calendar", apiClient: makeTestURLProtocolClient())
+        let connection = try #require(root.coordinator.connection(for: "sha256:calendar"))
+        connection.setSplitStreamCapabilitiesForTesting(features: ["schedules": false])
+        let defaults = try #require(UserDefaults(suiteName: "DeviceCalendarTests-server-\(UUID().uuidString)"))
+        defaults.set(true, forKey: SettingsCatalog.experimentCalendarEvents.key)
+        let store = Store(access: .notDetermined, answer: .granted)
+        let page = SettingsExperimentsViewController(
+            defaults: defaults, deviceCalendar: DeviceCalendar(store: store), coordinator: root.coordinator
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1400)
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        page.updatePropertiesIfNeeded()
+        #expect(page.sections().map(\.id) == [.liveActivity], "This server has no schedules and no Live Voice")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(store.requests == 0, "A hidden switch asks for nothing")
+
+        connection.setSplitStreamCapabilitiesForTesting(features: ["schedules": true])
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.updatePropertiesIfNeeded()
+            return store.requests == 1
+        }, "The stored choice comes back with the server")
+        #expect(page.sections().map(\.id) == [.calendarEvents, .liveActivity])
+    }
 }
