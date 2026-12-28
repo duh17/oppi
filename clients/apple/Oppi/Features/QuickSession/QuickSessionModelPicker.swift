@@ -20,7 +20,8 @@ extension QuickSessionModel {
                 hostDisplayName: hostDisplayName,
                 defaultAgentId: agentId,
                 onSelect: { self?.selectModel($0) },
-                onSetDefault: savesDefault ? { model in try await self?.saveModelAsDefault(model) } : nil
+                onSetDefault: savesDefault ? { model in try await self?.saveModelAsDefault(model) } : nil,
+                canEditModelList: connection?.keepsModelList ?? false
             )
         }, update: { $0.currentModel = current })
     }

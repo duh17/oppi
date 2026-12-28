@@ -4,6 +4,8 @@ struct SessionModelSummary: Identifiable, Equatable, Sendable {
     let rawModel: String
     let provider: String
     let label: String
+    /// What the server's person calls the provider ("omlx"): the fallback letter when it has no logo.
+    let providerName: String?
 
     var id: String { rawModel }
 }
@@ -24,11 +26,14 @@ enum SessionModelSummaryBuilder {
                 continue
             }
 
+            let resolved = ModelCatalogLookup.model(matching: normalized, in: catalogModels)
+            let displayID = resolved.map(ModelCatalogLookup.fullID) ?? normalized
             result.append(
                 SessionModelSummary(
                     rawModel: normalized,
-                    provider: provider(from: normalized),
-                    label: displayLabel(for: normalized, catalogNames: catalogNames)
+                    provider: resolved?.provider ?? provider(from: normalized),
+                    label: displayLabel(for: displayID, catalogNames: catalogNames),
+                    providerName: resolved?.providerName.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 )
             )
         }

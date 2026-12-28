@@ -110,6 +110,9 @@ extension ServerConnection {
     func offers(_ feature: ServerFeature) -> Bool {
         serverCapabilities?.offers(feature) ?? true
     }
+    /// Whether this host keeps each person's short list of models (`capabilities.modelList`): its Models sheet offers
+    /// Edit and saves the list, and a model comes `shown: false` when left out.
+    var keepsModelList: Bool { serverCapabilities?.modelList?.version ?? 0 >= 1 }
     /// Whether a provider sign-in here is signed for with this device's key (`capabilities.providerSignIn`).
     var signsProviderSignIn: Bool { serverCapabilities?.providerSignIn?.version ?? 0 >= 1 }
     /// Whether this server supports saved Agents (`capabilities.surfaces.agents`).

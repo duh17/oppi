@@ -517,7 +517,7 @@ private final class ProviderRowContentView: UIView, UIContentView {
 
         if iconKey?.provider != provider.id || iconKey?.theme != configuration.themeID {
             iconKey = (provider.id, configuration.themeID)
-            icon.image = EntityIcon.image(.provider(provider.id), size: 18)
+            icon.image = EntityIcon.image(.providerNamed(provider.id, provider.name), size: 18)
         }
         nameLabel.text = provider.name
         nameLabel.textColor = palette.ui.fg

@@ -73,11 +73,12 @@ struct NewSessionModelPresentation: Equatable, Sendable {
         requestModelId: String?,
         catalogModels: [ModelInfo]
     ) -> Self {
-        let catalog = catalogModels.first(where: { $0.id == modelId })
+        let catalog = ModelCatalogLookup.model(matching: modelId, in: catalogModels)
+        let canonical = catalog.map(ModelCatalogLookup.fullID) ?? modelId
         return Self(
-            requestModelId: requestModelId,
-            pillText: modelId,
-            pillProvider: displayProvider(catalog?.provider) ?? providerPrefix(from: modelId)
+            requestModelId: requestModelId.flatMap { ModelCatalogLookup.canonicalID($0, in: catalogModels) },
+            pillText: canonical,
+            pillProvider: displayProvider(catalog?.provider) ?? providerPrefix(from: canonical)
         )
     }
 

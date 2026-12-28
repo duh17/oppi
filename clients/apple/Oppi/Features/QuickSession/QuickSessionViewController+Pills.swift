@@ -206,13 +206,17 @@ extension QuickSessionViewController {
         }
 
         let presentation = model.modelPresentation
-        let modelId = model.effectiveModelId ?? presentation.pillText
+        let modelId = model.displayedModelId ?? presentation.pillText
         let title = shortModelName(modelId)
         let provider = presentation.pillProvider.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             ?? providerFromModel(modelId)
+        let catalogModel = ModelCatalogLookup.model(matching: model.displayedModelId, in: model.selectedChatState.cachedModels)
         modelPill.apply(
             title: title,
-            icon: provider.map { EntityIcon.image(.provider($0), size: 11) },
+            icon: model.displayedModelId != nil
+                ? (catalogModel?.providerName?.trimmedNonEmpty.map { EntityIcon.image(.modelNamed(modelId, $0), size: 11) }
+                    ?? EntityIcon.image(.model(modelId), size: 11))
+                : provider.map { EntityIcon.image(.provider($0), size: 11) },
             tint: colors.fg,
             showsChevron: true,
             colors: colors

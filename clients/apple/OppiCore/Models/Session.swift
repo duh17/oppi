@@ -911,6 +911,10 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
     /// What the server's person calls the provider ("harbor"). Nil from a server whose provider ids
     /// say enough.
     let providerName: String?
+    /// False when the person's short list leaves this model out of the picker; absent from older servers: shown.
+    let shown: Bool
+    /// Ids this model had before, as a choice saved on this device may still have it; empty from most servers.
+    let formerIds: [String]
 
     init(
         id: String,
@@ -922,7 +926,9 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         authKind: String? = nil,
         destination: ModelDestination? = nil,
         endpointHost: String? = nil,
-        providerName: String? = nil
+        providerName: String? = nil,
+        shown: Bool = true,
+        formerIds: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -934,6 +940,8 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         self.destination = destination
         self.endpointHost = endpointHost
         self.providerName = providerName
+        self.shown = shown
+        self.formerIds = formerIds
     }
 
     init(from decoder: Decoder) throws {
@@ -952,9 +960,11 @@ struct ModelInfo: Codable, Sendable, Identifiable, Equatable {
         destination = try c.decodeIfPresent(ModelDestination.self, forKey: .destination)
         endpointHost = try c.decodeIfPresent(String.self, forKey: .endpointHost)
         providerName = try c.decodeIfPresent(String.self, forKey: .providerName)
+        shown = try c.decodeIfPresent(Bool.self, forKey: .shown) ?? true
+        formerIds = try c.decodeIfPresent([String].self, forKey: .formerIds) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination, endpointHost, providerName
+        case id, name, provider, contextWindow, thinkingLevels, isDefault, authKind, destination, endpointHost, providerName, shown, formerIds
     }
 }

@@ -14,6 +14,8 @@ In a chat, write to start. While the agent works, your message steers it or wait
 
 **+** beside the chat's name opens Files, Changes, Outline, Session Info, plugin views and what the chat made as tabs (side by side [on iPad](panes.md)). **Edit Views…** reorders them. On an iPhone Duo's outer display, with the bar at the side, and in a split pane, look behind **…** instead.
 
+In **Models**, **Edit** picks the models you want to see on that computer, for your iPhone and iPad alike. Search still finds the rest, and a provider you keep whole shows its new models.
+
 Quick Session (⌘N, Control Center, the Action Button), Siri, Shortcuts and the share sheet start a chat without opening a project. Siri, Shortcuts and the share sheet send nothing to a provider you haven't allowed in the app yet.
 
 ![A chat with a chart, the Inbox, and a question with pictures](demo/chat-inbox.webp)

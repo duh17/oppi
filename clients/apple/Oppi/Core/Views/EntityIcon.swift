@@ -10,7 +10,12 @@ enum IconEntity: Hashable {
     /// A place of a server that keeps the icons people choose for them; the folder without one.
     case project(IconChoice?)
     case provider(String)
+    /// A provider the server names differently from its key ("compatible-endpoint" as the person's "omlx"): the
+    /// logo or color by its key, the fallback letter by its name.
+    case providerNamed(String, String)
     case model(String)
+    /// A model whose provider has no logo key of its own yet: the fallback letter comes from `providerName`.
+    case modelNamed(String, String)
     case server(PairedServer.ID, ServerBadgeIcon)
 }
 
@@ -342,9 +347,13 @@ enum EntityIcon {
         case .server(_, let badge):
             return (symbol(badge.symbolName, size: frame) ?? UIImage(), true)
         case .provider(let provider):
-            return (providerMark(provider, size: frame), true)
+            return (providerMark(provider, name: nil, size: frame), true)
+        case .providerNamed(let provider, let name):
+            return (providerMark(provider, name: name, size: frame), true)
         case .model(let model):
-            return (providerMark(modelProviderKey(model) ?? model, size: frame), true)
+            return (modelMark(model, providerName: nil, size: frame), true)
+        case .modelNamed(let model, let providerName):
+            return (modelMark(model, providerName: providerName, size: frame), true)
         case .agent(let choice), .project(let choice):
             return iconChoice(choice, fallback: fallbackSymbol(entity), box: content, assets: assets, shape: shape)
         case .workspace(let choice, let sandbox):
@@ -419,7 +428,7 @@ enum EntityIcon {
             return "square.grid.2x2"
         case .project:
             return IconRole.entityWorkspace.appleName
-        case .provider, .model:
+        case .provider, .providerNamed, .model, .modelNamed:
             return "cpu"
         case .server(_, let badge):
             return badge.symbolName
@@ -433,8 +442,16 @@ enum EntityIcon {
         )?.withTintColor(ThemeRuntimeState.currentUIKitPalette().blue, renderingMode: .alwaysOriginal)
     }
 
-    /// A provider's logo in its brand color, or its monogram when it has no logo.
-    private static func providerMark(_ provider: String, size: CGFloat) -> UIImage {
+    /// A model's maker logo when the table knows its maker, else its provider's logo or monogram.
+    private static func modelMark(_ model: String, providerName: String?, size: CGFloat) -> UIImage {
+        if let maker = modelMakerProviderKey(model) {
+            return providerMark(maker, name: nil, size: size)
+        }
+        return providerMark(modelProviderKey(model) ?? model, name: providerName, size: size)
+    }
+
+    /// A provider's logo in its brand color, or its monogram (its name's first letter when given) when it has no logo.
+    private static func providerMark(_ provider: String, name: String?, size: CGFloat) -> UIImage {
         let palette = ThemeRuntimeState.currentPalette()
         // `ProviderColor` owns the provider aliases (`openai-codex` reads as OpenAI).
         let tint = providerIconTint(
@@ -448,7 +465,7 @@ enum EntityIcon {
             }
         }
         return centred(
-            providerMonogram(provider),
+            providerMonogram(provider, name: name),
             in: size,
             font: .systemFont(ofSize: max(8, size * 0.8), weight: .heavy),
             color: tint

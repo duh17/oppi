@@ -35,7 +35,10 @@ enum ComposerModelMentions {
     static func suggestions(query: String, catalog: [ModelInfo], recentIDs: [String]) -> [ModelInfo] {
         var seen = Set<String>()
         let unique = catalog.filter { seen.insert(ModelSwitchPolicy.fullModelID(for: $0)).inserted }
-        let recency = Dictionary(recentIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let recency = Dictionary(
+            recentIDs.enumerated().map { (ModelCatalogLookup.canonicalID($1, in: catalog) ?? $1, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         func recentRank(_ model: ModelInfo) -> Int {
             recency[ModelSwitchPolicy.fullModelID(for: model)] ?? Int.max
         }

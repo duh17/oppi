@@ -673,7 +673,8 @@ final class AgentNativeEditViewController: ListScreenController<
             onSelect: { selected in
                 let model = ModelSwitchPolicy.fullModelID(for: selected)
                 if !draft.fallbackModels.contains(model) { draft.fallbackModels.append(model) }
-            }
+            },
+            canEditModelList: draft.connection.keepsModelList
         )
         Router.present(picker, presentation: .sheet.inNavigation(), from: self)
     }
@@ -689,7 +690,8 @@ final class AgentNativeEditViewController: ListScreenController<
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)
                 AppPreferences.RecentModels.record(draft.model)
-            }
+            },
+            canEditModelList: draft.connection.keepsModelList
         )
         Router.present(picker, presentation: .sheet.inNavigation(), from: self)
     }

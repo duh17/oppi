@@ -669,6 +669,8 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         thinkingButton.isHidden = !showsToolbar
         if showsToolbar {
             let model = live.modelOverride ?? live.session?.model
+            let catalogModel = ModelCatalogLookup.model(matching: model, in: live.modelCatalog)
+            let resolvedModel = catalogModel.map(ModelCatalogLookup.fullID) ?? model
             let modelTitle = model.flatMap { $0.isEmpty ? nil : shortModelName($0) } ?? "Model"
             let provider: String? = {
                 if let override = live.providerOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -677,7 +679,12 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 }
                 return model.flatMap(providerFromModel)
             }()
-            let icon = provider.map { EntityIcon.image(.provider($0), size: 11) }
+            let icon: UIImage? = if let resolvedModel, !resolvedModel.isEmpty {
+                catalogModel?.providerName?.trimmedNonEmpty.map { EntityIcon.image(.modelNamed(resolvedModel, $0), size: 11) }
+                    ?? EntityIcon.image(.model(resolvedModel), size: 11)
+            } else {
+                provider.map { EntityIcon.image(.provider($0), size: 11) }
+            }
             modelButton.apply(title: modelTitle, icon: icon, tint: colors.fg, showsChevron: true, colors: colors)
             modelButton.accessibilityValue = modelTitle
             thinkingButton.isHidden = !ThinkingLevelMenuSource.offersChoice(live.supportedThinkingLevels)

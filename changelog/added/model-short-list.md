@@ -1,0 +1,1 @@
+- **Pi Roam:** In Models, **Edit** keeps a short list of the models you want to see on that computer, shared by your iPhone and iPad; search still finds the rest. The model in use, new sign-ins and new models of a provider you keep whole stay shown.

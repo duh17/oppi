@@ -105,6 +105,12 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionMore = "action.more"
     /// The mark in an answer that is picked.
     case actionPicked = "action.picked"
+    /// Every model of a provider is chosen in the model list's Edit mode.
+    case actionAllChosen = "action.allChosen"
+    /// Some of a provider's models are chosen in the model list's Edit mode.
+    case actionSomeChosen = "action.someChosen"
+    /// None of a provider's models is chosen in the model list's Edit mode.
+    case actionNoneChosen = "action.noneChosen"
     /// Closes a tab, on the tab itself.
     case actionClose = "action.close"
     case actionSearch = "action.search"

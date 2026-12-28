@@ -258,7 +258,8 @@ final class GuidedControlComposerController: UIViewController {
                         chatState: connection.chatState,
                         apiClient: { connection.apiClient },
                         hostDisplayName: connection.shownServerName,
-                        onSelect: { model?.selectModel($0) }
+                        onSelect: { model?.selectModel($0) },
+                        canEditModelList: connection.keepsModelList
                     )
                 }, update: { $0.currentModel = current })
             }
@@ -450,9 +451,14 @@ final class GuidedControlComposerController: UIViewController {
 
         let presentation = model.modelPresentation
         let modelTitle = shortModelName(model.effectiveModelId ?? presentation.pillText)
+        let displayed = presentation.displayModelId
+        let catalogModel = ModelCatalogLookup.model(matching: displayed, in: model.connection.chatState.cachedModels)
         stackedModelPill.apply(
             title: modelTitle,
-            icon: presentation.pillProvider.map { EntityIcon.image(.provider($0), size: 11) },
+            icon: displayed.map { id in
+                catalogModel?.providerName?.trimmedNonEmpty.map { EntityIcon.image(.modelNamed(id, $0), size: 11) }
+                    ?? EntityIcon.image(.model(id), size: 11)
+            } ?? presentation.pillProvider.map { EntityIcon.image(.provider($0), size: 11) },
             tint: colors.fg,
             showsChevron: true,
             colors: colors

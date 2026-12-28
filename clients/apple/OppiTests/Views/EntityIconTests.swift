@@ -46,6 +46,20 @@ struct EntityIconTests {
         #expect(png(EntityIcon.image(.model("anthropic/claude-sonnet-4"), size: 18)) == png(anthropic))
     }
 
+    @Test func modelOfAnotherMakerDrawsItsMakerMark() {
+        let meta = EntityIcon.image(.provider("meta"), size: 18)
+        let qwen = EntityIcon.image(.provider("qwen"), size: 18)
+        #expect(png(EntityIcon.image(.model("omlx/muse-1"), size: 18)) == png(meta))
+        #expect(png(EntityIcon.image(.model("gateway/qwen/qwen3-32b"), size: 18)) == png(qwen))
+        // No maker known: the provider's mark stays.
+        let gateway = EntityIcon.image(.provider("gateway"), size: 18)
+        #expect(png(EntityIcon.image(.model("gateway/mystery-1"), size: 18)) == png(gateway))
+        // A provider the server names differently falls back to the name's letter.
+        let named = EntityIcon.image(.providerNamed("compatible-endpoint", "omlx"), size: 18)
+        #expect(png(named) != png(EntityIcon.image(.provider("compatible-endpoint"), size: 18)))
+        #expect(png(EntityIcon.image(.modelNamed("compatible-endpoint/mystery-1", "omlx"), size: 18)) == png(named))
+    }
+
     @Test func providerMarkIsDrawnInBrandColour() throws {
         // No logo asset, so the monogram draws: it must be the brand colour, not
         // the plain comment grey the Usage mark used before.

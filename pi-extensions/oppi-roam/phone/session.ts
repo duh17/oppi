@@ -25,6 +25,7 @@ import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentConversation, AgentKind, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { AnsweringModel } from "./context.ts";
 import { Gone, isGone, refused } from "./follow.ts";
+import { namedProviders } from "./provider-ids.ts";
 
 /** A chat id the app sends: either a session's main chat (`<session>`) or one of its subagents (`<session>.<conversation>`). */
 export type ChatTarget =
@@ -222,6 +223,8 @@ export async function archive(ctx: Ctx, session: string): Promise<void> {
 /** A model as the app names it: `<provider>/<model>`, the provider a short name for Roam's provider thing. */
 export type Model = {
   readonly id: string;
+  /** What the app may still have it saved as: it finds the model too. */
+  readonly formerIds?: readonly string[];
   readonly provider: string;
   /** What its person calls that provider, in Roam as in the app: for the eye alone, nothing is bound to it. */
   readonly providerName: string;
@@ -254,23 +257,14 @@ type ProviderRow = {
   readonly models: readonly { readonly model: unknown; readonly name: string; readonly contextWindow: number; readonly reasoning: boolean }[];
 };
 
-/** `rows` with the plain name the app knows each provider by. */
-export function namedProviders<T extends { readonly providerName: string }>(rows: readonly T[]) {
-  const ids = new Set<string>();
-  // Nearest last in Roam's list, and the nearest login of a provider keeps its plain name.
-  return rows.toReversed().map((row) => {
-    const plain = row.providerName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
-    let id = plain;
-    for (let count = 2; ids.has(id); count += 1) id = `${plain}-${count}`;
-    ids.add(id);
-    return { ...row, id };
-  });
-}
+/** Finds a model by the id the app sends, or by one it had before. */
+export const findModel = (models: readonly Model[], id: string): Model | undefined => models.find((each) => each.id === id || each.formerIds?.includes(id));
 
-function flattenModels(rows: readonly (ProviderRow & { readonly id: string })[]): Model[] {
+function flattenModels(rows: ReturnType<typeof namedProviders<ProviderRow>>): Model[] {
   return rows.flatMap((row) =>
     row.models.map((model) => ({
       id: `${row.id}/${model.model}`,
+      ...(row.formerId ? { formerIds: [`${row.formerId}/${model.model}`] } : {}),
       provider: row.id,
       providerName: row.name,
       thing: row.provider as string,

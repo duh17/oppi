@@ -625,7 +625,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         }
         let providerId = attempt.flow.providerId
         cell.contentConfiguration = ControlViewContent {
-            let icon = UIImageView(image: EntityIcon.image(.provider(providerId), size: 18))
+            let icon = UIImageView(image: EntityIcon.image(.providerNamed(providerId, attempt.providerName), size: 18))
             icon.contentMode = .scaleAspectFit
             NSLayoutConstraint.activate([
                 icon.widthAnchor.constraint(equalToConstant: 18),

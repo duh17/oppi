@@ -15,6 +15,30 @@ struct ProviderIconTests {
         #expect(providerDisplayLabel("omlx") == "OMLX")
     }
 
+    @Test func makerLogoTableMapsTheStartOfTheModelID() {
+        #expect(modelMakerProviderKey("omlx/muse-1") == "meta")
+        #expect(modelMakerProviderKey("omlx/qwen3-32b") == "qwen")
+        #expect(modelMakerProviderKey("gateway/qwen/qwen3-coder") == "qwen")
+        #expect(modelMakerProviderKey("gateway/glm-4.7") == "zai")
+        #expect(modelMakerProviderKey("studio-lan/deepseek-r1") == "deepseek")
+        #expect(modelMakerProviderKey("gateway/gemma-4-12b") == "google")
+        #expect(modelMakerProviderKey("gateway/gemini-3.5-flash") == "google")
+        #expect(modelMakerProviderKey("gateway/kimi-k2") == "kimi-coding")
+        #expect(modelMakerProviderKey("gateway/minimax-m2") == "minimax")
+        #expect(modelMakerProviderKey("gateway/mistral-small") == "mistral")
+        #expect(modelMakerProviderKey("gateway/gpt-oss-120b") == "openai")
+        // A model the table does not know keeps its provider's logo.
+        #expect(modelMakerProviderKey("omlx/llama-3") == nil)
+        #expect(modelLogoProviderKey("omlx/llama-3") == "omlx")
+        #expect(modelLogoProviderKey("anthropic/claude-sonnet-4") == "anthropic")
+    }
+
+    @Test func unknownProviderMonogramFallsBackToThePersonsName() {
+        #expect(providerMonogram("compatible-endpoint", name: "omlx") == "O")
+        #expect(providerMonogram("compatible-endpoint", name: "studio-lan") == "S")
+        #expect(providerMonogram("compatible-endpoint") == "C")
+    }
+
     @Test func mlxServeUsesMenuBarTrayMark() {
         #expect(providerDisplayLabel("mlx-serve") == "MLX Serve")
         #expect(providerLogoAssetName("mlx-serve") == "provider-mlx-serve")

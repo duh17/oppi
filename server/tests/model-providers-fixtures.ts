@@ -77,6 +77,8 @@ export function buildModelProvidersFixture(): ModelProvidersFixturePayload {
         provider: "studio-lan",
         contextWindow: 131_072,
         authKind: "apiKey",
+        shown: false,
+        formerIds: ["compatible-endpoint/qwen4-35b-a3b"],
         destination: { kind: "network", name: "mac-studio.local" },
         endpointHost: "mac-studio.local",
       },

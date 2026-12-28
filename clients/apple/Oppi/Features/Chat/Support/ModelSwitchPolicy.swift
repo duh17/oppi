@@ -26,9 +26,7 @@ struct ModelSwitchPolicy {
         currentModel: String?,
         selectedModel: ModelInfo
     ) -> Bool {
-        guard let currentModel else { return false }
-        let fullID = fullModelID(for: selectedModel)
-        return currentModel == fullID || currentModel == selectedModel.id
+        ModelCatalogLookup.matches(currentModel, model: selectedModel)
     }
 
     static func fullModelID(for model: ModelInfo) -> String {

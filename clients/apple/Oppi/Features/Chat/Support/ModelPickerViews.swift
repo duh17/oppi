@@ -12,25 +12,33 @@ final class ModelPickerCell: UICollectionViewListCell {
     }
 
     private let row = SessionOutlineRowElement()
+    private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let currentBadge = InsetLabel.outlineBadge()
+    private let hiddenBadge = InsetLabel.outlineBadge()
     private let idLabel = UILabel()
     private let contextLabel = UILabel()
     private let checkmark = UIImageView()
     private let starButton = UIButton(type: .system)
     private var onStar: (() -> Void)?
+    private var isEditingList = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         currentBadge.text = "current"
+        hiddenBadge.text = String(localized: "Hidden")
         idLabel.lineBreakMode = .byTruncatingMiddle
         contextLabel.setContentHuggingPriority(.required, for: .horizontal)
         checkmark.contentMode = .center
         checkmark.setContentHuggingPriority(.required, for: .horizontal)
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        iconView.isAccessibilityElement = false
 
-        let nameRow = UIStackView(arrangedSubviews: [nameLabel, currentBadge])
+        let nameRow = UIStackView(arrangedSubviews: [nameLabel, currentBadge, hiddenBadge])
         nameRow.spacing = 6
         nameRow.alignment = .center
         let names = UIStackView(arrangedSubviews: [nameRow, idLabel])
@@ -45,7 +53,7 @@ final class ModelPickerCell: UICollectionViewListCell {
         trailing.alignment = .center
         trailing.setContentHuggingPriority(.required, for: .horizontal)
         trailing.widthAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-        let info = UIStackView(arrangedSubviews: [names, trailing])
+        let info = UIStackView(arrangedSubviews: [iconView, names, trailing])
         info.spacing = 10
         info.alignment = .center
         info.translatesAutoresizingMaskIntoConstraints = false
@@ -67,6 +75,8 @@ final class ModelPickerCell: UICollectionViewListCell {
             content.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             content.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            iconView.widthAnchor.constraint(equalToConstant: 18),
+            iconView.heightAnchor.constraint(equalToConstant: 18),
             starButton.widthAnchor.constraint(equalToConstant: 44),
             starButton.heightAnchor.constraint(equalToConstant: 44),
         ])
@@ -82,10 +92,16 @@ final class ModelPickerCell: UICollectionViewListCell {
         isCurrent: Bool,
         isEnabled: Bool,
         star: Star?,
+        isEditingList: Bool = false,
+        isChosen: Bool = false,
+        showsHiddenBadge: Bool = false,
         palette: ThemePalette,
         onSelect: @escaping () -> Void,
         onStar: @escaping () -> Void
     ) {
+        self.isEditingList = isEditingList
+        iconView.image = model.providerName?.trimmedNonEmpty.map { EntityIcon.image(.modelNamed(id, $0), size: 18) }
+            ?? EntityIcon.image(.model(id), size: 18)
         nameLabel.text = model.name
         nameLabel.font = SessionOutlineStyle.font(.subheadline, bold: isCurrent)
         nameLabel.textColor = isCurrent ? palette.blue : palette.fg
@@ -93,6 +109,10 @@ final class ModelPickerCell: UICollectionViewListCell {
         currentBadge.font = .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .medium)
         currentBadge.textColor = palette.ui.blue
         currentBadge.backgroundColor = palette.ui.blue.withAlphaComponent(0.14)
+        hiddenBadge.isHidden = isEditingList || !showsHiddenBadge
+        hiddenBadge.font = .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .medium)
+        hiddenBadge.textColor = palette.ui.orange
+        hiddenBadge.backgroundColor = palette.ui.orange.withAlphaComponent(0.14)
         idLabel.text = id
         idLabel.font = SessionOutlineStyle.font(.caption1, monospaced: true)
         idLabel.textColor = palette.ui.comment
@@ -100,7 +120,7 @@ final class ModelPickerCell: UICollectionViewListCell {
         contextLabel.text = SessionFormatting.tokenCount(model.contextWindow)
         contextLabel.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular)
         contextLabel.textColor = palette.ui.fgDim
-        checkmark.isHidden = !isCurrent
+        checkmark.isHidden = isEditingList || !isCurrent
         checkmark.image = UIImage(
             systemName: "checkmark",
             withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .default)
@@ -115,15 +135,20 @@ final class ModelPickerCell: UICollectionViewListCell {
         row.onActivate = onSelect
         row.accessibilityIdentifier = "model.picker.row.\(id)"
         row.accessibilityLabel = model.name
-        row.accessibilityValue = [id, model.contextWindow > 0 ? SessionFormatting.tokenCount(model.contextWindow) : nil]
-            .compactMap { $0 }.joined(separator: ", ")
-        var traits: UIAccessibilityTraits = isCurrent ? [.button, .selected] : .button
-        // Saving a default blocks the list; VoiceOver must not select a row meanwhile.
+        row.accessibilityValue = [
+            id,
+            model.contextWindow > 0 ? SessionFormatting.tokenCount(model.contextWindow) : nil,
+            showsHiddenBadge && !isEditingList ? String(localized: "Hidden") : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
+        var traits: UIAccessibilityTraits = [.button]
+        if isEditingList ? isChosen : isCurrent { traits.insert(.selected) }
+        // Saving blocks the list; VoiceOver must not select a row meanwhile.
         if !isEnabled { traits.insert(.notEnabled) }
         row.accessibilityTraits = traits
+        accessories = [.multiselect(displayed: .whenEditing)]
 
-        starButton.isHidden = star == nil
-        if let star {
+        starButton.isHidden = star == nil || isEditingList
+        if let star, !isEditingList {
             var config = UIButton.Configuration.plain()
             config.image = UIImage(
                 systemName: star.isDefault ? "star.fill" : "star",
@@ -138,7 +163,19 @@ final class ModelPickerCell: UICollectionViewListCell {
             starButton.accessibilityTraits = star.isDefault ? [.button, .selected] : .button
             starButton.accessibilityIdentifier = "model.picker.star.\(id)"
         }
-        accessibilityElements = star == nil ? [row] : [row, starButton]
+        accessibilityElements = star == nil || isEditingList ? [row] : [row, starButton]
+    }
+
+    /// Keeps VoiceOver's selected state in step with Edit's checks; the multiselect accessory draws the tick.
+    func updateEditingSelection(_ selected: Bool) {
+        guard isEditingList else { return }
+        var traits = row.accessibilityTraits
+        if selected {
+            traits.insert(.selected)
+        } else {
+            traits.remove(.selected)
+        }
+        row.accessibilityTraits = traits
     }
 }
 
@@ -287,6 +324,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         provider: String,
         displayName: String? = nil,
         plan: Plan? = nil,
+        note: String? = nil,
         destination: ModelDestination? = nil,
         hostLabel: String = "This server",
         badges: [ProviderQuota.ProviderBadge],
@@ -294,6 +332,8 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         hasVisibleModels: Bool,
         isCollapsed: Bool,
         isSearching: Bool,
+        isEditingList: Bool = false,
+        providerChoice: ModelPickerListPolicy.ProviderChoice? = nil,
         isEnabled: Bool,
         palette: ThemePalette,
         onToggle: @escaping () -> Void
@@ -305,9 +345,12 @@ final class ModelPickerHeaderView: UICollectionReusableView {
             providerDisplayLabel(provider)
         }
         configureText(name, palette: palette)
-        let destinationText = [destination?.displayLabel(providerTitle: name, hostLabel: hostLabel), plan?.label]
-            .compactMap { $0?.isEmpty == false ? $0 : nil }
-            .joined(separator: " \u{00B7} ")
+        var destinationParts: [String] = []
+        for part in [destination?.displayLabel(providerTitle: name, hostLabel: hostLabel), plan?.label, note] {
+            guard let part, !part.isEmpty, !destinationParts.contains(part) else { continue }
+            destinationParts.append(part)
+        }
+        let destinationText = destinationParts.joined(separator: " \u{00B7} ")
         if !destinationText.isEmpty {
             destinationLabel.text = destinationText
             destinationLabel.font = .scaled(.caption1)
@@ -322,7 +365,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         // Manage usage sits next to the plan's line, as the plan's sign-in program asks.
         configureManageUsage(plan?.manageUsageURL, palette: palette)
         iconView.isHidden = false
-        iconView.image = EntityIcon.image(.provider(provider), size: Self.iconSize)
+        iconView.image = EntityIcon.image(.providerNamed(provider, name), size: Self.iconSize)
         pills.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for badge in badges {
             let pill = InsetLabel(insets: UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7), capsule: true)
@@ -336,6 +379,37 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         }
         pills.isHidden = badges.isEmpty
         pills.isAccessibilityElement = false
+        if isEditingList {
+            let choice = providerChoice ?? .none
+            let stateText: String = switch choice {
+            case .all: String(localized: "All")
+            case .none: String(localized: "None")
+            case .some: String(localized: "Some")
+            }
+            controls.isHidden = false
+            countLabel.text = stateText
+            countLabel.font = .scaled(.caption1, .semibold)
+            countLabel.textColor = choice == .none ? palette.ui.comment : palette.ui.blue
+            chevron.isHidden = false
+            let role: IconRole = switch choice {
+            case .all: .actionAllChosen
+            case .some: .actionSomeChosen
+            case .none: .actionNoneChosen
+            }
+            chevron.image = UIImage.icon(
+                role,
+                UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .default)
+            )
+            chevron.tintColor = choice == .none ? palette.ui.comment : palette.ui.blue
+            let toggles = isEnabled && hasVisibleModels
+            self.onToggle = toggles ? onToggle : nil
+            accessibilityLabel = "\(name), \(stateText)"
+            accessibilityHint = String(localized: "Checks all of this provider's models, or none")
+            accessibilityTraits = toggles ? .button : .header
+            placePills(availableWidth: nil)
+            return
+        }
+        accessibilityHint = nil
         controls.isHidden = isSearching
         countLabel.text = "\(modelCount)"
         countLabel.font = .scaled(.caption2, .regular, monospacedDigits: true)

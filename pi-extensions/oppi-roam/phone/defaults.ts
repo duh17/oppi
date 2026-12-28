@@ -29,7 +29,8 @@ import type { Act, Acted } from "./views.ts";
 import { openPlaces, placesOf, placeRows, SETTINGS } from "./places.ts";
 import type { Screens } from "./screens.ts";
 import { endpointHosts } from "./sharing.ts";
-import { allowed, type AsServer, choiceForNew, defaultModelIn, mayStartIn, type Model, modelsIn } from "./session.ts";
+import { chosenModels, isModelShown, saveShown } from "./model-list.ts";
+import { allowed, type AsServer, choiceForNew, defaultModelIn, findModel, mayStartIn, type Model, modelsIn } from "./session.ts";
 
 /** Roam's thinking levels, in the app's words. */
 const LEVELS: Readonly<Record<string, string>> = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -111,7 +112,7 @@ async function choose(held: Held, models: readonly Model[], { model, thinking }:
   // Never the first model offered in its place: a changed level would make that the choice for good.
   const start = held.start(models);
   const now = start?.isSet ? start.choice : null;
-  const picked = models.find(({ id }) => id === model);
+  const picked = typeof model === "string" ? findModel(models, model) : undefined;
   if (model !== undefined && picked === undefined) throw new Error("This model isn't offered here any more. Choose another.");
   const choice = picked ? { provider: picked.thing, model: picked.model } : now;
   if (choice === null) throw new Error("Choose a model first.");
@@ -430,14 +431,21 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
     // Roam shows a provider's address to those who configure it; here it is for whoever may send there too.
     const workspace = held?.workspace ?? PI_WORKSPACE;
     const hosts = (await mayStartIn(ctx, workspace)) ? await asServer(ctx)((root) => endpointHosts(root, { workspace, agents: "new" }, models)) : new Map<string, string>();
+    const choice = await chosenModels(ctx);
     return {
       // A model that can't think offers no levels: without a word of it, the app offers all.
-      models: models.map(({ id, name, provider, providerName, contextWindow, reasoning }) => ({
-        id, name, provider, providerName, contextWindow,
-        ...(reasoning ? {} : { thinkingLevels: ["off"] }),
-        ...(id === start?.model?.id ? { isDefault: true } : {}),
-        ...(hosts.has(id) ? { endpointHost: hosts.get(id) } : {}),
-      })),
+      models: models.map((model) => {
+        const { id, formerIds, name, provider, providerName, contextWindow, reasoning } = model;
+        const shown = isModelShown(choice, model);
+        return {
+          id, name, provider, providerName, contextWindow,
+          ...(formerIds ? { formerIds } : {}),
+          ...(reasoning ? {} : { thinkingLevels: ["off"] }),
+          ...(id === start?.model?.id ? { isDefault: true } : {}),
+          ...(hosts.has(id) ? { endpointHost: hosts.get(id) } : {}),
+          ...(shown ? {} : { shown: false }),
+        };
+      }),
       ...(held
         ? {
             defaults: {
@@ -452,6 +460,11 @@ export const defaultsRoutes = (asServer: (ctx: Ctx) => AsServer): Readonly<Recor
           }
         : {}),
     };
+  },
+  "PUT /models/shown": async (request, ctx) => {
+    const body = ((await request.json()) ?? {}) as JsonRecord;
+    const models = await asServer(ctx)((root) => modelsIn(root, PI_WORKSPACE, "new"));
+    return saveShown(ctx, body.providers, models);
   },
   "PUT /workspaces/:workspace/session-defaults": async (request, ctx) => {
     const held = await hold(ctx, request.params.workspace ?? "");

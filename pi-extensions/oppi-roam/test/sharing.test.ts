@@ -259,8 +259,8 @@ it("names the host of a provider with an address of its own, also a project's ow
   const { name, providerName } = refusal.json.sharingRequired;
   assert.deepEqual([hay.providerName, name, providerName], ["Barn", "Barn", "Barn"]);
   assert.match(refusal.json.error, /sending to Barn \(0\.0\.0\.0\)/);
-  // The name allows nothing.
-  refused((await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: { providers: [{ id: "Barn", hosts: [AWAY] }] } })).json, hay, AWAY);
+  // Another name allows nothing: the provider goes by its own name's slug now, `barn`.
+  refused((await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: { providers: [{ id: "other-barn", hosts: [AWAY] }] } })).json, hay, AWAY);
   assert.equal((await call(phone, "POST", `/workspaces/${yard}/sessions`, { ...body, sharing: allows([hay, AWAY]) })).status, 201);
   assert.equal((await until("the hay", () => sentOn("Turn the hay")[0])).host, AWAY);
 });

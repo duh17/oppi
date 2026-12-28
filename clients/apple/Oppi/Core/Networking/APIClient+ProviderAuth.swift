@@ -18,6 +18,27 @@ extension APIClient {
         try await get("/models", as: ModelCatalog.self)
     }
 
+    /// The models of one provider the person wants to see.
+    enum ShownModels: Encodable, Equatable, Sendable {
+        /// All of them, also ones it gets later.
+        case all
+        case only([String])
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .all: try container.encode("all")
+            case .only(let ids): try container.encode(ids)
+            }
+        }
+    }
+
+    /// Saves the models the person wants to see (`capabilities.modelList`), by provider id; one left out stays as it was.
+    func setShownModels(_ providers: [String: ShownModels]) async throws {
+        struct Body: Encodable { let providers: [String: ShownModels] }
+        _ = try await put("/models/shown", body: Body(providers: providers))
+    }
+
     /// What a session made in a workspace without a choice starts with
     /// (`ServerConnection.keepsSessionDefaults`).
     struct SessionDefaults: Decodable, Sendable, Equatable {

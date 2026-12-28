@@ -32,7 +32,7 @@ import { ownAgents, type OwnAgents } from "./senders.ts";
 import { askedThings, type ChatThings, thingMentions } from "./things.ts";
 import { dropTouched, tellTouched } from "./touched.ts";
 import { checkLimit, inTime, requireAllowed, requireAnswerAllowed, sharingOf } from "./sharing.ts";
-import { allowed, answeringModels, apart, type AsServer, defaultModelIn, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename, type Root } from "./session.ts";
+import { allowed, answeringModels, apart, type AsServer, defaultModelIn, findModel, type Model, type ModelChoice, modelsIn, modelsWhenComplete, type OpenSession, openSession, rename, type Root } from "./session.ts";
 import { jsonOf } from "./text.ts";
 import { writtenOnPhone } from "./writing.ts";
 
@@ -891,7 +891,7 @@ export class Chat {
     const now = model.value;
     const asked = typeof frame.model === "string" ? frame.model : frame.provider ? `${frame.provider}/${frame.modelId}` : undefined;
     const chosen = asked
-      ? this.#models.find(({ id }) => id === asked)
+      ? findModel(this.#models, asked)
       : this.#models.find((each) => each.thing === now?.provider && each.model === now.model);
     if (chosen === undefined) throw new Error(asked ? `This session can't use ${asked}.` : "Choose a model first.");
     const level = typeof frame.level === "string" ? frame.level : (now?.thinking ?? "medium");

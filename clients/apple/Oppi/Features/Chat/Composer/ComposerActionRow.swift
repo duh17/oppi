@@ -163,13 +163,26 @@ extension ComposerAction {
     static func model(
         title: String,
         provider: String?,
+        modelID: String? = nil,
+        providerName: String? = nil,
         colors: ComposerThemeColors,
         chrome: Chrome = .toolbar,
         onTap: @escaping (UIView) -> Void
     ) -> ComposerAction {
-        ComposerAction(
+        let size: CGFloat = chrome == .popUp ? 18 : 11
+        let name = providerName?.trimmedNonEmpty
+        let image: UIImage? = if let id = modelID?.trimmedNonEmpty {
+            name.map { EntityIcon.image(.modelNamed(id, $0), size: size) } ?? EntityIcon.image(.model(id), size: size)
+        } else if let provider = provider?.trimmedNonEmpty {
+            name.map { EntityIcon.image(.providerNamed(provider, $0), size: size) }
+                ?? EntityIcon.image(.provider(provider), size: size)
+        } else {
+            nil
+        }
+        let icon = image.map { Icon.image($0) }
+        return ComposerAction(
             id: "session.toolbar.model",
-            icon: provider.map { .image(EntityIcon.image(.provider($0), size: chrome == .popUp ? 18 : 11)) },
+            icon: icon,
             title: title,
             tint: colors.fg,
             accessibilityLabel: "Model",
@@ -330,6 +343,8 @@ extension ComposerActionRow {
     static func sessionToolbar(
         modelTitle: String,
         modelProvider: String?,
+        modelID: String? = nil,
+        modelProviderName: String? = nil,
         thinkingLevel: ThinkingLevel,
         thinkingTint: UIColor,
         supportedThinkingLevels: [ThinkingLevel],
@@ -340,7 +355,15 @@ extension ComposerActionRow {
         onSaveThinkingAsDefault: (() -> Void)?
     ) -> ComposerActionRow {
         var trailing: [ComposerAction] = [
-            .model(title: modelTitle, provider: modelProvider, colors: colors, chrome: chrome, onTap: onModelTap),
+            .model(
+                title: modelTitle,
+                provider: modelProvider,
+                modelID: modelID,
+                providerName: modelProviderName,
+                colors: colors,
+                chrome: chrome,
+                onTap: onModelTap
+            ),
         ]
         if ThinkingLevelMenuSource.offersChoice(supportedThinkingLevels) {
             trailing.append(.thinking(

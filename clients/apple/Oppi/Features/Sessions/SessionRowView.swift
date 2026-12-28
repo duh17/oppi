@@ -470,9 +470,10 @@ final class SessionRowView: UIView {
         guard let model else { return }
         providerIcon.setHiddenIfChanged(model.provider.isEmpty)
         if !model.provider.isEmpty {
-            providerIcon.image = EntityIcon.image(.provider(model.provider), size: 11)
-            providerIcon.accessibilityLabel = providerLogoAssetName(model.provider) == nil
-                ? providerMonogram(model.provider)
+            providerIcon.image = model.providerName.map { EntityIcon.image(.modelNamed(model.rawModel, $0), size: 11) }
+                ?? EntityIcon.image(.model(model.rawModel), size: 11)
+            providerIcon.accessibilityLabel = providerLogoAssetName(modelMakerProviderKey(model.rawModel) ?? model.provider) == nil
+                ? providerMonogram(model.provider, name: model.providerName)
                 : nil
         }
         modelLabel.text = model.label

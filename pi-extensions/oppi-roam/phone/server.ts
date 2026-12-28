@@ -72,6 +72,7 @@ import { type Kept, once } from "./once.ts";
 import { outline } from "./outline.ts";
 import { CHALLENGE_MS, cookieOf, GRACE_MS, linkPage, pageLines, Pages } from "./pages.ts";
 import { PairDevice, sayYesOnly } from "./pair-request.ts";
+import { serveModelList } from "./model-list.ts";
 import { servePinStore } from "./pin-store.ts";
 import { PinPlace, pinRoutes, PINS } from "./pins.ts";
 import { ProviderSignIns } from "./provider-sign-in.ts";
@@ -87,7 +88,7 @@ import { changeReview, followReview, reviewsHere } from "./review.ts";
 import { answerRoute, composeRoutes, PhoneRoutes } from "./routes.ts";
 import { type Screens, screensSocket } from "./screens.ts";
 import { searchSessions } from "./search.ts";
-import { allowed, answeringModels, archive, type AsServer, createSession, type Model, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
+import { allowed, answeringModels, archive, type AsServer, createSession, findModel, type Model, modelForNew, modelsIn, openSession, placeForNewSession, rename } from "./session.ts";
 import { Shares } from "./share.ts";
 import { requireAllowed, requireAnswerAllowed, serveRecipients, sharingOf } from "./sharing.ts";
 import { appEvents, renewalOf, sendFrame, SESSION_COMMANDS, sessionSocket } from "./socket.ts";
@@ -195,6 +196,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
   serveSelections(host, [Sessions, SessionsHere, SessionsWorking]);
   serveMarks(host, [PinPlace]);
   servePinStore(host);
+  serveModelList(host);
   host.serve(Displays, { compose: composeDisplays });
   self.contribute(Displays, ROAM_DISPLAYS);
   host.serve(Views, { compose: composeViews });
@@ -947,6 +949,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               chatOffers: { version: 1 },
               promptContext: { version: 1 },
               sessionDefaults: { version: 2 },
+              modelList: { version: 1 },
               ...WRITING,
               requestApprovals: { version: 1 },
               ...(signingIn.offered() ? { providerSignIn: { version: 1 } } : {}),
@@ -1113,7 +1116,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
             const wanted = typeof body.model === "string" ? body.model : undefined;
             const thinking = typeof body.thinking === "string" ? body.thinking : undefined;
             const models = await asServer(ctx)((root) => modelsIn(root, place, "new"));
-            const model = wanted ? models.find(({ id }) => id === wanted) : undefined;
+            const model = wanted ? findModel(models, wanted) : undefined;
             if (wanted && !model) throw new Error(`Pi Roam has no model ${wanted}.`);
             const fallback = model ? undefined : await asServer(ctx)((root) => modelForNew(root, place, models, thinking));
             // Roam keeps such a message unanswered and says why only on its own page.

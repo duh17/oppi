@@ -1385,6 +1385,16 @@ export interface ModelInfo {
    * names the provider; no permission is bound to it. Oppi servers leave it out.
    */
   providerName?: string;
+  /**
+   * False when the person's short list leaves this model out of the picker (`capabilities.modelList` on the host).
+   * Absent means shown. The model in use and a provider added after the list was saved are never left out.
+   */
+  shown?: boolean;
+  /**
+   * Full ids this model had before, when the host has renamed its provider. The app matches a saved choice against
+   * them exactly, after the current ids, and sends `id`. Oppi servers leave it out.
+   */
+  formerIds?: string[];
 }
 
 // ── Server info capabilities (GET /server/info) ──

@@ -50,9 +50,13 @@ extension GuidedControlComposerController: ChatComposerSource {
 
     private func composerActionRow(colors: ComposerThemeColors) -> ComposerActionRow {
         let presentation = model.modelPresentation
+        let displayed = presentation.displayModelId
+        let catalogModel = ModelCatalogLookup.model(matching: displayed, in: model.connection.chatState.cachedModels)
         let toolbar = ComposerActionRow.sessionToolbar(
             modelTitle: shortModelName(model.effectiveModelId ?? presentation.pillText),
             modelProvider: presentation.pillProvider,
+            modelID: displayed,
+            modelProviderName: catalogModel?.providerName,
             thinkingLevel: model.thinkingLevel,
             thinkingTint: thinkingTint,
             supportedThinkingLevels: model.supportedThinkingLevels,

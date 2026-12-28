@@ -19,8 +19,8 @@ const asset = `ia_${createHash("sha256").update(picture).digest("base64url")}`;
 const given = (name: string) => r.phone(name) as any;
 const ask = (route: string, { params = {}, body, may = async () => {}, by = r.ann }: { params?: Record<string, string>; body?: object; may?: (...args: any[]) => Promise<void>; by?: PagePerson } = {}): Promise<Json> =>
   r.as(by, (ctx: Ctx<PiRoamPrincipal>) => given("routes").routes[route.split("?")[0]!]({ params, query: new URLSearchParams(route.split("?")[1]), json: async () => body, bytes: async () => body, requireAllowed: may }, ctx));
-/** The model of `id` as the app's own list names it: by its provider's kind, which for one from `models.json` isn't its name. */
-const shownAs = (id: string) => new RegExp(`^compatible-endpoint(-\\d+)?/${id}$`);
+/** The model of `id` as the app's own list names it: by its provider's own name. */
+const shownAs = (id: string) => new RegExp(`^(orchard|meadow|faraway)/${id}$`);
 let count = 0;
 const start = (agent: string, more: Json = {}, options: Json = {}) =>
   ask("POST /agents/:id/sessions", { params: { id: agent }, body: { target: { workspaceId: orchard, worktreeId: "main" }, idempotencyKey: `phone-${(count += 1)}`, sharing: { allowed: [] }, ...more }, ...options });

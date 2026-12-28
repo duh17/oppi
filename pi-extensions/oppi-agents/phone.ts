@@ -9,7 +9,7 @@ import { type Agent, Change, PICTURE_MAX, type Saving } from "./contract.ts";
 import { editing } from "./edit.ts";
 import { agentFor, listFor, seenBy } from "./list.ts";
 import { messages } from "./messages.ts";
-import { inRoam, modelsAt, type Offered } from "./places.ts";
+import { findOffered, inRoam, modelsAt, type Offered } from "./places.ts";
 import { agentsPlugin } from "./plugin.ts";
 import { AWAY, NOT_OFFERED, refusal, wordsOf } from "./refusal.ts";
 import { everyOf, Saved, type SavedAgent, type SavedAgents, type Thinking } from "./saved.ts";
@@ -133,7 +133,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
     const changeOf = async (body: Json, was: string | undefined, ctx: Ctx): Promise<Change> => {
       const { name, description, instructions, sessionDefaults = {}, capabilities = {}, launchConstraints, chatStyle, mayStart, startedAs } = body;
       const asked = sessionDefaults.model;
-      const model = asked === undefined ? undefined : ((await modelsIn(PI_WORKSPACE, ctx)).find(({ shown }) => shown === asked)?.id ?? (asked === was ? was : null));
+      const model = asked === undefined ? undefined : (findOffered(await modelsIn(PI_WORKSPACE, ctx), asked)?.id ?? (asked === was ? was : null));
       if (model === null) throw refusal(`The model ${asked} isn't offered here. Choose another. Nothing was saved.`);
       const change = {
         name, purpose: description === null ? "" : description, role: instructions === null ? "" : instructions?.text, model, thinking: sessionDefaults.thinkingLevel, tools: capabilities.tools,
@@ -191,7 +191,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
         if (starter.value === undefined) throw refusal(AWAY);
         const { sessionDefaults } = summary(agent);
         const asked = typeof overrides?.model === "string" && overrides.model !== "" && overrides.model !== sessionDefaults?.model ? overrides.model : undefined;
-        const model = asked === undefined ? undefined : (await modelsIn(project, ctx)).find(({ shown }) => shown === asked);
+        const model = asked === undefined ? undefined : findOffered(await modelsIn(project, ctx), asked);
         if (asked !== undefined && model === undefined) throw refusal(`The model ${asked} isn't offered there. Choose another. Nothing was started.`);
         const { session } = await starter.value.start(file, {
           project, request, about: typeof about === "string" ? about.slice(0, 2_000) : "", task: "",

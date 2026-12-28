@@ -28,9 +28,12 @@ func providerLogoAssetName(_ provider: String?) -> String? {
     return "provider-\(canonical)"
 }
 
-func providerMonogram(_ provider: String?) -> String {
+/// A provider's letter when it has no logo: the known brand's, else the first letter of `name` (what the person calls
+/// it) when there is one, else of the provider key.
+func providerMonogram(_ provider: String?, name: String? = nil) -> String {
+    let initial = name?.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() }
     guard let provider = normalizedProviderKey(provider), !provider.isEmpty else {
-        return "?"
+        return initial ?? "?"
     }
 
     switch canonicalProviderBrandKey(provider) {
@@ -52,9 +55,40 @@ func providerMonogram(_ provider: String?) -> String {
     case "lmstudio": return "L"
     case "omlx", "ollama", "opencode": return "O"
     default:
-        return provider.first.map { String($0).uppercased() } ?? "?"
+        return initial ?? provider.first.map { String($0).uppercased() } ?? "?"
     }
 }
+
+/// The maker behind a model id that is another maker's model on a gateway or compatible endpoint, by the start of the
+/// model id after the provider (`omlx/muse-1` → Meta, `openrouter/qwen/qwen3-…` → Qwen). A single small table beside
+/// `providerLogoAssetName`; nil: the model keeps its provider's logo.
+func modelMakerProviderKey(_ model: String?) -> String? {
+    let raw = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !raw.isEmpty else { return nil }
+    let name = (raw.split(separator: "/").last.map(String.init) ?? raw).lowercased()
+    for (prefix, maker) in modelMakerPrefixes where name.hasPrefix(prefix) {
+        return maker
+    }
+    return nil
+}
+
+/// The provider key whose logo a model's own row shows: its maker's, else its provider's.
+func modelLogoProviderKey(_ model: String?) -> String? {
+    modelMakerProviderKey(model) ?? modelProviderKey(model) ?? model?.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private let modelMakerPrefixes: [(String, String)] = [
+    ("muse", "meta"),
+    ("qwen", "qwen"),
+    ("glm", "zai"),
+    ("deepseek", "deepseek"),
+    ("gemma", "google"),
+    ("gemini", "google"),
+    ("kimi", "kimi-coding"),
+    ("minimax", "minimax"),
+    ("mistral", "mistral"),
+    ("gpt-oss", "openai"),
+]
 
 // MARK: - Model identity parsing
 

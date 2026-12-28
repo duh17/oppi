@@ -470,9 +470,13 @@ extension ChatViewController: ChatComposerSource {
                 leadingScrolls: true
             )
         }
+        let resolvedModel = ModelCatalogLookup.model(matching: session?.model, in: chatState.cachedModels)
+        let modelID = ModelCatalogLookup.canonicalID(session?.model, in: chatState.cachedModels)
         return .sessionToolbar(
             modelTitle: session?.model.map(shortModelName) ?? "Model",
             modelProvider: session?.model.flatMap(providerFromModel),
+            modelID: modelID,
+            modelProviderName: resolvedModel?.providerName,
             thinkingLevel: chatState.thinkingLevel,
             thinkingTint: theme.thinking.color(for: chatState.thinkingLevel),
             supportedThinkingLevels: ThinkingLevelMenuSource.levels(

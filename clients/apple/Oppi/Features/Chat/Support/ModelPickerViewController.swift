@@ -18,7 +18,9 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private enum SectionID: Hashable {
         case recent
         case provider(String)
+        case showAll
     }
+    private static let showAllItemID = "\u{0}oppi.showAllModels"
 
     private struct ProviderGroup {
         let provider: String
@@ -46,15 +48,21 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private let defaultAgentId: String?
     private let onSelect: (ModelInfo) -> Void
     private let onSetDefault: ((ModelInfo) async throws -> Void)?
+    /// The host keeps each person's short list (`capabilities.modelList`): Edit checks models and Done saves them.
+    private let canEditModelList: Bool
 
     private let search = ScreenSearchController(prompt: "Search models…")
     private var query = ""
     private var collapsedProviders: Set<String> = []
     private var providerQuotas: ProviderQuotasInfo?
     private var providerDisplayNames: [String: String] = [:]
+    /// Where a provider's login comes from and its account ("Global · OAuth", "API key · sk-…"), for two with one name.
+    private var providerDetails: [String: String] = [:]
     /// What a provider's sign-in program shows with its models while the plan pays: its line ("Using ChatGPT plan")
     /// and its usage page.
     private var providerPlans: [String: ModelPickerHeaderView.Plan] = [:]
+    /// The later of two providers whose display names match, told apart by `providerDetails`.
+    private var duplicateProviders: Set<String> = []
     private var quotaReferenceDate = Date()
     private var modelLoadError: String?
     private var didStartInitialRefresh = false
@@ -65,6 +73,17 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             reload()
         }
     }
+    private var isSavingList = false {
+        didSet {
+            guard isSavingList != oldValue, isViewLoaded else { return }
+            updateSavingChrome()
+            reload()
+        }
+    }
+    /// "Show All Models" was tapped: this sheet lists the hidden ones too, marked. The saved list stays.
+    private var showsAll = false
+    /// Models checked while Edit is open, by full id.
+    private var editingChosen: Set<String> = []
     private var agentDefaultModelId: String?
     private var piDefaultModelId: String?
 
@@ -79,8 +98,10 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     private var dataSource: UICollectionViewDiffableDataSource<SectionID, String>!
     private lazy var cancelItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
-        Router.finish(self)
+        if self.isEditing { self.cancelEditingList() } else { Router.finish(self) }
     })
+    private lazy var editItem = UIBarButtonItem(title: String(localized: "Edit"), style: .plain, target: self, action: #selector(beginEditingList))
+    private lazy var doneItem = UIBarButtonItem(title: String(localized: "Done"), style: .prominent, target: self, action: #selector(finishEditingList))
 
     init(
         currentModel: String?,
@@ -89,7 +110,8 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         hostDisplayName: String? = nil,
         defaultAgentId: String? = nil,
         onSelect: @escaping (ModelInfo) -> Void,
-        onSetDefault: ((ModelInfo) async throws -> Void)? = nil
+        onSetDefault: ((ModelInfo) async throws -> Void)? = nil,
+        canEditModelList: Bool = false
     ) {
         self.currentModel = currentModel
         self.chatState = chatState
@@ -98,7 +120,8 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         self.defaultAgentId = defaultAgentId
         self.onSelect = onSelect
         self.onSetDefault = onSetDefault
-        list = UICollectionView(frame: .zero, collectionViewLayout: Self.listLayout())
+        self.canEditModelList = canEditModelList
+        list = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -154,6 +177,15 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         search.hostDidAppear(self)
     }
 
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        super.setEditing(editing, animated: animated)
+        guard isViewLoaded else { return }
+        list.isEditing = editing
+        editingChosen = editing ? ModelPickerListPolicy.initialChoice(models) : []
+        reload()
+        updateBarButtons()
+    }
+
     override func updateProperties() {
         super.updateProperties()
         // Observation tracking re-runs this when the catalog, the connection's
@@ -165,6 +197,11 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         guard isViewLoaded else { return }
         if client != nil { startInitialRefreshIfNeeded() }
         guard cached != models || ready != modelsCacheReady || theme != themeID else { return }
+        if isEditing {
+            // One that came since Edit opened is checked as the server shows it: Done would save it as left out.
+            let listed = Set(models.map(ModelCatalogLookup.fullID))
+            editingChosen.formUnion(ModelPickerListPolicy.initialChoice(cached).subtracting(listed))
+        }
         models = cached
         modelsCacheReady = ready
         themeID = theme
@@ -174,42 +211,61 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
 
     // MARK: - Views
 
-    private static func listLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { _, environment in
-            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-            config.backgroundColor = .clear
-            config.headerMode = .supplementary
-            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        }
-    }
-
     private func buildViews() {
         view.backgroundColor = palette.ui.bg
         list.backgroundColor = .clear
+        list.collectionViewLayout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            config.backgroundColor = .clear
+            // The Show All Models row sits alone after the groups, with no header above it.
+            if self?.dataSource?.sectionIdentifier(for: sectionIndex) != .showAll {
+                config.headerMode = .supplementary
+            }
+            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        }
         list.delegate = self
+        list.allowsMultipleSelectionDuringEditing = true
         let cell = UICollectionView.CellRegistration<ModelPickerCell, String> { [weak self] cell, _, id in
             guard let self, let model = modelsByID[id] else { return }
             cell.configure(
                 model: model,
                 id: id,
                 isCurrent: isCurrent(model),
-                isEnabled: !isSavingDefault,
-                star: onSetDefault == nil ? nil : .init(isDefault: isDefault(model), isEnabled: !isSavingDefault),
+                isEnabled: !isSavingDefault && !isSavingList,
+                star: onSetDefault == nil ? nil : .init(isDefault: isDefault(model), isEnabled: !isSavingDefault && !isSavingList),
+                isEditingList: isEditing,
+                isChosen: editingChosen.contains(id),
+                showsHiddenBadge: ModelPickerListPolicy.marksHidden(model, editing: isEditing, currentModel: currentModel),
                 palette: palette,
-                onSelect: { [weak self] in self?.choose(model) },
+                onSelect: { [weak self] in self?.activate(id: id) },
                 onStar: { [weak self] in self?.saveDefault(model) }
             )
         }
+        let showAll = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
+            guard let self else { return }
+            var content = UIListContentConfiguration.cell()
+            content.text = String(localized: "Show All Models")
+            content.textProperties.font = .preferredFont(forTextStyle: .subheadline)
+            content.textProperties.color = palette.ui.comment
+            cell.contentConfiguration = content
+            cell.accessibilityIdentifier = "model.picker.showAll"
+            cell.accessibilityTraits = .button
+        }
         dataSource = UICollectionViewDiffableDataSource(collectionView: list) { collectionView, indexPath, id in
-            collectionView.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
+            if id == Self.showAllItemID {
+                return collectionView.dequeueConfiguredReusableCell(using: showAll, for: indexPath, item: id)
+            }
+            return collectionView.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
         }
         let header = UICollectionView.SupplementaryRegistration<ModelPickerHeaderView>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] header, _, indexPath in
             self?.configure(header, at: indexPath)
         }
-        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
-            collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+        dataSource.supplementaryViewProvider = { [weak self] collectionView, _, indexPath in
+            guard let self else { return nil }
+            if case .showAll = dataSource.sectionIdentifier(for: indexPath.section) { return nil }
+            return collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
         }
         list.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(list)
@@ -223,9 +279,18 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     }
 
     private func updateSavingChrome() {
-        cancelItem.isEnabled = !isSavingDefault
-        list.isUserInteractionEnabled = !isSavingDefault
-        isModalInPresentation = isSavingDefault
+        let busy = isSavingDefault || isSavingList
+        list.isUserInteractionEnabled = !busy
+        isModalInPresentation = busy
+        updateBarButtons()
+    }
+
+    private func updateBarButtons() {
+        let busy = isSavingDefault || isSavingList
+        cancelItem.isEnabled = !busy
+        editItem.isEnabled = !busy
+        doneItem.isEnabled = !busy
+        navigationItem.rightBarButtonItem = canEditModelList && !models.isEmpty ? (isEditing ? doneItem : editItem) : nil
     }
 
     // MARK: - Content
@@ -235,8 +300,14 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         guard isViewLoaded else { return }
         let fullIDs = Dictionary(models.map { (ModelSwitchPolicy.fullModelID(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
         let recentIDs = AppPreferences.RecentModels.load()
-        recentModels = recentIDs.compactMap { fullIDs[$0] }
-        groups = makeGroups(recentIDs: Set(recentIDs))
+        var seenRecents = Set<String>()
+        recentModels = recentIDs.compactMap { recentID in
+            guard let model = fullIDs[recentID] ?? ModelCatalogLookup.model(matching: recentID, in: models) else { return nil }
+            guard ModelPickerListPolicy.listed([model], query: "", editing: isEditing || showsAll, currentModel: currentModel).isEmpty == false else { return nil }
+            return seenRecents.insert(ModelSwitchPolicy.fullModelID(for: model)).inserted ? model : nil
+        }
+        duplicateProviders = duplicateProviderIDs()
+        groups = makeGroups(recentIDs: seenRecents)
         modelsByID = fullIDs
 
         var snapshot = NSDiffableDataSourceSnapshot<SectionID, String>()
@@ -247,16 +318,24 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
             snapshot.appendSections([section])
             snapshot.appendItems(ids, toSection: section)
         }
-        if query.isEmpty, !recentModels.isEmpty {
+        if query.isEmpty, !isEditing, !recentModels.isEmpty {
             append(recentModels, to: .recent)
         }
         for group in groups {
-            append(isCollapsed(group.provider) ? [] : group.models, to: .provider(group.provider))
+            append(isEditing || !isCollapsed(group.provider) ? group.models : [], to: .provider(group.provider))
+        }
+        if query.isEmpty, !isEditing, !showsAll, ModelPickerListPolicy.hasShortList(models) {
+            snapshot.appendSections([.showAll])
+            snapshot.appendItems([Self.showAllItemID], toSection: .showAll)
         }
         // Rows are keyed by id: reconfigure the ones that stay, so they pick
         // up the current/default state and the theme.
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource.apply(snapshot, animatingDifferences: !UIAccessibility.isReduceMotionEnabled && list.window != nil)
+        dataSource.apply(snapshot, animatingDifferences: !isEditing && !UIAccessibility.isReduceMotionEnabled && list.window != nil) { [weak self] in
+            self?.syncEditingSelection()
+        }
+        syncEditingSelection()
+        updateBarButtons()
         refreshHeaders()
 
         let state = unavailableState()
@@ -293,28 +372,37 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     /// All models grouped by provider, excluding any in the recent section.
     /// When searching, ranks across name, id, and provider.
     private func makeGroups(recentIDs: Set<String>) -> [ProviderGroup] {
+        let listed = ModelPickerListPolicy.listed(models, query: query, editing: isEditing || showsAll, currentModel: currentModel)
         let filtered: [ModelInfo]
         if query.isEmpty {
-            filtered = models.filter { !recentIDs.contains(ModelSwitchPolicy.fullModelID(for: $0)) }
+            filtered = isEditing ? listed : listed.filter { !recentIDs.contains(ModelSwitchPolicy.fullModelID(for: $0)) }
         } else if let fuzzy = FuzzyMatch.Query(query) {
-            let scored = models.compactMap { model in
+            let scored = listed.compactMap { model in
                 FuzzyMatch.bestScore(fuzzy, fields: [model.name, model.id, model.provider]).map { (model, $0) }
             }
             filtered = scored.sorted { $0.1 > $1.1 }.map(\.0)
         } else {
-            filtered = models
+            filtered = listed
         }
         let grouped = Dictionary(grouping: filtered, by: \.provider)
         let allByProvider = Dictionary(grouping: models, by: \.provider)
         let counts = allByProvider.mapValues(\.count)
-        let shown: [String] = query.isEmpty ? Array(counts.keys) : Array(grouped.keys)
-        let providers = ModelPickerProviderOrdering.sortProviders(shown, recentModels: recentModels)
+        let listedByProvider = Dictionary(grouping: listed, by: \.provider)
+        let providerIDs: [String]
+        if !query.isEmpty {
+            providerIDs = Array(grouped.keys)
+        } else if isEditing {
+            providerIDs = Array(allByProvider.keys)
+        } else {
+            providerIDs = Array(listedByProvider.keys)
+        }
+        let providers = ModelPickerProviderOrdering.sortProviders(providerIDs, recentModels: recentModels)
         return providers.map { provider in
             ProviderGroup(
                 provider: provider,
                 name: allByProvider[provider]?.first?.providerName?.trimmedNonEmpty,
                 models: grouped[provider] ?? [],
-                modelCount: counts[provider] ?? grouped[provider]?.count ?? 0,
+                modelCount: query.isEmpty && !isEditing ? (listedByProvider[provider]?.count ?? 0) : (counts[provider] ?? grouped[provider]?.count ?? 0),
                 destination: Self.uniformDestination(for: allByProvider[provider] ?? [])
             )
         }
@@ -330,19 +418,37 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     }
 
     private func isCollapsed(_ provider: String) -> Bool {
-        query.isEmpty && collapsedProviders.contains(provider)
+        query.isEmpty && !isEditing && collapsedProviders.contains(provider)
     }
 
     private func isCurrent(_ model: ModelInfo) -> Bool {
-        guard let currentModel else { return false }
-        return currentModel == ModelSwitchPolicy.fullModelID(for: model) || currentModel == model.id
+        ModelCatalogLookup.matches(currentModel, model: model)
     }
 
     private func isDefault(_ model: ModelInfo) -> Bool {
         let id = ModelSwitchPolicy.fullModelID(for: model)
-        if defaultAgentId != nil { return agentDefaultModelId == id }
-        if let piDefaultModelId { return piDefaultModelId == id }
+        func matches(_ defaultValue: String?) -> Bool {
+            guard let defaultValue else { return false }
+            return ModelCatalogLookup.canonicalID(defaultValue, in: models) == id
+        }
+        if defaultAgentId != nil { return matches(agentDefaultModelId) }
+        if let piDefaultModelId { return matches(piDefaultModelId) }
         return model.isDefault
+    }
+
+    private func displayName(for provider: String, group: ProviderGroup? = nil) -> String {
+        group?.name ?? providerDisplayNames[provider] ?? providerDisplayLabel(provider)
+    }
+
+    private func duplicateProviderIDs() -> Set<String> {
+        let order = ModelPickerProviderOrdering.sortProviders(Array(Set(models.map(\.provider))), recentModels: recentModels)
+        var duplicate = Set<String>()
+        var seen = Set<String>()
+        for provider in order {
+            let name = displayName(for: provider).lowercased()
+            if !seen.insert(name).inserted { duplicate.insert(provider) }
+        }
+        return duplicate
     }
 
     // MARK: - Headers
@@ -365,6 +471,8 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         switch section {
         case .recent:
             header.configure(recentWith: palette)
+        case .showAll:
+            break
         case .provider(let provider):
             guard let group = groups.first(where: { $0.provider == provider }) else { return }
             let badges = providerQuotas?.providerBadges(for: provider, relativeTo: quotaReferenceDate) ?? []
@@ -373,21 +481,30 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
                 let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? nil : trimmed
             } ?? String(localized: "This server")
+            let providerModels = models.filter { $0.provider == provider }
+            let choice = ModelPickerListPolicy.state(of: providerModels, chosen: editingChosen)
             header.configure(
                 provider: provider,
                 displayName: group.name ?? providerDisplayNames[provider],
                 plan: providerPlans[provider],
+                note: duplicateProviders.contains(provider) ? (providerDetails[provider] ?? provider) : nil,
                 destination: group.destination,
                 hostLabel: hostLabel,
                 badges: badges,
                 modelCount: group.modelCount,
-                hasVisibleModels: !group.models.isEmpty,
+                hasVisibleModels: isEditing || !group.models.isEmpty,
                 isCollapsed: collapsed,
                 isSearching: !query.isEmpty,
-                isEnabled: !isSavingDefault,
+                isEditingList: isEditing,
+                providerChoice: choice,
+                isEnabled: !isSavingDefault && !isSavingList,
                 palette: palette
             ) { [weak self] in
                 guard let self else { return }
+                if isEditing {
+                    toggleAll(provider: provider)
+                    return
+                }
                 if collapsedProviders.remove(provider) == nil { collapsedProviders.insert(provider) }
                 reload()
             }
@@ -397,9 +514,138 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     // MARK: - Actions
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        if isEditing {
+            setEditingSelection(id: id, selected: true)
+            return
+        }
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard let id = dataSource.itemIdentifier(for: indexPath), let model = modelsByID[id] else { return }
+        if id == Self.showAllItemID {
+            showAllModels()
+            return
+        }
+        guard let model = modelsByID[id] else { return }
         choose(model)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        guard isEditing, let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        setEditingSelection(id: id, selected: false)
+    }
+
+    private func activate(id: String) {
+        if isEditing {
+            let selected = !editingChosen.contains(id)
+            if let indexPath = visibleIndexPath(for: id) {
+                if selected {
+                    list.selectItem(at: indexPath, animated: false, scrollPosition: [])
+                } else {
+                    list.deselectItem(at: indexPath, animated: false)
+                }
+            }
+            setEditingSelection(id: id, selected: selected)
+            return
+        }
+        guard let model = modelsByID[id] else { return }
+        choose(model)
+    }
+
+    private func visibleIndexPath(for id: String) -> IndexPath? {
+        list.indexPathsForVisibleItems.first { dataSource.itemIdentifier(for: $0) == id }
+    }
+
+    private func setEditingSelection(id: String, selected: Bool) {
+        if selected {
+            editingChosen.insert(id)
+        } else {
+            editingChosen.remove(id)
+        }
+        refreshHeaders()
+        if let indexPath = visibleIndexPath(for: id), let cell = list.cellForItem(at: indexPath) as? ModelPickerCell {
+            cell.updateEditingSelection(selected)
+        }
+    }
+
+    /// Puts the collection view's checks where `editingChosen` says, after a reload or a provider toggle.
+    private func syncEditingSelection() {
+        guard isEditing else { return }
+        let snapshot = dataSource.snapshot()
+        var wanted = Set<IndexPath>()
+        for (sectionIndex, section) in snapshot.sectionIdentifiers.enumerated() {
+            for (itemIndex, item) in snapshot.itemIdentifiers(inSection: section).enumerated() where editingChosen.contains(item) {
+                wanted.insert(IndexPath(item: itemIndex, section: sectionIndex))
+            }
+        }
+        for indexPath in list.indexPathsForSelectedItems ?? [] where !wanted.contains(indexPath) {
+            list.deselectItem(at: indexPath, animated: false)
+        }
+        for indexPath in wanted {
+            list.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        }
+        for cell in list.visibleCells {
+            guard let indexPath = list.indexPath(for: cell), let id = dataSource.itemIdentifier(for: indexPath),
+                  let modelCell = cell as? ModelPickerCell else { continue }
+            modelCell.updateEditingSelection(editingChosen.contains(id))
+        }
+    }
+
+    private func toggleAll(provider: String) {
+        let providerModels = models.filter { $0.provider == provider }
+        editingChosen = ModelPickerListPolicy.toggleAll(providerModels: providerModels, chosen: editingChosen)
+        syncEditingSelection()
+        refreshHeaders()
+    }
+
+    // MARK: - Short list
+
+    @objc private func beginEditingList() {
+        guard canEditModelList, !isSavingDefault, !isSavingList, !models.isEmpty else { return }
+        AppHaptics.selectionChanged()
+        setEditing(true, animated: true)
+    }
+
+    @objc private func finishEditingList() {
+        guard isEditing, !isSavingDefault, !isSavingList else { return }
+        saveShownList(ModelPickerListPolicy.savedList(editingChosen, models: models))
+    }
+
+    private func cancelEditingList() {
+        guard !isSavingDefault, !isSavingList else { return }
+        setEditing(false, animated: true)
+    }
+
+    private func showAllModels() {
+        showsAll = true
+        reload()
+    }
+
+    private func saveShownList(_ chosen: [String: APIClient.ShownModels]) {
+        guard canEditModelList, let api = apiClient(), !isSavingDefault, !isSavingList else { return }
+        AppHaptics.selectionChanged()
+        isSavingList = true
+        Task { [weak self] in
+            do {
+                try await api.setShownModels(chosen)
+                let catalog = try await api.modelCatalog()
+                guard let self else { return }
+                chatState.apply(catalog)
+                showsAll = false
+                isSavingList = false
+                if isEditing { setEditing(false, animated: true) }
+                reload()
+            } catch {
+                self?.isSavingList = false
+                self?.showListError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func showListError(_ message: String?) {
+        errorAlerts.show(
+            title: String(localized: "Couldn't Save Models"),
+            message: message ?? String(localized: "Please try again."),
+            tint: palette.ui.blue
+        )
     }
 
     private func choose(_ model: ModelInfo) {
@@ -475,6 +721,7 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
         guard let statuses = try? await api.listProviderAuthStatus() else { return }
         var next: [String: String] = [:]
         var plans: [String: ModelPickerHeaderView.Plan] = [:]
+        var details: [String: String] = [:]
         for status in statuses {
             let trimmed = status.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -484,11 +731,26 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
                let label = presentation.planLabel {
                 plans[status.id] = .init(label: label, manageUsageURL: presentation.manageUsageURL)
             }
+            let place = status.signIn?.place.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let apiKey = String(localized: "API key")
+            let oauth = String(localized: "OAuth")
+            let account: String? = switch status.credentialType {
+            case .apiKey:
+                status.maskedKey.map { "\(apiKey) · \($0)" } ?? apiKey
+            case .oauth:
+                status.oauth?.presentation?.planLabel.map { "\(oauth) · \($0)" } ?? oauth
+            case nil:
+                status.configuredAuth?.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let parts = [place, account].compactMap { $0?.isEmpty == false ? $0 : nil }
+            if !parts.isEmpty { details[status.id] = parts.joined(separator: " · ") }
         }
-        guard next != providerDisplayNames || plans != providerPlans else { return }
+        guard next != providerDisplayNames || plans != providerPlans || details != providerDetails else { return }
         providerDisplayNames = next
         providerPlans = plans
-        refreshHeaders()
+        providerDetails = details
+        duplicateProviders = duplicateProviderIDs()
+        reload()
     }
 }
 

@@ -1,0 +1,1 @@
+- **Pi Roam:** Compatible endpoints and gateways show their own name and logo, models show their maker's logo, and two sign-ins with one name are told apart by where each comes from or its account.

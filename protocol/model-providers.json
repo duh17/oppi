@@ -62,6 +62,10 @@
       "provider": "studio-lan",
       "contextWindow": 131072,
       "authKind": "apiKey",
+      "shown": false,
+      "formerIds": [
+        "compatible-endpoint/qwen4-35b-a3b"
+      ],
       "destination": {
         "kind": "network",
         "name": "mac-studio.local"

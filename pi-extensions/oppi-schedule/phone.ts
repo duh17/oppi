@@ -174,7 +174,7 @@ export function servePhone(host: FacetHost<PiRoamPrincipal>): void {
     const offered = (workspace: WorkspaceId, ctx: Ctx) => modelsAt(runtime.value.host, workspace, ctx);
     const choiceOf = async (workspace: WorkspaceId, body: Json, ctx: Ctx): Promise<ModelChoice | null> => {
       if (typeof body.model !== "string" || body.model === "") return null;
-      const found = (await offered(workspace, ctx)).find(({ id }) => id === body.model);
+      const found = (await offered(workspace, ctx)).find(({ id, former }) => id === body.model || former === body.model);
       if (found === undefined) throw new Refusal("This project does not have that model any more. Choose another.");
       return { provider: found.provider, model: found.model, thinking: body.thinkingLevel ?? "medium" } as ModelChoice;
     };

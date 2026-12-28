@@ -3,10 +3,13 @@
 import { type Ctx, type Host, type PiRoamPrincipal, until, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { namedProviders } from "./provider-ids.ts";
 
 export type Offered = Pick<ModelChoice, "provider" | "model"> & {
   /** `<provider>/<model>`, as the Oppi plugin names them to the app. */
   readonly id: string;
+  /** What the app may still have it saved as. */
+  readonly former?: string;
 };
 
 /** The nearest provider's first: the first of all is what Roam starts a session with where no default is set. */
@@ -15,11 +18,7 @@ export const modelsAt = (host: Pick<Host<PiRoamPrincipal>, "root">, workspace: W
     const worker = withTicks(await root.get(SessionModels, { workspace, agents: "new" }), "worker");
     if (worker === undefined) return [];
     await until(worker.complete, (complete) => complete, root);
-    const names = new Map<string, number>();
-    return (await worker.list({}, root)).toReversed().flatMap(({ provider, providerName, models }) => {
-      const plain = providerName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
-      const count = (names.get(plain) ?? 0) + 1;
-      names.set(plain, count);
-      return models.map(({ model }) => ({ id: `${count === 1 ? plain : `${plain}-${count}`}/${model}`, provider, model }));
-    });
+    return namedProviders(await worker.list({}, root)).flatMap(({ id, formerId, provider, models }) =>
+      models.map(({ model }) => ({ id: `${id}/${model}`, ...(formerId ? { former: `${formerId}/${model}` } : {}), provider, model })),
+    );
   }, ctx);

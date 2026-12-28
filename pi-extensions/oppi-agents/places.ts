@@ -8,6 +8,7 @@ import { AgentTools, type ModelChoice } from "@earendil-works/pi-roam/v1/harness
 import { builtInKindOf, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { AgentConversation, AgentKind, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Things } from "@earendil-works/pi-roam/v1/server";
+import { namedProviders } from "./provider-ids.ts";
 import type { SavedAgent } from "./saved.ts";
 
 type Roam = Pick<Host<PiRoamPrincipal>, "root">;
@@ -32,32 +33,39 @@ export const projectsOf = async (sessions: boolean, own: Ctx) =>
   (await until((await own.get(RolePlaces, { under: PI_WORKSPACE, kind: Project.name, containers: false, makes: sessions ? SessionWorkspace.name : "", activity: false })).list, () => true, own)).rows;
 
 /**
- * `name`: the model's. `shown`: what the Oppi plugin calls it to the app. `from`: the provider's name for people,
- * "Anthropic", or "Work (Anthropic)" for one with a name of its own, or the name of one you added.
+ * `name`: the model's. `shown`: what the Oppi plugin calls it to the app. `former`: what it called it before an
+ * endpoint went by its own name. `from`: the provider's name for people, "Anthropic", or
+ * "Work (Anthropic)" for one with a name of its own, or the name of one you added.
  */
-export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string; readonly from: string };
+export type Offered = Pick<ModelChoice, "provider" | "model"> & { readonly id: string; readonly name: string; readonly shown: string; readonly former?: string; readonly from: string };
+/** The model `shown` names, or named before. */
+export const findOffered = (models: readonly Offered[], shown: string): Offered | undefined => models.find((each) => each.shown === shown || each.former === shown);
 /**
  * The models new sessions in `workspace` may use, or those of session `workspace` itself, the nearest provider's first.
  * `id` is what an agent's model is called, `anthropic/claude-…`: a provider Roam brings goes by its type, which nobody can
  * give another, and any other by its name, unless that is the type of one Roam brings. `shown` is what the Oppi plugin
- * calls it to the app: by its provider's name, and the nearest of two with one name has it plain.
+ * calls it to the app (`namedProviders`).
  */
 export async function modelsAt(workspace: WorkspaceId, agents: "new" | "own", root: Ctx): Promise<Offered[]> {
   const [offers, things] = await Promise.all([root.get(SessionModels, { workspace, agents }), root.get(Things, {})]);
   const listing = withTicks(offers, "worker");
   if (listing === undefined) return [];
   await until(listing.complete, (complete) => complete, root);
-  const rows = await Promise.all((await listing.list({}, root)).toReversed().map(async (row) => ({ row, kind: await things.kindOf({ thing: row.provider as never }, root) })));
-  const names = new Map<string, number>();
-  return rows.flatMap(({ row: { provider, name: called, providerName, models }, kind }) => {
+  const rows = await Promise.all(namedProviders(await listing.list({}, root)).map(async (row) => ({ row, kind: await things.kindOf({ thing: row.provider as never }, root) })));
+  return rows.flatMap(({ row: { id: shown, formerId, provider, name: called, providerName, models }, kind }) => {
     const type = kind?.startsWith(BUILT_IN) ? kind.slice(BUILT_IN.length) : "";
-    const [named, plain] = [called, providerName].map((each) => each.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")) as [string, string];
-    const count = (names.get(plain) ?? 0) + 1;
-    names.set(plain, count);
-    const shown = count === 1 ? plain : `${plain}-${count}`;
+    const named = called.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
     const before = isBuiltIn(type) ? type : isBuiltIn(named) ? undefined : named;
     const from = isBuiltIn(type) && called.toLowerCase() !== providerName.toLowerCase() ? `${called} (${providerName})` : called;
-    return before === undefined ? [] : models.map(({ model, name }) => ({ id: `${before}/${model}`, provider, model, name, shown: `${shown}/${model}`, from }));
+    return before === undefined ? [] : models.map(({ model, name }) => ({
+      id: `${before}/${model}`,
+      provider,
+      model,
+      name,
+      shown: `${shown}/${model}`,
+      ...(formerId ? { former: `${formerId}/${model}` } : {}),
+      from,
+    }));
   });
 }
 const BUILT_IN = "pi.providers.";

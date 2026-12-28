@@ -133,7 +133,8 @@ final class LocalSessionRowContentView: UIView, UIContentView {
         if let model {
             modelLabel.text = model.label
             if !model.provider.isEmpty {
-                providerIcon.image = EntityIcon.image(.provider(model.provider), size: 11)
+                providerIcon.image = model.providerName.map { EntityIcon.image(.modelNamed(model.rawModel, $0), size: 11) }
+                    ?? EntityIcon.image(.model(model.rawModel), size: 11)
             }
         }
         countLabel.setHiddenIfChanged(session.messageCount == 0)

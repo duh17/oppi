@@ -90,6 +90,21 @@ export interface SessionDefaultsCapability {
 }
 
 /**
+ * Each person keeps a short list of the models they want to see (`capabilities.modelList`), on the host beside
+ * `GET /models`:
+ * - `GET /models` marks a model outside that list `shown: false` on its `ModelInfo` (absent: shown). A provider added
+ *   after the choice has nothing chosen for it and stays shown; the app keeps the model in use shown.
+ * - `PUT /models/shown` takes `{ providers: Record<string, "all" | string[]> | null }` and answers `{ ok: true }`: by
+ *   the id of each provider the app listed, `"all"` (also models it gets later) or the ids of the models to show, none
+ *   for an empty list. A provider not named keeps what it had, an id that is gone is passed over, and `null` shows all
+ *   models of all. Oppi servers keep Pi's `enabledModels` and have none.
+ * @public
+ */
+export interface ModelListCapability {
+  version: 1;
+}
+
+/**
  * Git by the folder a chat works in (`capabilities.sessionGit`), on a host whose chats may each work in a folder
  * of their own. The app names the chat (`selectedSessionId`) in every Git request a chat makes. The host pushes no
  * `git_status`: a chat on screen asks again after its session's edits (`changeStats`) and runs. Such a host says

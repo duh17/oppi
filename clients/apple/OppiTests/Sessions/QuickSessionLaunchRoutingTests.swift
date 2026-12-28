@@ -594,6 +594,21 @@ struct NewSessionModelPresentationTests {
         #expect(providerFromModel(presentation.pillText) == "xai")
     }
 
+    @Test func aChoiceByAnOldIDNeverTurnsIntoAnotherProvidersModel() {
+        let cloud = ModelInfo(id: "openrouter/openai/gpt-oss-120b", name: "GPT OSS", provider: "openrouter", contextWindow: 128_000)
+        let local = ModelInfo(
+            id: "omlx/gpt-oss-120b", name: "GPT OSS", provider: "omlx", contextWindow: 128_000,
+            formerIds: ["compatible-endpoint/gpt-oss-120b"]
+        )
+        func requested(_ catalog: [ModelInfo]) -> String? {
+            NewSessionModelPresentation.resolve(
+                explicitlySelectedModelId: "compatible-endpoint/gpt-oss-120b", isAgent: false, catalogModels: catalog
+            ).requestModelId
+        }
+        #expect(requested([cloud]) == "compatible-endpoint/gpt-oss-120b")
+        #expect(requested([cloud, local]) == "omlx/gpt-oss-120b")
+    }
+
     @Test func pendingCatalogUsesModelNotDefault() {
         let presentation = NewSessionModelPresentation.resolve(
             explicitlySelectedModelId: nil,

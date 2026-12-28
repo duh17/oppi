@@ -11,7 +11,8 @@ import { askedNow } from "../inbox/asks.ts";
 import { askers, type Start } from "../inbox/askers.ts";
 import { askedByPlugin, hidesSession, openInbox, readRequest } from "../inbox/requests.ts";
 import { oppiMobile } from "../plugin.ts";
-import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, namedProviders, parseChatId, placeForNewSession } from "./session.ts";
+import { namedProviders } from "./provider-ids.ts";
+import { agentOf, allowed, answeringModels, type AsServer, type Model, type ModelChoice, parseChatId, placeForNewSession } from "./session.ts";
 
 /** Of a thing's model, defined as Pi Roam sends it: where that goes. Its sign-in, asked for only where it alone may say, stays in here. */
 const Recipients = oppiMobile.local("recipients", {

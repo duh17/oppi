@@ -562,7 +562,8 @@ final class ScheduleNativeEditViewController: ListScreenController<
             onSelect: { selected in
                 draft.model = ModelSwitchPolicy.fullModelID(for: selected)
                 AppPreferences.RecentModels.record(draft.model)
-            }
+            },
+            canEditModelList: draft.connection.keepsModelList
         )
         Router.present(picker, presentation: .sheet.inNavigation(), from: self)
     }

@@ -49,9 +49,13 @@ extension QuickSessionViewController: ChatComposerSource {
     private func composerActionRow(colors: ComposerThemeColors) -> ComposerActionRow {
         let presentation = model.modelPresentation
         let wide = usesWideLayout
+        let displayed = model.displayedModelId
+        let catalogModel = ModelCatalogLookup.model(matching: displayed, in: model.selectedChatState.cachedModels)
         let toolbar = ComposerActionRow.sessionToolbar(
             modelTitle: shortModelName(model.effectiveModelId ?? presentation.pillText),
             modelProvider: presentation.pillProvider,
+            modelID: displayed,
+            modelProviderName: catalogModel?.providerName,
             thinkingLevel: model.effectiveThinkingLevel,
             thinkingTint: thinkingTint,
             supportedThinkingLevels: model.supportedThinkingLevels,

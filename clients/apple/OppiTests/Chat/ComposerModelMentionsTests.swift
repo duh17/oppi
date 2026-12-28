@@ -63,6 +63,18 @@ struct ComposerModelMentionsTests {
         #expect(ids(result) == ["openai/gpt-5.5-mini", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5-5"])
     }
 
+    @Test func aRecentByAnOldIDStillRanksItsModel() {
+        let compatible = ModelInfo(
+            id: "omlx/muse-1", name: "Muse 1", provider: "omlx", contextWindow: 128_000, formerIds: ["compatible-endpoint/muse-1"]
+        )
+        let result = ComposerModelMentions.suggestions(
+            query: "",
+            catalog: catalog + [compatible],
+            recentIDs: ["compatible-endpoint/muse-1"]
+        )
+        #expect(ids(result) == ["omlx/muse-1", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5"])
+    }
+
     @Test func recentModelBreaksATieBetweenEqualMatches() {
         let result = ComposerModelMentions.suggestions(
             query: "claude",

@@ -747,7 +747,7 @@ final class ProviderAPIKeyViewController: ListScreenController<ProviderAPIKeyVie
             var content = UIListContentConfiguration.cell()
             content.text = provider.name
             content.textProperties.color = palette.ui.fg
-            content.image = EntityIcon.image(.provider(provider.id), size: 18)
+            content.image = EntityIcon.image(.providerNamed(provider.id, provider.name), size: 18)
             content.imageProperties.maximumSize = CGSize(width: 18, height: 18)
             cell.contentConfiguration = content
         } else {

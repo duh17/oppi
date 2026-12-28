@@ -187,6 +187,22 @@ struct ModelInfoCodableTests {
         #expect(model.contextWindow == 200000)
         #expect(model.thinkingLevels == nil)
         #expect(model.isDefault == false)
+        #expect(model.shown)
+        #expect(model.formerIds.isEmpty)
+    }
+
+    @Test func decodeModelInfoShownFalse() throws {
+        let json = """
+        {
+            "id": "omlx/qwen3-32b",
+            "name": "Qwen3 32B",
+            "provider": "omlx",
+            "contextWindow": 32768,
+            "shown": false
+        }
+        """
+        let model = try JSONDecoder().decode(ModelInfo.self, from: json.data(using: .utf8)!)
+        #expect(model.shown == false)
     }
 
     @Test func decodeModelInfoThinkingLevelsAndDefault() throws {
@@ -272,6 +288,8 @@ struct ModelInfoCodableTests {
         #expect(fixture.local.services.last?.detail?.hasPrefix("Fish Realtime is not running") == true)
 
         #expect(fixture.models.map(\.endpointHost) == ["api.anthropic.com", "openrouter.ai", "localhost", "mac-studio.local"])
+        #expect(fixture.models.map(\.shown) == [true, true, true, false])
+        #expect(fixture.models.map(\.formerIds) == [[], [], [], ["compatible-endpoint/qwen4-35b-a3b"]])
         let sideModels = try JSONDecoder().decode(
             APIClient.ModelCatalog.self, from: ProtocolFixtures.data("model-providers.json")
         ).sideModels
