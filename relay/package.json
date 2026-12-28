@@ -16,9 +16,9 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "miniflare": "5.20261208.1",
-    "typescript": "7.0.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
-    "wrangler": "4.173.1"
+    "wrangler": "4.177.0"
   }
 }

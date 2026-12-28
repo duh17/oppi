@@ -23,5 +23,5 @@
     "prepack": "npm run check"
   },
   "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
-  "devDependencies": { "@earendil-works/pi-roam": "1.11.0", "@types/node": "26.6.12" }
+  "devDependencies": { "@earendil-works/pi-roam": "1.12.0", "@types/node": "26.6.12" }
 }
