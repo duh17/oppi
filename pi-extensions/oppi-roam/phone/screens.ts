@@ -112,6 +112,9 @@ function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, liv
         awaited.add(view.id);
         return [ownPage(view, "list", [], chat)(ctx, ({ summary }) => told(view, summary === undefined ? undefined : itemOf(view, summary as JsonRecord)), 0)];
       });
+      const ended = Promise.race([...mine, left]);
+      // One may fail while the views are still asked for, or once that failed: unheard, it would end Roam.
+      ended.catch(() => {});
       const watch = await screens.views.watch(ctx);
       const trouble = (error: unknown) => {
         if (!running.aborted) reportError("oppi.mobile: an index of views", error, ctx);
@@ -122,7 +125,7 @@ function indexPage(place: "chat.pill" | "sidebar", chat: string | undefined, liv
       void sync().catch(trouble);
       // Whom one is for may be another without a word.
       asking = setInterval(() => here().some(({ own, isFor }) => !own && isFor) && void sync().catch(trouble), screens.views.askedEvery);
-      await Promise.race([...mine, left]);
+      await ended;
     } finally {
       clearInterval(asking);
       over.abort();
