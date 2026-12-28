@@ -22,4 +22,4 @@ Start a durable session (in Quick Session, tap the **Classic** pill to make it *
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Plugins](../../../docs/extensions/plugins.md).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Plugins](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md).

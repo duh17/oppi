@@ -1,6 +1,6 @@
 # live-browser
 
-An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent works in a browser with the tools it already has, you watch that browser live in the chat, under the tool row doing the work. It adds no way to drive a browser: the agent keeps the Chrome DevTools MCP, agent-browser, and code mode scripts that use either, with their logins. It uses only Oppi's public extension API, so it is also the reference for streaming work an extension watches.
+An example Oppi [plugin](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md): while an agent works in a browser with the tools it already has, you watch that browser live in the chat, under the tool row doing the work. It adds no way to drive a browser: the agent keeps the Chrome DevTools MCP, agent-browser, and code mode scripts that use either, with their logins. It uses only Oppi's public extension API, so it is also the reference for streaming work an extension watches.
 
 ## What you see
 
@@ -54,7 +54,7 @@ An empty list turns that kind of match off. `LIVE_BROWSER_FFMPEG` in the server'
 
 ## Privacy
 
-- It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](../../docs/live-streams.md#who-started-a-stream)).
+- It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/live-streams.md#who-started-a-stream)).
 - It streams only while a session runs a browser-work call (or one that started the view by hand), and for at most 20 seconds after; never in the background, and never after the turn ends. It cannot tell your own clicks in that browser from the agent's while such a call runs: switching tabs there then shows your tab.
 - It watches the configured browsers' tab addresses while any tool call runs, and closes the connections 20 seconds after the last call ends.
 - It only observes. Its CDP client sends target discovery and a tab's screencast (`Target.setDiscoverTargets`, `getTargets`, `attachToTarget`, `detachFromTarget`, `Page.startScreencast`, `stopScreencast`, `screencastFrameAck`) and refuses anything else, so it never launches, closes, focuses, or navigates a browser or tab, and never runs script in a page.
@@ -84,7 +84,7 @@ An Agent gets a plugin it names even while the plugin is off for other sessions.
 | `agent-browser.ts` | An agent-browser session's tab and browser, read without starting anything |
 | `config.ts` | `live-browser.json`, and which calls are browser work |
 
-See [Show work you watch](../../docs/extensions/plugins.md#show-work-you-watch).
+See [Show work you watch](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md#show-work-you-watch).
 
 ## Tests
 

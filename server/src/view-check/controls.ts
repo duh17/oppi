@@ -7,7 +7,7 @@
  * control's default, so a document is checked as it opens.
  *
  * The app reads the front matter with its tree-sitter YAML grammar and takes only a stated part
- * of YAML for `controls` (`docs/extensions/data-sources.md`, "In a document"); this reader takes the
+ * of YAML for `controls` (the data sources guide linked from `docs/oppi-server.md`, "In a document"); this reader takes the
  * same part from the text, so it refuses what the app refuses and keeps every value as written
  * (`1.0` stays `1.0`). The `yaml` package only says whether the block is YAML at all, as the
  * app's parse does. `protocol/live-documents.json` holds the cases both are tested against

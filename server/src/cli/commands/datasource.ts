@@ -19,7 +19,7 @@ const USE_IN_A_DOCUMENT = [
   "In a reply or note: ![](datasource:<path>) embeds a table, or a map for .geojson.",
   'A vega-lite chart reads one as data: {"data": {"url": "datasource:<path>?<param>=<value>"}}; its columns are the fields.',
   "Check how the app draws the page with oppi render <file> before you send it.",
-  "Docs: docs/extensions/data-sources.md#in-a-document",
+  "Docs: docs/oppi-server.md",
 ];
 
 /**

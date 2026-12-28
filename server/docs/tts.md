@@ -1,6 +1,6 @@
 # Voice replies / TTS
 
-This page covers an extension's audio replies. Built-in **Read aloud** (`tts.*`) is a server setting: its `openai` adapter streams OpenAI-compatible `pcm` (the default) from `POST {baseUrl}/audio/speech` as it arrives, or decodes a complete `wav` body when `tts.responseFormat` is `wav`, using a Pi model provider's key and base URL when `tts.modelProvider` is set. Cloud hosts require `tts.model` and usually `tts.voice`; without a model, health keeps the feature off. Configure it in [Server admin → Voice](../../docs/server-admin.md#voice); the settings are in [Config schema](config-schema.md#read-aloud).
+This page covers an extension's audio replies. Built-in **Read aloud** (`tts.*`) is a server setting: its `openai` adapter streams OpenAI-compatible `pcm` (the default) from `POST {baseUrl}/audio/speech` as it arrives, or decodes a complete `wav` body when `tts.responseFormat` is `wav`, using a Pi model provider's key and base URL when `tts.modelProvider` is set. Cloud hosts require `tts.model` and usually `tts.voice`; without a model, health keeps the feature off. Configure it in [Server admin → Voice](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/server-admin.md#voice); the settings are in [Config schema](config-schema.md#read-aloud).
 
 Oppi defines only a **generic audio reply contract**. It does not require a specific TTS provider, voice catalog, or synthesis workflow. An extension does its own synthesis, then hands Oppi plain JSON: a tool result `details` object for the voice card, and optional live audio events for low-latency playback. There is no helper module to import.
 
@@ -42,7 +42,7 @@ Other fields in `details` are not part of this contract; clients ignore them.
 
 After storage, `audio` holds `kind`, `id`, `mimeType`, `fileName`, `sizeBytes`, and `storageKey`, plus `sha256` and `durationSeconds` when known. Clients fetch the bytes by session ID and attachment ID, not from `path` or `storageKey`.
 
-The simplest way to get an `id` is `ctx.attachments.addFile()`. It is an Oppi addition to the tool context, not a portable Pi API, so the example casts `ctx` to reach it; see [Attachment rendering](../../docs/extensions/attachments.md#store-a-file). `addFile` is synchronous.
+The simplest way to get an `id` is `ctx.attachments.addFile()`. It is an Oppi addition to the tool context, not a portable Pi API, so the example casts `ctx` to reach it; see [Attachment rendering](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/attachments.md#store-a-file). `addFile` is synchronous.
 
 ```ts
 onUpdate?.({
@@ -122,4 +122,4 @@ In **Settings → Voice & Dictation → Voice Replies**:
 - **Manual** — keep audio replies tap-to-play.
 - **Agent decides** (the default) — follow each reply's playback behavior.
 
-A tool can change the current session's mode by returning `details: { kind: "voice_reply_mode", mode }` in a successful result, where `mode` is `manual`, `autoplay`, or `default`; `default` or a missing `mode` clears the session override. The tool must be named `voice_reply_mode`, or declare `outputPresentation.settingEffect: "voiceReplyMode"` in its mobile renderer; see [Extensions](../../docs/extensions/index.md). The override is stored on the device. For example, a user can say “keep this chat manual” or “for this session, let the agent decide.” Oppi ships no such tool; an extension provides it.
+A tool can change the current session's mode by returning `details: { kind: "voice_reply_mode", mode }` in a successful result, where `mode` is `manual`, `autoplay`, or `default`; `default` or a missing `mode` clears the session override. The tool must be named `voice_reply_mode`, or declare `outputPresentation.settingEffect: "voiceReplyMode"` in its mobile renderer; see [Extensions](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/index.md). The override is stored on the device. For example, a user can say “keep this chat manual” or “for this session, let the agent decide.” Oppi ships no such tool; an extension provides it.

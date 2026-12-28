@@ -5,7 +5,7 @@ import { stableBuildPath } from "./build-paths.js";
 import { OPPI_CLI_SYSTEM_PROMPT_HINT } from "./oppi-cli-prompt.js";
 import type { ServerConfig } from "./types.js";
 
-const REQUIRED_OPPI_DOCS = ["index.md", "extensions/index.md"] as const;
+const REQUIRED_OPPI_DOCS = ["index.md", "oppi-server.md"] as const;
 
 export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
@@ -68,7 +68,7 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
   return [
     `Oppi's docs, for questions about Oppi itself, are in ${docsPath}:`,
     "- index.md: lists every page",
-    "- extensions/: extension authoring",
+    "- oppi-server.md: the Oppi server, with links to its complete docs",
     "Before you change anything about Oppi, read the whole page and the .md pages it links.",
   ].join("\n");
 }

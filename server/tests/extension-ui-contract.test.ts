@@ -42,7 +42,6 @@ const piExtensionTypesUrl = new URL(
   "../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts",
   import.meta.url,
 );
-const nativeUIContractUrl = new URL("../../docs/extensions/native-ui.md", import.meta.url);
 
 function currentPiExtensionUIContextMembers(): string[] {
   const sourceFile = ts.createSourceFile(
@@ -70,7 +69,7 @@ function currentPiExtensionUIContextMembers(): string[] {
 }
 
 describe("extension UI contract", () => {
-  it("accounts for every current Pi ExtensionUIContext member in the native contract", () => {
+  it("knows every current Pi ExtensionUIContext member", () => {
     const piMembers = currentPiExtensionUIContextMembers();
     expect(piMembers).toEqual([
       "select",
@@ -102,13 +101,6 @@ describe("extension UI contract", () => {
       "getToolsExpanded",
       "setToolsExpanded",
     ]);
-
-    const contract = readFileSync(nativeUIContractUrl, "utf8");
-    for (const member of piMembers) {
-      expect(contract, `Missing native contract mapping for ctx.ui.${member}`).toContain(
-        `ctx.ui.${member}`,
-      );
-    }
   });
 
   it("pins fire-and-forget methods and leaves blocking UI requests pending", () => {

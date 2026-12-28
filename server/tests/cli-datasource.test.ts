@@ -135,7 +135,7 @@ describe("oppi datasource list", () => {
         "![](datasource:<path>)",
         '"url": "datasource:<path>?<param>=<value>"',
         "oppi render <file>",
-        "docs/extensions/data-sources.md#in-a-document",
+        "docs/oppi-server.md",
       ]) {
         expect(lines.filter((line) => line.includes(hint))).toHaveLength(1);
         expect(after.some((line) => line.includes(hint))).toBe(true);

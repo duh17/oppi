@@ -46,7 +46,7 @@ describe("Oppi documentation prompt hint", () => {
     }
   });
 
-  it("names the packaged docs folder and only pages and folders that exist in it", () => {
+  it("names the packaged docs folder and only pages that exist in it", () => {
     const docsPath = getOppiDocsPath();
     const hint = buildOppiSystemPromptAppend();
 
@@ -55,9 +55,6 @@ describe("Oppi documentation prompt hint", () => {
     const pages = hint?.match(/[\w/-]+\.md\b/g) ?? [];
     expect(pages.length).toBeGreaterThan(0);
     for (const page of pages) expect(existsSync(join(docsPath!, page)), page).toBe(true);
-    const folders = (hint?.match(/^- [\w-]+\/(?=:)/gm) ?? []).map((line) => line.slice(2));
-    expect(folders.length).toBeGreaterThan(0);
-    for (const folder of folders) expect(existsSync(join(docsPath!, folder)), folder).toBe(true);
   });
 
   // A prompt is paid for once per cached prefix, so a server rebuilt into another
@@ -68,13 +65,11 @@ describe("Oppi documentation prompt hint", () => {
     cwd = root;
     const builds = ["20260101-000000-000000000", "20260102-000000-000000000"];
     for (const id of builds) {
-      mkdirSync(join(root, "dist", ".builds", id, "docs", "oppi", "extensions"), {
-        recursive: true,
-      });
+      mkdirSync(join(root, "dist", ".builds", id, "docs", "oppi"), { recursive: true });
       writeFileSync(join(root, "dist", ".builds", id, "docs", "oppi", "index.md"), "# Docs\n");
       writeFileSync(
-        join(root, "dist", ".builds", id, "docs", "oppi", "extensions", "index.md"),
-        "# Extensions\n",
+        join(root, "dist", ".builds", id, "docs", "oppi", "oppi-server.md"),
+        "# Oppi server\n",
       );
     }
     symlinkSync(join(".builds", builds[0]!), join(root, "dist", "current"));

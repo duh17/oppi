@@ -14,7 +14,7 @@
  * A document charts them with `"data": {"url": "datasource:example/waves.csv?range=7d"}`, embeds
  * the map with `![](datasource:example/places.geojson)`, and the tune's player with
  * `![Tune](datasource:example/tune.audio?key=c)`. It ships off. Turn it on with
- * `oppi extensions enable example-datasource`; see README.md and docs/extensions/data-sources.md.
+ * `oppi extensions enable example-datasource`; see README.md and docs/oppi-server.md.
  */
 import { access, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

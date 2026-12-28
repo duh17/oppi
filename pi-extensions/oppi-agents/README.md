@@ -1,13 +1,13 @@
 # Agents
 
-Saved agents for Pi Roam: each has a role, a model, a thinking level and tools, and is started by its name. You start one in a project and it gets a session, a chat of its own, there. An agent may start those you allow it to, and hears by itself how that ended.
+Saved agents for Pi Roam: each has a role, a model, a thinking level and tools, and is started by name. Starting one opens a session (its own chat) in a project. An agent can start the ones you allow, and hears how they ended.
 
-Pictures: [the page with Working now](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/agents.png), [a result in a chat](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/report.png).
+Pictures: [the page](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/agents.png), [a result in a chat](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/pictures/report.png).
 
 ## What you need
 
 - Pi Roam 1.10 or newer, running, with a model provider signed in.
-- A project to start an agent in. A chat in a folder is none: on the start page, choose **New project…** where it says "without a project".
+- A project to start an agent in (a chat in a folder isn't one).
 
 ## Install
 
@@ -15,48 +15,27 @@ Pictures: [the page with Working now](https://github.com/duh17/oppi/blob/main/pi
 pi-roam plugin install npm:oppi-agents
 ```
 
-If it answers "npm isn't available to this Pi", your Pi Roam was installed without npm. Take the download instead: [its commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
+If it says "npm isn't available to this Pi", use the download instead: [commands](https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm).
 
-**First step:** open Pi Roam in your browser, choose **Coding**, press **Agents** in the sidebar and then **New Agent**. Give it a name and its instructions, and press **Create**. Or press **Add Three Examples**:
+In Pi Roam, choose **Coding**, **Agents** in the sidebar, then **New Agent**. Add a name and instructions, then **Create**. Or press **Add Three Examples**:
 
 | Example | What it does |
 |---|---|
-| Picker | Makes one clear change and shows that it works |
-| Taster | Tries what others made and says what is wrong with it |
-| Foreman | Takes one job from the first look to the last check. It may start the other two |
+| Picker | Makes one clear change and shows it works |
+| Taster | Tries what others made and says what's wrong |
+| Foreman | Takes one job to the end and can start the other two |
 
-They run on the first model your Pi Roam offers; choose another with **Edit**.
+**It works when** you start Foreman with a project and a task, and a "Foreman: …" session replies.
 
-**It works when** you choose Foreman, a project and a task, and a new session called "Foreman: …" answers.
+## Good to know
 
-## An agent
+- Admins of this Pi make agents; only whoever made one can change it. Agents can't change any.
+- An agent can start others only if it has every tool, and only the ones you name.
+- Role text is a request, not a wall. An agent with a shell can do what you can on this computer. Any plugin you install can start your agents in your name.
+- A list of tools is kept by Pi Roam, even without this plugin.
+- With `oppi-roam`, the Oppi app lists, starts and edits your agents too.
 
-A name, instructions and a model are enough. The rest begins as a plain chat has it.
-
-| Field | What |
-|---|---|
-| **Name**, **What it is for** | Agents start each other by name, so no two have the same. Whoever may start it sees what it is for |
-| **Instructions** | Its role text, added after Pi Roam's own prompt. At most 100,000 characters |
-| **Model**, **Thinking** | What it runs on. If the model isn't offered in a project, nothing starts there |
-| **Tools** | Every tool of its project, or only those you tick: Pi Roam's own, its other groups of tools, and MCP servers, each as a whole |
-| **Works in** | Every project outside a closed one, or only those you tick |
-| **Picture** | A WebP or PNG of at most 1 MB, 1024 by 1024 pixels and 120 frames |
-| **Chat style** | How the Oppi app draws its chats |
-
-Under **More…**:
-
-| Field | What |
-|---|---|
-| **May start** | Which of your agents it may start. Only one with every tool can: Pi Roam takes the tools for it from every agent with a list |
-| **It gets** | When another agent starts it: a session of its own, or a place as a subagent in the other's session, for which it needs a list of tools. You always get a session |
-| **Models of other providers** | What an agent that starts it as a subagent may choose, though it is neither of this one's provider nor of its own |
-| **Name its chats after it alone** | For the one you keep a single chat with |
-
-- **A change counts for the next session.** One at work keeps what it began with.
-- **Who changes what:** Admins of this Pi make agents, and only whoever made one changes it. Another Admin can read it and put it away. Everybody else sees and starts those that work where they may start sessions, and never reads the instructions.
-- **Two at once:** if somebody changed the agent after you opened it, Save says who and when, and writes nothing until you press **Save Anyway**. The agent's page names who changed it last.
-- **Agents change none:** neither by Pi Roam's tools nor by the phone's way, and they aren't given other agents' instructions.
-- **Put Away:** nobody starts it any more, and a run of a schedule that would start as it says why it doesn't. Its sessions go on. **Bring Back** is at the end of the page.
+Everything else, such as fields, results and the interface for other plugins, is in the [reference](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-agents/docs/reference.md).
 
 ## Remove
 
@@ -64,75 +43,4 @@ Under **More…**:
 pi-roam plugin remove npm:oppi-agents
 ```
 
-The sessions stay in their projects, each with the role it began with. In Pi Roam's data stay your agents, a list of the starts, which says who started which session, and the entry "Agents", shown as not available. They do nothing. Install the plugin again and all of it is back.
-
-## Starting
-
-- A session is made with the rights of whoever starts it. So an agent needs the role Editor in a project to start others there. It sees only the names and purposes of those it may start.
-- After its role text each agent is told what it runs on, such as “You run on anthropic/claude-opus-5-6, thinking medium.”, for commit trailers. The line stays as it was at the start, also when the model is changed later.
-- If the agent's model isn't offered in the project, nothing starts. Another one is never taken instead.
-- A subagent is Pi Roam's own, started with its `spawn` tool and `agent`. Only its model, its thinking level and its folder may be others than saved. Another model has to be of its own provider, of the provider the starting agent runs on, or among its models of other providers: what an agent is told goes to nobody else without your word.
-- Another plugin, such as Schedules, can start an agent for you ([how](#for-other-plugins)): in your name, by the same rules as this page.
-- **A closed project** is one with an Agent to agent of its own. An agent starts nothing into it or out of it, whatever role it has there.
-- When Pi Roam stops in the middle of a start, the session is put away if nobody had written in it yet. Otherwise the start goes on, and its message arrives once.
-
-## Results
-
-An agent that started a session is told how that ended, without asking:
-
-- It gets the last answer once the session, its subagents and the sessions it started itself have come to rest, or why it failed or was stopped. While a question there waits for you, nothing is told.
-- When a session's own agent archives it, its answer is told first. When somebody else puts it away, the starter hears that alone: the answer can't be read any more.
-- After a failure the session is watched on, until an answer has been told. A starter hears of three failures in a row at most, also when it starts a new session after each. So a provider without credit doesn't keep it awake. An answer, a word from you to the starter, or twelve hours begin the count anew. The page then says "Not told: three failures in a row".
-- Nothing is told across a closed project, also when one of the two was moved or put away meanwhile, nor to a starter that has no role at the session any more. That is asked before the answer is read, and again right before it is sent, when the starter is awake. What isn't certain is withheld, and the page says "Report withheld" or "Not told". The answer itself is never stored by this plugin.
-- Pi Roam makes a session Private when its agent gets a role outside of it, such as Editor in a project to start others there. Its starter is then let in no more, and isn't told of it either, until you give it a role in that session under Share.
-- One moment is left: a session moved into a closed project in the few hundredths of a second that the sending itself takes is still told of.
-- When whoever started it was put away, nobody is woken. The page says that too.
-- In the chat a report is a card with the session's name, which opens it. Only the agent's model gets the session's id, to answer there.
-
-Only sessions started by name are reported. What you do in such a session after its answer was told is yours.
-
-## Who works now
-
-The page begins with **Working now**: each session started with an agent, below whoever started it, with its subagents and whether it works, needs you, failed or is done. One that is done or was stopped leaves the list after an hour. A failed one stays until somebody writes to it or puts it away, and one that needs you until you answer. You see only sessions you may open.
-
-A session of an agent has that agent's picture in Pi Roam's sidebar. The row stays Pi Roam's, with Pin and its menu; when another plugin draws these rows, ours adds nothing. A subagent started by name is called after its agent, "Picker: row 7", since Pi Roam has no place for a picture there.
-
-## On the phone
-
-With the Oppi plugin (`oppi-roam`) beside it, the Oppi app lists the same agents, shows each one's page and starts sessions with them, from the Agent button too. There a person may choose another model or thinking level for a session; whichever it is, the app asks first if they haven't allowed its provider yet. An Admin makes, changes and puts away agents there by the same rules as on the page. Only **Bring Back**, models of other providers and **Name its chats after it alone** are on the page alone.
-
-## What is a wall, and what is not
-
-- A list of tools is kept by Pi Roam and holds without this plugin. An agent that may start others has no list, because Pi Roam takes the tools for it from every agent with one. It can also start subagents without a name, and change a subagent's tools and model afterwards.
-- An agent with a shell can do what you can do on this computer: open any folder, use your sign-in, change Pi Roam's data and so your agents.
-- Any plugin you install can start your agents in your name, as it can do everything else you can.
-- A role text is a request. It stays with the session when the plugin is off. A subagent started without a name while the plugin is off gets the role text of the agent that started it.
-- A model such as `anthropic/…` goes to the provider of that type that is nearest to the project, so to the sign-in the project has. A provider you added yourself is found by its name; whoever may add providers to a project decides where that name leads there.
-
-## For other plugins
-
-Your plugin can start a person's saved agents through the registry `oppi.agents.launch`. It keeps working as described here, in its version 1; every other registry of `oppi.agents` changes without notice. Read it at each use, by its name, and go on without agents where it isn't there: your plugin needs neither this one's code nor this one installed.
-
-```ts
-const Launch = plugin("oppi.agents").registry<never, Launching | undefined>("launch", { version: 1 });
-const launch = runtime.value.host.usableRegistry(Launch)?.value; // runtime: self.registry(ServerRuntime)
-
-const [picker] = (await launch?.agents({ person, projects: [project] }, ctx)) ?? [];
-// Show the person `picker.name`, `picker.model` and `picker.provider.name`. Keep `picker.id` and `picker.provider` with their yes.
-const answer = await launch.start({ agent: picker.id, project, person, request: `acme.recipes:${order}`, about: "Pancakes", provider: picker.provider }, ctx);
-if ("refused" in answer) return tell(person, answer.refused);
-await (await ctx.get(SessionControl, { session: answer.session })).send({ text, author, requestId: order }, ctx);
-```
-
-- **`agents({ person, projects })`** answers those `person` may start now in each of `projects`, or in every project of theirs without it: `project`, `id`, `name`, `model` as it is saved (`anthropic/claude-…`), `provider` as `{ id, type, name }`, and `runsOn`, the `ModelChoice` it gets there. `provider.id` is Pi Roam's thing, and `type` what stands before the slash. An agent that can't start, or whose model isn't offered there, isn't in it.
-- **`start({ agent, project, person, request, about, provider, model })`** makes the session as `person`, with what Pi Roam lets them do at that moment, and with the agent's role, model, thinking level and tools. It sends nothing: the first message is yours. It answers `{ session }`, or `{ refused }` with whole sentences for a person. Anything else that goes wrong is thrown.
-- `provider`: the agent starts only while it runs on this one. If it runs on another now, `refused` comes with that one as `provider`. Ask the person again: never pass on what `agents` says now by yourself. `model`, from a `ModelChoice`, asks for exactly that model too.
-- `request`: the same again answers the same session, also after a stop in the middle, and also when the agent was changed since. Begin it with your plugin's name: all plugins and people share these. The page's own requests are apart. Asked for another agent, project, person, provider or model, it puts the first session away and starts another; if somebody has written in the first, it is refused.
-- **`giveUp({ request })`** puts away the session of a request nobody has written in, and forgets the request, so that it can start another. Call it when you drop something you had asked a start for and don't know its session, such as after a stop: no empty "Picker: Pancakes" stays behind then. End your call of `start` before: a start already under way goes on and is waited for. A session somebody has written in stays.
-- `about` names the session after the agent, "Picker: Pancakes".
-- An agent the person may not see is refused like one that isn't there. Nobody is told of the session's end.
-- The registry appears a moment after Pi Roam's start. Whoever has something due then waits for it a while.
-
-## Tests
-
-In a checkout of [the repository](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-agents), not in the installed package: `npm test`, with the Node that Pi Roam brings (`node/bin/node` in its release): its SQLite can differ from yours. The page's tests run only with `PI_ROAM_BROWSER_TESTS=1 CHROMIUM_BIN=<Chrome>`.
+Sessions stay in their projects with the role they began with. Your agents stay in Pi Roam's data and come back with a reinstall.

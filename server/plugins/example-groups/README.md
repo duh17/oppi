@@ -1,6 +1,6 @@
 # example-groups
 
-An example Oppi plugin that does not ship with the server. It keeps places (web pages, files) in groups, and shows them on a sidebar page, **Groups**, and as a chat view by every durable chat's composer. It shows every part of a view page's [collections](../../../docs/extensions/views.md#collections):
+An example Oppi plugin that does not ship with the server. It keeps places (web pages, files) in groups, and shows them on a sidebar page, **Groups**, and as a chat view by every durable chat's composer. It shows every part of a view page's [collections](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/views.md#collections):
 
 - a switcher of segments (**All**, **Work**, **Reading**), each a page of its own;
 - each group a section with its own layout, tiles or rows, that folds from its heading (the app keeps the fold on each device);
@@ -9,7 +9,7 @@ An example Oppi plugin that does not ship with the server. It keeps places (web 
 - **Edit**, which drags places within a group and between groups, and sends the new order once on **Done**;
 - in a chat, that chat itself first, drawn as its session card.
 
-Its state is one [server document](../../../docs/extensions/plugins.md#state-for-the-whole-server), `<dataDir>/plugins/example-groups/example.groups.json`: both views, every device and the command line change the same groups, and every open page redraws.
+Its state is one [server document](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md#state-for-the-whole-server), `<dataDir>/plugins/example-groups/example.groups.json`: both views, every device and the command line change the same groups, and every open page redraws.
 
 ## Run it
 

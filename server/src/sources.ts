@@ -29,7 +29,7 @@ import type { DataSourceKind } from "./types/sources.js";
  * The plugin's extension is its data sources' switch: a disabled extension's data sources answer
  * `unknown_data_source`, and a `defineFacet` plugin that contributes data sources without an
  * extension fails to load.
- * Public guide: `docs/extensions/data-sources.md`.
+ * Public guide: linked from `docs/oppi-server.md`.
  * @public
  */
 

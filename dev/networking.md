@@ -9,7 +9,7 @@ Direction: the app's routing stays, and each server has its own way in.
 | `oppi-roam` | its loopback gate behind an HTTPS front, its invites |
 | Oppi server alone | listeners, TLS modes, reverse-proxy trust, pairing codes, `auth.module`, same-user Tailscale pairing |
 
-User-facing pairing and setup: [Onboarding](../docs/onboarding.md), [Reverse proxy](../docs/server-admin.md#reverse-proxy).
+User-facing pairing and setup: [Onboarding](../docs/onboarding.md), [Reverse proxy](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/server-admin.md#reverse-proxy).
 
 Remote transport is authenticated HTTPS/WSS over LAN, Tailscale, or a public HTTPS reverse proxy (`publicUrl`, optional `proxy.trustedPeers`, system CA on the phone). iOS tries verified LAN HTTPS first on Wi-Fi or Ethernet, then in-app Tailscale, then the system resolver (including a system Tailscale VPN); there is no route picker. The Share extension has no Bonjour browser or embedded node.
 

@@ -1,6 +1,6 @@
 # live-blender
 
-An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent drives Blender through the [Blender MCP](https://github.com/ahujasid/blender-mcp) (mcp-for-blender), you watch Blender's 3D viewport live in the chat, under the agent's tool rows. Blender hands over the frames it renders itself, so it needs no Screen Recording permission, and it adds no tools: the agent keeps the Blender MCP and the code mode scripts that call it. It uses only Oppi's public extension API, so it is also a reference for streaming an app that draws its own frames.
+An example Oppi [plugin](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md): while an agent drives Blender through the [Blender MCP](https://github.com/ahujasid/blender-mcp) (mcp-for-blender), you watch Blender's 3D viewport live in the chat, under the agent's tool rows. Blender hands over the frames it renders itself, so it needs no Screen Recording permission, and it adds no tools: the agent keeps the Blender MCP and the code mode scripts that call it. It uses only Oppi's public extension API, so it is also a reference for streaming an app that draws its own frames.
 
 ## What you see
 
@@ -54,7 +54,7 @@ An MCP server that opens a Blender of its own for each session names its port in
 
 ## Privacy and security
 
-- It shows your Blender viewport to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](../../docs/live-streams.md#who-started-a-stream)).
+- It shows your Blender viewport to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/live-streams.md#who-started-a-stream)).
 - It streams only from a session's Blender call until that turn ends or Blender goes quiet for `idleSeconds`; never in the background.
 - The Python it runs in Blender is fixed: [`viewport.py`](viewport.py) and one `start(...)` call whose arguments are numbers, the capture name and the plugin's own token, never text from a model.
 - Frames come back through a listener on an ephemeral port of 127.0.0.1 that takes one connection, from 127.0.0.1, that sends that stream's random token, then stops listening. The plugin never sees the stream's publish key.
@@ -82,7 +82,7 @@ Once linked and reloaded, it is on for every durable session. `oppi extensions d
 | `frames.ts` | The token-checked loopback listener for the frames |
 | `config.ts` | `live-blender.json`, and which calls are Blender work |
 
-See [Show work you watch](../../docs/extensions/plugins.md#show-work-you-watch).
+See [Show work you watch](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md#show-work-you-watch).
 
 ## Tests
 

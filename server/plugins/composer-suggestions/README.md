@@ -2,7 +2,7 @@
 
 A built-in Oppi plugin, off by default. After each turn of a durable chat that ends with a reply, it asks a small model for 1 to 3 short messages you would plausibly send next, 2 to 12 words each, in the language of your last message. When a pending single-question `ask` (with custom answers allowed) or `input` dialog appears mid-turn—including single-field MCP elicitation forms that accept a typed answer—it drafts 1 to 3 concrete custom answers instead, avoiding the card's own option labels. The app shows them as chips right above the empty composer. A tap puts the text in the composer to edit; it never sends.
 
-It fills Oppi's generic composer suggestions slot (`oppiHost().composerSuggestions`, see [Plugins](../../../docs/extensions/plugins.md#suggest-next-messages)), so it is also a small example of that API.
+It fills Oppi's generic composer suggestions slot (`oppiHost().composerSuggestions`, see [Plugins](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md#suggest-next-messages)), so it is also a small example of that API.
 
 ## Turn it on
 

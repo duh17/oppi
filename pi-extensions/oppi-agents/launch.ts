@@ -1,5 +1,5 @@
 // How other plugins start a person's saved agents: the registry `oppi.agents.launch`, whose one provider is this plugin.
-// It is public and described in the README ("For other plugins"), so a change of its shape is a new version of it.
+// It is public and described in docs/reference.md ("For other plugins"), so a change of its shape is a new version of it.
 
 import { contribute, type Ctx, type FacetHost, type PersonId, type PiRoamPrincipal, type RegistryTable, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";

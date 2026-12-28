@@ -86,4 +86,4 @@ The terminal owns session replacement. Use terminal Pi for `/new`, `/fork`, and 
 - Oppi server `0.45.0` or newer
 - Interactive terminal `pi`; print, JSON, RPC, and server-owned SDK sessions do not become mirror sessions
 
-For setup, settings, what works from Oppi, and troubleshooting, see the Oppi Mirror guide: https://github.com/duh17/oppi/blob/main/docs/oppi-mirror.md
+For setup, settings, what works from Oppi, and troubleshooting, see the Oppi Mirror guide: https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/oppi-mirror.md

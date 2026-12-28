@@ -12,7 +12,7 @@ ASR is configured globally in Oppi server through `~/.config/oppi/config.json`, 
 In **Settings → Voice & Dictation → Dictation Engine**:
 
 - **Server** — route dictation through Oppi server and the configured STT backend.
-- **On-device** — dictate on the device with the chosen **On-Device Model**: **Apple**, or on iPhone and iPad **Cohere Nano** once downloaded ([Voice & Dictation](../../docs/settings.md#voice--dictation)). The on-device model also dictates when the server has no dictation.
+- **On-device** — dictate on the device with the chosen **On-Device Model**: **Apple**, or on iPhone and iPad **Cohere Nano** once downloaded ([Voice & Dictation](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/settings.md#voice--dictation)). The on-device model also dictates when the server has no dictation.
 
 Older installs with a saved Automatic preference migrate to Server.
 
@@ -69,7 +69,7 @@ Oppi does not send `asr.provider: openai` audio as live partials. It buffers the
 
 OpenRouter serves Whisper Turbo for about $0.012 per hour of speech through Groq and DeepInfra, and its `POST /audio/transcriptions` accepts the same multipart shape.
 
-`GET /server/info` advertises `dictationStream` only while dictation is `ready`: `asr.provider` is `xai` or `openai` with a credential for its `modelProvider` (or, without one, an endpoint that answers the server's reachability probe), or a non-empty HTTP `asr.sttEndpoint` answers the probe. For `openai`, the detail also names the requested model (the `asr.sttModel` value, or its default). Otherwise the app records on-device. See [Voice backend health](../../docs/server-admin.md#voice). An endpoint that goes down between probes is a fatal `dictation_error` after the client starts dictation.
+`GET /server/info` advertises `dictationStream` only while dictation is `ready`: `asr.provider` is `xai` or `openai` with a credential for its `modelProvider` (or, without one, an endpoint that answers the server's reachability probe), or a non-empty HTTP `asr.sttEndpoint` answers the probe. For `openai`, the detail also names the requested model (the `asr.sttModel` value, or its default). Otherwise the app records on-device. See [Voice backend health](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/server-admin.md#voice). An endpoint that goes down between probes is a fatal `dictation_error` after the client starts dictation.
 
 Restart the Oppi server after changing `asr`.
 
@@ -172,7 +172,7 @@ oppi config set asr '{"provider":"http","sttEndpoint":"http://127.0.0.1:7936"}'
 oppi config validate
 ```
 
-This replaces the whole `asr` object: see [Changing the voice service](../../docs/server-admin.md#models-for-each-job) for the keys to keep.
+This replaces the whole `asr` object: see [Changing the voice service](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/server-admin.md#models-for-each-job) for the keys to keep.
 
 Restart the Oppi server. Then choose **Settings → Voice & Dictation → Dictation Engine → Server** in the iOS app.
 
@@ -211,7 +211,7 @@ oppi config validate
 }
 ```
 
-Set the whole object: `asr.provider xai` alone is refused while another service's address is in `asr.sttEndpoint`. Optional `asr.sttEndpoint` overrides the default `https://api.x.ai` with your own proxy, on the internet, your network, or this machine. Proxies must support the WebSocket STT API to keep live partials. The server asks a proxy address, without a credential, for Yuwp's `GET /v1/info`, at the start and again as it is used. An address that turns out to be Yuwp gets no xAI credential, and dictation reads **Not set up** with the command to run ([Voice](../../docs/server-admin.md#voice)). It stays refused until another service answers there, or the server restarts. A take waits for the answer, at most 1.5 seconds, only when the server has had none in the last 10 minutes or the last one was an error.
+Set the whole object: `asr.provider xai` alone is refused while another service's address is in `asr.sttEndpoint`. Optional `asr.sttEndpoint` overrides the default `https://api.x.ai` with your own proxy, on the internet, your network, or this machine. Proxies must support the WebSocket STT API to keep live partials. The server asks a proxy address, without a credential, for Yuwp's `GET /v1/info`, at the start and again as it is used. An address that turns out to be Yuwp gets no xAI credential, and dictation reads **Not set up** with the command to run ([Voice](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/server-admin.md#voice)). It stays refused until another service answers there, or the server restarts. A take waits for the answer, at most 1.5 seconds, only when the server has had none in the last 10 minutes or the last one was an error.
 
 ### OpenAI-compatible
 

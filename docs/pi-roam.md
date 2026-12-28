@@ -1,183 +1,141 @@
 # Oppi for Pi Roam
 
-Use your [Pi Roam](https://pi.dev/roam) from your iPhone or iPad: your projects and chats, their files, and the questions your agents ask. A plugin in your Pi Roam, `oppi-roam`, connects it to the Oppi app. You need no Oppi server.
-
-Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not make it.
+Use [Pi Roam](https://pi.dev/roam) from your iPhone or iPad. The `oppi-roam` plugin connects your Pi Roam to the Oppi app. You don't need an Oppi server. Oppi is an independent project, not made by Earendil, the maker of Pi and Pi Roam.
 
 - [Set it up](#set-it-up), then see [how to use it](using-pi-roam.md)
-- [Schedules](#schedules)
-- [Saved agents](#saved-agents)
-- [Canvas](#canvas)
+- [Schedules](#schedules), [saved agents](#saved-agents), [canvas](#canvas)
 - [Update](#update) and [remove](#remove)
-- [What Oppi on Pi Roam doesn't have yet](#what-oppi-on-pi-roam-doesnt-have-yet)
+- [What it doesn't have yet](#what-oppi-on-pi-roam-doesnt-have-yet)
 - [I have an Oppi server](#i-have-an-oppi-server)
 - [For agents](#for-agents)
 
 ## What you need
 
-- **Pi Roam 1.10 or newer** on a Mac or Linux computer that stays on, with a model provider set up. [Pi Roam's page](https://pi.dev/roam) says how to install it.
-- **A way for the phone to reach that computer:** [Tailscale](https://tailscale.com) on the computer and the Tailscale app on the phone, both signed in to the same account, or an HTTPS address of your own that leads to the computer. For Tailscale, turn on **HTTPS Certificates** in the [admin console under DNS](https://login.tailscale.com/admin/dns), and leave the app on while you use Oppi.
-- **The Oppi app,** version 1.3.0 or newer, from the [App Store](https://apps.apple.com/app/id6759307154).
+- **Pi Roam 1.10 or newer** on a Mac or Linux computer that stays on, with a model provider set up.
+- **A way for the phone to reach it:** [Tailscale](https://tailscale.com) on both, signed in to the same account, or an HTTPS address of your own. For Tailscale, turn on **HTTPS Certificates** in the [admin console under DNS](https://login.tailscale.com/admin/dns), and leave the app on while you use Oppi.
+- **The Oppi app** 1.3.0 or newer, from the [App Store](https://apps.apple.com/app/id6759307154).
 
 ## Set it up
 
-1. In a chat in your Pi Roam, write:
+1. In a Pi Roam chat, write:
 
    ```text
    Install the plugin npm:oppi-roam and set up Oppi on my phone.
    ```
 
-   The app's first screen shows this sentence too, with **Copy** and **Share** to get it to your computer.
+   That counts as your approval to install: Pi Roam won't ask again when an agent installs a plugin for you. Like every Pi Roam plugin, `oppi-roam` then runs on this computer with access to all your Pi's data.
 
-   This sentence is your yes to the installation: Pi Roam does not ask again when an agent installs a plugin for you. Like every Pi Roam plugin, `oppi-roam` then runs on this computer with access to all of your Pi's data.
+2. If the agent says npm isn't available to this Pi, send it this link so it can install the download instead: `https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm`.
 
-2. If the agent answers that npm isn't available to this Pi, your Pi Roam came without npm. Send the agent this link, and it can install the download instead: `https://github.com/duh17/oppi/blob/main/docs/pi-roam.md#when-pi-roam-has-no-npm`.
+3. The agent tells you what's missing, one step at a time, and opens a card in the chat. If the card asks, press **Use this address**. Then press **Show code** and scan it in the Oppi app or with your phone's camera. Only you see the code, not the agent or anyone else reading the chat.
 
-3. The agent looks what is missing, says the one next step and offers to run the command if one is missing. Then it opens a card in the chat. If the card asks, press **Use this address**. Then press **Show code** and scan the code in the Oppi app or with your phone's camera. Only you see the code: the agent doesn't, nor does anybody else who reads the chat.
+**Only pair your own phones:** a paired phone acts as you.
 
-**Pair only phones that are yours:** a paired phone acts as you.
+Without an agent, open **Settings → Oppi** in Pi Roam, under **This Pi**. Only the person this Pi was set up for sees it. Open it on your computer; it doesn't work inside the Oppi app.
 
-You can do all of it without an agent too, on the page **Settings → Oppi**:
+1. **Connection** says whether your phone can reach this Pi and, if not, the one thing to do. With Tailscale, that's usually one command to copy and run in a terminal on the computer.
+2. **Pair a phone…** shows a code. Scan it in the app, or use **Can't scan?** for a link to open on the phone.
 
-1. In Pi Roam, open **Settings** and, under **This Pi**, **Oppi**. Only the person this Pi was set up for sees this page, because every phone paired here acts as them; other owners don't. Open it on your computer; it doesn't work inside the Oppi app.
+The code works for one device and ten minutes. Whoever scans it can use this Pi as you, so don't show it to anyone and send the link only to yourself.
 
-2. Look at **Connection**. It says whether your phone can reach this Pi and, if not, the one thing to do next.
+The first device pairs right away. Each one after that waits up to two minutes for your approval: on this page, in Pi Roam's Inbox, or on an already paired device. Approve only if the new device shows the code the question names or says it's waiting for approval.
 
-   - **With Tailscale,** the last thing missing is usually one command. Press **Copy command** and run it once in a terminal on this computer. The page goes on by itself. If the address was there before you opened the page, press **Use this address**.
-   - **With an address of your own,** choose **Use an address of my own**. It needs a certificate that phones trust, and it must lead to the port on this computer that the page names.
-
-   Go on when it says **Your phone can reach this Pi**.
-
-3. Press **Pair a phone…**. In the Oppi app, choose **Scan the Code from Pi Roam**, or scan it with your phone's camera. If you can't scan, **Can't scan?** gives you a link to open on the phone, or to paste in the app under **More Ways to Connect → Enter manually → Link**.
-
-   The code is for one device and for ten minutes. Whoever scans it can use this Pi as you, so show it to nobody and send the link only to yourself.
-
-The first device pairs at once. Each further one waits up to two minutes for your yes: on this page, in Pi Roam's Inbox, or on a device you already paired. The question says which code your new device must show. If the question says that the device shows no code, say yes only while your device says that it is waiting for approval.
-
-Once the page says that your phone is paired, your projects and chats are in the app. Open one and write a message. Before the first message to a model provider, the app names the provider and asks whether your computer may send it there ([what is asked](privacy.md#ai-sharing-consent)).
+Before the first message to a model provider, the app names it and asks ([what is asked](privacy.md#ai-sharing-consent)).
 
 ### Come back to it later
 
-**Settings → Oppi** in Pi Roam is the place for all of it:
+**Settings → Oppi** in Pi Roam also has:
 
-- **Connection:** check the address again, or change it. Devices you paired before keep their old address and go on as long as it still leads here.
-- **Phones and iPads:** see your devices, rename or unpair one, and let a waiting one in. Unpair a lost phone here at once.
-- **Pair another device…:** a code for the next phone or tablet.
-- **Alerts:** turn on [alerts on your devices](notifications.md#on-pi-roam). They are off at first.
-- **Chats from the phone:** **Write for the phone**, off at first, tells agents what the app can draw, in the chats you write to from the phone. The page shows the text they get.
-- **Extras:** three things that do something for more than your phone, all off at first. **Agents' questions** let agents ask with pictures, files and reasons, and give every agent two more tools and a line in its prompt. **Project icons** replace the folder in Pi Roam's sidebar and show in the app. **Views of MCP servers** lets a server's tool show its own view, such as a map, in the chat in the app ([what a view gets](mcp.md#views-in-the-chat)).
+- **Phones and iPads:** rename or unpair a device, or approve a waiting one. Unpair a lost phone right away.
+- **Alerts:** [alerts on your devices](notifications.md), off by default.
+- **Write for the phone,** off by default: tells agents what the app can draw in chats you write to from the phone.
+- **Extras,** all off by default: agents' questions with pictures and reasons (two more tools and a prompt line for every agent), project icons, and [views of MCP servers](../pi-extensions/oppi-roam/docs/reference.md#views-of-mcp-servers) in the chat.
 
-Each newly paired device also stands in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out a browser doesn't unpair a device. A device that was not used for 30 days must pair again.
+Each new device also stays in Pi Roam's Inbox until you press **It's mine** or **Unpair**. Signing out of a browser doesn't unpair a device. A device unused for 30 days must pair again.
 
-[Using Oppi with Pi Roam](using-pi-roam.md) goes through the app. [How the plugin behaves](../pi-extensions/oppi-roam/README.md) says what it changes in Pi Roam, what leaves your computer and what agents may do.
+[How the plugin behaves](../pi-extensions/oppi-roam/README.md) explains what it changes, what leaves your computer, and what agents may do.
 
 ## Schedules
 
-The plugin **[Schedules](../pi-extensions/oppi-schedule/README.md)** works in Pi Roam by itself. With `oppi-roam` beside it, it also shows in the app. Install it in a terminal on the computer while Pi Roam runs; Pi Roam shows what it found and asks before it installs. It runs a prompt in a project at the times you choose, each run in a new chat:
+**[Schedules](../pi-extensions/oppi-schedule/README.md)** runs a prompt in a project at the times you choose, each run in a new chat. It works in Pi Roam on its own; with `oppi-roam`, it also shows up in the app. Install it in a terminal while Pi Roam runs:
 
 ```sh
 pi-roam plugin install npm:oppi-schedule
 ```
 
-You can also use **Plugins → Add plugin** in Pi Roam, with the part that begins with `npm:`. If npm isn't available to your Pi, use [the download](#when-pi-roam-has-no-npm).
+You can also use **Plugins → Add plugin** in Pi Roam. Without npm, use [the download](#when-pi-roam-has-no-npm).
 
 ## Saved agents
 
-One plugin is for the agents in Pi Roam. You install it the same way, and it does nothing until you set it up.
-
-**[Agents](../pi-extensions/oppi-agents/README.md)** keeps agents you start by name in a project, each with its role, model, thinking level and tools. An agent can start others, but only those you name:
+**[Agents](../pi-extensions/oppi-agents/README.md)** saves agents you can start by name in a project, each with its role, model, thinking level, and tools. An agent can start others, but only those you name:
 
 ```sh
 pi-roam plugin install npm:oppi-agents
 ```
 
-You make them on the page **Agents** in Pi Roam, or in the app: a name, instructions and a model are enough. Three examples are [one press away](../pi-extensions/oppi-agents/README.md#install). A role is a request, not a wall: an agent that may run commands can do on this computer what you can.
-
-In the app, **Agents** in the sidebar lists the agents you may start. Open one to read what it may do and to start a session with it, or use the Agent button in a new session. An Admin of your Pi makes agents there with **+**, and changes their own with **Edit**.
+Create them on the **Agents** page in Pi Roam or in the app. A role is a request, not a wall: an agent allowed to run commands can do what you can on this computer.
 
 ## Canvas
 
-Each chat has a canvas behind the **+** beside the message in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It comes with `oppi-roam`, and needs iOS or iPadOS 26.2 or newer.
-
-The board opens as Pi Roam's own page in the app, which is on by default. Such a page is signed in as you and can do in Pi Roam what you can; write `"pages": false` in `oppi.mobile.json` to turn Pi Roam's own pages off, and the canvas with them ([what they allow, and what they keep out](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app)). In Pi Roam itself, boards look and work as before. [How the canvas works](../pi-extensions/oppi-roam/docs/reference.md#canvas) has pen and finger, and its limits.
+**Canvas**, under the **+** beside the message, is a board you and your agent share, the same one as in Pi Roam. It needs iOS or iPadOS 26.2 or newer. It opens as Pi Roam's own page, signed in as you, and can do what you can in Pi Roam. `"pages": false` in `oppi.mobile.json` turns off those pages and the canvas with them ([details and limits](../pi-extensions/oppi-roam/docs/reference.md#canvas)).
 
 ## Update
 
-Pi Roam looks for newer versions of plugins from npm when it starts and once a day. It never installs one by itself: press **Update** on its **Plugins** page, or run:
+Pi Roam checks npm for newer plugin versions but never installs one by itself: press **Update** on its **Plugins** page, or run:
 
 ```sh
 pi-roam plugin update
 ```
 
 - Keep these plugins on the same version.
-- A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
-- The app updates through the App Store.
+- A plugin installed from a download gets no update notices: [replace it](#update-or-remove-a-download).
 
-Pi Roam itself updates in one of two ways:
+The Pi Roam Mac app updates itself. With the command-line installer, run it again:
 
-- **The Mac app** updates itself.
-- **Pi Roam from the command-line installer** does not. Run the installer again, then restart Pi Roam:
-
-  ```sh
-  curl -fsSL https://pi.dev/roam/install.sh | sh
-  pi-roam restart
-  ```
+```sh
+curl -fsSL https://pi.dev/roam/install.sh | sh
+pi-roam restart
+```
 
 ## Remove
 
-1. Unpair your phones while the plugin is still there. In the app, open this Pi's server settings and choose **Remove Server**: this signs the phone out on the computer too, and with your last phone deletes the diagnostics kept there. If the computer doesn't answer, the app removes the server anyway and says that the sign-in may remain. End it then in Pi Roam, under **Settings → Oppi**, with **Unpair**; that also works for a phone you don't have at hand. A phone you leave paired can connect again if the plugin comes back.
-2. Remove the plugin on Pi Roam's **Plugins** page, or name it as you installed it:
+1. Unpair your phones while the plugin is still installed: **Remove Server** in the app's server settings, or **Unpair** under **Settings → Oppi** for a phone you don't have handy. Unpairing your last phone also deletes the diagnostics kept on the computer. A phone left paired can reconnect if the plugin comes back.
+2. Remove the plugin on Pi Roam's **Plugins** page, or by the name you installed it with (for a download, see [below](#update-or-remove-a-download)):
 
    ```sh
    pi-roam plugin remove npm:oppi-roam
    ```
 
-   A plugin from a download has [its own two lines](#update-or-remove-a-download).
+Your projects, chats, files, boards, sign-ins, and diff comments belong to Pi Roam and stay. So do your schedules, saved agents, settings, `oppi.mobile*.json` files, and the plugin's key and device list (the `oppi.mobile` folder in Pi Roam's data folder). Active schedules resume after a reinstall, so pause them first if you don't want that. What was asked and answered in tools with a view stays for at most 90 days while the plugin runs. Turn off **Oppi Notices** and **Oppi Phone** first if you don't want them on after a reinstall.
 
-| Stays | Where |
-|---|---|
-| Your projects, chats, files, boards and sign-ins | In Pi Roam, which owns them |
-| Schedules and the history of their runs | In Pi Roam's data. Nothing runs while the plugin is gone. Schedules that were active are active again when you install it again, so pause them first if you don't want that |
-| This Pi's key for phones, the list of paired devices, and what alerts need | In the folder `oppi.mobile` in Pi Roam's data folder |
-| Project icons, and what you chose on the page **Oppi** | In Pi Roam's data |
-| Settings files you wrote yourself | `oppi.mobile*.json` in Pi Roam's config folder |
-| Your saved agents, and who started which one's session | In Pi Roam's data |
-| What the tools with a [view](mcp.md#views-in-the-chat) were asked and answered, while you had views on | In Pi Roam's data, 90 days at most while the plugin runs |
-| Your comments on diffs | In Pi Roam, which owns them |
-| The switches of Oppi Notices and Oppi Phone, which do nothing without their plugin | In Pi Roam's data. Turn them off first if they shouldn't be on when you install it again |
-
-If you made an address for the phone, turn it off where you made it, for example in Tailscale.
+If you set up an address for the phone, turn it off where you made it, such as in Tailscale.
 
 ## What Oppi on Pi Roam doesn't have yet
 
-An Oppi server has these. Pi Roam with the plugins does not:
-
 - Cost and usage over time.
-- What is left of your limits at model providers. The app shows it when a plugin in your Pi Roam [says it](../pi-extensions/oppi-roam/docs/plugins.md#say-what-is-left-of-the-model-limits).
-- Live streams of the Simulator, a browser or the screen, and Live Activities.
-- Dictation through the computer, read aloud, and Live Voice. Dictation on the device works, and so does [a dictation server of your own choice](settings.md#dictation-server).
-- Changing a project's settings, except its name, its icon and what its new chats start with. The app shows the others to read, on the last row of the project's page. Change them in Pi Roam, where you also delete for good: **Delete** in the app archives a chat.
-- Incognito chats, sandbox workspaces and custom themes from the computer.
+- Provider limits, unless a plugin in your Pi Roam [reports them](../pi-extensions/oppi-roam/docs/plugins.md#say-what-is-left-of-the-model-limits).
+- Live streams and Live Activities.
+- Dictation through the computer, read aloud, and Live Voice. On-device dictation works, and so does [your own dictation server](using-pi-roam.md#dictation).
+- Changing project settings other than name, icon, and new-chat defaults. **Delete** in the app archives a chat; delete it for good in Pi Roam.
+- Incognito chats, sandbox workspaces, and custom themes.
 
-The list of all chats holds the 50 used last; search finds the others. Files that aren't text can be read and not changed.
+The list of all chats holds the 50 most recently used; search finds the rest. Non-text files can be read, not edited.
 
 ## I have an Oppi server
 
-It keeps working. We are retiring it step by step, and its work goes on in the plugins for Pi Roam: 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it. Newer apps need Pi Roam. [Update](server-admin.md#update) as usual: your phone stays paired, and your chats, saved agents and schedules stay where they are.
+It keeps working. 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam. Update the server as usual: your phone stays paired.
 
-**To go on with newer apps,** [set up Pi Roam](#set-it-up). **To stay with the Oppi server,** keep app 1.3.0: the App Store updates apps by itself, so turn off **App Updates** on the device, in **Settings → Apps → App Store**. This stops automatic updates of all your apps, not only of Oppi. The app says the same once in the session list, and always under **Server Settings → About This Server**.
+**To stay with it,** keep app 1.3.0: turn off **App Updates** in **Settings → Apps → App Store**, which stops automatic updates for all your apps.
 
-**You can run Pi Roam beside it,** on the same computer too. They use different ports and different data folders. In the app, your Pi Roam is a second server with its own pairing and address, and you switch between the two at the top of the sidebar.
-
-These do not come along to Pi Roam:
+**To move,** [set up Pi Roam](#set-it-up). Both can run on the same computer, and in the app you switch between them at the top of the sidebar.
 
 | In your Oppi server | In Pi Roam |
-|---|---|
-| Chats | They stay in the Oppi server, and you open them there. There is no tool to move them |
-| Saved agents | They stay. [The plugin Agents](#saved-agents) has the same kind; you make them anew |
-| Model sign-ins, skills, prompts, `AGENTS.md`, MCP servers | Set them up again, or copy the files: Pi Roam reads `~/.config/pi`, not `~/.pi/agent` |
-| Extensions and plugins | They don't load in Pi Roam, which has plugins of its own |
-| Schedules | They stay. You can [bring them over one by one](../pi-extensions/oppi-schedule/README.md#moving-from-oppi). One that is on in both runs twice |
+| --- | --- |
+| Chats | Stay on the Oppi server; there's no tool to move them |
+| Saved agents | Stay. Recreate them with [Agents](#saved-agents) |
+| Model sign-ins, skills, prompts, `AGENTS.md`, MCP servers | Set up again or copy: Pi Roam reads `~/.config/pi`, not `~/.pi/agent` |
+| Extensions and plugins | Don't load in Pi Roam |
+| Schedules | [Bring them over one by one](../pi-extensions/oppi-schedule/docs/reference.md#moving-from-oppi). If one is on in both, it runs twice |
 
 **Don't uninstall the Oppi server** while you want anything in it. Its chats, saved agents and schedules are only there.
 

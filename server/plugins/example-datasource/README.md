@@ -1,6 +1,6 @@
 # example-datasource
 
-An example Oppi plugin that ships with the server, turned off. It adds three [data sources](../../../docs/extensions/data-sources.md) for live documents and no tool:
+An example Oppi plugin that ships with the server, turned off. It adds three [data sources](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/data-sources.md) for live documents and no tool:
 
 - `example/waves`: rows. A made-up daily wave and its trend over a `range` (default `24h`, at most `90d`), one row per `period` (`auto`, `5m`, `1h`, `1d`), laid over now by `shift`.
 - `example/places`: a map. Up to `limit` (1–5) capitals as GeoJSON points.
@@ -26,4 +26,4 @@ Then chart it in a note:
 
 ## Copy it
 
-Copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and each data source's `name`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Data sources](../../../docs/extensions/data-sources.md).
+Copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and each data source's `name`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Data sources](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/data-sources.md).

@@ -191,7 +191,7 @@ oppi quota | models | update        # provider quota, models, and npm updates
 oppi token rotate | uninstall       # rotate owner token or uninstall Oppi
 ```
 
-See [provider-quotas.md](../docs/provider-quotas.md) for remaining usage windows and snapshot pace.
+See [provider-quotas.md](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/provider-quotas.md) for remaining usage windows and snapshot pace.
 
 Commands that call the local API use bearer-authenticated HTTP over `$OPPI_DATA_DIR/run/oppi.sock`. They never fall back automatically to a network host or plaintext TCP. Deep custom data-directory paths use a deterministic owner-only socket under the system temporary directory to stay within Unix socket path limits. Local CLI commands continue to work when remote HTTPS/WSS is unavailable. The bearer-free Oppi Mirror bridge also uses this owner-only Unix socket and is not exposed by the network listener.
 
@@ -201,7 +201,7 @@ Managed host sessions cannot use `oppi session` to target themselves. They may c
 
 ### Saved Agents and schedules
 
-Saved Agents store reusable definitions with an optional icon (emoji, SF Symbol with optional animation, Genmoji, or imported PNG/animated WebP; see [Icons](../docs/agents.md#icons)). Launches snapshot the Agent's version and icon into session metadata so later edits do not alter existing sessions.
+Saved Agents store reusable definitions with an optional icon (emoji, SF Symbol with optional animation, Genmoji, or imported PNG/animated WebP; see [Icons](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/agents.md#icons)). Launches snapshot the Agent's version and icon into session metadata so later edits do not alter existing sessions.
 
 Schedules store a trigger (`--at`, `--every`, or `--cron`) and an action targeting a workspace, saved Agent, or existing session. The background schedule runner dispatches due runs and records run history. Pause or archive a schedule to stop future runs.
 
@@ -214,11 +214,11 @@ Schedules store a trigger (`--at`, `--every`, or `--cron`) and an action targeti
 
 Oppi uses Pi's extension system and adds mobile rendering for standard extension UI requests. Pi extensions own approval behavior, not server config.
 
-See [Extensions in Oppi](../docs/extensions/index.md) for extension loading and mobile rendering. Use [Oppi Mirror mode](../docs/oppi-mirror.md) for terminal-owned sessions.
+See [Extensions in Oppi](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/index.md) for extension loading and mobile rendering. Use [Oppi Mirror mode](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/oppi-mirror.md) for terminal-owned sessions.
 
 ## Server stats API
 
-`GET /server/stats?range=7|30|90&tz=<offset>` and `GET /server/stats/daily/YYYY-MM-DD?tz=<offset>` return aggregate and daily token/cost usage for CLI and legacy clients. Current Oppi apps render **Usage** as a live document over the `usage/*` [data sources](../docs/extensions/data-sources.md#built-in-data-sources).
+`GET /server/stats?range=7|30|90&tz=<offset>` and `GET /server/stats/daily/YYYY-MM-DD?tz=<offset>` return aggregate and daily token/cost usage for CLI and legacy clients. Current Oppi apps render **Usage** as a live document over the `usage/*` [data sources](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/data-sources.md#built-in-data-sources).
 
 ## Workspace files API
 

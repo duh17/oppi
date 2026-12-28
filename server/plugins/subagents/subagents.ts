@@ -123,7 +123,7 @@ export const ANSWER_EXCERPT_MAX = 1500;
 export const EARLIER_EXCERPT_MAX = 240;
 
 /**
- * The server's native-surface limits (docs/extensions/native-ui.md, Limits): it drops a surface
+ * The server's native-surface limits (Limits in the native UI guide, linked from docs/oppi-server.md): it drops a surface
  * over any of them, so the panel is built under them. Text counts every string in the surface.
  */
 const SURFACE_TEXT_BYTES = 32 * 1024;

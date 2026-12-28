@@ -2,7 +2,7 @@
 
 Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part behaves, its limits, and what it keeps out and what not. Start with the [README](../README.md); for your own plugin, see [Your plugin in the Oppi app](plugins.md).
 
-- **Set up:** [Set it up](#set-it-up) · [Settings files](#settings) · [Reach it from a phone](#reach-it-from-a-phone) · [Pairing another device](#pairing-another-device)
+- **Set up:** [Set it up](#set-it-up) · [What it changes](#what-it-changes-in-pi-roam) · [What stays](#what-stays-after-removing-it) · [Settings files](#settings) · [Reach it from a phone](#reach-it-from-a-phone) · [Pairing another device](#pairing-another-device)
 - **In the app:** [What the app does here](#what-the-app-does-here) · [Canvas](#canvas) · [Archived chats](#archived-chats) · [Changing files](#changing-files) · [Paths in messages](#paths-in-messages) · [What a project's agents get](#what-a-projects-agents-get) · [Links](#links) · [Model providers](#model-providers)
 - **From agents to you:** [Questions](#questions-from-agents) · [Approvals](#approving-more-than-an-answer) · [Alerts](#alerts) · [Notices](#notices-from-agents) · [Your phone, for agents](#your-phone-for-agents)
 - **Off at first:** [Write for the phone](#write-for-the-phone) · [Views of MCP servers](#views-of-mcp-servers) · [Project icons](#project-icons)
@@ -18,8 +18,7 @@ Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part b
 - Chat: live text and thinking, tool rows, steering and follow-ups, Stop, older messages, reconnecting where it was.
 - A chat's Outline: all it shows, in one list to search, and a tap that leads to any of it, to the first message too.
 - The Inbox: what waits for you, newest first, answered or declined from the phone, and History. The sidebar shows beside Inbox how many wait. A session's question also shows in its chat, and so does an approval (Admin for an hour, making a thing), as a card with **Review Request** that later says what became of it; one of a subagent's in the subagent's chat. An answer to an agent goes only to a model provider, and a host, that you allowed on that phone: else it isn't kept, and the app asks and then sends it. The same holds for a run your answer to a plugin starts, if the plugin [says which model it uses](plugins.md#say-who-asks), as [`oppi-schedule`](https://www.npmjs.com/package/oppi-schedule) does for **Run again**. A request that only Pi Roam's own page can answer says so; you can decline it. An agent's request to make a thing, or to be Admin for a while, can be [approved on the phone](#approving-more-than-an-answer).
-- [Questions with more to them](#questions-from-agents), off until you tick them: formatted text, answers that say why, files to choose from, several questions at once. In the chat, the Inbox and on Pi Roam's own page.
-- [Write for the phone](#write-for-the-phone), off until you turn it on: agents know what the app can draw.
+- [Questions with more to them](#questions-from-agents) and [Write for the phone](#write-for-the-phone), both off until you turn them on.
 - A banner in the app for a request that comes while you look at something else than its chat or the Inbox, for one chat or place at most once a minute. It needs no push. For a Private project it says only what kind of thing waits.
 - Alerts when the app is closed, once you turn on Push Notifications for this Pi in the app. A switch for each kind is in the Inbox, under Alerts. They need a push relay: see [Alerts](#alerts).
 - Why a session failed, by the first line of its error, wherever it is listed.
@@ -40,17 +39,51 @@ Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part b
 - Pinned chats: yours alone, and the same in Pi Roam's Pinned. They stand in Pi Roam's order, the newest activity first, until you drag one in the app; that order is the app's and stays off Pi Roam's page.
 - Pinned things (a document, a board, any plugin's): in the same list, behind the chats until you drag one. Pi Roam has no pins of things, so they are the app's and stay off its page. One that is removed or archived, or that you may no longer see, stays as missing, without its name, until you unpin it. At most 50.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
-- [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
+- [Your phone, for agents](#your-phone-for-agents): calendar, off until you turn it on.
 - **Session Info**: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](plugins.md#say-what-is-left-of-the-model-limits); without one, Providers says so.
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
-- [Your model providers](#model-providers): the app's Providers page lists them, adds one, and signs in to one again.
-- [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
-- [Canvas](#canvas), behind **+** in a chat: a board you and your agent share.
-- An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
-- A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and three extras.
+- [Model providers](#model-providers), [Links](#links), [Canvas](#canvas) and [Project icons](#project-icons).
 
 Not yet: pins of files, folders, links and subagents' chats, changing a place's other settings, terminals. The app hides or leaves empty what is not served. The list of all sessions holds the 50 most recently used (search finds the others).
+
+## What it changes in Pi Roam
+
+At once, when you install it:
+
+- A page **Oppi** in Settings, for you alone.
+- Two tools for agents in your own chats: one looks how far the set-up is, the other opens the card.
+- **Oppi Phone** and **Oppi Notices** among the agent tools in a place's Settings. Both are off, and then no prompt mentions them.
+
+Once a phone is paired:
+
+- **Open in Oppi…** in the menus of chats and things, for you alone.
+- A sign-in "Oppi · <device>" for each phone, and an entry in the Inbox for each new one, until you press **It's mine** or **Unpair**.
+- A gate of its own on this computer, port 8798 of the loopback address. Your phone's address leads there. Pi Roam's own port stays as it is.
+- What you do on the phone happens in Pi Roam: a chat you read is read there, and one you delete is archived there. When you press **Seen** at a failed session, the plugin closes its entry in your name.
+
+Nothing else, until you turn it on:
+
+| Off at first | Turned on, it changes | Where |
+| --- | --- | --- |
+| [Agents' questions](#questions-from-agents) | Two more tools and a line in the prompt of every agent | Settings → Oppi, Extras |
+| [Project icons](#project-icons) | Icons replace the folders in the sidebar, for everybody who uses this Pi | Settings → Oppi, Extras |
+| [Views of MCP servers](#views-of-mcp-servers) | This Pi asks such a server for its tools and a page, and keeps what its tools were asked and answered | Settings → Oppi, Extras |
+| [Write for the phone](#write-for-the-phone) | A text of about 230 tokens in the prompt of chats you write to from the phone | Settings → Oppi |
+
+[Pi Roam's own pages](#pi-roams-own-pages-in-the-app) in the app are on by default: a page is signed in as you and can do in Pi Roam what you can. To turn them off, write `"pages": false` in `oppi.mobile.json`.
+
+## What stays after removing it
+
+| Stays | Where |
+| --- | --- |
+| Your chats, projects, files and comments | In Pi Roam, which owns them |
+| This Pi's key for phones, the list of phones, and what alerts need | The folder `oppi.mobile` in Pi Roam's data folder |
+| What you chose on the page Oppi, project icons, pins of things | Pi Roam's database |
+| What tools with a view were asked and answered, if you had views on | Pi Roam's database. The plugin deletes them after 90 days, but only while it runs |
+| Settings files you wrote | `oppi.mobile*.json` in Pi Roam's config folder; `pi-roam paths` says where |
+
+A phone you didn't unpair can connect again once the plugin is back. If you gave the phone its address with `tailscale serve`, turn that off there.
 
 ## Set it up
 
@@ -376,7 +409,7 @@ Off until you turn on **Views of MCP servers** on the page [Oppi](#set-it-up), u
 
 Some MCP servers come with views: a map, a chart, a form that shows what a tool answered. This plugin and the app are a host of the protocol for them, [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`, 2026-01-26). Any tool whose definition names a page (`_meta.ui.resourceUri`) has its view in the chat when an agent calls it, by itself or in a script. The agent does nothing for it and gets what it always got, and the server needs to know nothing of Oppi.
 
-- **Nothing of a server's runs before you say yes.** The app asks once for each server, with the addresses its page wants to reach, and again when they change.
+- **Nothing of a server's runs before you say yes.** The app asks once for each server, with the addresses its page wants to reach, and again when they change. What a view gets and can't do, and how to take your yes back (**Views in Chats** in the app): [Privacy](../../../docs/privacy.md#views-of-mcp-servers).
 - **Which servers:** those by address, `https`, added in Pi Roam or in an `mcp.json` file, without a sign-in; and `http` on this computer itself, where your settings name it. A server that is a program, or that you signed in to, has no views yet. For why, see [below](../DEVELOP.md#what-pi-roam-would-have-to-pass-on).
 - **A page of a server's is a stranger's.** It runs apart from the app and reaches only the addresses it names: 30 at most, none in a private network, and never this Pi. It may ask its own server, through this Pi, for resources, and for tools that are meant for views and say that they only read. That a tool only reads is the server's word.
 - **Who may only read a chat** sees its views with what the call was given and answered, but they ask the server nothing: it is asked with this computer's rights.

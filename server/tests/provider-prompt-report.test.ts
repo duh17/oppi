@@ -1,7 +1,7 @@
 /**
  * A throwaway extension that streams a provider itself, in a throwaway classic session: what the
  * Context inspector's rows say about the prompt that extension sends. The extension declares
- * through `oppi:provider-prompt:v1` (docs/extensions/index.md), so these tests load it the way a
+ * through `oppi:provider-prompt:v1` (linked from docs/oppi-server.md), so these tests load it the way a
  * real one loads and read the inspector's own commands, `get_session_stats` and
  * `get_prompt_section`.
  */
