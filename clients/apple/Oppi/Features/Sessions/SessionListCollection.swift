@@ -1390,6 +1390,8 @@ final class SessionListBottomBar {
             items.append(parksNowPlayingNextToCompose ? .fixedSpace() : .flexibleSpace())
             items.append(UIBarButtonItem(customView: pill))
         }
+        // Holds the capsule at the leading edge when it is intrinsic (regular
+        // width, Now Playing); when the capsule fills the bar, it takes no width.
         items.append(.flexibleSpace())
         if let files { items.append(files) }
         return items

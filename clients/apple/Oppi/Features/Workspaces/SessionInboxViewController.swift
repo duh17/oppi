@@ -1167,6 +1167,7 @@ final class SessionInboxViewController: UIViewController {
         let showsDictation = SessionInboxComposeChrome.showsDictationShortcut(hasActivePlayback: state.hasActivePlayback)
             && !root.liveVoiceCalls.ownsMicrophone
         let player = state.connection?.audioPlayer
+        let showsFiles = state.connection?.offersHostFiles ?? true
 
         if !joinsRail {
             bottomBar.update(
@@ -1174,7 +1175,8 @@ final class SessionInboxViewController: UIViewController {
                 hasActivePlayback: state.hasActivePlayback,
                 toolbar: state.toolbar,
                 player: player,
-                columnWidth: columnWidth
+                columnWidth: columnWidth,
+                trailingReserve: SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: showsFiles)
             )
         }
         if let server = state.selectedServer {
@@ -1197,7 +1199,7 @@ final class SessionInboxViewController: UIViewController {
             hasServer: state.selectedServer != nil,
             showsNowPlaying: state.toolbar.showsNowPlayingPill && player != nil,
             parksNowPlayingNextToCompose: state.toolbar.parksNowPlayingNextToCompose,
-            showsFiles: state.connection?.offersHostFiles ?? true,
+            showsFiles: showsFiles,
             canOpenFiles: SessionInboxComposeChrome.canOpenFiles(hasServer: state.activeServerId != nil),
             showsDictation: showsDictation,
             themeID: root.themeStore.activeThemeID

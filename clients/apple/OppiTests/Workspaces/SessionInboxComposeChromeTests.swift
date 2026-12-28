@@ -294,3 +294,197 @@ struct QuickSessionDictationLaunchTests {
         )
     }
 }
+
+/// The Message capsule's width in the laid-out bottom bar, and how it follows
+/// whether Files shares the bar.
+@MainActor
+@Suite("Session list Message bar width")
+struct SessionListMessageBarWidthTests {
+    private struct LaidOutBar {
+        let window: UIWindow
+        let capsule: SessionInboxMessageCapsule
+        let items: [UIBarButtonItem]
+
+        func frameInWindow(_ view: UIView) -> CGRect {
+            view.convert(view.bounds, to: window)
+        }
+    }
+
+    private func filesItem() -> UIBarButtonItem {
+        SessionListBarItems.files(
+            isEnabled: true,
+            accessibilityLabel: "Files",
+            railTitle: nil,
+            palette: ThemeID.light.palette,
+            action: {}
+        )
+    }
+
+    private func layoutBar(
+        width: CGFloat,
+        sizeClass: UIUserInterfaceSizeClass? = nil,
+        showsFiles: Bool,
+        hasActivePlayback: Bool = false,
+        parksNowPlaying: Bool = false
+    ) throws -> LaidOutBar {
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 874)
+        if let sizeClass { window.traitOverrides.horizontalSizeClass = sizeClass }
+        let root = makeTestAppRoot()
+        let host = UIViewController()
+        let navigation = UINavigationController(rootViewController: host)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        navigation.setToolbarHidden(false, animated: false)
+        let bar = SessionListBottomBar(root: root, onStart: {}, onDictate: {}, onNowPlaying: {})
+        let toolbar = InAppNowPlayingChrome.sessionListToolbar(
+            hasActivePlayback: hasActivePlayback,
+            isSearchPresented: parksNowPlaying
+        )
+        bar.update(
+            showsDictation: !hasActivePlayback,
+            hasActivePlayback: hasActivePlayback,
+            toolbar: toolbar,
+            player: hasActivePlayback ? AudioPlayerService() : nil,
+            columnWidth: width,
+            trailingReserve: SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: showsFiles)
+        )
+        let items = bar.items(
+            showsNowPlaying: toolbar.showsNowPlayingPill,
+            parksNowPlayingNextToCompose: toolbar.parksNowPlayingNextToCompose,
+            files: showsFiles ? filesItem() : nil
+        )
+        host.setToolbarItems(items, animated: false)
+        window.layoutIfNeeded()
+        navigation.view.layoutIfNeeded()
+        let capsule = try #require(bar.messageCapsule)
+        capsule.layoutIfNeeded()
+        return LaidOutBar(window: window, capsule: capsule, items: items)
+    }
+
+    @Test func trailingReserveFollowsWhetherFilesShows() {
+        #expect(
+            SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: true)
+                == SessionInboxComposeChrome.messageCapsuleFolderReserve
+        )
+        #expect(SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: false) == 0)
+        let reserve = SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: false)
+        #expect(
+            SessionInboxComposeChrome.messageCapsuleMinWidth(
+                screenWidth: 402, expands: true, reserve: reserve
+            ) == 402
+        )
+    }
+
+    /// Without Files the capsule fills the bar on both phone widths: its right
+    /// edge is as far from the screen edge as its left edge, and its left edge
+    /// sits where it does beside a Files button.
+    @Test func withoutFilesTheCapsuleFillsTheBarWithEvenMarginsOnCompactPhones() throws {
+        for width in [402.0, 375.0] {
+            let withFiles = try layoutBar(width: width, showsFiles: true)
+            let filesFrame = withFiles.frameInWindow(withFiles.capsule)
+            let filesLeft = filesFrame.minX
+            let filesWidth = filesFrame.width
+            #expect(withFiles.items.contains { $0.accessibilityIdentifier == "workspace.files.open" })
+            hideTestWindow(withFiles.window)
+
+            let withoutFiles = try layoutBar(width: width, showsFiles: false)
+            defer { hideTestWindow(withoutFiles.window) }
+            let frame = withoutFiles.frameInWindow(withoutFiles.capsule)
+            #expect(!withoutFiles.items.contains { $0.accessibilityIdentifier == "workspace.files.open" })
+            #expect(abs(frame.minX - filesLeft) <= 1, "At \(width) pt the leading margin moved from \(filesLeft) to \(frame.minX)")
+            #expect(
+                abs((width - frame.maxX) - frame.minX) <= 1,
+                "At \(width) pt the capsule margins are \(frame.minX) left and \(width - frame.maxX) right"
+            )
+            #expect(frame.width > filesWidth, "At \(width) pt the capsule did not grow when Files went")
+        }
+    }
+
+    @Test func withFilesTheCapsuleKeepsTheFolderReserve() throws {
+        for width in [402.0, 375.0] {
+            let laidOut = try layoutBar(width: width, showsFiles: true)
+            defer { hideTestWindow(laidOut.window) }
+            let frame = laidOut.frameInWindow(laidOut.capsule)
+            let intrinsic = laidOut.capsule.intrinsicContentSize.width
+            #expect(
+                abs(intrinsic - (width - SessionInboxComposeChrome.messageCapsuleFolderReserve)) <= 1,
+                "At \(width) pt the reserved capsule is \(intrinsic) wide"
+            )
+            #expect(frame.width <= intrinsic + 1)
+            #expect((width - frame.maxX) > frame.minX + 1, "Files keeps trailing room at \(width) pt")
+        }
+    }
+
+    @Test func whileNowPlayingTheCapsuleStaysIntrinsic() throws {
+        let laidOut = try layoutBar(width: 402, showsFiles: false, hasActivePlayback: true)
+        defer { hideTestWindow(laidOut.window) }
+        let frame = laidOut.frameInWindow(laidOut.capsule)
+        #expect(laidOut.items.contains { $0.customView is InAppNowPlayingPillView }, "Now Playing still shares the bar")
+        #expect(abs(frame.width - laidOut.capsule.intrinsicContentSize.width) <= 1)
+        #expect(frame.width < 402 - SessionInboxComposeChrome.messageCapsuleFolderReserve)
+    }
+
+    @Test func onRegularWidthWithoutFilesTheCapsuleStaysIntrinsicAndLeading() throws {
+        let withFiles = try layoutBar(width: 744, sizeClass: .regular, showsFiles: true)
+        let filesLeft = withFiles.frameInWindow(withFiles.capsule).minX
+        hideTestWindow(withFiles.window)
+
+        let laidOut = try layoutBar(width: 744, sizeClass: .regular, showsFiles: false)
+        defer { hideTestWindow(laidOut.window) }
+        let frame = laidOut.frameInWindow(laidOut.capsule)
+        #expect(laidOut.capsule.traitCollection.horizontalSizeClass == .regular)
+        #expect(abs(frame.width - laidOut.capsule.intrinsicContentSize.width) <= 1)
+        #expect(abs(frame.minX - filesLeft) <= 1, "Regular width keeps the capsule at the leading edge")
+        #expect(frame.width < 744 - SessionInboxComposeChrome.messageCapsuleFolderReserve)
+    }
+
+    @Test func addingFilesOnTheSameBarKeepsTheCapsuleAndItsLeadingEdge() throws {
+        let width = 402.0
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 874)
+        defer { hideTestWindow(window) }
+        let root = makeTestAppRoot()
+        let host = UIViewController()
+        let navigation = UINavigationController(rootViewController: host)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        navigation.setToolbarHidden(false, animated: false)
+        let bar = SessionListBottomBar(root: root, onStart: {}, onDictate: {}, onNowPlaying: {})
+        let toolbar = InAppNowPlayingChrome.sessionListToolbar(hasActivePlayback: false)
+
+        func sync(showsFiles: Bool) throws -> CGRect {
+            bar.update(
+                showsDictation: true,
+                hasActivePlayback: false,
+                toolbar: toolbar,
+                player: nil,
+                columnWidth: width,
+                trailingReserve: SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: showsFiles)
+            )
+            host.setToolbarItems(
+                bar.items(
+                    showsNowPlaying: false,
+                    parksNowPlayingNextToCompose: false,
+                    files: showsFiles ? filesItem() : nil
+                ),
+                animated: false
+            )
+            window.layoutIfNeeded()
+            navigation.view.layoutIfNeeded()
+            let capsule = try #require(bar.messageCapsule)
+            capsule.layoutIfNeeded()
+            return capsule.convert(capsule.bounds, to: window)
+        }
+
+        let filled = try sync(showsFiles: false)
+        let capsule = try #require(bar.messageCapsule)
+        let withFiles = try sync(showsFiles: true)
+        #expect(bar.messageCapsule === capsule)
+        #expect(abs(filled.minX - withFiles.minX) <= 1, "Files appearing moved the capsule from \(filled.minX) to \(withFiles.minX)")
+        #expect(withFiles.width < filled.width)
+        #expect(
+            abs(capsule.intrinsicContentSize.width - (width - SessionInboxComposeChrome.messageCapsuleFolderReserve)) <= 1
+        )
+    }
+}

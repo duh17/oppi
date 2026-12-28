@@ -45,13 +45,15 @@ extension WorkspaceDetailViewController {
             themeID: root.themeStore.activeThemeID
         )
 
+        let showsFiles = detail.connection.offersFiles
         if !joinsRail, showsBottomItems {
             bottomBar.update(
                 showsDictation: showsDictation,
                 hasActivePlayback: detail.hasActivePlayback,
                 toolbar: detail.toolbar,
                 player: detail.connection.audioPlayer,
-                columnWidth: columnWidth
+                columnWidth: columnWidth,
+                trailingReserve: SessionInboxComposeChrome.messageCapsuleTrailingReserve(showsFiles: showsFiles)
             )
             // Disabled while a session is being created.
             bottomBar.messageCapsule?.isUserInteractionEnabled = !state.isCreating
@@ -61,7 +63,7 @@ extension WorkspaceDetailViewController {
         let bars = BarState(
             joinsRail: joinsRail,
             showsBottomItems: showsBottomItems,
-            showsFiles: detail.connection.offersFiles,
+            showsFiles: showsFiles,
             showsNowPlaying: detail.toolbar.showsNowPlayingPill,
             parksNowPlayingNextToCompose: detail.toolbar.parksNowPlayingNextToCompose,
             isCreating: state.isCreating,

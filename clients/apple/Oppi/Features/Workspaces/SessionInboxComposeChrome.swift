@@ -13,8 +13,18 @@ enum SessionInboxComposeChrome {
     /// Trailing folder capsule plus bar gutters. The leading Message capsule
     /// uses the rest of the screen so it covers the session-row title.
     static let messageCapsuleFolderReserve: CGFloat = 120
+    /// Nothing trails the Message capsule when no Files button shares the bar.
+    /// Its width is the whole column, and the bar clamps it to its own gutters,
+    /// leaving the capsule's margins equal on both sides.
+    static let messageCapsuleNoFilesReserve: CGFloat = 0
     /// Narrowest expanded Message capsule on compact splits.
     static let messageCapsuleMinWidthFloor: CGFloat = 180
+
+    /// Space kept free beside the expanded Message capsule. Whether a Files
+    /// button shows decides it, beside the trailing item itself.
+    static func messageCapsuleTrailingReserve(showsFiles: Bool) -> CGFloat {
+        showsFiles ? messageCapsuleFolderReserve : messageCapsuleNoFilesReserve
+    }
 
     /// Grow the Message capsule at compact width. Keep it intrinsic at regular
     /// width (iPad, the iPhone Duo inner display), and while now-playing shares
@@ -28,7 +38,9 @@ enum SessionInboxComposeChrome {
     }
 
     /// Finite min width so the leading capsule covers the title line without
-    /// stretching regular iPad to the remaining bar width.
+    /// stretching regular iPad to the remaining bar width. With no trailing
+    /// Files item the reserve is zero, so the capsule takes the bar and the
+    /// bar's own gutters set equal margins.
     static func messageCapsuleMinWidth(
         screenWidth: CGFloat,
         expands: Bool,
