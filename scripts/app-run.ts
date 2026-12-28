@@ -205,7 +205,15 @@ async function runJob(cwd: string, place: Place, commit: string, command: string
   const ref = `refs/app-run/${commit.slice(0, 12)}-${process.pid}-${Date.now()}`;
   try {
     // No hook of this checkout belongs to a push into the job's own folder.
-    git(cwd, ["-c", "core.hooksPath=/dev/null", "push", "--quiet", second ? `${second.host}:${repo}` : repo, `${commit}:${ref}`], { env: { ...process.env, GIT_SSH_COMMAND: SSH.join(" ") }, timeout: left() * 1000 });
+    const send = () =>
+      git(cwd, ["-c", "core.hooksPath=/dev/null", "push", "--quiet", second ? `${second.host}:${repo}` : repo, `${commit}:${ref}`], { env: { ...process.env, GIT_SSH_COMMAND: SSH.join(" ") }, timeout: left() * 1000 });
+    try {
+      send();
+    } catch {
+      // Lanes that start together send the same objects, and Git may refuse one of them.
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      send();
+    }
   } catch (error) {
     throw new NotRun(`could not send the commit to ${placeName(place)}: ${(error as Error).message}`);
   }
