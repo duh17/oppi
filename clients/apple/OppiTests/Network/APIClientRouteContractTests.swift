@@ -240,6 +240,9 @@ extension APIClientEndpoint {
         APIClientEndpoint("pollPairingApprovalStatus") {
             _ = try? await $0.pollPairingApprovalStatus(approvalId: "ap1", pendingToken: "pend1")
         },
+        APIClientEndpoint("withdrawPairingApproval") {
+            try? await $0.withdrawPairingApproval(approvalId: "ap1", pendingToken: "pend1")
+        },
         APIClientEndpoint("listPairingApprovals") { _ = try? await $0.listPairingApprovals() },
         APIClientEndpoint("approvePairingApproval") {
             try? await $0.approvePairingApproval(id: "ap1", signature: "sig1")

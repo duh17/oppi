@@ -325,6 +325,43 @@ describe("a further device", () => {
     }
   });
 
+  it("takes its request back: a yes before or after that pairs nothing, and it no longer counts as waiting", async () => {
+    const { devices, told, first, pair, wait, waited, yes } = await home();
+    const [early, late] = [await wait("Early"), await wait("Late")];
+    assert.equal(yes(early.approvalId), "approved");
+    for (const { approvalId, pendingToken } of [early, late]) {
+      assert.equal(await devices.withdraw(approvalId, "pw_other"), undefined);
+      assert.equal(await devices.withdraw(approvalId, pendingToken), undefined);
+    }
+    assert.equal(yes(late.approvalId), "not_found");
+    assert.deepEqual([await waited(early), await waited(late), devices.pairing.list()], ["expired", "expired", []]);
+    assert.deepEqual([devices.paired().map(({ device }) => device), told], [[first], ["requested", "requested", "approved", "expired", "expired"]]);
+    devices.revoke(first);
+    assert.equal((await pair("First again")).kind, "enrolled");
+  });
+
+  it("names the phone it became when it gives up as it is let in, once its sign-in is made or has failed", async () => {
+    for (const made of [true, false]) {
+      const { devices, first, wait, yes } = await home();
+      const waiting = await wait();
+      yes(waiting.approvalId);
+      const signIn = Promise.withResolvers<Phone>();
+      const letIn = devices.waited(waiting.approvalId, waiting.pendingToken, () => signIn.promise).then(({ kind }) => kind, () => "failed");
+      let over = false;
+      const withdrawn = devices.withdraw(waiting.approvalId, waiting.pendingToken).finally(() => void (over = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      // Told earlier, the caller would find no phone to unpair, and the sign-in would make it one after that.
+      assert.equal(over, false);
+      if (made) signIn.resolve({ ...phone, signIn: "late" } as never);
+      else signIn.reject(new Error("no sign-in"));
+      const device = await withdrawn;
+      assert.ok(device && device !== first);
+      assert.deepEqual([await letIn, devices.phone(device)?.signIn], made ? ["enrolled", "late"] : ["failed", undefined]);
+      devices.revoke(device);
+      assert.deepEqual(devices.paired().map(({ device }) => device), [first]);
+    }
+  });
+
   it("is let in from the desktop, unless declined there or its yes came from a phone unpaired since", async () => {
     const { devices, first, wait, waited, yes } = await home();
     const [allowed, refused] = [await wait("Allowed"), await wait("Refused")];

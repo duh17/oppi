@@ -57,6 +57,14 @@ const rawApiRouteSpecs = [
   },
   {
     method: "POST",
+    path: "/pair/approval-cancel",
+    operationId: "withdrawPairing",
+    surface: "admin",
+    auth: "none",
+    description: "The waiting device takes its own request back; the answer never says whether.",
+  },
+  {
+    method: "POST",
     path: "/auth/challenge",
     operationId: "createDeviceAuthChallenge",
     surface: "admin",

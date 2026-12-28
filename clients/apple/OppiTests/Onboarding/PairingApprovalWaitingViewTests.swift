@@ -187,6 +187,13 @@ struct InvitePairingOverSheetsTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { asks(ownId, inFront: true) },
                 "the only device that can say yes can't reach the sheet")
 
+        // The server's next answer moves the time that is left, not the sheet.
+        let button = try #require(found("pairing.approval.approve", over: window).first)
+        opener.invitePairingWait?.expiresAt -= 1_000
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+            asks(ownId, inFront: true) && found("pairing.approval.approve", over: window).first === button
+        }, "the sheet went with the page under it")
+
         // Swiped away, and back by a tap on the alert, which does not wait for the pairing to end.
         // UIKit closes it, as for a finger: the request is put aside only once the sheet is gone.
         let sheet = try #require(found("pairing.approval.approve", over: window).first?.nearestViewController?.navigationController)

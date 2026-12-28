@@ -75,6 +75,7 @@ protocol InviteBootstrapAPI: Sendable {
         approvalId: String,
         pendingToken: String
     ) async throws -> PairingApprovalPoll
+    func withdrawPairingApproval(approvalId: String, pendingToken: String) async throws
     func health() async throws -> Bool
     func me() async throws -> User
     func revokeAuthDevice(id: String) async throws
@@ -142,20 +143,33 @@ enum InviteBootstrapService {
         if let pairingToken = credentials.pairingToken, !pairingToken.isEmpty {
             let bootstrapAPI = apiFactory(baseURL, credentials.token, credentials.normalizedTLSCertFingerprint)
             try await requireReachable(bootstrapAPI, host: displayTarget(credentials))
+            // Cancelled meanwhile: nothing was sent, and the code is still good.
+            try Task.checkCancellation()
             let pairResult: PairDeviceResponse
             var didRequireApproval = false
             do {
-                let start = try await bootstrapAPI.startPairDevice(
-                    pairingToken: pairingToken,
-                    deviceName: PairingDeviceName.resolved(deviceName),
-                    devicePublicKey: try deviceKeyProvider().publicKey
-                )
+                let publicKey = try deviceKeyProvider().publicKey
+                // Its own task: a cancel must not lose the answer, which names the request to
+                // take back, or the device to revoke.
+                let start = try await Task {
+                    try await bootstrapAPI.startPairDevice(
+                        pairingToken: pairingToken,
+                        deviceName: PairingDeviceName.resolved(deviceName),
+                        devicePublicKey: publicKey
+                    )
+                }.value
                 if case .approvalRequired = start { didRequireApproval = true }
                 pairResult = try await PairingEnrollment.complete(
                     at: baseURL,
                     start: start,
                     poll: { approvalId, pendingToken in
                         try await bootstrapAPI.pollPairingApprovalStatus(
+                            approvalId: approvalId,
+                            pendingToken: pendingToken
+                        )
+                    },
+                    withdraw: { approvalId, pendingToken in
+                        try await bootstrapAPI.withdrawPairingApproval(
                             approvalId: approvalId,
                             pendingToken: pendingToken
                         )
@@ -167,7 +181,7 @@ enum InviteBootstrapService {
                 )
                 if Task.isCancelled {
                     if let deviceCredential = pairResult.deviceCredential {
-                        revokeAbandonedEnrollment(
+                        await revokeAbandonedEnrollment(
                             deviceId: deviceCredential.deviceId,
                             using: apiFactory(
                                 baseURL,
@@ -242,10 +256,13 @@ enum InviteBootstrapService {
     /// Cancel landed as the server enrolled this device, so the phone keeps no
     /// credential. Revoke the device with its own just-issued bearer so it does
     /// not stay in Paired Devices. Best effort: runs outside the cancelled task,
-    /// and a failure is only logged. A Cancel while the poll request is in
-    /// flight never sees the credential and still leaves the device enrolled.
-    static func revokeAbandonedEnrollment(deviceId: String, using api: any InviteBootstrapAPI) {
-        Task {
+    /// and a failure is only logged. Awaited, since the caller's route (a
+    /// WireGuard tunnel) lasts only until the pairing returns. A Cancel while
+    /// the poll request is in flight never sees the credential: there the
+    /// withdrawal ends the device (`PairingEnrollment.complete`), except on a
+    /// server from before it.
+    static func revokeAbandonedEnrollment(deviceId: String, using api: any InviteBootstrapAPI) async {
+        await Task {
             do {
                 try await api.revokeAuthDevice(id: deviceId)
                 pairingLogger.notice("Revoked the device enrolled as pairing was cancelled")
@@ -254,7 +271,7 @@ enum InviteBootstrapService {
                     "Revoking the device enrolled as pairing was cancelled failed: \(String(describing: type(of: error)), privacy: .public)"
                 )
             }
-        }
+        }.value
     }
 
     /// A failure while the server held the code: after `requireReachable`, so
@@ -579,11 +596,17 @@ enum E2EAppAuthBootstrap {
                         approvalId: approvalId,
                         pendingToken: pendingToken
                     )
+                },
+                withdraw: { approvalId, pendingToken in
+                    try await pairingAPI.withdrawPairingApproval(
+                        approvalId: approvalId,
+                        pendingToken: pendingToken
+                    )
                 }
             )
             if Task.isCancelled {
                 if let deviceCredential = pairResult.deviceCredential {
-                    InviteBootstrapService.revokeAbandonedEnrollment(
+                    await InviteBootstrapService.revokeAbandonedEnrollment(
                         deviceId: deviceCredential.deviceId,
                         using: apiFactory(
                             baseURL,

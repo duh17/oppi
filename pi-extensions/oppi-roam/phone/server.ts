@@ -18,6 +18,7 @@ import {
   until,
   untilAborted,
   uuidv7,
+  withAbortSignal,
   withTicks,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -40,7 +41,8 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
+import { type Admitted, AiSharingRequiredError, type ApprovalStatus, type DevicePublicKey, type Entry, type JsonRecord, oppiVersion, type PairingApproval, type PairingEvents, sharingRefusal, SourceRateLimiter } from "../core/oppi.js";
+import { closeAsOwner } from "../inbox/requests.ts";
 import { defaultsRoutes } from "./defaults.ts";
 import { Devices, type Phone } from "./devices.ts";
 import { Diagnostics } from "./diagnostics.ts";
@@ -112,6 +114,8 @@ const PAIRS_A_MINUTE = 10;
 const PAIRS_GLOBAL_A_MINUTE = 40;
 /** Auth challenges from one address in a minute, matching Oppi's ordinary server. */
 const CHALLENGES_A_MINUTE = 8;
+/** Requests taken back from one address in a minute, right or wrong. */
+const CANCELS_A_MINUTE = 10;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
@@ -124,6 +128,9 @@ const GATE_RELAY = oppiMobile.id("gate");
 
 /** The address phones load Roam's own pages at; undefined while those are off. */
 const pagesOf = (now: PhoneSettings | undefined): string | undefined => (now?.address && now.pages ? new URL(now.address.url).origin : undefined);
+
+/** What became of a device that waited. */
+type Settled = Parameters<PairingEvents["emitPairingApprovalSettled"]>[1];
 
 const isLocked = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -234,6 +241,8 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     let askDesktop: ((approval: PairingApproval) => void) | undefined;
     /** The open request about each device that waits, by its approval. */
     const asked = new Map<string, RequestId>();
+    /** Tells that request what became of the device, by its approval: a paired phone answered, or the device itself gave up. */
+    const settled = new Map<string, (outcome: Settled) => void>();
     let reconcileMissing: (() => Promise<void>) | undefined;
     let devices: Devices | undefined;
     const fingerprint = own.writable<string | undefined>(undefined);
@@ -257,6 +266,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
               const waiting = new Set(devices?.pairing.list().map(({ source }) => source));
               for (const source of showCode) if (!waiting.has(source)) showCode.delete(source);
               tellPairings({ type: "pairing_approval_settled", approvalId, outcome });
+              settled.get(approvalId)?.(outcome);
             },
           },
           log: (words) => console.error(`oppi.mobile: ${words}`),
@@ -451,13 +461,31 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       }
     });
 
-    /** Unpairs phone `device` when it was away too long, its Roam sign-in with it. */
-    const endUnused = async (device: string, ctx: Ctx) => {
-      const store = loadDevices();
-      const phone = store?.phone(device);
-      if (store === undefined || phone === undefined || !store.unused(device)) return;
+    /** This part's own time, while it runs. */
+    let live: Ctx | undefined;
+    own.onLive(async (ctx) => {
+      live = ctx;
+      try {
+        await untilAborted(ctx);
+      } finally {
+        live = undefined;
+      }
+    });
+    /**
+     * Runs `work` to its end, whoever hangs up: cut off with its request, the making or ending of a Roam sign-in would leave
+     * one in the list that belongs to no phone.
+     */
+    const toItsEnd = <T>(work: (root: Ctx) => Promise<T>, ctx: Context): Promise<T> => runtime.value.host.root((root) => work(root as Ctx), live ?? ctx);
+    /** Unpairs phone `device`, its Roam sign-in with it. */
+    const unpair = async (device: string, ctx: Context) => {
+      const phone = loadDevices()?.phone(device);
+      if (phone === undefined) return;
       endPhone(device);
-      await signIns.revoke({ person: phone.person as never, signIn: phone.signIn }, ctx);
+      await toItsEnd((root) => signIns.revoke({ person: phone.person as never, signIn: phone.signIn }, root), ctx);
+    };
+    /** Unpairs phone `device` when it was away too long. */
+    const endUnused = async (device: string, ctx: Ctx) => {
+      if (loadDevices()?.unused(device)) await unpair(device, ctx);
     };
 
     own.contribute(Authenticators, async (request: HttpRequest, ctx: Context) => {
@@ -531,7 +559,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
       return principal?.kind === "person" && principal.person === (await asServer(ctx)(async (root) => (await root.get(Things, {})).owner({}, root)));
     };
     own.onLive(async (ctx) => {
-      const ask = async (approval: PairingApproval, root: Ctx) => {
+      const ask = async (approval: PairingApproval, elsewhere: Promise<Settled>, root: Ctx) => {
         const things = await root.get(Things, {});
         const [pi, person] = await Promise.all([things.pi({}, root), things.owner({}, root)]);
         const { request } = await raiseAsServer(
@@ -548,14 +576,34 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
         );
         asked.set(approval.id, request);
         const { outcome } = await root.get(RequestOutcomeOf, { request });
-        const { kind } = await until(outcome, (now) => now.kind !== "open", root).finally(() => asked.delete(approval.id));
-        if (kind === "resolved") devices?.approveAtDesktop(approval);
-        else if (kind === "declined") devices?.pairing.deny(approval.id, "desktop");
-      };
-      askDesktop = (approval) =>
-        void runtime.value.host.root((root) => ask(approval, root as Ctx), ctx).catch((error: unknown) => {
-          if (!ctx.abortSignal?.aborted) reportError("oppi.mobile: asking about a device at the desktop", error, ctx);
+        const stop = new AbortController();
+        const here = until(outcome, (now) => now.kind !== "open", withAbortSignal(stop.signal, root) as Ctx);
+        // Its end by `stop` is no trouble.
+        here.catch(() => {});
+        const first = await Promise.race([here, elsewhere]).finally(() => {
+          asked.delete(approval.id);
+          stop.abort();
         });
+        if (typeof first === "object") {
+          // A yes or no here is the only thing that is ever done from this request.
+          if (first.kind === "resolved") devices?.approveAtDesktop(approval);
+          else if (first.kind === "declined") devices?.pairing.deny(approval.id, "desktop");
+        } else if (first === "approved") await closeAsOwner(runtime.value.host, request, { answer: {} }, root);
+        else if (first === "denied") await closeAsOwner(runtime.value.host, request, { why: "Declined on a paired device." }, root);
+        // One that ran out runs out in Roam as well.
+        else if (Date.now() < approval.expiresAt) await closeAsOwner(runtime.value.host, request, { why: "The device stopped asking." }, root);
+      };
+      askDesktop = (approval) => {
+        // From here on, not from when the request stands: the device can be settled before that.
+        const { promise, resolve } = Promise.withResolvers<Settled>();
+        settled.set(approval.id, resolve);
+        void runtime.value.host
+          .root((root) => ask(approval, promise, root as Ctx), ctx)
+          .catch((error: unknown) => {
+            if (!ctx.abortSignal?.aborted) reportError("oppi.mobile: asking about a device at the desktop", error, ctx);
+          })
+          .finally(() => settled.delete(approval.id));
+      };
       try {
         await untilAborted(ctx);
       } finally {
@@ -706,6 +754,7 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
 
     const pairTries = new SourceRateLimiter(MINUTE_MS, PAIRS_A_MINUTE);
     const pairGlobalTries = new SourceRateLimiter(MINUTE_MS, PAIRS_GLOBAL_A_MINUTE);
+    const cancelTries = new SourceRateLimiter(MINUTE_MS, CANCELS_A_MINUTE);
     const askedReads = new AskedReads(fileReads);
     const localMachine = () => ({ home: runtime.value.home, dataDir: runtime.value.dataDir, stateDir: runtime.value.stateDir });
     const withSkills = () => ({ local: localMachine(), skills: (ctx: Ctx, place: WorkspaceId) => skillFolders(ctx, place, screens) });
@@ -724,14 +773,15 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
     /** The Roam sign-in of a device being paired: the owner's, whose phones all are. */
     const signInFor =
       (ctx: Context) =>
-      async ({ id, name }: { id: string; name: string }): Promise<Phone> => {
-        const owner = await people.owner({}, ctx);
-        const { signIn } = await signIns.issue(
-          { person: owner.person as never, name: owner.name, provider: PROVIDER, subject: id, label: `Oppi · ${name}`, kind: "device" },
-          ctx,
-        );
-        return { person: owner.person, name: owner.name, signIn };
-      };
+      ({ id, name }: { id: string; name: string }): Promise<Phone> =>
+        toItsEnd(async (root) => {
+          const owner = await people.owner({}, root);
+          const { signIn } = await signIns.issue(
+            { person: owner.person as never, name: owner.name, provider: PROVIDER, subject: id, label: `Oppi · ${name}`, kind: "device" },
+            root,
+          );
+          return { person: owner.person, name: owner.name, signIn };
+        }, ctx);
     /** What a device that pairs, or waits to, is told, as Oppi's server says it. */
     const admitted = (outcome: Admitted | ApprovalStatus, code?: string): HttpResponse => {
       switch (outcome.kind) {
@@ -830,6 +880,18 @@ export function phone(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, fileRea
           const { approvalId, pendingToken } = await bodyOf(request);
           if (typeof approvalId !== "string" || typeof pendingToken !== "string") return failed(400, "approvalId and pendingToken required");
           return admitted(await store.waited(approvalId, pendingToken, signInFor(ctx)));
+        }),
+        // The waiting device takes its request back. One answer in every case, so that it tells nobody whether there was one,
+        // whether the token was right, or what became of it.
+        [at("POST", "/pair/approval-cancel")]: open(async (request, ctx) => {
+          const store = loadDevices();
+          if (store === undefined) return failed(503, locked ?? "Temporarily unavailable");
+          if (cancelTries.tooMany(fromOf(request))) return failed(429, "Too many requests. Try again later.");
+          const { approvalId, pendingToken } = await bodyOf(request);
+          if (typeof approvalId !== "string" || typeof pendingToken !== "string") return failed(400, "approvalId and pendingToken required");
+          const abandoned = await store.withdraw(approvalId, pendingToken);
+          if (abandoned !== undefined) await unpair(abandoned, ctx);
+          return json({ ok: true });
         }),
         // The devices that wait, for a paired phone: Oppi's approval sheet, which signs a yes with the phone's own key.
         [at("GET", "/auth/pairing-approvals")]: route(async () => ({ approvals: devices!.pairing.list().map(withShows) })),

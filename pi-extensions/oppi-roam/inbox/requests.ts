@@ -3,7 +3,8 @@
 // that the request is still the one the phone showed.
 
 import { createHash } from "node:crypto";
-import { checkValue, type Ctx, Question, type Reference, Request, type RequestId, RequestInbox, type RequestView, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type Ctx, type Host, type PiRoamPrincipal, Question, type Reference, Request, type RequestId, RequestInbox, type RequestView, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { People } from "@earendil-works/pi-roam/v1/server";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { type AskAnswer, AskedFiles, type AskInput, answerWords } from "../ask/contract.ts";
 import { askOf } from "../ask/phone.ts";
@@ -184,6 +185,20 @@ export function readerOf(id: string, ctx: Ctx): () => Promise<RequestView | unde
 }
 /** Request `id` as the person may read it now; undefined for one gone, or not theirs. */
 export const readRequest = (id: string, ctx: Ctx): Promise<RequestView | undefined> => readerOf(id, ctx)();
+
+/**
+ * Closes request `id` of ours, about which nothing is left to ask, by `reply`; one settled already stays as it is. Roam lets
+ * nobody but the owner close a plugin's request, so this is done as them.
+ */
+export async function closeAsOwner(host: Pick<Host<PiRoamPrincipal>, "root">, id: string, reply: { readonly answer: object } | { readonly why?: string }, root: Ctx): Promise<void> {
+  const { person, name } = await (await root.get(People, {})).owner({}, root);
+  await host.root(async (own) => {
+    const as = own as Ctx;
+    if (!(await readRequest(id, as))?.canAnswer) return;
+    const respond = withTicks(await as.get(Request, { request: id as RequestId }), "respond");
+    await ("answer" in reply ? respond?.answer(reply as never, as) : respond?.decline(reply, as));
+  }, root, { principal: { kind: "person", person, name } as PiRoamPrincipal });
+}
 
 /** An answer in the person's words, the choice at a place of the question's, one to a question of our kind (`ask/`), or a decline. */
 export type Reply = { readonly text: string } | { readonly choice: number } | AskAnswer | "decline";

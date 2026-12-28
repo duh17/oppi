@@ -260,6 +260,7 @@ export class HttpRequestGate {
       (path === "/pair" && method === "POST") ||
       (path === "/pair/code" && method === "POST") ||
       (path === "/pair/approval-status" && method === "POST") ||
+      (path === "/pair/approval-cancel" && method === "POST") ||
       isTailscalePairInvite;
     const isDeviceRefreshBootstrap =
       (path === "/auth/challenge" && method === "POST") ||

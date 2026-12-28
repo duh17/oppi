@@ -39,6 +39,22 @@ extension APIClient {
         return try decodePairingApprovalPoll(data: data, response: response)
     }
 
+    /// This waiting device takes its own request back. Every request gets the same
+    /// answer, whatever became of it; a server from before the route refuses it.
+    func withdrawPairingApproval(approvalId: String, pendingToken: String) async throws {
+        struct Body: Encodable {
+            let approvalId: String
+            let pendingToken: String
+        }
+        let (data, response) = try await requestNoAuth(
+            "POST",
+            path: "/pair/approval-cancel",
+            body: Body(approvalId: approvalId, pendingToken: pendingToken),
+            timeoutInterval: 5
+        )
+        try checkStatus(response, data: data)
+    }
+
     func listPairingApprovals() async throws -> [PendingPairingApproval] {
         try await get("/auth/pairing-approvals", as: PairingApprovalListResponse.self).approvals
     }
@@ -128,9 +144,15 @@ extension APIClient {
         return claimed.invite
     }
 
-    private func requestNoAuth<T: Encodable>(_ method: String, path: String, body: T) async throws -> (Data, URLResponse) {
+    private func requestNoAuth<T: Encodable>(
+        _ method: String,
+        path: String,
+        body: T,
+        timeoutInterval: TimeInterval? = nil
+    ) async throws -> (Data, URLResponse) {
         var req = try URLRequest(url: makeURL(path: path))
         req.httpMethod = method
+        if let timeoutInterval { req.timeoutInterval = timeoutInterval }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)
         logger.debug("\(method) \(path) [no-auth]")

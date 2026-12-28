@@ -87,6 +87,8 @@ export class Devices {
   readonly pairing: DevicePairing;
   /** The devices that wait for a yes or have one to collect, each until when at most. */
   readonly #waiting = new Map<string, number>();
+  /** The devices let in whose Roam sign-in is being made, each until that is done or failed. */
+  readonly #signingIn = new Map<string, Promise<void>>();
   readonly #log: (words: string) => void;
   #stored: Stored;
   #dirty = false;
@@ -299,7 +301,23 @@ export class Devices {
   async waited(approvalId: string, pendingToken: string, signIn: SignInFor): Promise<ApprovalStatus> {
     const outcome = this.pairing.status(approvalId, pendingToken);
     if (outcome.kind !== "pending" && outcome.kind !== "unknown") this.#waiting.delete(approvalId);
-    return this.#signedIn(outcome, signIn);
+    const signedIn = this.#signedIn(outcome, signIn);
+    if (outcome.kind === "enrolled") {
+      const { deviceId } = outcome.result;
+      const done = () => void this.#signingIn.delete(deviceId);
+      this.#signingIn.set(deviceId, signedIn.then(done, done));
+    }
+    return signedIn;
+  }
+
+  /**
+   * A device that waits takes its request back. Returns the phone it became meanwhile, by an answer it gave up: the caller
+   * unpairs it, and its Roam sign-in with it, which is why one still being made is waited for.
+   */
+  async withdraw(approvalId: string, pendingToken: string): Promise<string | undefined> {
+    const device = this.pairing.withdraw(approvalId, pendingToken);
+    if (device !== undefined) await this.#signingIn.get(device);
+    return device;
   }
 
   /** Gives a device just enrolled its Roam sign-in. One whose sign-in can't be made is not paired. */

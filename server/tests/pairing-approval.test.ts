@@ -486,6 +486,135 @@ describe("approving a waiting device", () => {
   });
 });
 
+describe("a waiting device that takes its request back", () => {
+  const cancel = (approvalId: string, pendingToken: string, ip?: string) =>
+    call("POST", "/pair/approval-cancel", {
+      body: { approvalId, pendingToken },
+      ...(ip ? { ip } : {}),
+    });
+  const approveIt = (
+    existing: ReturnType<typeof enrollExisting>,
+    approval: { id: string; keyThumbprint: string },
+  ) =>
+    call("POST", `/auth/pairing-approvals/${approval.id}/approve`, {
+      principal: existing.principal,
+      body: { signature: approvalSignature(existing.key, approval) },
+    });
+  const active = () =>
+    storage
+      .listDevices()
+      .filter((device) => device.revokedAt === undefined)
+      .map((device) => device.id);
+
+  it("ends the question on every device, and a yes after it pairs nothing", async () => {
+    const existing = enrollExisting();
+    const { approvalId, pendingToken, approval } = await requestApproval();
+    expect(await cancel(approvalId, pendingToken)).toEqual({ status: 200, body: { ok: true } });
+
+    expect(events.at(-1)).toEqual({ approvalId, outcome: "expired" });
+    expect((await call("GET", "/auth/pairing-approvals")).body.approvals).toEqual([]);
+    expect((await approveIt(existing, approval)).status).toBe(404);
+    expect(await poll(approvalId, pendingToken)).toEqual({
+      status: 410,
+      body: { error: "pairing_expired" },
+    });
+    expect(active()).toEqual([existing.deviceId]);
+  });
+
+  it("drops a yes given just before it", async () => {
+    const existing = enrollExisting();
+    const { approvalId, pendingToken, approval } = await requestApproval();
+    expect((await approveIt(existing, approval)).status).toBe(200);
+    await cancel(approvalId, pendingToken);
+    expect((await poll(approvalId, pendingToken)).status).toBe(410);
+    expect(active()).toEqual([existing.deviceId]);
+  });
+
+  it("puts out the device a poll just before it enrolled", async () => {
+    const onDeviceRevoked = vi.fn();
+    dispatch = createIdentityRoutes(
+      { storage, pairing, onDeviceRevoked } as unknown as RouteContext,
+      createRouteHelpers(),
+    );
+    const existing = enrollExisting();
+    const { approvalId, pendingToken, approval } = await requestApproval();
+    await approveIt(existing, approval);
+    const enrolled = await poll(approvalId, pendingToken);
+    expect(enrolled.status).toBe(200);
+
+    expect(await cancel(approvalId, "pw_wrong")).toEqual({ status: 200, body: { ok: true } });
+    expect(active()).toContain(enrolled.body.deviceId);
+
+    expect(await cancel(approvalId, pendingToken)).toEqual({ status: 200, body: { ok: true } });
+    expect(active()).toEqual([existing.deviceId]);
+    expect(storage.validateAccessToken(enrolled.body.accessToken as string).ok).toBe(false);
+    // Its open sockets close too.
+    expect(onDeviceRevoked).toHaveBeenCalledExactlyOnceWith(enrolled.body.deviceId);
+    await cancel(approvalId, pendingToken);
+    expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  });
+
+  it("no longer puts out a device that was enrolled a minute ago", async () => {
+    const existing = enrollExisting();
+    const { approvalId, pendingToken, approval } = await requestApproval();
+    await approveIt(existing, approval);
+    const { deviceId } = (await poll(approvalId, pendingToken)).body;
+    clock += 60_000;
+    await cancel(approvalId, pendingToken);
+    expect(active()).toEqual([existing.deviceId, deviceId]);
+  });
+
+  it("answers a stranger the same whatever is asked, and changes nothing", async () => {
+    const existing = enrollExisting();
+    const open = await requestApproval();
+    const denied = await requestApproval();
+    await call("POST", `/auth/pairing-approvals/${denied.approvalId}/deny`, {
+      principal: existing.principal,
+    });
+    const before = [...events];
+    for (const [approvalId, pendingToken] of [
+      ["pa_unknown", "pw_unknown"],
+      [open.approvalId, "pw_wrong"],
+      [open.approvalId, denied.pendingToken],
+      [denied.approvalId, denied.pendingToken],
+      ["", ""],
+    ] as const) {
+      expect(await cancel(approvalId, pendingToken)).toEqual({ status: 200, body: { ok: true } });
+    }
+    expect(events).toEqual(before);
+    expect((await poll(open.approvalId, open.pendingToken)).status).toBe(202);
+    expect((await poll(denied.approvalId, denied.pendingToken)).status).toBe(403);
+    expect(
+      await call("POST", "/pair/approval-cancel", { body: { approvalId: open.approvalId } }),
+    ).toEqual({ status: 400, body: { error: "approvalId and pendingToken required" } });
+  });
+
+  it("allows ten a minute from one source, right or wrong, and leaves pairing alone", async () => {
+    enrollExisting();
+    const { approvalId, pendingToken } = await requestApproval();
+    const guesser = "198.51.100.9";
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect((await cancel(approvalId, `pw_wrong${attempt}`, guesser)).status).toBe(200);
+    }
+    // The right token fares no better, so the limit tells nothing about it.
+    expect((await cancel(approvalId, pendingToken, guesser)).status).toBe(429);
+    expect((await poll(approvalId, pendingToken, guesser)).status).toBe(202);
+    expect((await cancel(approvalId, pendingToken)).status).toBe(200);
+    expect((await poll(approvalId, pendingToken)).status).toBe(410);
+  });
+
+  it("does not let asking and withdrawing in a loop ask the paired devices more often", async () => {
+    enrollExisting();
+    for (let index = 0; index < 8; index += 1) {
+      const { approvalId, pendingToken } = await requestApproval();
+      await cancel(approvalId, pendingToken, `198.51.100.${index}`);
+    }
+    expect((await pairWithInvite(600_000)).status).toBe(429);
+    clock += PAIRING_APPROVAL_TTL_MS;
+    expect((await pairWithInvite(600_000)).status).toBe(202);
+  });
+});
+
 describe("new-device alerts", () => {
   const PRIMARY = "https://primary.example.test";
   const vectors = JSON.parse(

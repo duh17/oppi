@@ -1354,13 +1354,26 @@ struct AppOpenerTests {
         harness.addSession("child", workspaceId: "w1", to: "server-a")
         let attempt = harness.opener.invitePairingGate.beginIncoming()
         harness.opener.invitePairingGate.markStarted(attempt)
-        let pairing = Task { @MainActor in _ = try? await Task.sleep(for: .seconds(60)) }
+        let withdrawals = Withdrawals()
+        let server = try #require(URL(string: "https://studio.example.com"))
+        let pairing = Task { @MainActor in
+            _ = try? await PairingEnrollment.complete(
+                at: server,
+                start: .approvalRequired(PairingApprovalRequired(
+                    status: "approval_required", approvalId: "pa_1", pendingToken: "pw_1", expiresAt: 4_102_444_800_000
+                )),
+                poll: { _, _ in .pending(expiresAt: 4_102_444_800_000) },
+                withdraw: withdrawals.record
+            )
+        }
         harness.opener.invitePairingTask = pairing
         harness.opener.invitePairingWait = PairingWait(host: "studio.example.com", expiresAt: 4_102_444_800_000, approvalCode: "482913")
 
         harness.opener.follow(.invite(try #require(URL(string: "oppi://connect?v=3&invite=bogus"))))
         await harness.settle()
+        await pairing.value
 
+        #expect(withdrawals.all == ["pa_1 pw_1"], "the other devices go on asking for the old request")
         #expect(harness.opener.invitePairingWait == nil)
         #expect(pairing.isCancelled, "only a cancelled attempt revokes a credential that still arrives")
         #expect(!harness.opener.invitePairingGate.inFlight)

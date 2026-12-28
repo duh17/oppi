@@ -112,6 +112,8 @@ export declare class DevicePairing {
   pairWithInvite(token: string, device: { publicKey: DevicePublicKey; name: string }, source: string | undefined): Admitted;
   /** The waiting device's own question. The first one after a yes enrolls it. */
   status(approvalId: string, pendingToken: string): ApprovalStatus;
+  /** The waiting device takes its request back. Returns the device its last question enrolled just before, to be revoked. */
+  withdraw(approvalId: string, pendingToken: string): string | undefined;
   list(): PairingApproval[];
   /** `signature`: over `pairingApprovalMessage`, by the key device `deviceId` paired with. */
   approve(approvalId: string, deviceId: string, signature: unknown): "approved" | "not_found" | "bad_signature" | "inactive_device";

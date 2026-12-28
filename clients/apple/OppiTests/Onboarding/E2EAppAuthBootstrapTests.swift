@@ -175,6 +175,8 @@ private actor E2EAppAuthRecordingAPI: InviteBootstrapAPI {
         throw APIError.invalidResponse
     }
 
+    func withdrawPairingApproval(approvalId: String, pendingToken: String) async throws {}
+
     func health() async throws -> Bool {
         await log.append("health")
         return true

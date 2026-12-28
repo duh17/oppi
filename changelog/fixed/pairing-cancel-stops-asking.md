@@ -1,0 +1,1 @@
+- **Client, Server:** When you cancel pairing on a new device, or open another link there, your paired devices and Pi Roam's Inbox stop asking about it at once. The question also leaves Pi Roam's Inbox as soon as you answer it on a phone.

@@ -48,6 +48,9 @@ const CHALLENGE_MAX_PER_WINDOW = 8;
  */
 const PAIR_CODE_WINDOW_MS = 60_000;
 const PAIR_CODE_MAX_PER_WINDOW = 10;
+/** `POST /pair/approval-cancel` per source, right or wrong. */
+const PAIR_CANCEL_WINDOW_MS = 60_000;
+const PAIR_CANCEL_MAX_PER_WINDOW = 10;
 /** Concurrent `tailscale` proofs; taken before spawn so 503/hangs cannot flood. */
 const TAILSCALE_PROOF_MAX_CONCURRENT = 2;
 
@@ -58,6 +61,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
   const pairingBlockedUntilBySource = new Map<string, number>();
   const challengeLimiter = new SourceRateLimiter(CHALLENGE_WINDOW_MS, CHALLENGE_MAX_PER_WINDOW);
   const pairCodeLimiter = new SourceRateLimiter(PAIR_CODE_WINDOW_MS, PAIR_CODE_MAX_PER_WINDOW);
+  const pairCancelLimiter = new SourceRateLimiter(
+    PAIR_CANCEL_WINDOW_MS,
+    PAIR_CANCEL_MAX_PER_WINDOW,
+  );
   let tailscaleProofInFlight = 0;
   function currentTrustConfig(): ReturnType<typeof trustConfigFromServerConfig> {
     const config = typeof ctx.storage.getConfig === "function" ? ctx.storage.getConfig() : {};
@@ -294,6 +301,34 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         helpers.error(res, 404, "unknown_approval");
         return;
     }
+  }
+
+  /**
+   * The waiting device takes its request back. One answer, whether the request was withdrawn,
+   * settled, unknown, or not this caller's. Its own limiter: neither answer nor lockout of `/pair`
+   * tells a right token from a wrong one.
+   */
+  async function handlePairApprovalCancel(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (pairCancelLimiter.tooMany(`ip:${pairingSourceKey(req)}`)) {
+      helpers.error(res, 429, "Too many requests. Try again later.");
+      return;
+    }
+    const parsed = await parseBootstrapBody<{ approvalId?: unknown; pendingToken?: unknown }>(req);
+    if (!parsed.ok) {
+      helpers.error(res, parsed.status, parsed.error);
+      return;
+    }
+    const { approvalId, pendingToken } = parsed.body;
+    if (typeof approvalId !== "string" || typeof pendingToken !== "string") {
+      helpers.error(res, 400, "approvalId and pendingToken required");
+      return;
+    }
+    const abandoned = ctx.pairing.withdraw(approvalId, pendingToken);
+    if (abandoned !== undefined) revokeDevice(abandoned);
+    helpers.json(res, { ok: true });
   }
 
   /** Approve or deny a waiting device. Device credentials only: the owner socket never approves. */
@@ -945,6 +980,16 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
   }
 
   function handleRevokeDevice(_req: IncomingMessage, res: ServerResponse, deviceId: string): void {
+    const revoked = revokeDevice(deviceId);
+    if (!revoked) {
+      helpers.error(res, 404, "Unknown or already-revoked device");
+      return;
+    }
+    helpers.json(res, { ok: true, ...revoked });
+  }
+
+  /** Signs the device out and closes what it has open; null when it is unknown or already out. */
+  function revokeDevice(deviceId: string): { pairingCodeRevoked?: true } | null {
     const pushRegistration = ctx.push
       ? ctx.storage.getPushRegistrations().find((entry) => entry.deviceId === deviceId)
       : undefined;
@@ -955,18 +1000,15 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       : Promise.resolve();
     // Removes the device's push registration, and the code that paired it, in the same write.
     const revoked = ctx.storage.revokeDevice(deviceId);
-    if (!revoked) {
-      helpers.error(res, 404, "Unknown or already-revoked device");
-      return;
-    }
+    if (!revoked) return null;
     // The relay refuses the end once the permission is gone: release it after the end.
     if (pushRegistration) {
       void cardEnded.then(() => ctx.push?.sender.releasePermission(pushRegistration));
     }
-    const codeRevoked = revoked.pairingCodeRevoked ? { pairingCodeRevoked: true } : {};
+    const codeRevoked = revoked.pairingCodeRevoked ? { pairingCodeRevoked: true as const } : {};
     log.warn("auth.device_revoked", { device: deviceId, ...codeRevoked });
     ctx.onDeviceRevoked?.(deviceId);
-    helpers.json(res, { ok: true, ...codeRevoked });
+    return codeRevoked;
   }
 
   function handleAuthRotate(
@@ -1014,6 +1056,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     }
     if (path === "/pair/approval-status" && method === "POST") {
       await handlePairApprovalStatus(req, res);
+      return true;
+    }
+    if (path === "/pair/approval-cancel" && method === "POST") {
+      await handlePairApprovalCancel(req, res);
       return true;
     }
     if (path === "/auth/pairing-approvals" && method === "GET") {

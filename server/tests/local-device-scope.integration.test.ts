@@ -353,14 +353,13 @@ describe("devices enrolled as local stay on the owner Unix socket", () => {
     expect((await localReq("/pair/code", { method: "POST", body: { code: "ABCD" } })).status).toBe(
       403,
     );
-    expect(
-      (
-        await localReq("/pair/approval-status", {
-          method: "POST",
-          body: { approvalId: "pa_1", pendingToken: "pw_1" },
-        })
-      ).status,
-    ).toBe(403);
+    for (const path of ["/pair/approval-status", "/pair/approval-cancel"]) {
+      const response = await localReq(path, {
+        method: "POST",
+        body: { approvalId: "pa_1", pendingToken: "pw_1" },
+      });
+      expect(response.status).toBe(403);
+    }
     expect((await localReq("/pair/tailscale", { method: "POST", body: {} })).status).toBe(404);
   });
 

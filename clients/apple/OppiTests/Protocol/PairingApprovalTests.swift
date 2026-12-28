@@ -84,6 +84,7 @@ struct PairingApprovalSigningTests {
 @MainActor
 struct PairingEnrollmentTests {
     private let server: URL
+    private let withdrawals = Withdrawals()
 
     init() throws {
         server = try #require(URL(string: "https://studio.example.com:8443"))
@@ -119,6 +120,7 @@ struct PairingEnrollmentTests {
                 }
                 return .enrolled(self.enrolled)
             },
+            withdraw: withdrawals.record,
             onWaiting: { waiting.append($0) },
             pollInterval: .zero,
             sleep: { _ in }
@@ -126,6 +128,7 @@ struct PairingEnrollmentTests {
         #expect(response.deviceId == "dev_new")
         #expect(response.accessToken == "at_paired")
         #expect(polls == 2)
+        #expect(withdrawals.all.isEmpty)
         // The poll answers without the code: it stays the one this request began with.
         #expect(waiting == [
             PairingWait(host: "studio.example.com", expiresAt: 100, approvalCode: "482913", approvalId: "pa_1"),
@@ -150,11 +153,13 @@ struct PairingEnrollmentTests {
                     )
                 ),
                 poll: { _, _ in .enrolled(self.enrolled) },
+                withdraw: withdrawals.record,
                 onWaiting: { _ in Issue.record("the code was shown") },
                 pollInterval: .zero,
                 sleep: { _ in }
             )
         }
+        #expect(await waitForMainActorCondition { withdrawals.all == ["pa_1 pw_1"] })
     }
 
     @Test func deniedFailsClosed() async {
@@ -172,6 +177,7 @@ struct PairingEnrollmentTests {
                 poll: { _, _ in
                     throw APIError.server(status: 403, message: "pairing_denied")
                 },
+                withdraw: { _, _ in Issue.record("nothing is left to take back") },
                 pollInterval: .zero,
                 sleep: { _ in }
             )
@@ -193,6 +199,7 @@ struct PairingEnrollmentTests {
                 poll: { _, _ in
                     throw APIError.server(status: 410, message: "pairing_expired")
                 },
+                withdraw: { _, _ in Issue.record("nothing is left to take back") },
                 pollInterval: .zero,
                 sleep: { _ in }
             )
@@ -214,10 +221,12 @@ struct PairingEnrollmentTests {
                 poll: { _, _ in
                     throw APIError.server(status: 404, message: "unknown_approval")
                 },
+                withdraw: withdrawals.record,
                 pollInterval: .zero,
                 sleep: { _ in }
             )
         }
+        #expect(await waitForMainActorCondition { withdrawals.all == ["pa_1 pw_1"] })
     }
 
     @Test func networkFailureFailsClosed() async {
@@ -235,10 +244,12 @@ struct PairingEnrollmentTests {
                 poll: { _, _ in
                     throw URLError(.networkConnectionLost)
                 },
+                withdraw: withdrawals.record,
                 pollInterval: .zero,
                 sleep: { _ in }
             )
         }
+        #expect(await waitForMainActorCondition { withdrawals.all == ["pa_1 pw_1"] })
     }
 
     @Test func cancelFailsClosed() async {
@@ -257,10 +268,12 @@ struct PairingEnrollmentTests {
                     Issue.record("poll should not run after cancel")
                     return .pending(expiresAt: 100)
                 },
+                withdraw: withdrawals.record,
                 pollInterval: .milliseconds(10),
                 sleep: { _ in throw CancellationError() }
             )
         }
+        #expect(await waitForMainActorCondition { withdrawals.all == ["pa_1 pw_1"] })
     }
 }
 
@@ -401,6 +414,20 @@ struct PairingApprovalAPIClientTests {
             return try self.mockResponse(status: 200, json: #"{"ok":true}"#)
         }
         try await client.approvePairingApproval(id: "pa_1", signature: signature)
+    }
+
+    @Test func withdrawPostsTheWaitingDevicesOwnToken() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+        TestURLProtocol.handler = { request in
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/pair/approval-cancel")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let body = try JSONSerialization.jsonObject(with: request.sentBody) as? [String: String]
+            #expect(body == ["approvalId": "pa_1", "pendingToken": "pw_1"])
+            return try self.mockResponse(status: 200, json: #"{"ok":true}"#)
+        }
+        try await client.withdrawPairingApproval(approvalId: "pa_1", pendingToken: "pw_1")
     }
 
     @Test func listPairingApprovalsDecodesRows() async throws {

@@ -13,7 +13,8 @@
  * enrollment pushes a `device_enrolled` alert to the other devices and logs
  * `auth.device_enrolled`.
  *
- * Pending approvals live in memory: a restart forgets them and the waiting device gets 404.
+ * Pending approvals live in memory: a restart forgets them and the waiting device gets 404. The
+ * waiting device can take its own back (`withdraw`), with the token only it was given.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -114,7 +115,7 @@ export interface DevicePairingDeps {
   now?: () => number;
 }
 
-type ApprovalState = "pending" | "approved" | "denied" | "expired";
+type ApprovalState = "pending" | "approved" | "enrolled" | "denied" | "expired" | "withdrawn";
 
 interface ApprovalEntry {
   approval: PendingPairingApproval;
@@ -123,6 +124,8 @@ interface ApprovalEntry {
   pendingTokenHash: Buffer;
   state: ApprovalState;
   approvedByDeviceId?: string;
+  /** Enrolled: the device the approval made, for a withdrawal that crossed the answer. */
+  enrolledDeviceId?: string;
   /** Approved: deadline to collect the credential. */
   claimBy?: number;
   /** Removed after this time. */
@@ -246,9 +249,16 @@ export class DevicePairing {
     }
   }
 
+  /**
+   * A withdrawn approval keeps its slot until it would have expired: asking and withdrawing in a
+   * loop must not alert the paired devices more often than waiting does.
+   */
   private hasQueueRoom(): boolean {
-    const pending = [...this.approvals.values()].filter((e) => e.state === "pending").length;
-    return pending + this.reservedSlots < MAX_PENDING_PAIRING_APPROVALS;
+    const now = this.now();
+    const held = [...this.approvals.values()].filter(
+      (e) => e.state === "pending" || (e.state === "withdrawn" && now < e.approval.expiresAt),
+    ).length;
+    return held + this.reservedSlots < MAX_PENDING_PAIRING_APPROVALS;
   }
 
   private busy(method: PairingMethod): { kind: "busy" } {
@@ -332,10 +342,8 @@ export class DevicePairing {
   status(approvalId: string, pendingToken: string): ApprovalStatus {
     const now = this.now();
     this.sweep(now);
-    const entry = this.approvals.get(approvalId);
+    const entry = this.entryOfWaiting(approvalId, pendingToken);
     if (!entry) return { kind: "unknown" };
-    const candidateHash = hashPendingToken(pendingToken);
-    if (!timingSafeEqual(candidateHash, entry.pendingTokenHash)) return { kind: "unknown" };
 
     switch (entry.state) {
       case "pending":
@@ -343,7 +351,10 @@ export class DevicePairing {
       case "denied":
         return { kind: "denied" };
       case "expired":
+      case "withdrawn":
         return { kind: "expired" };
+      case "enrolled":
+        return { kind: "unknown" };
       case "approved": {
         // The approval is only as good as its approver: revoked since approving, it lapses.
         const approver = entry.approvedByDeviceId;
@@ -352,11 +363,40 @@ export class DevicePairing {
           this.deps.log?.warn("auth.pairing_approval_approver_revoked", { approval: approvalId });
           return { kind: "expired" };
         }
-        this.approvals.delete(approvalId);
+        // First, so that an enrollment that fails is not tried again.
+        entry.state = "enrolled";
+        entry.retainUntil = now + SETTLED_RETENTION_MS;
         const result = this.enroll(entry.candidate, entry.grant, entry.approvedByDeviceId);
+        entry.enrolledDeviceId = result.deviceId;
         return { kind: "enrolled", result };
       }
     }
+  }
+
+  /**
+   * The waiting device takes its request back: nobody is asked any more, and a yes that comes at
+   * the same moment pairs nothing. Returns the device that a poll just before this enrolled, whose
+   * answer the waiting device gave up: the caller revokes it at once. A wrong id or token, and a
+   * request settled already, change nothing, and the caller must not say which it was.
+   */
+  withdraw(approvalId: string, pendingToken: string): string | undefined {
+    this.sweep(this.now());
+    const entry = this.entryOfWaiting(approvalId, pendingToken);
+    if (entry?.state === "enrolled") return entry.enrolledDeviceId;
+    if (entry?.state !== "pending" && entry?.state !== "approved") return undefined;
+    entry.state = "withdrawn";
+    clearTimeout(entry.expiryTimer);
+    this.deps.log?.info("auth.pairing_approval_withdrawn", { approval: approvalId });
+    // Apps know no other word for a request that ended without an answer.
+    this.deps.events?.emitPairingApprovalSettled(approvalId, "expired");
+    return undefined;
+  }
+
+  /** The approval `approvalId`, for the waiting device alone: `pendingToken` is its secret. */
+  private entryOfWaiting(approvalId: string, pendingToken: string): ApprovalEntry | undefined {
+    const candidateHash = hashPendingToken(pendingToken);
+    const entry = this.approvals.get(approvalId);
+    return entry && timingSafeEqual(candidateHash, entry.pendingTokenHash) ? entry : undefined;
   }
 
   /** Pending, unexpired approvals. */

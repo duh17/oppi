@@ -72,11 +72,18 @@ enum PairingEnrollment {
     /// poll answered: the server already enrolled this device, so the caller
     /// must see the credential to revoke it before reporting the cancel.
     /// `server` is the address `start` and `poll` talk to.
+    ///
+    /// A wait that ends here before the server settled it (Cancel, a newer or
+    /// broken link, lost contact) is taken back with `withdraw`, so the devices
+    /// that can approve stop asking and a yes that crosses it pairs nothing.
+    /// Best effort: a server from before the route refuses, and the request
+    /// then runs out by itself.
     @MainActor
     static func complete(
         at server: URL,
         start: PairDeviceStart,
         poll: (String, String) async throws -> PairingApprovalPoll,
+        withdraw: @escaping @Sendable (String, String) async throws -> Void,
         onWaiting: ((PairingWait) -> Void)? = nil,
         pollInterval: Duration = pollInterval,
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -85,40 +92,61 @@ enum PairingEnrollment {
         case .enrolled(let response):
             return response
         case .approvalRequired(let required):
-            guard required.status == "approval_required",
-                  !required.approvalId.isEmpty,
-                  !required.pendingToken.isEmpty,
-                  required.approvalCode.map(isApprovalCode) ?? true else {
-                throw Failure.invalidResponse
+            do {
+                return try await waitForApproval(
+                    required, at: server, poll: poll, onWaiting: onWaiting, pollInterval: pollInterval, sleep: sleep
+                )
+            } catch {
+                let failure = Task.isCancelled ? .cancelled : Failure.classify(error)
+                switch failure {
+                case .denied, .expired:
+                    break // Settled: there is nothing to take back.
+                case .cancelled, .disconnected, .invalidResponse, .server, .unknownApproval:
+                    // Unknown too: that is what a server says once an answer that got lost has let
+                    // this device in, and the withdrawal ends such a device.
+                    // Its own task: this one may be cancelled, and a cancelled request is never sent.
+                    let sent = Task { _ = try? await withdraw(required.approvalId, required.pendingToken) }
+                    // The screen left already, and the caller's route (a WireGuard tunnel) lasts only until
+                    // this returns. Any other failure is waiting to be shown.
+                    if Task.isCancelled { await sent.value }
+                }
+                throw failure
             }
-            let host = server.host() ?? server.absoluteString
-            var wait = PairingWait(
-                host: host, expiresAt: required.expiresAt, approvalCode: required.approvalCode, approvalId: required.approvalId
-            )
-            onWaiting?(wait)
-            while true {
-                try Task.checkCancellation()
-                do {
-                    try await sleep(pollInterval)
-                } catch is CancellationError {
-                    throw Failure.cancelled
-                }
-                try Task.checkCancellation()
-                let result: PairingApprovalPoll
-                do {
-                    result = try await poll(required.approvalId, required.pendingToken)
-                } catch is CancellationError {
-                    throw Failure.cancelled
-                } catch {
-                    throw Failure.classify(error)
-                }
-                switch result {
-                case .enrolled(let response):
-                    return response
-                case .pending(let expiresAt):
-                    wait.expiresAt = expiresAt
-                    onWaiting?(wait)
-                }
+        }
+    }
+
+    @MainActor
+    private static func waitForApproval(
+        _ required: PairingApprovalRequired,
+        at server: URL,
+        poll: (String, String) async throws -> PairingApprovalPoll,
+        onWaiting: ((PairingWait) -> Void)?,
+        pollInterval: Duration,
+        sleep: (Duration) async throws -> Void
+    ) async throws -> PairDeviceResponse {
+        guard required.status == "approval_required",
+              !required.approvalId.isEmpty,
+              !required.pendingToken.isEmpty,
+              required.approvalCode.map(isApprovalCode) ?? true else {
+            throw Failure.invalidResponse
+        }
+        try Task.checkCancellation()
+        var wait = PairingWait(
+            host: server.host() ?? server.absoluteString,
+            expiresAt: required.expiresAt,
+            approvalCode: required.approvalCode,
+            approvalId: required.approvalId
+        )
+        onWaiting?(wait)
+        while true {
+            try await sleep(pollInterval)
+            try Task.checkCancellation()
+            switch try await poll(required.approvalId, required.pendingToken) {
+            case .enrolled(let response):
+                return response
+            case .pending(let expiresAt):
+                wait.expiresAt = expiresAt
+                onWaiting?(wait)
             }
         }
     }

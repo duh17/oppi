@@ -86,6 +86,7 @@ function scripted(deviceName: string, address = `100.64.0.${(addresses += 1)}`) 
     get waiting() {
       return waiting;
     },
+    cancel: (pendingToken: unknown = waiting.pendingToken, approvalId: unknown = waiting.approvalId) => call("POST", "/pair/approval-cancel", { approvalId, pendingToken }),
     approvals: async (): Promise<JsonRecord[]> => (await call("GET", "/auth/pairing-approvals")).json.approvals,
     yes: ({ id, keyThumbprint }: JsonRecord, key = privateKey) =>
       call("POST", `/auth/pairing-approvals/${id}/approve`, { signature: sign("sha256", Buffer.from(`oppi:pair-approve:v1.${id}.${keyThumbprint}`), { key, dsaEncoding: "ieee-p1363" }).toString("base64url") }),
@@ -112,6 +113,12 @@ const told = async (device: ReturnType<typeof scripted>, status: number) => {
 const requests = (by = ann): Promise<readonly RequestView[]> =>
   pi.as(by, async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 100 }, ctx)).rows.filter(({ type }) => type === PairDevice.name));
 const asked = (device: string) => until(`the desktop's question about ${device}`, async () => (await requests()).find(({ input }) => (input as JsonRecord).device === device));
+/** What Roam's History says became of the desktop's question about `device`, once it is there. */
+const ended = async (device: string) => {
+  const { outcome } = await until(`the end of the question about ${device}`, () =>
+    pi.as(ann, async (ctx) => (await (await ctx.get(RequestInbox, {})).page({ closed: true, limit: 100 }, ctx)).rows.find(({ type, input }) => type === PairDevice.name && (input as JsonRecord).device === device)));
+  return [outcome?.kind, (outcome as { why?: string } | null)?.why];
+};
 const respond = (request: RequestView["request"], work: "answer" | "decline", by = ann) =>
   pi.as(by, async (ctx) => {
     const held = withTicks(await ctx.get(Request, { request }), "respond");
@@ -193,6 +200,91 @@ it("lets the owner say it at the desktop, by a request of theirs alone", async (
   assert.equal(await refused.pair(await invite()), 202);
   await respond((await asked("Refused")).request, "decline");
   assert.ok(await told(refused, 403));
+});
+
+it("takes the question from the desktop as soon as a paired phone answers it", async () => {
+  const allowed = scripted("Allowed there");
+  assert.equal(await allowed.pair(await invite()), 202);
+  await asked("Allowed there");
+  assert.equal((await phone.yes((await phone.approvals())[0]!)).status, 200);
+  assert.deepEqual(await ended("Allowed there"), ["resolved", undefined]);
+  assert.equal(await allowed.poll(), 200);
+
+  const denied = scripted("Denied there");
+  assert.equal(await denied.pair(await invite()), 202);
+  await asked("Denied there");
+  await phone.no((await phone.approvals())[0]!);
+  assert.deepEqual(await ended("Denied there"), ["declined", "Declined on a paired device."]);
+  assert.equal(await denied.poll(), 403);
+});
+
+it("asks nobody any more about a device that takes its request back", async () => {
+  const events = await phone.open("/app/events/stream");
+  const gone = scripted("Gave up");
+  assert.equal(await gone.pair(await invite()), 202);
+  await asked("Gave up");
+  const [approval] = await phone.approvals();
+  assert.deepEqual(await gone.cancel(), { status: 200, json: { ok: true } });
+  await until("the sheet's end", () => events.frames.some(({ type, approvalId, outcome }) => type === "pairing_approval_settled" && approvalId === approval!.id && outcome === "expired"));
+  assert.deepEqual(await ended("Gave up"), ["declined", "The device stopped asking."]);
+  assert.deepEqual([await phone.approvals(), (await phone.yes(approval!)).status, await gone.poll()], [[], 404, 410]);
+
+  // Before the question stands at the desktop.
+  const quick = scripted("Gave up at once");
+  assert.equal(await quick.pair(await invite()), 202);
+  await quick.cancel();
+  assert.deepEqual(await ended("Gave up at once"), ["declined", "The device stopped asking."]);
+  events.close();
+});
+
+it("keeps no device of a request taken back as its yes arrives", async () => {
+  const signInsOf = (device: string) => pi.server.host.root(async (ctx) => (await (await ctx.get(SignIns, {})).rows.ofIdentity.page({ provider: "oppi.mobile", subject: device }, 1, ctx)).items.length, context);
+  const paired = async () => (await pi.server.host.registry(PairedPhones, context)).value!.map(({ called }) => called);
+  const before = await paired();
+
+  const early = scripted("Yes, uncollected");
+  assert.equal(await early.pair(await invite()), 202);
+  assert.equal((await phone.yes((await phone.approvals())[0]!)).status, 200);
+  await early.cancel();
+  assert.equal(await early.poll(), 410);
+
+  // Its answer was on the way, or had come: either way no phone stays, nor its sign-in in Roam.
+  for (const arrived of [true, false]) {
+    const late = scripted(`Yes, ${arrived ? "collected" : "on the way"}`);
+    assert.equal(await late.pair(await invite()), 202);
+    assert.equal((await phone.yes((await phone.approvals())[0]!)).status, 200);
+    const { approvalId, pendingToken } = late.waiting;
+    const answer = late.call("POST", "/pair/approval-status", { approvalId, pendingToken });
+    if (arrived) await answer;
+    await late.cancel("pw_wrong");
+    assert.deepEqual(await late.cancel(), { status: 200, json: { ok: true } });
+    const { status, json } = await answer;
+    if (status === 200) {
+      assert.equal(await signInsOf(json.deviceId), 0);
+      const { status: refused } = await fetch(`http://127.0.0.1:${pi.server.port}${BASE}/me`, { headers: { authorization: `Bearer ${json.accessToken}` } });
+      assert.equal(refused, 401);
+    } else assert.equal(status, 410);
+  }
+  assert.deepEqual(await paired(), before);
+});
+
+it("tells a stranger nothing by taking requests back, and allows ten a minute", async () => {
+  const [device, stranger] = [scripted("Still waiting"), scripted("Stranger")];
+  assert.equal(await device.pair(await invite()), 202);
+  const { approvalId, pendingToken } = device.waiting;
+  const settled = scripted("Settled");
+  assert.equal(await settled.pair(await invite()), 202);
+  await phone.no((await phone.approvals()).find(({ id }) => id === settled.waiting.approvalId)!);
+  const same = { status: 200, json: { ok: true } };
+  for (const [token, id] of [["pw_none", "pa_none"], ["pw_none", approvalId], [settled.waiting.pendingToken, approvalId], [settled.waiting.pendingToken, settled.waiting.approvalId], ["", ""]])
+    assert.deepEqual(await stranger.cancel(token, id), same);
+  assert.equal((await stranger.call("POST", "/pair/approval-cancel", { approvalId })).status, 400);
+  for (let tries = 6; tries < 10; tries += 1) assert.deepEqual(await stranger.cancel("pw_none", approvalId), same);
+  // The right token fares no better.
+  assert.equal((await stranger.cancel(pendingToken, approvalId)).status, 429);
+  assert.deepEqual([await device.poll(), await settled.poll()], [202, 403]);
+  await device.cancel();
+  assert.equal(await device.poll(), 410);
 });
 
 it("puts no dot on Global for a device that waits: the app's sheet asks about it", async () => {

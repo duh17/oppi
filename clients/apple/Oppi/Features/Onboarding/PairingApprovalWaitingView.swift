@@ -156,8 +156,9 @@ final class PairingApprovalWaitingView: UIView {
 /// for this very request, and for no other, opens over this page.
 @MainActor
 final class PairingWaitCoverViewController: UIViewController {
-    private let wait: PairingWait
+    private var wait: PairingWait
     private let onCancel: () -> Void
+    private let waiting = PairingApprovalWaitingView()
     var approvals: PairingApprovalPresentation?
 
     init(wait: PairingWait, onCancel: @escaping () -> Void) {
@@ -168,6 +169,15 @@ final class PairingWaitCoverViewController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// Shows a newer state of the same request, so that a sheet over this page stays. False when
+    /// `next` is another request, which needs a page of its own.
+    func apply(_ next: PairingWait) -> Bool {
+        guard let approvalId = next.approvalId, approvalId == wait.approvalId, next.serverId == wait.serverId else { return false }
+        wait = next
+        waiting.show(next)
+        return true
+    }
 
     /// The App Lock cover is above this window: VoiceOver reads only the cover
     /// while the app is locked, from the first moment of a wait that starts then.
@@ -188,7 +198,6 @@ final class PairingWaitCoverViewController: UIViewController {
         super.viewDidLoad()
         let palette = ThemeRuntimeState.currentPalette()
         view.backgroundColor = palette.ui.bg
-        let waiting = PairingApprovalWaitingView()
         waiting.translatesAutoresizingMaskIntoConstraints = false
         waiting.apply(colors: ComposerThemeColors(palette: palette))
         waiting.onCancel = onCancel

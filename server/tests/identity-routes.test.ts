@@ -204,6 +204,7 @@ describe("identity module", () => {
     ["/pair", "[]"],
     ["/pair", "3"],
     ["/pair/approval-status", "null"],
+    ["/pair/approval-cancel", "null"],
     ["/auth/challenge", "null"],
     ["/auth/challenge", '"x"'],
     ["/auth/refresh", "null"],

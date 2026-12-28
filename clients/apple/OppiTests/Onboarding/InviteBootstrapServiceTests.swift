@@ -354,9 +354,9 @@ struct InviteBootstrapServiceTests {
         await #expect(throws: InviteBootstrapError(message: "Pairing cancelled.", recovery: .newCode, codeProblem: .cancelled)) {
             _ = try await task.value
         }
-        // No authenticated bootstrap: the caller gets no credential to save.
-        let calls = try await waitForCalls(log, count: 4)
-        #expect(calls == [
+        // No authenticated bootstrap: the caller gets no credential to save. The device is
+        // revoked by now: the caller ends the pairing's tunnel next.
+        #expect(await log.snapshot() == [
             "health",
             "pair:one-time-token",
             "poll:pa_test",
@@ -364,7 +364,10 @@ struct InviteBootstrapServiceTests {
         ])
     }
 
-    @Test func cancelBeforeEnrollmentRevokesNothing() async throws {
+    /// Cancel while another device is asked: the request is taken back, on a server
+    /// from before that too, whose refusal changes nothing here.
+    @Test(arguments: [false, true])
+    func cancelWhileWaitingTakesTheRequestBack(olderServer: Bool) async throws {
         let log = InviteBootstrapCallLog()
         let credentials = credentials()
         let task = Task { @MainActor in
@@ -373,7 +376,9 @@ struct InviteBootstrapServiceTests {
                 existingCredentials: nil,
                 confirmTrust: { _ in true },
                 apiFactory: { _, token, _ in
-                    RecordingInviteBootstrapAPI(log: log, approvalRequired: true, bearer: token)
+                    RecordingInviteBootstrapAPI(
+                        log: log, approvalRequired: true, bearer: token, refusesWithdrawal: olderServer
+                    )
                 },
                 deviceKeyProvider: { InMemoryP256DeviceKey() }
             )
@@ -384,8 +389,60 @@ struct InviteBootstrapServiceTests {
         await #expect(throws: InviteBootstrapError(message: "Pairing cancelled.", recovery: .newCode, codeProblem: .cancelled)) {
             _ = try await task.value
         }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(await log.snapshot() == ["health", "pair:one-time-token"])
+        #expect(await log.snapshot() == ["health", "pair:one-time-token", "withdraw:pa_test pw_test"])
+    }
+
+    /// Cancel before the code goes out: it is not spent.
+    @Test func cancelBeforePairingSendsNoCode() async throws {
+        let log = InviteBootstrapCallLog()
+        let credentials = credentials()
+        let task = Task { @MainActor in
+            try await InviteBootstrapService.validateAndBootstrap(
+                credentials: credentials,
+                existingCredentials: nil,
+                confirmTrust: { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return true
+                },
+                apiFactory: { _, token, _ in RecordingInviteBootstrapAPI(log: log, bearer: token) },
+                deviceKeyProvider: { InMemoryP256DeviceKey() }
+            )
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(await log.snapshot() == ["health"])
+    }
+
+    /// Cancel while the code is on its way: the answer still arrives, so what it
+    /// made on the server is taken back, a request as well as a device.
+    @Test(arguments: [
+        (true, "withdraw:pa_test pw_test"),
+        (false, "revoke:dev_https bearer:at_current"),
+    ])
+    func cancelBeforeThePairAnswerLeavesNothingBehind(approvalRequired: Bool, takenBack: String) async throws {
+        let log = InviteBootstrapCallLog()
+        let credentials = credentials()
+        let answer = InvitePollGate()
+        let task = Task { @MainActor in
+            try await InviteBootstrapService.validateAndBootstrap(
+                credentials: credentials,
+                existingCredentials: nil,
+                confirmTrust: { _ in true },
+                apiFactory: { _, token, _ in
+                    RecordingInviteBootstrapAPI(
+                        log: log, approvalRequired: approvalRequired, bearer: token, pairGate: answer
+                    )
+                },
+                deviceKeyProvider: { InMemoryP256DeviceKey() }
+            )
+        }
+        await answer.waitUntilHeld()
+        task.cancel()
+        await answer.release()
+
+        await #expect(throws: InviteBootstrapError(message: "Pairing cancelled.", recovery: .newCode, codeProblem: .cancelled)) {
+            _ = try await task.value
+        }
+        #expect(try await waitForCalls(log, count: 3) == ["health", "pair:one-time-token", takenBack])
     }
 
     /// The server hands the credential out once. It is saved before anything else is asked, and stays when
@@ -941,6 +998,9 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
     private let bearer: String
     private let deviceId: String
     private let pollGate: InvitePollGate?
+    private let pairGate: InvitePollGate?
+    /// Answers a withdrawal as a server from before the route.
+    private let refusesWithdrawal: Bool
     private var pairedDeviceName: String?
 
     init(
@@ -951,8 +1011,12 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
         approvalRequired: Bool = false,
         cancelOnPoll: Bool = false,
         bearer: String = "",
-        pollGate: InvitePollGate? = nil
+        pollGate: InvitePollGate? = nil,
+        pairGate: InvitePollGate? = nil,
+        refusesWithdrawal: Bool = false
     ) {
+        self.pairGate = pairGate
+        self.refusesWithdrawal = refusesWithdrawal
         self.log = log
         self.accessToken = accessToken
         self.deviceId = deviceId
@@ -987,6 +1051,7 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
         await log.append("pair:\(pairingToken)")
         #expect(devicePublicKey.kty == "EC")
         #expect(devicePublicKey.crv == "P-256")
+        await pairGate?.hold()
         if incompleteResponse {
             return .enrolled(PairDeviceResponse(deviceId: "", accessToken: "", expiresAt: 0, refreshChallenge: nil))
         }
@@ -1011,6 +1076,12 @@ private actor RecordingInviteBootstrapAPI: InviteBootstrapAPI {
         await pollGate?.hold()
         if cancelOnPoll { withUnsafeCurrentTask { $0?.cancel() } }
         return .enrolled(enrolledResponse())
+    }
+
+    func withdrawPairingApproval(approvalId: String, pendingToken: String) async throws {
+        try Task.checkCancellation()
+        await log.append("withdraw:\(approvalId) \(pendingToken)")
+        if refusesWithdrawal { throw APIError.server(status: 404, message: "Not found") }
     }
 
     func health() async throws -> Bool {
@@ -1056,6 +1127,8 @@ private actor FailingInviteBootstrapAPI: InviteBootstrapAPI {
     ) async throws -> PairingApprovalPoll {
         throw error
     }
+
+    func withdrawPairingApproval(approvalId _: String, pendingToken _: String) async throws { throw error }
 
     func health() async throws -> Bool {
         await log.append("health")

@@ -2,10 +2,10 @@
 // phone could tell of, and one paired by `oppi-pair`. It says what to do when it isn't theirs, and does it at one press.
 // What is left to tell is read from the devices themselves, so a restart in between loses none.
 
-import { type Ctx, type Host, type NativeWatchable, type PiRoamPrincipal, Request, type RequestId, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
-import { People, raiseAsServer, RequestOutcomeOf, Things } from "@earendil-works/pi-roam/v1/server";
+import { type Ctx, type Host, type NativeWatchable, type PiRoamPrincipal, type RequestId, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { raiseAsServer, RequestOutcomeOf, Things } from "@earendil-works/pi-roam/v1/server";
 import { lasting } from "../inbox/lasting.ts";
-import { readRequest } from "../inbox/requests.ts";
+import { closeAsOwner } from "../inbox/requests.ts";
 import { keep } from "../phone/follow.ts";
 import { timeOf } from "../phone/new-devices.ts";
 import type { PairedPhone } from "../phone/phones.ts";
@@ -80,12 +80,8 @@ async function attend({ host, phones, store, unpair }: Needs, notice: Notice, ro
     if (phones.value === undefined) throw new Error("the paired devices aren't known yet");
     await unpair(device, root);
   } else if (now.kind === "open") {
-    // Unpaired another way: nothing is left to ask. Roam lets nobody but the owner close it, so this is done as them.
-    const { person, name } = await (await root.get(People, {})).owner({}, root);
-    await host.root(async (own) => {
-      const as = own as Ctx;
-      if ((await readRequest(request, as))?.canAnswer) await withTicks(await as.get(Request, { request: request as RequestId }), "respond")?.decline({}, as);
-    }, root, { principal: { kind: "person", person, name } as PiRoamPrincipal });
+    // Unpaired another way: nothing is left to ask.
+    await closeAsOwner(host, request, {}, root);
   }
   await store.note({ ...notice, over: true }, root);
 }

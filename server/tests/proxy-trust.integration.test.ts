@@ -189,6 +189,7 @@ describe("browser Origin on the bootstrap routes", () => {
     const routes: Array<[string, unknown]> = [
       ["/pair", { pairingToken, devicePublicKey: devicePublicKey(), deviceName: "Browser" }],
       ["/pair/approval-status", { pairingToken }],
+      ["/pair/approval-cancel", { approvalId: "pa_1", pendingToken: "pw_1" }],
       ["/pair/tailscale", undefined],
       ["/auth/challenge", { deviceId: "dev_unknown" }],
       ["/auth/refresh", { deviceId: "dev_unknown", nonce: "n", signature: "s" }],

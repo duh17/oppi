@@ -220,6 +220,7 @@ final class AppRootViewController: UIViewController {
             window.isHidden = true
             return
         }
+        if let shown = pairingWaitWindow?.rootViewController as? PairingWaitCoverViewController, shown.apply(wait) { return }
         let cover = PairingWaitCoverViewController(wait: wait) { [weak opener = app.root.opener] in
             opener?.cancelInvitePairing()
         }
