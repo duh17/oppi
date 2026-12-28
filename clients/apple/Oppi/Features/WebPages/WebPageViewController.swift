@@ -51,6 +51,10 @@ final class WebPageViewController: UIViewController {
         }
     }
 
+    /// The chat that takes comments on text selected in the page, and the thing's name as their place; nil while there
+    /// is none.
+    var commentTarget: (@MainActor () -> ReviewCommentWKWebView.CommentTarget?)?
+
     static let reopenInterval: Duration = .seconds(60)
 
     private var state = State.closed { didSet { applyState() } }
@@ -177,8 +181,7 @@ final class WebPageViewController: UIViewController {
         applyBack()
         applyMenu()
         applyFoot()
-        // The main button before the page, over whose end it lies.
-        viewIfLoaded?.accessibilityElements = state == .showing ? [foot, webView].compactMap(\.self) : [stateView]
+        orderAccessibility()
         let shown: LoadState
         switch state {
         case .showing: return stateView.accessibilityValue = "page"
@@ -192,6 +195,13 @@ final class WebPageViewController: UIViewController {
         stateView.configuration = UIContentUnavailableConfiguration.loadState(
             shown, palette: root.themeStore.activeThemeID.palette, background: root.themeStore.backgroundColor
         )
+    }
+
+    /// The main button before the page, over whose end it lies, and a comment being written before both.
+    private func orderAccessibility() {
+        guard let view = viewIfLoaded else { return }
+        let page: [UIView?] = state == .showing ? [foot, webView] : [stateView]
+        view.accessibilityElements = view.subviews.filter { $0 is ReviewCommentInlineDraftView } + page.compactMap(\.self)
     }
 
     // MARK: What the app says for the page
@@ -375,7 +385,11 @@ final class WebPageViewController: UIViewController {
         configuration.websiteDataStore.proxyConfigurations = api.sessionConfiguration.proxyConfigurations
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(MessageHandler(owner: self), name: WebPageBridge.handler)
-        let webView = WKWebView(frame: view.bounds, configuration: configuration)
+        let webView = ReviewCommentWKWebView(frame: view.bounds, configuration: configuration)
+        webView.takeComments(inAnyFrameFor: { [weak self] in
+            guard let self, state == .showing, viewIfLoaded?.window != nil else { return nil }
+            return commentTarget?()
+        })
         webView.accessibilityIdentifier = "webPage.webView"
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -453,6 +467,7 @@ final class WebPageViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        orderAccessibility()
         guard webView != nil, insets != saidInsets, let values = bridge.values(insets: insets) else { return }
         saidInsets = insets
         send(values)

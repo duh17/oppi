@@ -105,7 +105,7 @@ extension ServerItemViewController {
             case .found(let thing):
                 if let session = thing.home.session {
                     await send(id, to: WorkspaceSessionNavTarget(serverId: server, sessionId: session, workspaceId: thing.home.workspace))
-                } else if let chat = ChatBelow(self).map(\.chat).flatMap({ $0.serverId == server ? $0 : nil }) ?? root.navigation.panes.chat(ofServer: server) {
+                } else if let chat = chatBeside {
                     await send(id, to: chat)
                 } else {
                     pickChat(for: id)
@@ -115,6 +115,39 @@ extension ServerItemViewController {
             case .unreachable: sayNotSent(ThingWords.unreached)
             }
         }
+    }
+
+    /// The chat of this server the page was opened from, else the one beside it.
+    private var chatBeside: WorkspaceSessionNavTarget? {
+        if let below = ChatBelow(self)?.chat, below.serverId == place.serverId { return below }
+        return root.navigation.panes.chat(ofServer: place.serverId)
+    }
+
+    /// Where a comment on the page's text goes: among the waiting ones of the chat beside it. With none open there,
+    /// or a locked one, none is offered.
+    var commentTarget: ReviewCommentWKWebView.CommentTarget? {
+        guard let chat = chatBeside, let router = ReviewCommentSelectionActiveRouter.router(for: chat.sessionId),
+              !ScopedLockService.shared.isLocked(
+                  PaneLinkSource(serverId: chat.serverId, workspaceId: chat.workspaceId, sessionId: chat.sessionId).lockTarget()
+              )
+        else { return nil }
+        return (router, ReviewCommentSourceContext(sessionId: chat.sessionId, surface: .fullScreenMarkdown, sourceLabel: title))
+    }
+
+    /// The same for the app's own reader. It would name the thing by a file's name, which the agent would look for: the
+    /// thing goes by its own, with a path only where the server gave one. And it keeps the chat it was made with, so
+    /// that is only the one it lies in or was opened from.
+    func readerCommentScope(path: String?) -> ReviewCommentSelectionScope? {
+        guard chatTab != nil || ChatBelow(self) != nil, let router = commentTarget?.router else { return nil }
+        return .activeSession(router.changing { [weak self] request in
+            var request = request
+            let source = request.source
+            request.source = ReviewCommentSourceContext(
+                sessionId: source.sessionId, surface: source.surface, sourceLabel: self?.title,
+                filePath: path, lineRange: path == nil ? nil : source.lineRange
+            )
+            return request
+        })
     }
 
     private func pickChat(for id: String) {

@@ -80,6 +80,19 @@ final class ReviewCommentSelectionRouter {
     }
 }
 
+extension ReviewCommentSelectionRouter {
+    /// The same way to the same chat, for a source whose requests need a change first.
+    func changing(_ change: @escaping (ReviewCommentSelectionRequest) -> ReviewCommentSelectionRequest) -> ReviewCommentSelectionRouter {
+        ReviewCommentSelectionRouter(
+            dispatchWithPresentation: { self.dispatch(change($0), presentingViewController: $1) },
+            inlineSave: supportsInlineCommentComposer ? { await self.saveInlineComment(body: $0, request: change($1)) } : nil,
+            inlineQuickComments: inlineQuickComments,
+            voiceInputManager: voiceInputManager,
+            stash: stash
+        )
+    }
+}
+
 /// Session-keyed live ChatViewController routers. Covering a chat must not unregister;
 /// drop the entry only when that chat is removed or replaced.
 @MainActor
@@ -335,7 +348,7 @@ struct ReviewCommentSourceContext: Equatable {
 
 struct ReviewCommentSelectionRequest: Equatable {
     let selectedText: String
-    let source: ReviewCommentSourceContext
+    var source: ReviewCommentSourceContext
     /// DOM-only rendered-element anchor. Absent for selected-text comments.
     var htmlDOMAnchor: HTMLDOMElementAnchor? = nil
     /// Diagram-object anchor. Absent for selected-text and DOM comments.

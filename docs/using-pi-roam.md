@@ -28,7 +28,7 @@ Quick Session (⌘N, Control Center, the Action Button), Siri, Shortcuts and the
 
 **Files** shows the folder on your computer. You can edit text files; if a file also changed there, you choose between the versions. Tap a file an agent names in backticks to open it ([viewers](viewers.md)).
 
-**Changes** shows changed files, commits and diffs. Select words in a line and choose **Comment**. Under **All changes** and in a commit, these are the comments in Pi Roam's Changes pane, and **Send** gives them to the agent. Committing stays with the agent or your computer. Comments on text you select in a chat go with your next message.
+**Changes** shows changed files, commits and diffs. Select words in a line and choose **Comment**. Under **All changes** and in a commit, these are the comments in Pi Roam's Changes pane, and **Send** gives them to the agent. Committing stays with the agent or your computer. Comments on text you select in a chat, or in a widget, document or other page opened from it, go with your next message.
 
 ![A diff with a comment, the schedules, and saved agents](demo/git-schedules.webp)
 

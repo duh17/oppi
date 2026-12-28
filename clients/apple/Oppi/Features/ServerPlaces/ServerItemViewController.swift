@@ -153,7 +153,8 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
             let viewer = FileViewerViewController(
                 configuration: .init(
                     workspaceId: place.placeId, serverId: place.serverId, filePath: name, fileName: name, title: page.title,
-                    source: .item(id: itemId, rev: rev, path: page.documentPath), fileSize: bytes
+                    source: .item(id: itemId, rev: rev, path: page.documentPath), fileSize: bytes,
+                    reviewCommentSelectionScope: readerCommentScope(path: page.documentPath)
                 ),
                 services: readerServices(connection)
             )
@@ -177,6 +178,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
                 await home.clear($0)
             }
             web.onMove = { [weak self, weak web] in if let web { self?.follow(web) } }
+            web.commentTarget = { [weak self] in self?.commentTarget }
             show(web)
             closeWhenRefused(web)
         case let (.elsewhere(message), _):

@@ -480,6 +480,72 @@ struct WebPageScreenTests {
         #expect(fixture.route.title == "Forged" && !fixture.opened.requests.isEmpty)
     }
 
+    // MARK: Comments on selected text
+
+    /// A page with text of its own and a frame of another origin, which does what it is told; both forge `getSelection`.
+    private static let framed: String = {
+        let forged = "window.getSelection = document.getSelection = () => ({ toString: () => 'forged', removeAllRanges() {} });"
+        let select = "const real = getSelection(), select = (id) => real.selectAllChildren(document.getElementById(id));"
+        return bridged + """
+        <p id=own>Own words</p><script>\(select)\(forged)</script>
+        <iframe sandbox="allow-scripts" srcdoc="<p id=words>Frame words</p><p id=edited contenteditable>Edited words</p><textarea id=field>Field words</textarea>
+        <script>\(select)\(forged) onmessage = ({ data }) => { eval(data); };</script>"></iframe>
+        """
+    }()
+
+    @Test func aCommentTakesTheTextSelectedInAnyFrameButNotInATextFieldToTheChatBesideThePage() async throws {
+        let server = try PageServer(pages: ["/open": Self.framed])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        var requests: [ReviewCommentSelectionRequest] = []
+        let router = ReviewCommentSelectionRouter(dispatch: { requests.append($0) })
+        ReviewCommentSelectionActiveRouter.register(router, sessionId: "s-1")
+        defer { ReviewCommentSelectionActiveRouter.unregister(router, sessionId: "s-1") }
+        func offered() -> [UIAction] { (fixture.page?.webView as? ReviewCommentWKWebView)?.commentActions ?? [] }
+        func inFrame(_ script: String) async throws { _ = try await fixture.run("frames[0].postMessage(\"\(script)\", '*'); 0") }
+
+        _ = try await fixture.run("select('own')")
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { offered().isEmpty }, "no chat is beside it")
+        let chat = ChatRouteViewController(target: .init(serverId: Self.serverId, sessionId: "s-1", workspaceId: "p-1"), root: fixture.root)
+        fixture.route.navigationController?.setViewControllers([chat, fixture.route], animated: false)
+        #expect(await eventually { offered().map(\.title) == ["Comment"] })
+
+        try await inFrame("select('words')")
+        for expected in ["Frame words", "Own words"] {
+            #expect(await eventually {
+                offered().first?.performWithSender(nil, target: nil)
+                return requests.last?.selectedText == expected
+            })
+            #expect(requests.last?.source.sourceLabel == "Board" && requests.last?.source.sessionId == "s-1")
+            _ = try await fixture.run("real.removeAllRanges(); select('own')")
+        }
+        for field in ["select('edited')", "document.getElementById('field').focus(); document.getElementById('field').select()"] {
+            try await inFrame("select('words')")
+            #expect(await eventually { !offered().isEmpty })
+            try await inFrame(field)
+            #expect(await eventually { offered().isEmpty }, "\(field)")
+        }
+
+        try await inFrame("select('words')")
+        #expect(await eventually { !offered().isEmpty })
+        ScopedLockService.shared.lock(.session(serverId: Self.serverId, sessionId: "s-1"))
+        #expect(offered().isEmpty, "the chat is locked")
+        ScopedLockService.shared.forgetServer(Self.serverId)
+        #expect(!offered().isEmpty)
+        fixture.route.navigationController?.pushViewController(UIViewController(), animated: false)
+        #expect(await eventually { offered().isEmpty }, "nobody sees the page")
+    }
+
+    /// Also Pi Roam's page can't: what tells of a selection is in a world no page's script is in.
+    @Test func aPageCanNeitherSeeNorForgeWhatTellsOfASelection() async throws {
+        let server = try PageServer(pages: ["/open": Self.framed])
+        let fixture = try await show(server)
+        defer { fixture.end(); server.cancel() }
+        #expect(await eventually { fixture.state == "page" })
+        #expect(try await fixture.run("typeof webkit.messageHandlers.oppiFrameSelection") as? String == "undefined")
+    }
+
     // MARK: What page and app say to each other
 
     @Test func thePageGetsTheAppsLookFirstAndAtEachChangeAndItsMenuAndButtonAreTheApps() async throws {

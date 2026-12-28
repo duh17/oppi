@@ -102,6 +102,31 @@ struct ServerItemTests {
         #expect(await eventually { fixture.viewer?.shownTextContent == "# Back" })
     }
 
+    /// A thing is no file in the project: its name on the comment, not a path the agent would look for.
+    @Test func aCommentOnADocumentsTextGoesToTheChatItWasOpenedFromByTheDocumentsName() async throws {
+        let fixture = try await open()
+        defer { fixture.end() }
+        var requests: [ReviewCommentSelectionRequest] = []
+        let router = ReviewCommentSelectionRouter(dispatch: { requests.append($0) })
+        ReviewCommentSelectionActiveRouter.register(router, sessionId: "s-1")
+        defer { ReviewCommentSelectionActiveRouter.unregister(router, sessionId: "s-1") }
+        let chat = ChatRouteViewController(target: .init(serverId: Self.serverId, sessionId: "s-1", workspaceId: "p"), root: fixture.root)
+        fixture.screen.navigationController?.setViewControllers([chat, fixture.screen], animated: false)
+        try fixture.file("1", "Sow the beans")
+        fixture.window.makeKeyAndVisible()
+        func text() -> UITextView? {
+            timelineAllTextViews(in: fixture.screen.view).first { timelineRenderedText(of: $0).contains("Sow the beans") }
+        }
+        #expect(await eventually { text() != nil })
+        let view = try #require(text())
+        let menu = view.delegate?.textView?(view, editMenuForTextIn: NSRange(location: 0, length: 3), suggestedActions: [])
+        let comment = try #require(menu?.children.first as? UIAction)
+        #expect(comment.title == "Comment")
+        comment.performWithSender(nil, target: nil)
+        #expect(requests.map(\.selectedText) == ["Sow"])
+        #expect(requests.first?.source.sourceLabel == "Plan" && requests.first?.source.filePath == nil)
+    }
+
     private static func document(intro: Int = 1) -> String {
         "# Plan\n\n" + (0..<intro).map { "Added line \($0).\n\n" }.joined()
             + (1...40).map { "## Part \($0)\n\nWhat happens in part \($0), over a line or two of plain words to read.\n\n" }.joined()
