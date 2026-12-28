@@ -1,16 +1,16 @@
 # Panes and keyboard
 
-On iPad, and in any window wide enough, Oppi shows several things side by side: a chat with its files, a diff, a web page, a terminal. On iPhone, and in a narrow window, the same things open as sheets or full screen, one at a time.
+On iPad, and in any window wide enough, Oppi shows several things side by side: a chat with its files, a diff, a web page, a terminal. On iPhone, and in a narrow window, one thing shows at a time: a chat's views and files open as [tabs](sessions.md#review-what-changed) over the chat, and other things open as sheets or full screen.
 
 ## The column beside a chat
 
-**Files**, **Changes**, **Outline**, **Session Info**, **Share Session**, and any file or commit you tap in the chat open in one column beside it.
+**Files**, **Changes**, **Outline**, **Session Info**, **Share Session**, and any file or commit you tap in the chat open as tabs in one column beside it.
 
 - Drag the divider to resize the column. Oppi keeps the width for each kind of content.
 - Double-tap the divider for the default width.
 - Drag the divider to the window's leading edge to fill the window, or to the trailing edge to close the column.
 
-A chat's views open there too. A plugin can add a [chat view](extensions/views.md#chat-views): a pill above the composer that opens a drawer (or a side column directly when configured with `opens: "pane"`). From the drawer, tap the open button to move it to the side column (or full screen on iPhone), where pinnable views offer **Pin** in **…**.
+A chat's views open there too. A plugin can add a [chat view](extensions/views.md#chat-views): a pill above the composer that opens a drawer (or a side column directly when configured with `opens: "pane"`). From the drawer, tap the open button to move it to the side column (on iPhone, to a tab over the chat), where pinnable views offer **Pin** in **…**.
 
 A workspace's **Files** screen works the same way: the folder list and the open file are two panes.
 
@@ -53,7 +53,7 @@ With a hardware keyboard, these commands are in the iPad menu bar and in the lis
 |---|---|
 | ⌘N | New Session (opens Quick Session) |
 | ⌘, | Settings |
-| ⌘W | Close: ends a search, then closes the top sheet, then the chat's side column |
+| ⌘W | Close: ends a search, then closes the top sheet, then the chat's shown tab |
 | ⌃⌘S | Show or hide the sidebar |
 | ⇧⌘P | Show **Pinned** |
 | ⇧⌘L | Show or hide the file tree in a workspace's **Files** |

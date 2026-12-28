@@ -133,7 +133,7 @@ The server drops a surface over a limit, except tables and charts, which it clip
 
 ### Placement and lifetime
 
-- `aboveEditor` (the default) puts the widget's pill in a strip above the composer; `belowEditor` in a strip below it. Tapping a pill opens its drawer. The drawer's header opens the whole widget: full screen on iPhone, in a [pane](#widget-panes) on a wide window.
+- `aboveEditor` (the default) puts the widget's pill in a strip above the composer; `belowEditor` in a strip below it. Tapping a pill opens its drawer. The drawer's header opens the whole widget: in a tab over the chat on iPhone, in a [pane](#widget-panes) on a wide window.
 - The pill's label is `presentation.title` and `subtitle`, then a `setStatus` value with the same key, then the widget key.
 - `setWidget(key, undefined)` clears the widget. Calling `tui.requestRender()` sends a new snapshot, at most one per widget every 250 ms; the newest wins.
 - A widget belongs to its session. It survives turn ends and reconnects, and clears when the session ends.

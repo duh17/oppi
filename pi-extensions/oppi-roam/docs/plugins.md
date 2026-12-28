@@ -118,7 +118,7 @@ self.contribute(Views, {
 
 | Place | In the app | About |
 | --- | --- | --- |
-| `chat.menu` | A row in the … menu of every chat, after Files, Git and Outline | `session`, and `conversation` in a subagent's chat |
+| `chat.menu` | A row behind the **+** beside every chat's name (in **…** where there is no **+**), after the app's own views | `session`, and `conversation` in a subagent's chat |
 | `chat.pill` | A pill above the message field, as Subagents has, with what `live` tells. Without anything to tell there is none | The same |
 | `sidebar` | A row beside Inbox, Agents and Schedules, with what `live` tells | Nothing |
 | `project` | A row on the page of every project, and of Global | `project` |

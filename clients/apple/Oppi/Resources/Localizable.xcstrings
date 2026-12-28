@@ -869,6 +869,16 @@
     "Checked: ~/workspace, ~/projects, ~/src, ~/code, ~/Developer" : {
 
     },
+    "Chat Tabs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天标签页"
+          }
+        }
+      }
+    },
     "Checking…" : {
 
     },
@@ -2372,6 +2382,16 @@
     },
     "Only enabled servers load here. Web servers are called from your server, only to Allowed Hosts, and their sign-in stays there. Command servers run inside the VM, where the agent can read their settings; ones that use host secrets are blocked. A workspace Tools list hides MCP servers." : {
 
+    },
+    "Tap + beside a chat’s name to open files, changes and more as tabs. Rename and Pin moved to the … button." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点聊天名称旁的 +，以标签页打开文件、更改等内容。重命名和置顶移到了 … 按钮里。"
+          }
+        }
+      }
     },
     "Tap +, then Scan Object, to send a 3D model. Needs an iPhone or iPad with LiDAR." : {
       "localizations" : {

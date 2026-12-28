@@ -41,7 +41,7 @@ Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part b
 - Pinned things (a document, a board, any plugin's): in the same list, behind the chats until you drag one. Pi Roam has no pins of things, so they are the app's and stay off its page. One that is removed or archived, or that you may no longer see, stays as missing, without its name, until you unpin it. At most 50.
 - The Archive, at the end of a place's page: what is archived there and further down, however much, with a search by name and Restore. [An archived chat](#archived-chats) opens to read. Next to it, a project's Rename and Archive. Deleting for good stays in Pi Roam.
 - [Your phone, for agents](#your-phone-for-agents): a tool with which a session's agent lists your calendars, reads events or adds one, on your iPhone or iPad, where you approve it. Off until you turn it on.
-- The Context panel: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
+- **Session Info**: how full the context is, what fills it, the prompt's parts and their text, tools, tokens and cost. The parts need Editor on the session, as in Pi Roam.
 - What is left of your model providers' limits, on the app's Providers page and in its model picker, when another plugin in your Pi Roam [says it](plugins.md#say-what-is-left-of-the-model-limits); without one, Providers says so.
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
 - [Your model providers](#model-providers): the app's Providers page lists them, adds one, and signs in to one again.

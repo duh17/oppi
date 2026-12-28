@@ -46,7 +46,7 @@ Only the person this Pi was set up for sees the page, because every paired phone
 
 - **Projects,** as a tree, each with its documents, boards, files and sessions. New ones show at once.
 - **Chats,** live: write, steer, stop, attach pictures and files, read each command and file change.
-- **The Inbox:** what waits for you. Answer with a tap; approve that an agent makes something, with Face ID or your passcode.
+- **The Inbox:** what waits for you. Answer with a tap; approve that an agent makes something, with Face ID or your passcode. What an agent asks also stands in its chat.
 - **Files and Git:** read a project's files, change its text files, and comment on the lines of a diff. The comments are the ones of Pi Roam's Changes pane.
 - **Search** over all sessions, and the **Archive** of each project.
 - **Pins** for chats and things. A pinned chat is pinned in Pi Roam too.

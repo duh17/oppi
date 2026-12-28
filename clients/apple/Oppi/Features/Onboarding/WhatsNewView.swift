@@ -126,6 +126,13 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             description: String(localized: "Your Pi Roam projects and chats, now in Oppi. In a Pi Roam chat, write: “\(OnboardingRoamCard.sentence)”")
         ),
         WhatsNewFeature(
+            id: "chatTabs",
+            icon: .icon(.role(.actionAdd)),
+            iconColor: \.orange,
+            title: String(localized: "Chat Tabs"),
+            description: String(localized: "Tap + beside a chat’s name to open files, changes and more as tabs. Rename and Pin moved to the … button.")
+        ),
+        WhatsNewFeature(
             id: "namedFiles",
             icon: .icon(.role(.fileDocument)),
             iconColor: \.green,
