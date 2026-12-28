@@ -121,7 +121,7 @@ struct ToolTimelineRowModeDispatchTests {
 
         let textView = ToolTimelineRowContentView(configuration: makeToolConfiguration(
             toolNamePrefix: "recall",
-            expandedContent: .text(text: "Saved to journal: 2026-03-07.md", language: nil),
+            expandedContent: .text(text: "Saved to logbook: 2026-03-07.md", language: nil),
             isExpanded: true
         ))
         _ = fittedSize(for: textView, width: 360)

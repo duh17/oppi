@@ -784,9 +784,9 @@
             "oppi/caller": {
               "sessionId": "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
               "sessionName": "Plan the week",
-              "workspaceId": "ws-kypu",
-              "workspaceName": "kypu",
-              "agent": "Coach",
+              "workspaceId": "ws-kiwi",
+              "workspaceName": "kiwi",
+              "agent": "Cider",
               "model": {
                 "provider": "anthropic",
                 "id": "claude-opus-4-5"

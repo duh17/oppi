@@ -3,7 +3,7 @@ import UIKit
 
 /// Schedules in the real workspace shell over a fixture server with five weeks of
 /// runs (`SCREENSHOT_SCREEN=schedules-calendar`). The twelve schedules, their times,
-/// workspaces, models, costs, and outcomes are a real server's, shaped into the weeks
+/// workspaces, models, costs, and outcomes are made up, shaped into the weeks
 /// before the simulator's today; the calendar's clock is posed at 8:42 AM so the night,
 /// the morning's problems, a running run, the now line, and the next runs all show.
 ///
@@ -128,11 +128,11 @@ struct ScheduleCalendarPreviewWorld {
         var working = false
     }
 
-    /// A Night shift's crew as a real night launches it: workers (🛠), night agents (🌙), and
+    /// A Night watch's crew as a night launches it: workers (🛠), night agents (🌙), and
     /// scouts (🔎), `working` of the first ones still going, costing `total` between them.
     private static func crew(workers: Int, night: Int, scouts: Int, working: Int = 0, total: Double) -> [Subagent] {
         let roles = [("worker", "🛠", "Fix", workers), ("night-agent", "🌙", "Triage", night), ("scout", "🔎", "Scout", scouts)]
-        let topics = ["flaky scroll test", "sidebar regressions", "push relay retries", "timeline jump", "composer focus", "iPad split width"]
+        let topics = ["bent ladder repair", "row seven pruning", "crate label retries", "frost alarm", "press filter", "cold store width"]
         var crew: [Subagent] = []
         for (agentId, emoji, verb, count) in roles {
             for index in 0..<count {
@@ -168,30 +168,30 @@ struct ScheduleCalendarPreviewWorld {
         }
         let calendar = Calendar.autoupdatingCurrent
         let today = calendar.startOfDay(for: now)
-        let hawaiiAt = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today) ?? today
+        let frostAt = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today) ?? today
         let daily: (Int, Int) -> (Int) -> [(Int, Int)] = { hour, minute in { _ in [(hour, minute)] } }
-        let kypu = Schedule(id: "jr8ZJpgN", name: "Nightly Kypu sync", workspaceId: "kypu", model: Self.haiku, trigger: cron("5 0 * * *"), times: daily(0, 5))
-        let journal = Schedule(id: "2D6tt98J", name: "Daily life journal", workspaceId: "notebook", model: Self.haiku, trigger: cron("15 0 * * *"), times: daily(0, 15))
-        let dream = Schedule(id: "2o1Ev3FF", name: "Notebook dream", workspaceId: "notebook", model: Self.opus, trigger: cron("0 3 * * *"), times: daily(3, 0))
-        let night = Schedule(id: "u1C2kXLz", name: "Night shift", workspaceId: "oppi", model: Self.opus, trigger: cron("30 3 * * *"), times: daily(3, 30))
-        let mirror = Schedule(id: "TepvbvMD", name: "Daily upstream mirror sync", workspaceId: "oppi", model: Self.opus, trigger: cron("0 6 * * *"), times: daily(6, 0))
-        let testFlight = Schedule(id: "lkTKXni0", name: "Daily TestFlight + push relay report", workspaceId: "oppi", model: Self.haiku, trigger: cron("0 6 * * *"), times: daily(6, 0))
-        let digest = Schedule(id: "pSo7hh0o", name: "Daily personalized HN + X digest", workspaceId: "chaosdonkey", model: Self.opus, trigger: cron("0 7 * * *"), times: daily(7, 0))
-        let review = Schedule(id: "nr-5e72v", name: "Night shift: weekly review", workspaceId: "oppi", model: Self.opus, trigger: cron("0 8 * * 0"), times: { $0 == 1 ? [(8, 0)] : [] })
+        let kiwi = Schedule(id: "Qm4TaR7c", name: "Nightly Kiwi sync", workspaceId: "kiwi", model: Self.haiku, trigger: cron("5 0 * * *"), times: daily(0, 5))
+        let orchard = Schedule(id: "Lp9sVe2K", name: "Daily orchard log", workspaceId: "almanac", model: Self.haiku, trigger: cron("15 0 * * *"), times: daily(0, 15))
+        let dream = Schedule(id: "Hn3bWq8D", name: "Almanac dream", workspaceId: "almanac", model: Self.opus, trigger: cron("0 3 * * *"), times: daily(3, 0))
+        let night = Schedule(id: "Zt6fGm1P", name: "Night watch", workspaceId: "oppi", model: Self.opus, trigger: cron("30 3 * * *"), times: daily(3, 30))
+        let mirror = Schedule(id: "Ry5cNk0J", name: "Daily supplier price sync", workspaceId: "oppi", model: Self.opus, trigger: cron("0 6 * * *"), times: daily(6, 0))
+        let testFlight = Schedule(id: "Bw2hXd4S", name: "Daily till and delivery report", workspaceId: "oppi", model: Self.haiku, trigger: cron("0 6 * * *"), times: daily(6, 0))
+        let digest = Schedule(id: "Ja8vLq3M", name: "Daily weather and market digest", workspaceId: "cidershop", model: Self.opus, trigger: cron("0 7 * * *"), times: daily(7, 0))
+        let review = Schedule(id: "Fk-1u9Te", name: "Night watch: weekly review", workspaceId: "oppi", model: Self.opus, trigger: cron("0 8 * * 0"), times: { $0 == 1 ? [(8, 0)] : [] })
         let jobs = Schedule(
-            id: "6xbwGEM4", name: "Weekday job hunt", workspaceId: "jobsearch", model: Self.sonnet, trigger: cron("30 8 * * 1-5"),
-            times: { (2...6).contains($0) ? [(8, 30)] : [] }, agentId: "job-scout"
+            id: "Cd7rPy2H", name: "Weekday jam sale", workspaceId: "jamstall", model: Self.sonnet, trigger: cron("30 8 * * 1-5"),
+            times: { (2...6).contains($0) ? [(8, 30)] : [] }, agentId: "jam-scout"
         )
-        let hawaii = Schedule(
-            id: "GETGZreb", name: "Clear Hawaii no-install override", workspaceId: "oppi", model: Self.opus,
-            trigger: ["type": "at", "at": Self.ms(hawaiiAt), "timeZone": zone],
-            times: { _ in [] }, existingSessionId: "sess-hawaii"
+        let frost = Schedule(
+            id: "Uv0mKs5A", name: "Clear frost no-watering override", workspaceId: "oppi", model: Self.opus,
+            trigger: ["type": "at", "at": Self.ms(frostAt), "timeZone": zone],
+            times: { _ in [] }, existingSessionId: "sess-frost"
         )
-        let nanny = Schedule(id: "9Bq6VFNy", name: "Nanny mail triage", workspaceId: "nanny", model: Self.sonnet, trigger: cron("0 9,17 * * *"), times: { _ in [(9, 0), (17, 0)] })
-        let deps = Schedule(id: "NV2WG4hM", name: "Weekly dependency check", workspaceId: "oppi", model: Self.opus, trigger: cron("0 6 * * 1"), times: { $0 == 2 ? [(6, 0)] : [] })
-        schedules = [kypu, journal, dream, night, mirror, testFlight, digest, review, jobs, hawaii, nanny, deps]
+        let nashi = Schedule(id: "Eg3nTz6L", name: "Nashi mail triage", workspaceId: "nashi", model: Self.sonnet, trigger: cron("0 9,17 * * *"), times: { _ in [(9, 0), (17, 0)] })
+        let deps = Schedule(id: "Ws1qBj9F", name: "Weekly ladder check", workspaceId: "oppi", model: Self.opus, trigger: cron("0 6 * * 1"), times: { $0 == 2 ? [(6, 0)] : [] })
+        schedules = [kiwi, orchard, dream, night, mirror, testFlight, digest, review, jobs, frost, nashi, deps]
 
-        // The real week's outcomes and costs, by days before today.
+        // A week's outcomes and costs, by days before today.
         func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: today) ?? today
             return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
@@ -200,16 +200,16 @@ struct ScheduleCalendarPreviewWorld {
         func run(_ schedule: Schedule, _ daysAgo: Int, _ hour: Int, _ minute: Int, _ outcome: Run.Outcome, _ minutes: Double, _ cost: Double, manual: Bool = false, subagents: [Subagent] = []) {
             runs.append(Run(schedule: schedule, at: at(daysAgo, hour, minute), outcome: outcome, minutes: minutes, cost: cost, manual: manual, subagents: subagents))
         }
-        // Earlier days: every scheduled run, done, at the real costs; one failed digest.
+        // Earlier days: every scheduled run, done, at these costs; one failed digest.
         let pastCosts: [String: [Double]] = [
-            kypu.id: [0.01, 0.01, 0.01], journal.id: [0.02, 0.02, 0.02], dream.id: [2.37, 2.69, 5.28],
-            night.id: [5.67, 25.55, 7.76], mirror.id: [1.29, 1.20, 0.99], testFlight.id: [0.01, 0.01, 0.01],
-            digest.id: [2.41, 1.65, 1.92], review.id: [3.85], jobs.id: [0.69, 0.61],
-            nanny.id: [0.12, 0.16, 0.22, 0.18, 0.15, 0.22], deps.id: [1.44],
+            kiwi.id: [0.01, 0.01, 0.01], orchard.id: [0.02, 0.02, 0.02], dream.id: [2.37, 2.69, 5.28],
+            night.id: [4.35, 21.40, 6.80], mirror.id: [1.05, 0.95, 0.80], testFlight.id: [0.02, 0.02, 0.02],
+            digest.id: [1.75, 1.35, 1.55], review.id: [2.95], jobs.id: [0.54, 0.47],
+            nashi.id: [0.10, 0.14, 0.19, 0.17, 0.13, 0.20], deps.id: [1.10],
         ]
         let pastMinutes: [String: Double] = [
-            kypu.id: 0.5, journal.id: 0.5, dream.id: 5, night.id: 300, mirror.id: 2, testFlight.id: 0.7,
-            digest.id: 6, review.id: 8, jobs.id: 4, nanny.id: 0.6, deps.id: 9,
+            kiwi.id: 0.5, orchard.id: 0.5, dream.id: 5, night.id: 300, mirror.id: 2, testFlight.id: 0.7,
+            digest.id: 6, review.id: 8, jobs.id: 4, nashi.id: 0.6, deps.id: 9,
         ]
         // Five weeks back, so Month shows a whole month of daily spend.
         for daysAgo in 1...35 {
@@ -220,12 +220,12 @@ struct ScheduleCalendarPreviewWorld {
                     let costs = pastCosts[schedule.id] ?? [0.1]
                     let cost = costs[(daysAgo * 2 + index) % costs.count]
                     let failed = schedule.id == digest.id && (daysAgo == 2 || daysAgo == 17)
-                    // A Night shift launches its crew; the night's dream sends a scout or two.
+                    // A Night watch launches its crew; the night's dream sends a scout or two.
                     // Past the first week the crew is smaller in sessions, not in spend.
                     let crew: [Subagent] = switch schedule.id {
-                    case night.id where daysAgo > 9: Self.crew(workers: 2, night: 1, scouts: 1, total: 30.4 + Double(daysAgo % 5) * 6.3)
-                    case night.id: Self.crew(workers: 12, night: 10, scouts: 4, total: 37.57 + Double(daysAgo % 3) * 4.2)
-                    case dream.id: Self.crew(workers: 0, night: 0, scouts: 1 + daysAgo % 2, total: 0.86)
+                    case night.id where daysAgo > 9: Self.crew(workers: 2, night: 1, scouts: 1, total: 26.2 + Double(daysAgo % 5) * 5.1)
+                    case night.id: Self.crew(workers: 12, night: 10, scouts: 4, total: 32.45 + Double(daysAgo % 3) * 3.6)
+                    case dream.id: Self.crew(workers: 0, night: 0, scouts: 1 + daysAgo % 2, total: 0.70)
                     default: []
                     }
                     run(schedule, daysAgo, time.0, time.1, failed ? .failed : .done, pastMinutes[schedule.id] ?? 2, cost, subagents: crew)
@@ -233,17 +233,17 @@ struct ScheduleCalendarPreviewWorld {
             }
         }
         // Today, by 8:42.
-        run(kypu, 0, 0, 5, .done, 0.5, 0.01)
-        run(journal, 0, 0, 15, .done, 0.5, 0.02)
-        run(dream, 0, 3, 0, .done, 5, 2.51, subagents: Self.crew(workers: 0, night: 0, scouts: 2, total: 1.12))
-        run(night, 0, 3, 30, .running, 0, 4.88, subagents: Self.crew(workers: 6, night: 5, scouts: 3, working: 2, total: 21.36))
-        run(mirror, 0, 6, 0, .done, 2, 1.18)
-        run(testFlight, 0, 6, 0, .done, 0.6, 0.01)
-        if calendar.component(.weekday, from: today) == 2 { run(deps, 0, 6, 0, .done, 9, 1.44) }
-        run(digest, 0, 7, 0, .failed, 5, 1.65)
+        run(kiwi, 0, 0, 5, .done, 0.5, 0.02)
+        run(orchard, 0, 0, 15, .done, 0.5, 0.03)
+        run(dream, 0, 3, 0, .done, 5, 1.90, subagents: Self.crew(workers: 0, night: 0, scouts: 2, total: 0.90))
+        run(night, 0, 3, 30, .running, 0, 3.75, subagents: Self.crew(workers: 6, night: 5, scouts: 3, working: 2, total: 18.20))
+        run(mirror, 0, 6, 0, .done, 2, 0.92)
+        run(testFlight, 0, 6, 0, .done, 0.6, 0.02)
+        if calendar.component(.weekday, from: today) == 2 { run(deps, 0, 6, 0, .done, 9, 1.10) }
+        run(digest, 0, 7, 0, .failed, 5, 1.35)
         // Posed as a weekday whatever the simulator's day, so the morning always holds the
         // run waiting on you.
-        run(jobs, 0, 8, 30, .needsYou, 12, 0.58)
+        run(jobs, 0, 8, 30, .needsYou, 12, 0.64)
         self.runs = runs
 
         func workspace(_ id: String, _ name: String, _ emoji: String) -> Workspace {
@@ -251,11 +251,11 @@ struct ScheduleCalendarPreviewWorld {
         }
         workspaces = [
             workspace("oppi", "oppi", "🍕"),
-            workspace("kypu", "kypu", "🫏"),
-            workspace("notebook", "notebook", "📓"),
-            workspace("chaosdonkey", "chaosdonkey.dev", "🦄"),
-            workspace("jobsearch", "jobSearch", "👨‍🌾"),
-            workspace("nanny", "nanny", "🍼"),
+            workspace("kiwi", "kiwi", "🥝"),
+            workspace("almanac", "almanac", "📒"),
+            workspace("cidershop", "cidershop.test", "🍎"),
+            workspace("jamstall", "jamStall", "🍯"),
+            workspace("nashi", "nashi", "🧺"),
         ]
     }
 
@@ -316,7 +316,7 @@ struct ScheduleCalendarPreviewWorld {
         switch run.outcome {
         case .done: return ProgramStatus(state: .done, since: settled)
         case .failed: return ProgramStatus(state: .error, message: "Provider returned 529", since: settled)
-        case .needsYou: return ProgramStatus(state: .blocked, kind: .question, message: "Apply to these three?", since: settled)
+        case .needsYou: return ProgramStatus(state: .blocked, kind: .question, message: "Order these three?", since: settled)
         case .running: return ProgramStatus(state: .working, since: now.addingTimeInterval(-120))
         }
     }
@@ -345,7 +345,7 @@ struct ScheduleCalendarPreviewWorld {
         guard let schedule = schedules.first(where: { $0.id == id }) else { return nil }
         var body = summary(schedule)
         let action: [String: Any] = if let sessionId = schedule.existingSessionId {
-            ["type": "existing_session", "workspaceId": schedule.workspaceId, "sessionId": sessionId, "prompt": "Clear the override."]
+            ["type": "existing_session", "workspaceId": schedule.workspaceId, "sessionId": sessionId, "prompt": "Lift the override."]
         } else {
             ["type": "new_session", "workspaceId": schedule.workspaceId, "prompt": "Run the \(schedule.name.lowercased()).", "model": schedule.model]
         }
@@ -366,11 +366,11 @@ struct ScheduleCalendarPreviewWorld {
         }]
     }
 
-    /// `GET /agents`: the saved Agent the job hunt launches.
+    /// `GET /agents`: the saved Agent the jam sale launches.
     func agentsBody() -> [String: Any] {
         let stamp = Self.ms(now) - 86_400_000 * 30
         return ["agents": [[
-            "id": "job-scout", "name": "Job scout", "icon": ["kind": "emoji", "value": "🧭"],
+            "id": "jam-scout", "name": "Jam scout", "icon": ["kind": "emoji", "value": "🧭"],
             "status": "active", "version": 2, "createdAt": stamp, "updatedAt": stamp,
         ]]]
     }

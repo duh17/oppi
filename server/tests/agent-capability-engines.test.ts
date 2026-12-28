@@ -55,7 +55,7 @@ function writeServers(): void {
       mcpServers: {
         gmail: command,
         xcode: { ...command, exposure: "direct" },
-        coros: { ...command, exposure: "deferred" },
+        crate: { ...command, exposure: "deferred" },
       },
     }),
   );
@@ -167,7 +167,7 @@ describe("classic engine", () => {
     // Every server that is configured but not admitted is excluded by pattern, so no exposure
     // change can open it later; the admitted server needs codemode to be reachable at all.
     expect([...compiled.excluded].sort()).toEqual(
-      expect.arrayContaining(["mcp__coros__*", "mcp__xcode__*", "write", "edit"]),
+      expect.arrayContaining(["mcp__crate__*", "mcp__xcode__*", "write", "edit"]),
     );
     expect(compiled.excluded).not.toContain("mcp__gmail__*");
     expect(compiled.discovery).toContain("codemode");
@@ -437,7 +437,7 @@ describe("durable engine", () => {
       expect(names).toContain("oppi.mcp/s1/gmail");
       // The blocked servers never connect and never print into codemode's section.
       expect(names).not.toContain("oppi.mcp/s1/xcode");
-      expect(names).not.toContain("oppi.mcp/s1/coros");
+      expect(names).not.toContain("oppi.mcp/s1/crate");
     } finally {
       await mcp?.close();
     }
@@ -449,7 +449,7 @@ describe("durable engine", () => {
     try {
       const names = mcp!.selection.map((extension) => extension.name);
       expect(names).toEqual(
-        expect.arrayContaining(["oppi.mcp/s1/gmail", "oppi.mcp/s1/xcode", "oppi.mcp/s1/coros"]),
+        expect.arrayContaining(["oppi.mcp/s1/gmail", "oppi.mcp/s1/xcode", "oppi.mcp/s1/crate"]),
       );
     } finally {
       await mcp?.close();
@@ -567,10 +567,10 @@ describe("the compiler gives both engines the same plan", () => {
     },
     { name: "xcode", enabled: true, exposures: ["direct" as const], tools: ["BuildProject"] },
     {
-      name: "coros",
+      name: "crate",
       enabled: true,
       exposures: ["deferred" as const],
-      tools: ["querySleepOverview"],
+      tools: ["querySoilOverview"],
     },
   ];
   // Every tool name a session of these definitions could be offered.
@@ -595,7 +595,7 @@ describe("the compiler gives both engines the same plan", () => {
     "mcp__gmail__read",
     "mcp__gmail__send",
     "mcp__xcode__BuildProject",
-    "mcp__coros__querySleepOverview",
+    "mcp__crate__querySoilOverview",
   ];
 
   /** What the plan leaves available, with `mcp__server__*` patterns expanded over the universe. */

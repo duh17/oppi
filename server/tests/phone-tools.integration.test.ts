@@ -337,7 +337,7 @@ beforeAll(async () => {
     experimental: { serverDurable: true },
   }));
   ownerToken = storage.ensurePaired();
-  workspace = storage.createWorkspace({ name: "kypu", hostMount: dataDir });
+  workspace = storage.createWorkspace({ name: "kiwi", hostMount: dataDir });
   server = new Server(storage);
   await server.start();
   baseUrl = `https://127.0.0.1:${server.port}`;
@@ -486,7 +486,7 @@ describe("phone tools on a real server", { timeout: 60_000 }, () => {
       sessionId,
       sessionName: "Plan the week",
       workspaceId: workspace.id,
-      workspaceName: "kypu",
+      workspaceName: "kiwi",
       model: { provider: "faux", id: "faux-1" },
     });
   });

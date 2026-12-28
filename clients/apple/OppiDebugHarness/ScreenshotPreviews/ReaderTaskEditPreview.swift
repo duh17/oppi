@@ -108,7 +108,7 @@ enum ReaderTaskEditFixture {
     /// the file redraws over rows the reader has and has not measured.
     /// Heading k (from 1) is Org heading ordinal k.
     static var outlineSeed: String {
-        let tops = ["Inbox", "Projects", "Areas", "Reading", "Journal", "Archive"]
+        let tops = ["Inbox", "Projects", "Areas", "Reading", "Logbook", "Archive"]
         let topics = ["Kitchen shelves", "Tax papers", "Bike service", "Garden beds", "Photo backup", "Trip to Lisbon", "Piano practice"]
         func body(_ n: Int) -> String {
             switch n % 5 {

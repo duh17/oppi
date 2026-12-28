@@ -105,7 +105,7 @@ final class SessionThreadListUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitForValue(strip, "Expanded"))
 
         let working = app.buttons["session.nav.child-working"]
-        let idle = app.buttons["session.nav.child-kypu"]
+        let idle = app.buttons["session.nav.child-kiwi"]
         XCTAssertTrue(working.waitUntilExists(timeout: 10), "The working member should list")
         XCTAssertTrue(idle.exists, "The idle member should list")
         XCTAssertLessThan(idle.frame.minY, working.frame.minY, "Your Turn lists before Working, as the list does")

@@ -246,8 +246,8 @@ struct LiveDocumentLoaderTests {
         #expect(title(await VegaLiteChartLoader.revalidated(code: cpu, source: source)) == ["48%", "CPU · 32 cores"])
 
         // A headline the server refuses is the chart's card, like a refused data path.
-        let refused = spec("datasource:metrics/series.csv", usermeta: #"{"headline": {"url": "datasource:kypu/now.csv", "key": "CPU"}}"#)
-        #expect(reason(await VegaLiteChartLoader.load(code: refused, source: source)) == .unavailable("no data source \"kypu/now\" on this server", isFinal: true))
+        let refused = spec("datasource:metrics/series.csv", usermeta: #"{"headline": {"url": "datasource:kiwi/now.csv", "key": "CPU"}}"#)
+        #expect(reason(await VegaLiteChartLoader.load(code: refused, source: source)) == .unavailable("no data source \"kiwi/now\" on this server", isFinal: true))
     }
 
     @Test func aRefusalIsTheSourcesOwnWordsAndIsNotAskedAgain() async {
@@ -257,8 +257,8 @@ struct LiveDocumentLoaderTests {
         let source = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: nil)
         let refused = await VegaLiteChartLoader.load(code: spec("datasource:metrics/series.csv"), source: source)
         #expect(reason(refused) == .unavailable("Sampling is off. Turn it on in Server Settings.", isFinal: true))
-        let unknown = await VegaLiteChartLoader.loadTable(embed("datasource:kypu/weekly.csv"), access: access)
-        #expect(unknown == .failure(.unavailable("no data source \"kypu/weekly\" on this server", isFinal: true)))
+        let unknown = await VegaLiteChartLoader.loadTable(embed("datasource:kiwi/weekly.csv"), access: access)
+        #expect(unknown == .failure(.unavailable("no data source \"kiwi/weekly\" on this server", isFinal: true)))
         // The server answered for the read itself: no retry, and no second reading beside a note.
         #expect(sources.reads.count == 2)
         // A path outside the grammar never reaches the server.
@@ -303,7 +303,7 @@ struct LiveDocumentLoaderTests {
         let frontMatter = try #require(LiveDocumentFrontMatter("""
             ---
             controls:
-              workspace: {type: pick, options: [oppi, kypu]}
+              workspace: {type: pick, options: [oppi, kiwi]}
               session: {type: pick, from: "datasource:usage/sessions.csv", value: id, title: name}
             ---
             """))
@@ -323,10 +323,10 @@ struct LiveDocumentLoaderTests {
         // Another workspace offers other sessions: the chosen one is gone, so it resets.
         model.select("s2", for: session)
         sources.answer("usage/sessions", "id,name\ns9,Ninth\n")
-        model.select("kypu", for: frontMatter.controls[0])
+        model.select("kiwi", for: frontMatter.controls[0])
         model.loadChoices(access: access.reading(model.reads))
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { model.value(of: session) == "s9" })
-        #expect(sources.reads.last?.defaults["workspace"] == "kypu")
+        #expect(sources.reads.last?.defaults["workspace"] == "kiwi")
         #expect(model.choices(of: session) == [.init(value: "s9", title: "Ninth")])
 
         // Opened again at the values it first read with, it offers the source's rows now.

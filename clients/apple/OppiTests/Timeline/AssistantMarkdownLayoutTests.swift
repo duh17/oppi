@@ -157,7 +157,7 @@ struct AssistantMarkdownLayoutTests {
                     text: """
                     SVG async reflow regression fixture.
 
-                    ![Donkey](fixtures/test.svg)
+                    ![Apples](fixtures/test.svg)
 
                     Tail prose under the image.
                     """,

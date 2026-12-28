@@ -280,12 +280,12 @@ private final class Harness {
             v: 1,
             id: id,
             caller: .init(
-                kind: .session, sessionId: "sess-1", sessionName: "Training page", agentId: "agent-coach",
-                agentName: "Coach", workspaceId: "ws-kypu", workspaceName: "kypu"
+                kind: .session, sessionId: "sess-1", sessionName: "Training page", agentId: "agent-cider",
+                agentName: "Cider", workspaceId: "ws-kiwi", workspaceName: "kiwi"
             ),
             subject: .document(.init(
                 markdown: "# Training\n\nWeekly distance.\n", sourceFilePath: "notes/training.md",
-                workspaceId: "ws-kypu", surface: .chat
+                workspaceId: "ws-kiwi", surface: .chat
             )),
             page: .init(window: window, scale: 2, pageHeight: 750, maxPages: 4)
         )

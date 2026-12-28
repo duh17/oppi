@@ -2277,13 +2277,13 @@ struct CohereSessionTests {
             return collected
         }
 
-        lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kypu"]))
+        lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kiwi"]))
         lateContinuation.finish()
         await session.stop()
         let events = try await collectTask.value
         #expect(fallbackAudio.withLock { $0 }?.pcm16 == DictationKeptAudio.fromFloat32(expectedSamples).pcm16)
         #expect(fallbackAudio.withLock { $0 }?.sampleRate == 16_000)
-        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kypu"])
+        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kiwi"])
         if case .replaceFinalTranscript(let text, let snap, _, _) = events.first {
             #expect(text == "saved by apple fallback")
             #expect(snap)
@@ -2304,7 +2304,7 @@ struct CohereSessionTests {
         let (lateStream, lateContinuation) = AsyncStream.makeStream(of: DictationVocabulary.self)
         let fakeEngine = FakeCohereEngine(batchHandler: { _ in
             // Dictionary refresh lands while the Cohere batch pass is running, just before it fails.
-            lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kypu"]))
+            lateContinuation.yield(DictationVocabulary(phrases: ["Yuwp", "kiwi"]))
             lateContinuation.finish()
             throw CohereError.metalCommandFailed("simulated GPU failure")
         })
@@ -2342,7 +2342,7 @@ struct CohereSessionTests {
         _ = try await session.start()
         await session.stop()
 
-        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kypu"])
+        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kiwi"])
     }
 
     /// A provider whose live engine says `"heat check"` every step, recording each window call.

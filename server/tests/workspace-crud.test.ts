@@ -317,9 +317,9 @@ describe("Storage.updateWorkspace", () => {
 
   it("updates hostMount", () => {
     const ws = storage.createWorkspace(createReq());
-    const updated = storage.updateWorkspace(ws.id, { hostMount: "~/workspace/kypu" });
+    const updated = storage.updateWorkspace(ws.id, { hostMount: "~/workspace/kiwi" });
 
-    expect(updated!.hostMount).toBe("~/workspace/kypu");
+    expect(updated!.hostMount).toBe("~/workspace/kiwi");
   });
 
   it("refuses defaultModel in untyped updates and saves nothing", () => {

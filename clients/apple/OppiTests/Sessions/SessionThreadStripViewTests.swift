@@ -369,7 +369,7 @@ struct SessionThreadStripViewTests {
     /// The fit order is simple: the cross-workspace note leaves first, then the counts truncate at the tail
     /// beside the cost. VoiceOver keeps the note.
     @Test func theNoteGoesFirstAndThenTheCountsTruncate() {
-        let (narrow, _) = strip(crowded, agents: ["worker"], width: 260, cost: 0.1, workspaces: ["ws", "kypu"])
+        let (narrow, _) = strip(crowded, agents: ["worker"], width: 260, cost: 0.1, workspaces: ["ws", "kiwi"])
         let narrowCounts = descendants(of: narrow, SessionThreadSummaryLabel.self)[0]
         #expect(narrowCounts.text == "1 idle · 102 stopped", Comment(rawValue: narrowCounts.text ?? "nil"))
         #expect(drawnWidth(narrowCounts) <= narrowCounts.frame.width, "The counts should be whole once the note goes")
@@ -390,7 +390,7 @@ struct SessionThreadStripViewTests {
         let view = SessionThreadStripView()
         view.apply(
             SessionThreadStripView.Content(
-                rollup: members(crowded, agents: ["worker"], cost: 0.1, workspaces: ["ws", "kypu"])
+                rollup: members(crowded, agents: ["worker"], cost: 0.1, workspaces: ["ws", "kiwi"])
             ),
             display: .standard, style: style, iconAssetCache: nil
         )

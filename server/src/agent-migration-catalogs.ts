@@ -48,7 +48,7 @@ export async function buildAgentMigrationCatalogs(input: {
   for (const [name, tools] of plugins) if (tools.length === 0) plugins.delete(name);
 
   const userMcpServers = mcpServerNames(join(input.agentDir, "mcp.json"));
-  // A workspace's folder is stored in display form (`~/workspace/nanny`), so it is read through
+  // A workspace's folder is stored in display form (`~/workspace/nashi`), so it is read through
   // the mount root every session uses: an unexpanded `~` is a relative path that finds nothing,
   // and the project's servers and their cached tools would both be missing from these catalogs.
   const projectScopes = input.workspaces.map((workspace) => {

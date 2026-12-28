@@ -9,8 +9,8 @@
     "now": 1794415320000,
     "schedules": [
       {
-        "id": "kypu0005",
-        "name": "Nightly Kypu sync",
+        "id": "kiwi0005",
+        "name": "Nightly Kiwi sync",
         "status": "active",
         "trigger": {
           "type": "cron",
@@ -19,14 +19,14 @@
         },
         "action": {
           "type": "new_session",
-          "workspaceId": "kypu",
+          "workspaceId": "kiwi",
           "promptChars": 212
         },
         "model": "anthropic/claude-sonnet-5-5"
       },
       {
         "id": "night330",
-        "name": "Night shift",
+        "name": "Night watch",
         "status": "active",
         "trigger": {
           "type": "cron",
@@ -44,7 +44,7 @@
       },
       {
         "id": "digest07",
-        "name": "Daily personalized HN + X digest",
+        "name": "Daily weather and market digest",
         "status": "active",
         "trigger": {
           "type": "cron",
@@ -53,14 +53,14 @@
         },
         "action": {
           "type": "new_session",
-          "workspaceId": "chaosdonkey",
+          "workspaceId": "cidershop",
           "promptChars": 1310
         },
         "model": "anthropic/claude-opus-5-5"
       },
       {
-        "id": "jobhunt1",
-        "name": "Weekday job hunt",
+        "id": "jamsale1",
+        "name": "Weekday jam sale",
         "status": "active",
         "trigger": {
           "type": "cron",
@@ -69,14 +69,14 @@
         },
         "action": {
           "type": "new_session",
-          "workspaceId": "jobsearch",
+          "workspaceId": "jamstall",
           "promptChars": 655
         },
         "model": "anthropic/claude-sonnet-5-5"
       },
       {
         "id": "mirror06",
-        "name": "Daily upstream mirror sync",
+        "name": "Daily supplier price sync",
         "status": "paused",
         "trigger": {
           "type": "cron",
@@ -90,8 +90,8 @@
         }
       },
       {
-        "id": "hawaii01",
-        "name": "Clear Hawaii no-install override",
+        "id": "frost001",
+        "name": "Clear frost no-watering override",
         "status": "active",
         "trigger": {
           "type": "at",
@@ -101,14 +101,14 @@
         "action": {
           "type": "existing_session",
           "workspaceId": "oppi",
-          "sessionId": "sess-hawaii",
+          "sessionId": "sess-frost",
           "promptChars": 120
         },
         "model": "anthropic/claude-opus-5-5"
       },
       {
-        "id": "nanny917",
-        "name": "Nanny mail triage",
+        "id": "nashi917",
+        "name": "Nashi mail triage",
         "status": "active",
         "trigger": {
           "type": "cron",
@@ -117,14 +117,14 @@
         },
         "action": {
           "type": "new_session",
-          "workspaceId": "nanny",
+          "workspaceId": "nashi",
           "promptChars": 402
         },
         "model": "anthropic/claude-sonnet-5-5"
       },
       {
         "id": "pulse015",
-        "name": "Queue pulse",
+        "name": "Stall pulse",
         "status": "active",
         "trigger": {
           "type": "every",
@@ -141,11 +141,11 @@
     ],
     "entries": [
       {
-        "scheduleId": "kypu0005",
+        "scheduleId": "kiwi0005",
         "slotKey": "cron:1794384300000",
         "at": 1794384300000,
         "run": {
-          "id": "run-kypu",
+          "id": "run-kiwi",
           "kind": "due",
           "status": "completed",
           "createdAt": 1794384301000,
@@ -153,14 +153,14 @@
           "completedAt": 1794384304000,
           "promptDispatch": "delivered",
           "session": {
-            "id": "sess-kypu",
-            "workspaceId": "kypu",
+            "id": "sess-kiwi",
+            "workspaceId": "kiwi",
             "status": "stopped",
             "programStatus": {
               "state": "done",
               "since": 1794384460000
             },
-            "cost": 0.42,
+            "cost": 0.36,
             "model": "anthropic/claude-sonnet-5-5",
             "settledAt": 1794384460000
           }
@@ -186,13 +186,13 @@
               "state": "working",
               "since": 1794415200000
             },
-            "cost": 4.88,
+            "cost": 3.75,
             "model": "anthropic/claude-opus-5-5",
             "descendants": [
               {
                 "id": "sess-night-worker",
                 "workspaceId": "oppi",
-                "name": "Fix flaky scroll test",
+                "name": "Fix sticky cider press",
                 "status": "stopped",
                 "createdAt": 1794397320000,
                 "lastActivity": 1794399600000,
@@ -208,7 +208,7 @@
                   "cacheRead": 2100000,
                   "cacheWrite": 96000
                 },
-                "cost": 3.1,
+                "cost": 2.9,
                 "agentId": "worker",
                 "agentIcon": {
                   "kind": "emoji",
@@ -219,7 +219,7 @@
               {
                 "id": "sess-night-scout",
                 "workspaceId": "oppi",
-                "name": "Scout: sidebar regressions",
+                "name": "Scout: orchard frost spots",
                 "status": "busy",
                 "createdAt": 1794414000000,
                 "lastActivity": 1794415260000,
@@ -235,7 +235,7 @@
                   "cacheRead": 310000,
                   "cacheWrite": 22000
                 },
-                "cost": 0.74,
+                "cost": 0.81,
                 "agentId": "scout",
                 "agentIcon": {
                   "kind": "emoji",
@@ -275,25 +275,25 @@
           "promptDispatch": "delivered",
           "session": {
             "id": "sess-digest",
-            "workspaceId": "chaosdonkey",
+            "workspaceId": "cidershop",
             "status": "stopped",
             "programStatus": {
               "state": "error",
               "message": "Provider returned 529",
               "since": 1794409510000
             },
-            "cost": 1.65,
+            "cost": 1.35,
             "model": "anthropic/claude-opus-5-5",
             "settledAt": 1794409510000
           }
         }
       },
       {
-        "scheduleId": "jobhunt1",
+        "scheduleId": "jamsale1",
         "slotKey": "cron:1794414600000",
         "at": 1794414600000,
         "run": {
-          "id": "run-jobs",
+          "id": "run-jam",
           "kind": "due",
           "status": "completed",
           "createdAt": 1794414601000,
@@ -301,43 +301,43 @@
           "completedAt": 1794414604000,
           "promptDispatch": "delivered",
           "session": {
-            "id": "sess-jobs",
-            "workspaceId": "jobsearch",
+            "id": "sess-jam",
+            "workspaceId": "jamstall",
             "status": "ready",
             "programStatus": {
               "state": "blocked",
               "kind": "question",
-              "message": "Apply to these three?",
+              "message": "Order these three?",
               "since": 1794414840000
             },
-            "cost": 0.58,
+            "cost": 0.64,
             "model": "anthropic/claude-sonnet-5-5"
           }
         }
       },
       {
-        "scheduleId": "nanny917",
+        "scheduleId": "nashi917",
         "slotKey": "manual:req-7f3a",
         "at": 1794415200000,
         "run": {
-          "id": "run-nanny-manual",
+          "id": "run-nashi-manual",
           "kind": "manual",
           "status": "pending",
           "createdAt": 1794415200000
         }
       },
       {
-        "scheduleId": "hawaii01",
+        "scheduleId": "frost001",
         "slotKey": "at:1794416400000",
         "at": 1794416400000
       },
       {
-        "scheduleId": "nanny917",
+        "scheduleId": "nashi917",
         "slotKey": "cron:1794416400000",
         "at": 1794416400000
       },
       {
-        "scheduleId": "nanny917",
+        "scheduleId": "nashi917",
         "slotKey": "cron:1794445200000",
         "at": 1794445200000
       }

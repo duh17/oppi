@@ -96,12 +96,12 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(workspacePicker.waitUntilExists(timeout: 10), "Quick session did not appear")
 
         workspacePicker.tap()
-        let kypu = app.buttons["quickSession.workspace.kypu"]
-        XCTAssertTrue(kypu.waitUntilExists(timeout: 5), "Workspace popover did not open")
+        let kiwi = app.buttons["quickSession.workspace.kiwi"]
+        XCTAssertTrue(kiwi.waitUntilExists(timeout: 5), "Workspace popover did not open")
         attachScreenshot("quick-session-workspace-popover")
-        kypu.tap()
-        XCTAssertTrue(kypu.waitUntilGone(timeout: 5), "Choosing a workspace must close the popover")
-        XCTAssertTrue(waitFor(workspacePicker.label.contains("kypu")), "Workspace pill: \(workspacePicker.label)")
+        kiwi.tap()
+        XCTAssertTrue(kiwi.waitUntilGone(timeout: 5), "Choosing a workspace must close the popover")
+        XCTAssertTrue(waitFor(workspacePicker.label.contains("kiwi")), "Workspace pill: \(workspacePicker.label)")
 
         workspacePicker.tap()
         let oppi = app.buttons["quickSession.workspace.oppi"]

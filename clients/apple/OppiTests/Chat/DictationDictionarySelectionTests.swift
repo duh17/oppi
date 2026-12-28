@@ -7,11 +7,11 @@ import Testing
 struct DictationDictionarySelectionTests {
     @Test func workspaceFirstDedupeAndGlobalOnly() {
         let local = DictationDictionarySelection.make(
-            workspace: ["Yuwp", "Alex Ifone"], global: ["Alex Ifone", "kypu"]
+            workspace: ["Yuwp", "Alex Ifone"], global: ["Alex Ifone", "kiwi"]
         )
-        #expect(local.selected == ["Yuwp", "Alex Ifone", "kypu"])
+        #expect(local.selected == ["Yuwp", "Alex Ifone", "kiwi"])
         #expect(local.entries[2].exclusion == .duplicate)
-        #expect(DictationDictionarySelection.make(workspace: [], global: ["kypu"]).selected == ["kypu"])
+        #expect(DictationDictionarySelection.make(workspace: [], global: ["kiwi"]).selected == ["kiwi"])
     }
 
     @Test func serverSendConsentIsFreshAndScopedToServerAndProvider() {
@@ -29,7 +29,7 @@ struct DictationDictionarySelectionTests {
     }
 
     @Test func takePayloadKeepsOnDeviceHintsWhenServerConsentIsOff() {
-        let phrases = ["Yuwp", "kypu"]
+        let phrases = ["Yuwp", "kiwi"]
         #expect(VoiceInputManager.contextualStringsForTake(
             selected: phrases, engine: .modernSpeech, sendToServer: false, provider: "xai"
         ) == phrases)

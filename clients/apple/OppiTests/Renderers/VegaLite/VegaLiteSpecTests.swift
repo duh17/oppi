@@ -121,7 +121,7 @@ struct VegaLiteSpecTests {
 
     @Test func parsesTitlesLayersAndSelections() throws {
         let spec = try VegaLiteSpec.parse("""
-        {"title": {"text": "Mile splits", "subtitle": "Zones from Strava"}, "height": 170,
+        {"title": {"text": "Shelf sales", "subtitle": "Bands from Stall"}, "height": 170,
          "data": {"values": [{"lap": 1, "pace": 4.9}]},
          "encoding": {"x": {"field": "lap", "type": "ordinal"}},
          "layer": [
@@ -132,8 +132,8 @@ struct VegaLiteSpecTests {
            {"mark": "text", "encoding": {"text": {"field": "pace"}}}
          ]}
         """)
-        #expect(spec.title == "Mile splits")
-        #expect(spec.subtitle == "Zones from Strava")
+        #expect(spec.title == "Shelf sales")
+        #expect(spec.subtitle == "Bands from Stall")
         #expect(spec.height == 170)
         let chart = try VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline())
         #expect(chart.layers.count == 2)

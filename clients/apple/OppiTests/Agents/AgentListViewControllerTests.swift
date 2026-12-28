@@ -300,14 +300,14 @@ enum AgentsLoadStateTests {
             AgentDetailSkillsURLProtocol.reset()
             defer { AgentDetailSkillsURLProtocol.reset() }
             AgentDetailSkillsURLProtocol.storedAgent = StoredAgentDefinition(
-                id: "nanny-agent",
-                name: "Nanny",
+                id: "nashi-agent",
+                name: "Nashi",
                 icon: .defaultValue,
                 description: nil,
                 status: .active,
                 version: 1,
                 definition: AgentDefinition(
-                    name: "Nanny",
+                    name: "Nashi",
                     icon: .defaultValue,
                     capabilities: AgentCapabilities(
                         tools: ["read", "bash"],
@@ -315,9 +315,9 @@ enum AgentsLoadStateTests {
                         notify: false,
                         subagent: false,
                         plugins: ["notebook"],
-                        mcp: ["gmail": .tools(["search", "read"]), "coros": .all]
+                        mcp: ["gmail": .tools(["search", "read"]), "crate": .all]
                     ),
-                    context: AgentContext(skills: ["nanny"], contextFiles: false)
+                    context: AgentContext(skills: ["nashi"], contextFiles: false)
                 ),
                 createdAt: Date(timeIntervalSince1970: 1),
                 updatedAt: Date(timeIntervalSince1970: 1),
@@ -330,7 +330,7 @@ enum AgentsLoadStateTests {
             )
             // `/server/info` advertises the v2 Agent shape here, as a current server does.
             root.coordinator.activeConnection.setAgentCapabilitiesForTesting(true)
-            let screen = AgentDetailViewController(root: root, agentId: "nanny-agent") { _ in }
+            let screen = AgentDetailViewController(root: root, agentId: "nashi-agent") { _ in }
             let window = try AgentListViewControllerTests.show(screen)
             window.frame = CGRect(x: 0, y: 0, width: 390, height: 2000)
             defer { AgentListViewControllerTests.hide(window) }
@@ -346,11 +346,11 @@ enum AgentsLoadStateTests {
             #expect(values["Notify me"] == "No")
             #expect(values["Subagents"] == "No")
             #expect(values["Plugins"] == "notebook")
-            #expect(values["MCP Servers"] == "coros: all tools, gmail: 2 tools")
+            #expect(values["MCP Servers"] == "crate: all tools, gmail: 2 tools")
             #expect(values["Read AGENTS.md"] == "No")
             // Not stated: a bare Agent does not read past sessions.
             #expect(values["Read past sessions"] == "No")
-            #expect(values["Skills"] == "nanny")
+            #expect(values["Skills"] == "nashi")
         }
 
         /// Each row's value, once the page has loaded and drawn the row.

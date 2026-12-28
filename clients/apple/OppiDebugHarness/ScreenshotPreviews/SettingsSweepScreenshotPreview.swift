@@ -710,7 +710,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         case "agent-editor", "agent-tools", "agent-tools-defaults":
             // The Agent editor's Tools section, and the Pi Tools page it pushes: the same page as
             // Pi's own, filled from the fixture Agent and the server's tool catalog.
-            let fixtureAgent = page == "agent-tools-defaults" ? Self.agent : Self.nanny
+            let fixtureAgent = page == "agent-tools-defaults" ? Self.agent : Self.nashi
             let draft = AgentNativeEditDraft(
                 agent: fixtureAgent,
                 connection: connection,
@@ -944,11 +944,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
 
     /// A realistic restricted Agent: one MCP server narrowed to the tools it needs,
     /// another it may use whole, two Skills, and no notification.
-    private static let nanny = StoredAgentDefinition(
-        id: "agent-nanny", name: "Nanny", icon: .emoji("🧸"), description: "Household chores and the family calendar.",
+    private static let nashi = StoredAgentDefinition(
+        id: "agent-nashi", name: "Nashi", icon: .emoji("🧸"), description: "Stock orders and the delivery calendar.",
         status: .active, version: 4,
         definition: AgentDefinition(
-            name: "Nanny",
+            name: "Nashi",
             icon: .emoji("🧸"),
             instructions: AgentInstructions(text: "Keep the household running: chores, school, and repairs."),
             capabilities: AgentCapabilities(
@@ -960,7 +960,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
                         "search_emails", "read_email", "list_threads", "read_thread", "list_labels",
                         "create_draft", "list_attachments",
                     ]),
-                    "coros": .all,
+                    "crate": .all,
                 ]
             ),
             context: AgentContext(skills: ["household", "school-calendar"], sessionHistory: false),
@@ -971,7 +971,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
 
     /// A third Agent whose icon is a symbol, so this page shows the kinds an
     /// icon can be beside Pi's mark: an image (Design Reviewer), a symbol (this
-    /// one), and an emoji (Nanny). Its detail is read-only over the fixture.
+    /// one), and an emoji (Nashi). Its detail is read-only over the fixture.
     private static let triager = StoredAgentDefinition(
         id: "agent-triager", name: "Night Triager", icon: .symbol("moon.stars.fill", effect: .pulse),
         description: "Sorts the night shift's findings into a backlog.", status: .active, version: 1,
@@ -1007,9 +1007,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 "archive_email", "trash_email", "mark_spam", "list_threads", "read_thread",
                 "list_attachments", "download_attachment",
             ]),
-            mcpServer("coros", tools: ["listWorkouts", "getWorkout", "getSleep", "getDailyMetrics"]),
+            mcpServer("crate", tools: ["listCrates", "getCrate", "getPrices", "getDailyTotals"]),
             mcpServer("xcode", tools: ["build", "test", "open"]),
-            mcpServer("strava", tools: ["list_activities", "get_activity"], enabled: false),
+            mcpServer("stall", tools: ["list_activities", "get_activity"], enabled: false),
         ],
         inherited: nil,
         errors: []
@@ -1055,10 +1055,10 @@ final class SettingsSweepPreviewController: PreviewRootController {
             status: agent.status, version: agent.version, createdAt: agent.createdAt,
             updatedAt: agent.updatedAt, archivedAt: nil
         )
-        let nannySummary = AgentDefinitionSummary(
-            id: nanny.id, name: nanny.name, icon: nanny.icon, description: nanny.description,
-            status: nanny.status, version: nanny.version, createdAt: nanny.createdAt,
-            updatedAt: nanny.updatedAt, archivedAt: nil
+        let nashiSummary = AgentDefinitionSummary(
+            id: nashi.id, name: nashi.name, icon: nashi.icon, description: nashi.description,
+            status: nashi.status, version: nashi.version, createdAt: nashi.createdAt,
+            updatedAt: nashi.updatedAt, archivedAt: nil
         )
         let triagerSummary = AgentDefinitionSummary(
             id: triager.id, name: triager.name, icon: triager.icon, description: triager.description,
@@ -1145,7 +1145,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 contributedCommands: ["/workflow"]
             )),
             "/server/resources/extensions/oppi-control": json(controlDetail),
-            "/agents": json(Agents(agents: [agentSummary, nannySummary, triagerSummary])),
+            "/agents": json(Agents(agents: [agentSummary, nashiSummary, triagerSummary])),
             "/mcp/scopes/global/servers": json(McpServersResponse(scope: mcpScope, activeSignIn: nil)),
             "/icon-assets/\(agentIconAssetId)": agentIconFetchFails ? Data() : agentIconGIF ?? Data(),
             "/schedules/\(schedule.id)/runs": Data(#"{"runs":[]}"#.utf8),
@@ -1156,18 +1156,18 @@ final class SettingsSweepPreviewController: PreviewRootController {
         // capture looks for.
         final class Records: @unchecked Sendable {
             var agent: StoredAgentDefinition
-            var nanny: StoredAgentDefinition
+            var nashi: StoredAgentDefinition
             var triager: StoredAgentDefinition
             var schedule: AgentSchedule
 
-            init(agent: StoredAgentDefinition, nanny: StoredAgentDefinition, triager: StoredAgentDefinition, schedule: AgentSchedule) {
+            init(agent: StoredAgentDefinition, nashi: StoredAgentDefinition, triager: StoredAgentDefinition, schedule: AgentSchedule) {
                 self.agent = agent
-                self.nanny = nanny
+                self.nashi = nashi
                 self.triager = triager
                 self.schedule = schedule
             }
         }
-        let records = Records(agent: agent, nanny: nanny, triager: triager, schedule: schedule)
+        let records = Records(agent: agent, nashi: nashi, triager: triager, schedule: schedule)
         // The list reloads after a pause, so it shows the status the pause stored.
         func currentScheduleSummary() -> AgentScheduleSummary {
             var current = scheduleSummary
@@ -1179,12 +1179,12 @@ final class SettingsSweepPreviewController: PreviewRootController {
             if path == "/agents/\(triager.id)", method == "GET" {
                 return json(AgentBody(agent: records.triager))
             }
-            if path == "/agents/\(nanny.id)" {
+            if path == "/agents/\(nashi.id)" {
                 switch method {
                 case "GET":
-                    return json(AgentBody(agent: records.nanny))
+                    return json(AgentBody(agent: records.nashi))
                 case "PATCH":
-                    var saved = records.nanny
+                    var saved = records.nashi
                     if let capabilities = object["capabilities"] as? [String: Any] {
                         saved.definition.capabilities = Self.mergedCapabilities(saved.definition.capabilities, capabilities)
                     }
@@ -1199,8 +1199,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
                         if let history = context["sessionHistory"] as? Bool { merged.sessionHistory = history }
                         saved.definition.context = merged
                     }
-                    saved.version = records.nanny.version + 1
-                    records.nanny = saved
+                    saved.version = records.nashi.version + 1
+                    records.nashi = saved
                     return json(AgentBody(agent: saved))
                 default:
                     return nil

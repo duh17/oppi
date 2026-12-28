@@ -146,19 +146,19 @@ describe("Dictation Dictionary plugin screen", () => {
     }
     // A list that fits keeps every caption.
     const short = listPage({
-      global: { revision: 1, phrases: ["Oppi", "kypu"] },
-      workspace: { revision: 1, phrases: ["kypu"] },
+      global: { revision: 1, phrases: ["Oppi", "kiwi"] },
+      workspace: { revision: 1, phrases: ["kiwi"] },
       provider: "http",
     });
     expect(rows(short).filter((r) => r.kind === "item" && r.status)).toHaveLength(1);
   });
 
   it("adds, renames, moves and deletes phrases in a workspace's scope, saving each at once", async () => {
-    store.replace(null, store.get(null).revision, ["Oppi", "kypu"]);
+    store.replace(null, store.get(null).revision, ["Oppi", "kiwi"]);
     store.replace("w1", store.get("w1").revision, ["Yuwp"]);
     const c = connect("workspace:w1");
     c.watch("list", "list");
-    await vi.waitFor(() => expect(titles(c.page("list"), "global")).toEqual(["Oppi", "kypu"]));
+    await vi.waitFor(() => expect(titles(c.page("list"), "global")).toEqual(["Oppi", "kiwi"]));
     expect(titles(c.page("list"), "workspace")).toEqual(["Yuwp"]);
     expect(c.page("list")?.search).toEqual({ prompt: "Search Phrases" });
 
@@ -169,25 +169,25 @@ describe("Dictation Dictionary plugin screen", () => {
       ok: true,
       nav: { kind: "pop" },
     });
-    expect(listFor(null)).toEqual(["Oppi", "kypu", "Herdr"]);
+    expect(listFor(null)).toEqual(["Oppi", "kiwi", "Herdr"]);
     // The sheet closed on its `pop`, and its watch with it: the next Add opens it again.
     c.watch("add", "add");
-    expect(await c.act("add", "add", { phrase: "kypu", list: "global" })).toMatchObject({
+    expect(await c.act("add", "add", { phrase: "kiwi", list: "global" })).toMatchObject({
       ok: false,
-      message: "\u201ckypu\u201d is already in All Workspaces.",
+      message: "\u201ckiwi\u201d is already in All Workspaces.",
     });
     // The workspace list takes it: in both, the All Workspaces copy is left out of a take.
-    expect(await c.act("add", "add", { phrase: "kypu", list: "workspace" })).toMatchObject({
+    expect(await c.act("add", "add", { phrase: "kiwi", list: "workspace" })).toMatchObject({
       ok: true,
     });
-    await vi.waitFor(() => expect(titles(c.page("list"), "workspace")).toEqual(["Yuwp", "kypu"]), {
+    await vi.waitFor(() => expect(titles(c.page("list"), "workspace")).toEqual(["Yuwp", "kiwi"]), {
       timeout: 3000,
     });
     const global = c.page("list")?.sections.find((s) => s.id === "global")?.rows ?? [];
     expect(global[1]).toMatchObject({
-      title: "kypu",
+      title: "kiwi",
       status: { text: "Excluded: already selected in This Workspace", tone: "warning" },
-      push: phrasePath("global", "kypu"),
+      push: phrasePath("global", "kiwi"),
     });
 
     // Renamed in place keeps the list's order.
@@ -199,7 +199,7 @@ describe("Dictation Dictionary plugin screen", () => {
       ok: true,
       nav: { kind: "pop" },
     });
-    expect(listFor(null)).toEqual(["OppiCore", "kypu", "Herdr"]);
+    expect(listFor(null)).toEqual(["OppiCore", "kiwi", "Herdr"]);
 
     // Moved to the workspace's list: added there, then gone from All Workspaces.
     c.watch("herdr", phrasePath("global", "Herdr"));
@@ -208,8 +208,8 @@ describe("Dictation Dictionary plugin screen", () => {
       ok: true,
     });
     expect([listFor(null), listFor("w1")]).toEqual([
-      ["OppiCore", "kypu"],
-      ["Yuwp", "kypu", "Herdr"],
+      ["OppiCore", "kiwi"],
+      ["Yuwp", "kiwi", "Herdr"],
     ]);
 
     // A refused phrase names the store's reason and changes nothing.
@@ -219,11 +219,11 @@ describe("Dictation Dictionary plugin screen", () => {
       await c.act("yuwp", "save", { phrase: "x".repeat(257), list: "workspace" }),
     ).toMatchObject({ ok: false, message: "Dictionary phrase exceeds 256 UTF-8 bytes" });
     expect(await c.act("yuwp", "delete")).toMatchObject({ ok: true, nav: { kind: "pop" } });
-    expect(listFor("w1")).toEqual(["kypu", "Herdr"]);
+    expect(listFor("w1")).toEqual(["kiwi", "Herdr"]);
 
     // Delete Workspace Phrases empties only this workspace's list.
     expect(await c.act("list", "forget")).toMatchObject({ ok: true });
-    expect([listFor(null), listFor("w1")]).toEqual([["OppiCore", "kypu"], []]);
+    expect([listFor(null), listFor("w1")]).toEqual([["OppiCore", "kiwi"], []]);
     await vi.waitFor(() =>
       expect(titles(c.page("list"), "workspace")).toEqual(["No phrases yet."]),
     );

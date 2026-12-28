@@ -65,18 +65,18 @@ struct SessionListPinnedTests {
 
     @Test func pinnedSessionsListInPinOrderWhateverTheirStatus() {
         let sessions = [
-            session("nanny", status: .ready),
+            session("nashi", status: .ready),
             session("lead", status: .busy),
             session("old-fix", status: .stopped),
             session("review", status: .error),
         ]
         let result = plan(
-            ["old-fix", "nanny", "review", "lead"].map { pin("pin-\($0)", .session($0)) },
+            ["old-fix", "nashi", "review", "lead"].map { pin("pin-\($0)", .session($0)) },
             loaded: sessions
         )
 
-        #expect(result.listed.map(\.entry?.session.id) == ["old-fix", "nanny", "review", "lead"])
-        #expect(result.listed.map(\.pinId) == ["pin-old-fix", "pin-nanny", "pin-review", "pin-lead"])
+        #expect(result.listed.map(\.entry?.session.id) == ["old-fix", "nashi", "review", "lead"])
+        #expect(result.listed.map(\.pinId) == ["pin-old-fix", "pin-nashi", "pin-review", "pin-lead"])
     }
 
     /// A pinned lead's row leaves Working, and its thread goes with it: its children stay out of
@@ -87,7 +87,7 @@ struct SessionListPinnedTests {
             session("worker", parent: "lead", status: .busy, created: 20),
             session("reviewer", parent: "lead", status: .stopped, created: 30),
             session("fixer", parent: "worker", status: .ready, created: 40),
-            session("nanny", status: .ready, created: 50),
+            session("nashi", status: .ready, created: 50),
             session("other", status: .busy, created: 60),
         ]
         let result = plan([pin("pin-lead", .session("lead"))], loaded: sessions)
@@ -99,7 +99,7 @@ struct SessionListPinnedTests {
 
         let usual = usualSections(sessions, leaving: result.claimed)
         #expect(usual.working.map(\.session.id) == ["other"])
-        #expect(usual.yourTurn.map(\.session.id) == ["nanny"])
+        #expect(usual.yourTurn.map(\.session.id) == ["nashi"])
         #expect(usual.stopped.isEmpty)
         let listed = (usual.yourTurn + usual.working + usual.stopped).map(\.session.id)
         #expect(!listed.contains { result.claimed.contains($0) }, "Each session is listed once: \(listed)")
@@ -137,12 +137,12 @@ struct SessionListPinnedTests {
     @Test func aWorkspaceListShowsOnlyItsOwnSessionPins() {
         let loaded = [
             session("build", workspace: "oppi"),
-            session("coach", workspace: "kypu"),
+            session("cider", workspace: "kiwi"),
             session("feature", workspace: "oppi", worktree: "wt_feature"),
         ]
         let pins = [
             pin("pin-build", .session("build")),
-            pin("pin-coach", .session("coach")),
+            pin("pin-cider", .session("cider")),
             pin("pin-feature", .session("feature")),
             pin("pin-docs", .files(workspace: "oppi", path: "docs")),
             pin("pin-thread", .thread("build")),
@@ -151,8 +151,8 @@ struct SessionListPinnedTests {
 
         #expect(plan(pins, loaded: loaded, scope: .workspace("oppi")).listed.map(\.entry?.session.id) == ["build", "feature"],
                 "A workspace's own sessions, in any worktree")
-        #expect(plan(pins, loaded: loaded, scope: .workspace("kypu")).listed.map(\.entry?.session.id) == ["coach"])
-        #expect(plan(pins, loaded: loaded).listed.map(\.entry?.session.id) == ["build", "coach", "feature"],
+        #expect(plan(pins, loaded: loaded, scope: .workspace("kiwi")).listed.map(\.entry?.session.id) == ["cider"])
+        #expect(plan(pins, loaded: loaded).listed.map(\.entry?.session.id) == ["build", "cider", "feature"],
                 "All Sessions lists every session pin, and no other kind")
     }
 
@@ -174,21 +174,21 @@ struct SessionListPinnedTests {
     /// it lists as Stopped. A deleted session's pin lists nowhere, even while this device still
     /// holds its record, and neither does one nothing has named yet.
     @Test func anArchivedPinListsAsStoppedAndADeletedOneNowhere() throws {
-        let loaded = [session("nanny"), session("gone")]
+        let loaded = [session("nashi"), session("gone")]
         let archived = session("q3-retro", status: .stopped, created: 1)
         let pins = [
             pin("pin-retro", .session("q3-retro")),
             pin("pin-gone", .session("gone"), status: .missing),
             pin("pin-unread", .session("not-read-yet")),
-            pin("pin-nanny", .session("nanny")),
+            pin("pin-nashi", .session("nashi")),
         ]
 
         let result = plan(pins, loaded: loaded, known: [archived])
-        #expect(result.listed.map(\.pinId) == ["pin-retro", "pin-nanny"])
+        #expect(result.listed.map(\.pinId) == ["pin-retro", "pin-nashi"])
         let retro = try #require(result.listed.first?.entry?.session)
         #expect(SessionStatusKind.resolve(session: retro, seenAt: nil) == .stopped)
         #expect(plan(pins, loaded: loaded, known: [archived], scope: .workspace("oppi")).listed.map(\.pinId)
-            == ["pin-retro", "pin-nanny"], "Its record names its workspace")
+            == ["pin-retro", "pin-nashi"], "Its record names its workspace")
         #expect(!result.claimed.contains("gone"), "A deleted session's pin takes nothing out of the list")
     }
 

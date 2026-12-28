@@ -21,7 +21,7 @@ const server = (
 const servers: AgentMcpServerFact[] = [
   server("gmail", ["codemode"], ["search", "read", "send"]),
   server("xcode", ["direct"], ["BuildProject", "RunAllTests"]),
-  server("coros", ["deferred"], ["querySleepOverview"]),
+  server("crate", ["deferred"], ["querySoilOverview"]),
   { ...server("off", ["codemode"]), enabled: false },
 ];
 
@@ -122,7 +122,7 @@ describe("compileAgentCapabilities", () => {
       tools: { gmail: "all" },
     });
     // Every other configured server is excluded by pattern, so it cannot be reached by name.
-    expect(compiled.excluded).toEqual(["mcp__xcode__*", "mcp__coros__*"]);
+    expect(compiled.excluded).toEqual(["mcp__xcode__*", "mcp__crate__*"]);
   });
 
   it("keeps an explicit per-server tool list, and excludes the rest of that server's tools", () => {
@@ -283,7 +283,7 @@ describe("agentPiTools", () => {
 
     const deferredOnly = compile({
       name: "Deferred",
-      capabilities: { tools: ["read", "bash"], plugins: [], mcp: { coros: "all" } },
+      capabilities: { tools: ["read", "bash"], plugins: [], mcp: { crate: "all" } },
     });
     expect(deferredOnly.discovery).toEqual(["tool_search"]);
     expect(agentPiTools(deferredOnly)).toEqual(["read", "bash"]);

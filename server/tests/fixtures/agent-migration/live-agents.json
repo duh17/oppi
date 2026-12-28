@@ -61,7 +61,7 @@
       "resources": {
         "noContextFiles": false,
         "extensionIds": [
-          "extension_aa5ee0e95069766d2b6ea083496f7b99d7fb96b5678ba5009a7b3228b408f946",
+          "extension_fb65aea2816d84e386ca5e60745c10dbe49fdd8236f2bf656fbd934e366e9c93",
           "builtin:mcp",
           "builtin:codemode"
         ],
@@ -121,10 +121,10 @@
       "resources": {
         "noContextFiles": true,
         "extensionIds": [
-          "extension_547ca0df4a006770716e40970b5f05503e0430740f807696dfc12a58d615d94e"
+          "extension_d4c7769dca034e9c48f3a419fdb44b6e68398b55b42199d22267e1100ca1dc48"
         ],
         "skillPaths": [
-          "/home/agent/workspace/webtools/skills/wex-feeds/SKILL.md"
+          "/home/agent/workspace/webtools/skills/shop-feeds/SKILL.md"
         ]
       }
     }
@@ -183,7 +183,7 @@
       "resources": {
         "noContextFiles": true,
         "extensionIds": [
-          "extension_c1a1f2044987b2b454947f70e025864b14181f23213e601cdc0c8089848fd92c",
+          "extension_d9d54fafdcc39d67239672373523f4f641a361ad968cb834d61084a4a407d43d",
           "builtin:codemode"
         ],
         "skillPaths": []
@@ -216,21 +216,21 @@
           "subagent",
           "notify",
           "mcp__gmail__*",
-          "mcp__strava__*",
-          "mcp__coros__*",
+          "mcp__stall__*",
+          "mcp__crate__*",
           "mcp__aws__*",
           "mcp__cloudflare_api__*",
-          "mcp__cloudflare_surunner__*",
+          "mcp__cloudflare_orchard__*",
           "mcp__chrome_devtools__*",
           "mcp__blender__*",
           "mcp__tldraw__*",
-          "mcp__superlogical__*"
+          "mcp__seedbank__*"
         ]
       },
       "resources": {
         "noContextFiles": false,
         "extensionIds": [
-          "extension_aa5ee0e95069766d2b6ea083496f7b99d7fb96b5678ba5009a7b3228b408f946",
+          "extension_fb65aea2816d84e386ca5e60745c10dbe49fdd8236f2bf656fbd934e366e9c93",
           "builtin:mcp",
           "builtin:codemode"
         ],
@@ -278,15 +278,15 @@
       "resources": {
         "noContextFiles": true,
         "extensionIds": [
-          "extension_c1a1f2044987b2b454947f70e025864b14181f23213e601cdc0c8089848fd92c",
-          "extension_dd4154ec138031b323df29a9ee9c693453ac7a931b4801c77c30ca75aaeaecdb",
-          "extension_de0efcf538942c1f9d09262c9d7ed1f67e7d64773583f4f9c04b0eb574931873",
-          "extension_d930a9b2da300d208ae78133007f6f37ef81e858cb4cd6f285fb7076863f7450",
-          "extension_547ca0df4a006770716e40970b5f05503e0430740f807696dfc12a58d615d94e"
+          "extension_d9d54fafdcc39d67239672373523f4f641a361ad968cb834d61084a4a407d43d",
+          "extension_33b466fa1d9ec65ecfdc6fc14ac8ee3e38b9290d53aea3086e9940ab462972ad",
+          "extension_4c2f038a24da5c097d6a2dcf3449fd5186b127454e125b6491c7d0822ba788ca",
+          "extension_7d1b03355372433f21f2d4bf2d13d96b819172a259a6cbb19ddf03017b37ea9c",
+          "extension_d4c7769dca034e9c48f3a419fdb44b6e68398b55b42199d22267e1100ca1dc48"
         ],
         "skillPaths": [
           "/home/agent/workspace/deep-research/.pi/skills/deep-research/SKILL.md",
-          "/home/agent/workspace/deep-research/.pi/skills/investment-research/SKILL.md",
+          "/home/agent/workspace/deep-research/.pi/skills/cultivar-research/SKILL.md",
           "/home/agent/workspace/deep-research/.pi/skills/explain/SKILL.md",
           "/home/agent/workspace/deep-research/.pi/skills/weather/SKILL.md",
           "/home/agent/workspace/deep-research/.pi/skills/writing/SKILL.md"
@@ -324,15 +324,15 @@
           "x_read",
           "hacker_news",
           "mcp__gmail__*",
-          "mcp__strava__*",
-          "mcp__coros__*",
+          "mcp__stall__*",
+          "mcp__crate__*",
           "mcp__aws__*",
           "mcp__cloudflare_api__*",
-          "mcp__cloudflare_surunner__*",
+          "mcp__cloudflare_orchard__*",
           "mcp__chrome_devtools__*",
           "mcp__blender__*",
           "mcp__tldraw__*",
-          "mcp__superlogical__*"
+          "mcp__seedbank__*"
         ]
       },
       "launchConstraints": {
@@ -385,27 +385,27 @@
           "write",
           "x_read",
           "mcp__gmail__*",
-          "mcp__coros__*"
+          "mcp__crate__*"
         ],
         "excludeTools": [
-          "mcp__coros__createSingleWorkout",
-          "mcp__coros__updateWorkoutDetails"
+          "mcp__crate__createSingleBatch",
+          "mcp__crate__updateBatchDetails"
         ]
       },
       "resources": {
         "skillPaths": [
-          "/home/agent/.pi/agent/skills/fruitstand/SKILL.md",
+          "/home/agent/.pi/agent/skills/fig-grower/SKILL.md",
           "/home/agent/.pi/agent/skills/gmail/SKILL.md",
           "/home/agent/.pi/agent/skills/weather/SKILL.md",
-          "/home/agent/.pi/agent/skills/wex-markets/SKILL.md",
-          "/home/agent/.pi/agent/skills/finance-inbox/SKILL.md",
-          "/home/agent/.pi/agent/skills/investment-research/SKILL.md",
-          "/home/agent/.pi/agent/skills/wex-feeds/SKILL.md",
-          "/home/agent/.pi/agent/skills/chinese-writing/SKILL.md",
+          "/home/agent/.pi/agent/skills/shop-markets/SKILL.md",
+          "/home/agent/.pi/agent/skills/order-inbox/SKILL.md",
+          "/home/agent/.pi/agent/skills/cultivar-research/SKILL.md",
+          "/home/agent/.pi/agent/skills/shop-feeds/SKILL.md",
+          "/home/agent/.pi/agent/skills/label-writing/SKILL.md",
           "/home/agent/.pi/agent/skills/writing/SKILL.md",
           "/home/agent/.pi/agent/skills/notebook/SKILL.md",
           "/home/agent/.pi/agent/skills/computer-use/SKILL.md",
-          "/home/agent/.pi/agent/skills/household-wealth-strategy/SKILL.md",
+          "/home/agent/.pi/agent/skills/orchard-planting-strategy/SKILL.md",
           "/home/agent/.pi/agent/skills/tts/SKILL.md",
           "/home/agent/.pi/agent/skills/transcribe/SKILL.md"
         ]
@@ -468,25 +468,25 @@
       },
       "resources": {
         "extensionIds": [
-          "extension_48d81e96d2a6b52fbe98b043efdcb18df5d5a440f4ce82c2cdae09127386a495",
-          "extension_9d99e443b3b7b597330b7bfc99a71e3de84c278157079d99997061782d8769b1",
-          "extension_de0efcf538942c1f9d09262c9d7ed1f67e7d64773583f4f9c04b0eb574931873",
-          "extension_aa5ee0e95069766d2b6ea083496f7b99d7fb96b5678ba5009a7b3228b408f946",
-          "extension_547ca0df4a006770716e40970b5f05503e0430740f807696dfc12a58d615d94e",
-          "extension_27fcb156f03b52da667862260dcc3506b0832e716c28622a3c90a9ed9b776cdf",
-          "extension_d1052c7f0476a9ba9ec01e1c72eca2e6cbb13d840d139ca03753f0544c396f7e",
-          "extension_a31ac2dfd43b9ad749664f92fbf48be59a4b35c8d665b772a259402439f762dd",
-          "extension_87a18e833ef51c0c56cead2b450b721afcfb112c60b878d5bb06921b2d9b6494",
-          "extension_eb8368474c1578f0946e0517ccea6b9d965dc5e507d3f3b339d6d8a79f8d10b4",
-          "extension_ad29d41b5ef2c70e05b636880fb389a3e73d571a1c00a0acf3362e35f85e50ad",
-          "extension_b38e6449756f35f21b19620c7186839dbefb26c4eda4f54e6136f2a2bc844a1c",
-          "extension_d930a9b2da300d208ae78133007f6f37ef81e858cb4cd6f285fb7076863f7450",
-          "extension_c1a1f2044987b2b454947f70e025864b14181f23213e601cdc0c8089848fd92c",
-          "extension_3d7d8107e31ae63453f53f45ec764e0dd8e5e1b457f861297a0a190d24ad7b66",
-          "extension_1923fbc9fa4d08f51818153a2ca479f6b7b0f3a3e9eadd5acccc36ddb4f48724",
-          "extension_dd4154ec138031b323df29a9ee9c693453ac7a931b4801c77c30ca75aaeaecdb",
-          "extension_f39788de15401b8740311bb069032d9cdc02327b297b47b83bcce7db837eb5aa",
-          "extension_0cb92fbefbbc656f1161b88f6960f5188a42a2df695123cb3cfb72b444245ff9",
+          "extension_4ec5f5792e4f5294043e5686225b83ff0df05931cc6aae210c26ded50c2168dc",
+          "extension_6ee6a0a4fe9033a169f9583d462ee2e525e6ee8a0559098e750551bc1d7f89d0",
+          "extension_4c2f038a24da5c097d6a2dcf3449fd5186b127454e125b6491c7d0822ba788ca",
+          "extension_fb65aea2816d84e386ca5e60745c10dbe49fdd8236f2bf656fbd934e366e9c93",
+          "extension_d4c7769dca034e9c48f3a419fdb44b6e68398b55b42199d22267e1100ca1dc48",
+          "extension_856f02165ed8ee5495711f61e170cb00e75f89667d52007c42dbb8f4af937061",
+          "extension_a770530ccf1424fadb580eab32c8ac4881dfeacae706b427024970070f3a0e28",
+          "extension_8e24e509b859cfdfd10a21ee519571a5c2e6b9670f59d0ba7187676f3bd023b9",
+          "extension_3c9a9552d84a4ee6454c7c5afdb448d36d83593b8ac55033ffb45a0603f65c4a",
+          "extension_d33d2737775eeab9d39867db1e896ca4c6a245b425087d98428b9de9f06cb6e5",
+          "extension_31b4729ac388e875f491a5ef2dd7d9c35486add12470a63bcc21e1b2aad66855",
+          "extension_d5f6d16677fa9cb90e4dd1c5b36b2d20b42c689c7dd12e59e65baa78b8f6ac5a",
+          "extension_7d1b03355372433f21f2d4bf2d13d96b819172a259a6cbb19ddf03017b37ea9c",
+          "extension_d9d54fafdcc39d67239672373523f4f641a361ad968cb834d61084a4a407d43d",
+          "extension_2f6b694c6f25acad804bbfcf1129d7f477988ee8f3a8f47caaac9a0a6a5ce246",
+          "extension_82a22ec5e0c7e51c40f17a433cd1ef3310622fb436fdea61a1448db716fc8f08",
+          "extension_33b466fa1d9ec65ecfdc6fc14ac8ee3e38b9290d53aea3086e9940ab462972ad",
+          "extension_74ff51a3ba3622a87ddfdc375d8c6ac5c56bd31a2bc81a0eb8959daac17dc15f",
+          "extension_848c55ad496262046e8dafec862a13e70c492313a2291f47d21e79c30d009b6f",
           "builtin:mcp",
           "builtin:codemode",
           "builtin:tool-search"
@@ -524,7 +524,7 @@
       "resources": {
         "noContextFiles": false,
         "extensionIds": [
-          "extension_aa5ee0e95069766d2b6ea083496f7b99d7fb96b5678ba5009a7b3228b408f946"
+          "extension_fb65aea2816d84e386ca5e60745c10dbe49fdd8236f2bf656fbd934e366e9c93"
         ],
         "skillPaths": [
           "/home/agent/.pi/agent/skills/testing/SKILL.md"

@@ -1,7 +1,7 @@
 {
   "extensions": [
     [
-      "extension_48d81e96d2a6b52fbe98b043efdcb18df5d5a440f4ce82c2cdae09127386a495",
+      "extension_4ec5f5792e4f5294043e5686225b83ff0df05931cc6aae210c26ded50c2168dc",
       {
         "name": "agent-commit-trailer",
         "enabled": true,
@@ -9,7 +9,7 @@
       }
     ],
     [
-      "extension_9d99e443b3b7b597330b7bfc99a71e3de84c278157079d99997061782d8769b1",
+      "extension_6ee6a0a4fe9033a169f9583d462ee2e525e6ee8a0559098e750551bc1d7f89d0",
       {
         "name": "anthropic-omp",
         "enabled": true,
@@ -17,7 +17,7 @@
       }
     ],
     [
-      "extension_de0efcf538942c1f9d09262c9d7ed1f67e7d64773583f4f9c04b0eb574931873",
+      "extension_4c2f038a24da5c097d6a2dcf3449fd5186b127454e125b6491c7d0822ba788ca",
       {
         "name": "ask",
         "enabled": true,
@@ -27,7 +27,7 @@
       }
     ],
     [
-      "extension_aa5ee0e95069766d2b6ea083496f7b99d7fb96b5678ba5009a7b3228b408f946",
+      "extension_fb65aea2816d84e386ca5e60745c10dbe49fdd8236f2bf656fbd934e366e9c93",
       {
         "name": "background-jobs",
         "enabled": true,
@@ -38,7 +38,7 @@
       }
     ],
     [
-      "extension_41b282749c70a603a4585583a6e3546a8bead8f02ee4e28b735ebf132a1b3ca6",
+      "extension_57fbb8397cf1fe03065f1d8ff2c03931d4fc9783a8d78b699e51afe9c06d96db",
       {
         "name": "claude-agent",
         "enabled": true,
@@ -46,9 +46,9 @@
       }
     ],
     [
-      "extension_547ca0df4a006770716e40970b5f05503e0430740f807696dfc12a58d615d94e",
+      "extension_d4c7769dca034e9c48f3a419fdb44b6e68398b55b42199d22267e1100ca1dc48",
       {
-        "name": "digest-sources-v2",
+        "name": "market-sources-v2",
         "enabled": true,
         "tools": [
           "hacker_news",
@@ -57,7 +57,7 @@
       }
     ],
     [
-      "extension_27fcb156f03b52da667862260dcc3506b0832e716c28622a3c90a9ed9b776cdf",
+      "extension_856f02165ed8ee5495711f61e170cb00e75f89667d52007c42dbb8f4af937061",
       {
         "name": "faster-resume",
         "enabled": true,
@@ -65,7 +65,7 @@
       }
     ],
     [
-      "extension_d1052c7f0476a9ba9ec01e1c72eca2e6cbb13d840d139ca03753f0544c396f7e",
+      "extension_a770530ccf1424fadb580eab32c8ac4881dfeacae706b427024970070f3a0e28",
       {
         "name": "herdr-agent-state",
         "enabled": true,
@@ -73,7 +73,7 @@
       }
     ],
     [
-      "extension_a31ac2dfd43b9ad749664f92fbf48be59a4b35c8d665b772a259402439f762dd",
+      "extension_8e24e509b859cfdfd10a21ee519571a5c2e6b9670f59d0ba7187676f3bd023b9",
       {
         "name": "herdr-file-open",
         "enabled": true,
@@ -81,7 +81,7 @@
       }
     ],
     [
-      "extension_87a18e833ef51c0c56cead2b450b721afcfb112c60b878d5bb06921b2d9b6494",
+      "extension_3c9a9552d84a4ee6454c7c5afdb448d36d83593b8ac55033ffb45a0603f65c4a",
       {
         "name": "imagen",
         "enabled": true,
@@ -92,7 +92,7 @@
       }
     ],
     [
-      "extension_f39788de15401b8740311bb069032d9cdc02327b297b47b83bcce7db837eb5aa",
+      "extension_74ff51a3ba3622a87ddfdc375d8c6ac5c56bd31a2bc81a0eb8959daac17dc15f",
       {
         "name": "notebook",
         "enabled": true,
@@ -102,7 +102,7 @@
       }
     ],
     [
-      "extension_6faef376fab7f1ce54eb84d93732e5bb5885445fb1b3bb14ebc083883da26d79",
+      "extension_a615ce4a85e3217affe1b09ed116053681a0c21f73d8f763b7769bf2a9eb5bb8",
       {
         "name": "openai-compaction",
         "enabled": true,
@@ -110,7 +110,7 @@
       }
     ],
     [
-      "extension_eb8368474c1578f0946e0517ccea6b9d965dc5e507d3f3b339d6d8a79f8d10b4",
+      "extension_d33d2737775eeab9d39867db1e896ca4c6a245b425087d98428b9de9f06cb6e5",
       {
         "name": "oppi-mirror",
         "enabled": true,
@@ -118,7 +118,7 @@
       }
     ],
     [
-      "extension_27e661ff0e0d742d934ac41ccddb3267f775d2d9d937aba4ce0dbcd431a21f9c",
+      "extension_2cca838839a92894bcf0cc95a6e6a6fc737586969ffc32310d375b523def6ed7",
       {
         "name": "permission-gate",
         "enabled": false,
@@ -126,7 +126,7 @@
       }
     ],
     [
-      "extension_df24f3f9cd052124eb3171142259fd5fd2d3b43570dc7c4dd48836972fe9b296",
+      "extension_62bb5c0074543cba2ef0e83f43ed4a7adf9559983cb3c4ace1a4ecc51598a297",
       {
         "name": "pi-antigravity",
         "enabled": true,
@@ -136,7 +136,7 @@
       }
     ],
     [
-      "extension_9ac8ef96b2c60795ce1ebd83487b7a341bd88ca37f88b68856dc56981283784a",
+      "extension_98f19e21f3fcfcb3b626dc569b8f4ce9255e3142d773ccfde0845af9ac9e8aa7",
       {
         "name": "pi-autoresearch",
         "enabled": false,
@@ -144,7 +144,7 @@
       }
     ],
     [
-      "extension_55000062cfb2580069a7a8869344a36fb098b70d01a7188614baea52f29c65af",
+      "extension_28e6e82b5148bd12c4958f85a351f4dab8d359f288ca5468bf9caba252d6a8a3",
       {
         "name": "read-image-vlm",
         "enabled": false,
@@ -152,7 +152,7 @@
       }
     ],
     [
-      "extension_ad29d41b5ef2c70e05b636880fb389a3e73d571a1c00a0acf3362e35f85e50ad",
+      "extension_31b4729ac388e875f491a5ef2dd7d9c35486add12470a63bcc21e1b2aad66855",
       {
         "name": "secret",
         "enabled": true,
@@ -166,7 +166,7 @@
       }
     ],
     [
-      "extension_b38e6449756f35f21b19620c7186839dbefb26c4eda4f54e6136f2a2bc844a1c",
+      "extension_d5f6d16677fa9cb90e4dd1c5b36b2d20b42c689c7dd12e59e65baa78b8f6ac5a",
       {
         "name": "status-bar",
         "enabled": true,
@@ -174,7 +174,7 @@
       }
     ],
     [
-      "extension_d930a9b2da300d208ae78133007f6f37ef81e858cb4cd6f285fb7076863f7450",
+      "extension_7d1b03355372433f21f2d4bf2d13d96b819172a259a6cbb19ddf03017b37ea9c",
       {
         "name": "subagents",
         "enabled": true,
@@ -184,7 +184,7 @@
       }
     ],
     [
-      "extension_6cf268263e1a66f43e36c4fcb439c031fbcc0db7595279b04b32a26118d52165",
+      "extension_220bd9442b7ec99e8684298d0c9fc93b6cd4f7519bf2d0419905d30a147fe420",
       {
         "name": "todos",
         "enabled": false,
@@ -192,7 +192,7 @@
       }
     ],
     [
-      "extension_c1a1f2044987b2b454947f70e025864b14181f23213e601cdc0c8089848fd92c",
+      "extension_d9d54fafdcc39d67239672373523f4f641a361ad968cb834d61084a4a407d43d",
       {
         "name": "webtools",
         "enabled": true,
@@ -203,7 +203,7 @@
       }
     ],
     [
-      "extension_3d7d8107e31ae63453f53f45ec764e0dd8e5e1b457f861297a0a190d24ad7b66",
+      "extension_2f6b694c6f25acad804bbfcf1129d7f477988ee8f3a8f47caaac9a0a6a5ce246",
       {
         "name": "work-mode",
         "enabled": true,
@@ -211,7 +211,7 @@
       }
     ],
     [
-      "extension_1923fbc9fa4d08f51818153a2ca479f6b7b0f3a3e9eadd5acccc36ddb4f48724",
+      "extension_82a22ec5e0c7e51c40f17a433cd1ef3310622fb436fdea61a1448db716fc8f08",
       {
         "name": "working-message",
         "enabled": true,
@@ -219,7 +219,7 @@
       }
     ],
     [
-      "extension_dd4154ec138031b323df29a9ee9c693453ac7a931b4801c77c30ca75aaeaecdb",
+      "extension_33b466fa1d9ec65ecfdc6fc14ac8ee3e38b9290d53aea3086e9940ab462972ad",
       {
         "name": "youtube-transcribe",
         "enabled": true,
@@ -229,7 +229,7 @@
       }
     ],
     [
-      "extension_1d26947ed36538cb53ca9b6cbe6eaa8d005017298c4da292cf8885c6a73b275a",
+      "extension_c0e9181d80b6d9e531c610b0d50e9fa438ad6937e1db4583c3fe674a5aecca79",
       {
         "name": "ask",
         "enabled": true,
@@ -239,7 +239,7 @@
       }
     ],
     [
-      "extension_8007cdc5efd9cf1535e05b44854fe665c9de124bec344dab0c9d377814ab9d47",
+      "extension_3faf332dd19b88b4edbcd91261ee75d5a3a4b93767f8a642f8a7b317e3c6d858",
       {
         "name": "auto-name",
         "enabled": true,
@@ -247,7 +247,7 @@
       }
     ],
     [
-      "extension_914bb599274b2e949ea549e49c68b3af95dcdf2ff39e68c7fa3e660114a0a484",
+      "extension_dc90e75a288b43e4ef7f3a507144a017be63b2a2c5ed9dfc976638987b1a6093",
       {
         "name": "background-jobs",
         "enabled": true,
@@ -258,7 +258,7 @@
       }
     ],
     [
-      "extension_4962748eda02e82068ad32c15cb4bcf0eec8555c69427b5ea1d0907a6135b1bf",
+      "extension_f91fd174d49c635d9aa363b0bdfea51ffc276c08b05e64cbd3911a7b78c3611a",
       {
         "name": "oppi-cached-compaction",
         "enabled": false,
@@ -266,7 +266,7 @@
       }
     ],
     [
-      "extension_d1a357bbca21edcac8902915485e89cc2d29268bd63aa5c7b542b791c786b8c0",
+      "extension_1e1d3ce5a700575c9c9556f5acfc83438673c2c8875209cff2f3a08f4e64e332",
       {
         "name": "oppi-control",
         "enabled": true,
@@ -292,7 +292,7 @@
       }
     ],
     [
-      "extension_d03d99fc6b2a2168827d5bba235a3c2fe430a01a698a0fe32ec775a539853bdc",
+      "extension_df4ee74558934e3fe90bfd55dfedd609f4a70e617615b5f96361a4052ce8285b",
       {
         "name": "oppi-example-board",
         "enabled": false,
@@ -302,7 +302,7 @@
       }
     ],
     [
-      "extension_04372a040752c142c192c7fbb5e1d13d4753e8b3478b234cded99958e4586f7c",
+      "extension_87dc87f19d7d19ddfade4bc3ff8bb5e87584b3121e24900f471b01cad1f198ff",
       {
         "name": "oppi-example-bookmarks",
         "enabled": false,
@@ -313,7 +313,7 @@
       }
     ],
     [
-      "extension_7d78d578c0832d284bb03e6554b284159b1d0dd9900be34e82b27615ce1744cf",
+      "extension_20f912eccdf086652e178acae3e9c7e2bcd6842e6cf1493ea128bb7ad0c9acc4",
       {
         "name": "oppi-example-release-notes",
         "enabled": false,
@@ -323,7 +323,7 @@
       }
     ],
     [
-      "extension_c99d7533c7e24113c003fb451c011680c6ba0443d1cc48c2d39ae4080c90c234",
+      "extension_3dbb4572399d337278922f85b96fb2e886617d28135c5c21585f92b2e057269f",
       {
         "name": "oppi-example-shelf",
         "enabled": false,
@@ -331,7 +331,7 @@
       }
     ],
     [
-      "extension_779acc97c65723311182a2bb40ca1a076b9c64745df1405db503f0eef99711a5",
+      "extension_80c669e28513a8cc583ef6fd1317c792efff6976178c257aed38ca6da1fb5d75",
       {
         "name": "oppi-file-tools",
         "enabled": true,
@@ -343,7 +343,7 @@
       }
     ],
     [
-      "extension_400a0ad4cd885920135c9f295e61d631c3850adb96da3554450d11c592c8393b",
+      "extension_0dfae913f27c52c893bbdab6c9f47dd40963300f16d8e04d99dc488ed14250c6",
       {
         "name": "oppi-live-voice",
         "enabled": true,
@@ -353,7 +353,7 @@
       }
     ],
     [
-      "extension_6af3292b9e42a52203fe6264231c2cdbbc1631bb001ce86810e31276679a92d4",
+      "extension_fd8c88d16054d946208c267a8080d9680cbdacdba9145bab110c564b44ff495e",
       {
         "name": "oppi-notify",
         "enabled": true,
@@ -363,7 +363,7 @@
       }
     ],
     [
-      "extension_1b7cfdacead28bf0305e0c96d87d8512e40c02dac2f9d52ee586f51949a4cadf",
+      "extension_ab0fb85aa195bbfe90d7d191a7d0cb0b5b1ece058c6c4448ab5290a6ee355dc9",
       {
         "name": "oppi-project-context",
         "enabled": true,
@@ -371,7 +371,7 @@
       }
     ],
     [
-      "extension_345ca797381a5beaaccdb69ee85864f5690be591c37eb9d17b4482c9f9d00d95",
+      "extension_ee15d80a1a5042348c2634c26f75d4ab2e426b44fb8398a8b865e58f0a7332c2",
       {
         "name": "oppi-sql-explorer",
         "enabled": true,
@@ -382,7 +382,7 @@
       }
     ],
     [
-      "extension_375ed8c2f851f8f5bb6c25bcf71f1793ab955fa5681c0d8667dece2e758a20b1",
+      "extension_f4f83eacd8989a4cadc752d3705b29cdcbc7250cfc1c5cd42b45796a2d7d7442",
       {
         "name": "oppi-working-words",
         "enabled": true,
@@ -390,7 +390,7 @@
       }
     ],
     [
-      "extension_84c14309b82ee0ab358c4702cbde49d8cdc15babf8abbd7287f344fc7646b43c",
+      "extension_2872ef69697ac4a5f0a4907c29f3d9d611f68db11c52f6421663422b94efecaa",
       {
         "name": "subagents",
         "enabled": true,
@@ -400,7 +400,7 @@
       }
     ],
     [
-      "extension_0cb92fbefbbc656f1161b88f6960f5188a42a2df695123cb3cfb72b444245ff9",
+      "extension_848c55ad496262046e8dafec862a13e70c492313a2291f47d21e79c30d009b6f",
       {
         "name": "voice",
         "enabled": true,
@@ -424,11 +424,11 @@
     ],
     [
       "hacker_news",
-      "digest-sources-v2"
+      "market-sources-v2"
     ],
     [
       "x_read",
-      "digest-sources-v2"
+      "market-sources-v2"
     ],
     [
       "imagen_cloud",
@@ -514,7 +514,7 @@
       ]
     ],
     [
-      "digest-sources-v2",
+      "market-sources-v2",
       [
         "hacker_news",
         "x_read"
@@ -584,15 +584,15 @@
     "cloudflare-api",
     "gmail",
     "rea",
-    "strava",
-    "superlogical",
+    "seedbank",
+    "stall",
     "tldraw"
   ],
   "workspaceMcpServers": [
     [
       "w1",
       [
-        "cloudflare-surunner"
+        "cloudflare-orchard"
       ]
     ],
     [
@@ -606,15 +606,15 @@
     [
       "w3",
       [
-        "coros",
-        "kypu",
+        "crate",
+        "kiwi",
         "xcode"
       ]
     ],
     [
       "w4",
       [
-        "coros",
+        "crate",
         "gmail"
       ]
     ],
@@ -633,8 +633,8 @@
     [
       "w8",
       [
-        "coros",
-        "strava"
+        "crate",
+        "stall"
       ]
     ],
     [
@@ -866,26 +866,26 @@
       ]
     ],
     [
-      "strava",
+      "stall",
       [
         "eligibility",
         "get_active_streak",
-        "get_activity_performance",
-        "get_activity_streams",
-        "get_athlete_best_efforts",
-        "get_athlete_profile",
-        "get_athlete_zones",
         "get_club_info",
         "get_gear",
-        "get_strength_workout_details",
-        "get_training_plan",
+        "get_grower_best_yields",
+        "get_grower_profile",
+        "get_grower_zones",
+        "get_harvest_performance",
+        "get_harvest_streams",
+        "get_picking_plan",
+        "get_pruning_batch_details",
         "health",
-        "list_activities",
-        "search_activities"
+        "list_harvests",
+        "search_harvests"
       ]
     ],
     [
-      "superlogical",
+      "seedbank",
       [
         "get_attachment",
         "get_feedback",
@@ -945,7 +945,7 @@
       ]
     ],
     [
-      "cloudflare-surunner",
+      "cloudflare-orchard",
       [
         "docs",
         "execute",
@@ -1026,56 +1026,56 @@
       ]
     ],
     [
-      "coros",
+      "crate",
       [
-        "createScheduledWorkout",
-        "createSingleWorkout",
-        "createTrainingPlan",
-        "downloadActivityFitFiles",
-        "getActivityDetail",
-        "queryActivityFitFileDownloadUrls",
-        "queryActivityLapData",
-        "queryAvgHeartRate",
-        "queryCustomActivityLapData",
+        "createPickingPlan",
+        "createScheduledBatch",
+        "createSingleBatch",
+        "downloadHarvestScaleFiles",
+        "getHarvestDetail",
+        "queryAvgBinWeight",
+        "queryBatchDetails",
+        "queryBatchLibrary",
+        "queryCustomHarvestRowData",
         "queryDailyHealthData",
         "queryDevices",
-        "queryFitnessAssessmentOverview",
-        "queryHealthCheckTimeSeries",
-        "queryMenstruationCycles",
-        "queryRecoveryStatus",
-        "queryRestingHeartRate",
-        "queryScheduledWorkoutDetails",
-        "querySleepHrv",
-        "querySleepOverview",
-        "querySportRecords",
-        "queryStressLevel",
-        "queryStressTimeSeries",
-        "queryTrainingLoadAssessment",
-        "queryTrainingPlanDetails",
-        "queryTrainingPlanLibrary",
-        "queryTrainingSchedule",
+        "queryFrostLevel",
+        "queryFrostTimeSeries",
+        "queryHarvestRowData",
+        "queryHarvestScaleFileDownloadUrls",
+        "queryHiveCheckTimeSeries",
+        "queryOrchardAssessmentOverview",
+        "queryPickingLoadAssessment",
+        "queryPickingPlanDetails",
+        "queryPickingPlanLibrary",
+        "queryPickingSchedule",
+        "queryPruningCycles",
+        "queryRestingBinWeight",
+        "queryRipeningStatus",
+        "queryScheduledBatchDetails",
+        "querySoilDamp",
+        "querySoilOverview",
+        "queryStockRecords",
         "queryUserInfo",
-        "queryWorkoutDetails",
-        "queryWorkoutLibrary",
-        "scheduleWorkout",
-        "updateScheduledWorkout",
-        "updateTrainingPlan",
-        "updateWorkoutDetails",
-        "uploadRouteFile"
+        "scheduleBatch",
+        "updateBatchDetails",
+        "updatePickingPlan",
+        "updateScheduledBatch",
+        "uploadMapFile"
       ]
     ],
     [
-      "kypu",
+      "kiwi",
       [
-        "athlete",
-        "get_activity",
+        "batch",
+        "batch_library",
+        "get_harvest",
         "get_plan",
+        "grower",
         "list_goals",
         "list_plans",
         "search",
-        "today_workouts",
-        "workout",
-        "workout_library"
+        "today_batches"
       ]
     ]
   ],

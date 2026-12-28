@@ -583,38 +583,38 @@ struct PendingFileReferenceTests {
 
     @Test func attachmentPresentationCollapsesReloadedSkillOnlyBlockToSlashCommand() {
         let raw = """
-        <skill name="zwift-coros-sync" location="/Users/example/.pi/agent/skills/zwift-coros-sync/SKILL.md">
-        References are relative to /Users/example/.pi/agent/skills/zwift-coros-sync.
+        <skill name="press-crate-sync" location="/Users/example/.pi/agent/skills/press-crate-sync/SKILL.md">
+        References are relative to /Users/example/.pi/agent/skills/press-crate-sync.
 
-        # Zwift–COROS Sync
+        # Press–CRATE Sync
 
         Use the standalone CLI.
         </skill>
         """
         let parsed = UserMessageAttachmentPresentation.parse(rawText: raw)
 
-        #expect(parsed.visibleText == "/skill:zwift-coros-sync")
+        #expect(parsed.visibleText == "/skill:press-crate-sync")
         #expect(parsed.badges.isEmpty)
         #expect(parsed.pathPills.isEmpty)
-        #expect(UserMessageTextProjection.visibleText(from: raw) == "/skill:zwift-coros-sync")
-        #expect(UserMessageTextProjection.comparableText(raw) == "/skill:zwift-coros-sync")
-        #expect(UserMessageTextProjection.comparableText("/skill:zwift-coros-sync") == "/skill:zwift-coros-sync")
+        #expect(UserMessageTextProjection.visibleText(from: raw) == "/skill:press-crate-sync")
+        #expect(UserMessageTextProjection.comparableText(raw) == "/skill:press-crate-sync")
+        #expect(UserMessageTextProjection.comparableText("/skill:press-crate-sync") == "/skill:press-crate-sync")
     }
 
     @Test func attachmentPresentationKeepsTrailingTextAfterReloadedSkillBlock() {
         let raw = """
-        <skill name="zwift-coros-sync" location="/tmp/SKILL.md">
-        # Zwift–COROS Sync
+        <skill name="press-crate-sync" location="/tmp/SKILL.md">
+        # Press–CRATE Sync
         </skill>
 
         just today, confirm upload
         """
         let parsed = UserMessageAttachmentPresentation.parse(rawText: raw)
 
-        #expect(parsed.visibleText == "/skill:zwift-coros-sync\n\njust today, confirm upload")
-        #expect(UserMessageTextProjection.visibleText(from: raw) == "/skill:zwift-coros-sync\n\njust today, confirm upload")
-        #expect(UserMessageTextProjection.comparableText(raw) == "/skill:zwift-coros-sync just today, confirm upload")
-        #expect(UserMessageTextProjection.comparableText("/skill:zwift-coros-sync just today, confirm upload") == "/skill:zwift-coros-sync just today, confirm upload")
+        #expect(parsed.visibleText == "/skill:press-crate-sync\n\njust today, confirm upload")
+        #expect(UserMessageTextProjection.visibleText(from: raw) == "/skill:press-crate-sync\n\njust today, confirm upload")
+        #expect(UserMessageTextProjection.comparableText(raw) == "/skill:press-crate-sync just today, confirm upload")
+        #expect(UserMessageTextProjection.comparableText("/skill:press-crate-sync just today, confirm upload") == "/skill:press-crate-sync just today, confirm upload")
     }
 
     @Test func attachmentPresentationIgnoresEmbeddedSkillCloserInReloadedBlock() {

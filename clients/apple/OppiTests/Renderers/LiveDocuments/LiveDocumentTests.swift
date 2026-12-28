@@ -145,7 +145,7 @@ struct LiveDocumentTests {
     }
 
     @Test func aSourceEmbedDrawsAsATableOrAMapByItsExtension() throws {
-        let built = segments("![](datasource:usage/models.csv?top=10)\n\n![Route](datasource:kypu/route.geojson)\n\n![[datasource:metrics/now.csv]]\n")
+        let built = segments("![](datasource:usage/models.csv?top=10)\n\n![Route](datasource:kiwi/route.geojson)\n\n![[datasource:metrics/now.csv]]\n")
         guard built.count == 3,
               case .dataTable(.file(let table)) = built[0],
               case .geoJSONMap(.file(let map)) = built[1],

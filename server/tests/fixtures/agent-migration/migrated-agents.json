@@ -124,13 +124,13 @@
       "notify": false,
       "subagent": false,
       "plugins": [
-        "digest-sources-v2"
+        "market-sources-v2"
       ],
       "mcp": {}
     },
     "context": {
       "skills": [
-        "wex-feeds"
+        "shop-feeds"
       ],
       "contextFiles": false
     }
@@ -218,7 +218,7 @@
         "background-jobs"
       ],
       "mcp": {
-        "kypu": "all",
+        "kiwi": "all",
         "rea": "all",
         "xcode": "all"
       }
@@ -258,7 +258,7 @@
       ],
       "notify": false,
       "plugins": [
-        "digest-sources-v2",
+        "market-sources-v2",
         "webtools",
         "youtube-transcribe"
       ],
@@ -266,9 +266,9 @@
     },
     "context": {
       "skills": [
+        "cultivar-research",
         "deep-research",
         "explain",
-        "investment-research",
         "weather",
         "writing"
       ],
@@ -336,8 +336,8 @@
       "notify": false,
       "plugins": [
         "background-jobs",
-        "digest-sources-v2",
         "imagen",
+        "market-sources-v2",
         "notebook",
         "secret",
         "voice",
@@ -345,58 +345,58 @@
         "youtube-transcribe"
       ],
       "mcp": {
-        "coros": [
-          "createScheduledWorkout",
-          "createTrainingPlan",
-          "downloadActivityFitFiles",
-          "getActivityDetail",
-          "queryActivityFitFileDownloadUrls",
-          "queryActivityLapData",
-          "queryAvgHeartRate",
-          "queryCustomActivityLapData",
+        "crate": [
+          "createPickingPlan",
+          "createScheduledBatch",
+          "downloadHarvestScaleFiles",
+          "getHarvestDetail",
+          "queryAvgBinWeight",
+          "queryBatchDetails",
+          "queryBatchLibrary",
+          "queryCustomHarvestRowData",
           "queryDailyHealthData",
           "queryDevices",
-          "queryFitnessAssessmentOverview",
-          "queryHealthCheckTimeSeries",
-          "queryMenstruationCycles",
-          "queryRecoveryStatus",
-          "queryRestingHeartRate",
-          "queryScheduledWorkoutDetails",
-          "querySleepHrv",
-          "querySleepOverview",
-          "querySportRecords",
-          "queryStressLevel",
-          "queryStressTimeSeries",
-          "queryTrainingLoadAssessment",
-          "queryTrainingPlanDetails",
-          "queryTrainingPlanLibrary",
-          "queryTrainingSchedule",
+          "queryFrostLevel",
+          "queryFrostTimeSeries",
+          "queryHarvestRowData",
+          "queryHarvestScaleFileDownloadUrls",
+          "queryHiveCheckTimeSeries",
+          "queryOrchardAssessmentOverview",
+          "queryPickingLoadAssessment",
+          "queryPickingPlanDetails",
+          "queryPickingPlanLibrary",
+          "queryPickingSchedule",
+          "queryPruningCycles",
+          "queryRestingBinWeight",
+          "queryRipeningStatus",
+          "queryScheduledBatchDetails",
+          "querySoilDamp",
+          "querySoilOverview",
+          "queryStockRecords",
           "queryUserInfo",
-          "queryWorkoutDetails",
-          "queryWorkoutLibrary",
-          "scheduleWorkout",
-          "updateScheduledWorkout",
-          "updateTrainingPlan",
-          "uploadRouteFile"
+          "scheduleBatch",
+          "updatePickingPlan",
+          "updateScheduledBatch",
+          "uploadMapFile"
         ],
         "gmail": "all"
       }
     },
     "context": {
       "skills": [
-        "chinese-writing",
         "computer-use",
-        "finance-inbox",
-        "fruitstand",
+        "cultivar-research",
+        "fig-grower",
         "gmail",
-        "household-wealth-strategy",
-        "investment-research",
+        "label-writing",
         "notebook",
+        "orchard-planting-strategy",
+        "order-inbox",
+        "shop-feeds",
+        "shop-markets",
         "transcribe",
         "tts",
         "weather",
-        "wex-feeds",
-        "wex-markets",
         "writing"
       ]
     }
@@ -451,8 +451,8 @@
     "capabilities": {
       "plugins": [
         "background-jobs",
-        "digest-sources-v2",
         "imagen",
+        "market-sources-v2",
         "notebook",
         "secret",
         "voice",

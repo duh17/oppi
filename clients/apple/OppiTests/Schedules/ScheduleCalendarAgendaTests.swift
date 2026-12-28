@@ -38,28 +38,28 @@ struct ScheduleCalendarAgendaTests {
         #expect(response.now == Self.date("2026-11-11T16:42:00Z"))
         let agenda = ScheduleCalendarAgenda(response: response)
         let outcomes = Dictionary(uniqueKeysWithValues: agenda.items.map { ($0.runId ?? $0.id, $0.outcome) })
-        #expect(outcomes["run-kypu"] == .done)
+        #expect(outcomes["run-kiwi"] == .done)
         #expect(outcomes["run-night"] == .running)
         #expect(outcomes["run-mirror"] == .didNotStart)
         #expect(outcomes["run-digest"] == .failed)
-        #expect(outcomes["run-jobs"] == .needsYou(.question))
-        #expect(outcomes["run-nanny-manual"] == .starting)
+        #expect(outcomes["run-jam"] == .needsYou(.question))
+        #expect(outcomes["run-nashi-manual"] == .starting)
         #expect(agenda.items.filter { $0.outcome == .upcoming }.count == 3)
 
         let digest = try #require(agenda.items.first { $0.runId == "run-digest" })
-        #expect(digest.cost == 1.65)
-        #expect(digest.workspaceId == "chaosdonkey")
+        #expect(digest.cost == 1.35)
+        #expect(digest.workspaceId == "cidershop")
         #expect(digest.model == "anthropic/claude-opus-5-5")
         // Milliseconds decoded as Double: compare to the millisecond.
         #expect(abs((digest.duration(now: response.now) ?? 0) - (5 * 60 + 8)) < 0.001)
-        let hawaii = try #require(agenda.items.first { $0.scheduleId == "hawaii01" })
-        #expect(hawaii.sendsIntoExistingSession)
+        let frost = try #require(agenda.items.first { $0.scheduleId == "frost001" })
+        #expect(frost.sendsIntoExistingSession)
 
         // A failed run carries the session's error, a waiting one its question; a run that
         // is fine carries neither.
         #expect(digest.sessionMessage == "Provider returned 529")
-        #expect(agenda.items.first { $0.runId == "run-jobs" }?.sessionMessage == "Apply to these three?")
-        #expect(agenda.items.first { $0.runId == "run-kypu" }?.sessionMessage == nil)
+        #expect(agenda.items.first { $0.runId == "run-jam" }?.sessionMessage == "Order these three?")
+        #expect(agenda.items.first { $0.runId == "run-kiwi" }?.sessionMessage == nil)
         #expect(agenda.items.first { $0.runId == "run-mirror" }?.runError == "approval_required_noninteractive: bash git push")
     }
 
@@ -67,20 +67,20 @@ struct ScheduleCalendarAgendaTests {
     func nightBand() throws {
         var response = try Self.response()
         // A second clean night run, so the night has something to fold.
-        let journal = Self.date("2026-11-11T08:15:00Z")
+        let orchard = Self.date("2026-11-11T08:15:00Z")
         response.schedules.append(ScheduleCalendarSchedule(
-            id: "journal1", name: "Daily life journal", status: .active,
+            id: "orchard1", name: "Daily orchard log", status: .active,
             trigger: .cron(expression: "15 0 * * *", timeZone: "America/Los_Angeles"),
             action: AgentScheduleActionSummary(type: .newSession, workspaceId: "notes", promptChars: 10),
             upcomingTruncated: false
         ))
         response.entries.append(ScheduleCalendarEntry(
-            scheduleId: "journal1", slotKey: "cron:x", at: journal,
+            scheduleId: "orchard1", slotKey: "cron:x", at: orchard,
             run: ScheduleCalendarRun(
-                id: "run-journal", kind: .due, status: .completed, createdAt: journal,
+                id: "run-orchard", kind: .due, status: .completed, createdAt: orchard,
                 session: ScheduleCalendarSession(
-                    id: "sess-journal", status: .stopped,
-                    programStatus: ProgramStatus(state: .done, since: journal.addingTimeInterval(120)), cost: 0.3
+                    id: "sess-orchard", status: .stopped,
+                    programStatus: ProgramStatus(state: .done, since: orchard.addingTimeInterval(120)), cost: 0.3
                 )
             )
         ))
@@ -93,16 +93,16 @@ struct ScheduleCalendarAgendaTests {
             return
         }
         #expect(cluster.id == "cluster.2026-11-11")
-        #expect(cluster.items.map(\.runId) == ["run-kypu", "run-journal"])
-        #expect(abs((cluster.totalCost ?? 0) - 0.72) < 0.001)
+        #expect(cluster.items.map(\.runId) == ["run-kiwi", "run-orchard"])
+        #expect(abs((cluster.totalCost ?? 0) - 0.66) < 0.001)
         #expect(night.dropFirst().map(Self.runId) == ["run-night"], "Running breaks out at its time")
 
         let (expanded, _) = agenda.rows(on: now, now: now, calendar: Self.calendar, expandedClusters: [cluster.id])
-        #expect(expanded.map(Self.runId) == [nil, "run-kypu", "run-journal", "run-night"], "Expanded, the runs follow their cluster")
+        #expect(expanded.map(Self.runId) == [nil, "run-kiwi", "run-orchard", "run-night"], "Expanded, the runs follow their cluster")
 
         // One clean run alone is a quiet row, not a cluster of one.
         let single = ScheduleCalendarAgenda(response: try Self.response())
-        #expect(single.rows(on: now, now: now, calendar: Self.calendar).night.map(Self.runId) == ["run-kypu", "run-night"])
+        #expect(single.rows(on: now, now: now, calendar: Self.calendar).night.map(Self.runId) == ["run-kiwi", "run-night"])
     }
 
     @Test("now sits before the first row still to come, on today only")
@@ -118,7 +118,7 @@ struct ScheduleCalendarAgendaTests {
             case .event(let event, _): event.id
             }
         }
-        #expect(labels == ["run-mirror", "run-digest", "run-jobs", "run-nanny-manual", "now", "hawaii01", "nanny917", "nanny917"])
+        #expect(labels == ["run-mirror", "run-digest", "run-jam", "run-nashi-manual", "now", "frost001", "nashi917", "nashi917"])
 
         let tomorrow = try #require(Self.calendar.date(byAdding: .day, value: 1, to: response.now))
         let (night, later) = agenda.rows(on: tomorrow, now: response.now, calendar: Self.calendar)
@@ -132,25 +132,25 @@ struct ScheduleCalendarAgendaTests {
         // Yesterday's send into the session that today's one-shot also sends into. The
         // session is busy now and has cost $40 over its life.
         let session = ScheduleCalendarSession(
-            id: "sess-hawaii", status: .busy,
+            id: "sess-frost", status: .busy,
             programStatus: ProgramStatus(state: .working, since: response.now), cost: 40
         )
         response.entries.append(ScheduleCalendarEntry(
-            scheduleId: "hawaii01", slotKey: "manual:yesterday", at: sentAt,
+            scheduleId: "frost001", slotKey: "manual:yesterday", at: sentAt,
             run: ScheduleCalendarRun(
-                id: "run-hawaii", kind: .manual, status: .completed, createdAt: sentAt,
+                id: "run-frost", kind: .manual, status: .completed, createdAt: sentAt,
                 promptDispatch: "delivered", session: session
             )
         ))
         let live = Self.live(
-            "sess-hawaii", .ready, ProgramStatus(state: .blocked, kind: .question, since: response.now), cost: 41
+            "sess-frost", .ready, ProgramStatus(state: .blocked, kind: .question, since: response.now), cost: 41
         )
-        let agenda = ScheduleCalendarAgenda(response: response, live: ["sess-hawaii": live])
-        let sent = try #require(agenda.items.first { $0.runId == "run-hawaii" })
+        let agenda = ScheduleCalendarAgenda(response: response, live: ["sess-frost": live])
+        let sent = try #require(agenda.items.first { $0.runId == "run-frost" })
         #expect(sent.outcome == .sent)
         #expect(sent.cost == nil)
         #expect(sent.duration(now: response.now) == nil)
-        #expect(sent.sessionId == "sess-hawaii", "It still opens that session")
+        #expect(sent.sessionId == "sess-frost", "It still opens that session")
         let summary = agenda.summary(on: sentAt, calendar: Self.calendar)
         #expect(summary.done == 1 && summary.running == 0 && summary.needsYou == 0)
         #expect(summary.cost == 0, "The session's lifetime cost is not this day's")
@@ -167,7 +167,7 @@ struct ScheduleCalendarAgendaTests {
     @Test("a run status this version does not know decodes and draws neutral")
     func unknownRunStatus() throws {
         let json = Data("""
-        {"scheduleId":"nanny917","slotKey":"cron:1","at":1794416400000,
+        {"scheduleId":"nashi917","slotKey":"cron:1","at":1794416400000,
          "run":{"id":"run-skipped","kind":"due","status":"skipped","createdAt":1794416400000}}
         """.utf8)
         var response = try Self.response()
@@ -194,14 +194,14 @@ struct ScheduleCalendarAgendaTests {
         let agenda = ScheduleCalendarAgenda(response: response)
         let next = try #require(agenda.nextUpcomingTime(after: response.now))
         #expect(next == Self.date("2026-11-11T17:00:00Z"))
-        #expect(agenda.items.filter { $0.outcome == .upcoming && $0.at == next }.map(\.scheduleId) == ["hawaii01", "nanny917"])
+        #expect(agenda.items.filter { $0.outcome == .upcoming && $0.at == next }.map(\.scheduleId) == ["frost001", "nashi917"])
     }
 
     @Test("a schedule whose later runs the server left out says so from its last listed day on")
     func truncatedSchedules() throws {
         var response = try Self.response()
-        // Nanny's occurrences were cut after today's 5 PM.
-        let index = try #require(response.schedules.firstIndex { $0.id == "nanny917" })
+        // Nashi's occurrences were cut after today's 5 PM.
+        let index = try #require(response.schedules.firstIndex { $0.id == "nashi917" })
         response.schedules[index].upcomingTruncated = true
         response.schedules.removeAll { $0.id == "pulse015" }
         let agenda = ScheduleCalendarAgenda(response: response)
@@ -221,9 +221,9 @@ struct ScheduleCalendarAgendaTests {
         #expect(summary.running == 2, "Running and starting")
         #expect(summary.failed == 2, "Failed and didn't start")
         #expect(summary.needsYou == 1)
-        #expect(summary.upcoming == 3, "The two at 9:00 and Nanny's 5 PM, which is tomorrow in UTC but today here")
-        // The night run's $4.88 plus its child's $3.10 and grandchild's $0.74.
-        #expect(abs((summary.cost ?? 0) - (0.42 + 4.88 + 3.10 + 0.74 + 1.65 + 0.58)) < 0.001)
+        #expect(summary.upcoming == 3, "The two at 9:00 and Nashi's 5 PM, which is tomorrow in UTC but today here")
+        // The night run's $3.75 plus its child's $2.90 and grandchild's $0.81.
+        #expect(abs((summary.cost ?? 0) - (0.36 + 3.75 + 2.90 + 0.81 + 1.35 + 0.64)) < 0.001)
 
         let health = agenda.health(on: response.now, calendar: Self.calendar)
         #expect(health.hasFailure && health.needsYou && health.ran && health.hasUpcoming)
@@ -233,12 +233,12 @@ struct ScheduleCalendarAgendaTests {
     func liveSessionWins() throws {
         let response = try Self.response()
         let blocked = Self.live(
-            "sess-night", .ready, ProgramStatus(state: .blocked, kind: .permission, since: response.now), cost: 5.10
+            "sess-night", .ready, ProgramStatus(state: .blocked, kind: .permission, since: response.now), cost: 4.20
         )
         let agenda = ScheduleCalendarAgenda(response: response, live: ["sess-night": blocked])
         let night = try #require(agenda.items.first { $0.runId == "run-night" })
         #expect(night.outcome == .needsYou(.needsApproval))
-        #expect(abs((night.cost ?? 0) - (5.10 + 3.10 + 0.74)) < 0.001)
+        #expect(abs((night.cost ?? 0) - (4.20 + 2.90 + 0.81)) < 0.001)
     }
 
     @Test("a run costs its session plus every subagent under it, and the live copy patches a subagent too")
@@ -246,15 +246,15 @@ struct ScheduleCalendarAgendaTests {
         let response = try Self.response()
         let night = try #require(ScheduleCalendarAgenda(response: response).items.first { $0.runId == "run-night" })
         #expect(night.subagents.sessions.map(\.id) == ["sess-night-worker", "sess-night-scout"], "Child and grandchild")
-        #expect(abs((night.cost ?? 0) - (4.88 + 3.10 + 0.74)) < 0.001)
-        #expect(abs(night.subagents.cost - (3.10 + 0.74)) < 0.001)
-        #expect(ScheduleCalendarAgenda(response: response).items.first { $0.runId == "run-kypu" }?.subagents.isEmpty == true)
+        #expect(abs((night.cost ?? 0) - (3.75 + 2.90 + 0.81)) < 0.001)
+        #expect(abs(night.subagents.cost - (2.90 + 0.81)) < 0.001)
+        #expect(ScheduleCalendarAgenda(response: response).items.first { $0.runId == "run-kiwi" }?.subagents.isEmpty == true)
 
         // The scout settles and spends more before the next fetch.
-        let settled = Self.live("sess-night-scout", .stopped, ProgramStatus(state: .done, since: response.now), cost: 1.20)
+        let settled = Self.live("sess-night-scout", .stopped, ProgramStatus(state: .done, since: response.now), cost: 1.30)
         let live = try #require(ScheduleCalendarAgenda(response: response, live: ["sess-night-scout": settled])
             .items.first { $0.runId == "run-night" })
-        #expect(abs((live.cost ?? 0) - (4.88 + 3.10 + 1.20)) < 0.001)
+        #expect(abs((live.cost ?? 0) - (3.75 + 2.90 + 1.30)) < 0.001)
         #expect(live.subagents.sessions.last?.status == .stopped)
         let strip = SessionThreadStripSummary(descendants: live.subagents.sessions) { SessionListPresentation.classify($0) }
         #expect(!strip.isActive, "No subagent works any more, so the strip draws no dots")
@@ -274,21 +274,21 @@ struct ScheduleCalendarAgendaTests {
     @Test("a night cluster adds its runs' subagents; a send into an existing session gets none")
     func clusterAndSendsCountSubagentsOnce() throws {
         var response = try Self.response()
-        let journal = Self.date("2026-11-11T08:15:00Z")
+        let orchard = Self.date("2026-11-11T08:15:00Z")
         let child = try #require(response.entries.first { $0.run?.id == "run-night" }?.run?.session?.descendants.first)
         response.schedules.append(ScheduleCalendarSchedule(
-            id: "journal1", name: "Daily life journal", status: .active,
+            id: "orchard1", name: "Daily orchard log", status: .active,
             trigger: .cron(expression: "15 0 * * *", timeZone: "America/Los_Angeles"),
             action: AgentScheduleActionSummary(type: .newSession, workspaceId: "notes", promptChars: 10),
             upcomingTruncated: false
         ))
         response.entries.append(ScheduleCalendarEntry(
-            scheduleId: "journal1", slotKey: "cron:x", at: journal,
+            scheduleId: "orchard1", slotKey: "cron:x", at: orchard,
             run: ScheduleCalendarRun(
-                id: "run-journal", kind: .due, status: .completed, createdAt: journal,
+                id: "run-orchard", kind: .due, status: .completed, createdAt: orchard,
                 session: ScheduleCalendarSession(
-                    id: "sess-journal", status: .stopped,
-                    programStatus: ProgramStatus(state: .done, since: journal.addingTimeInterval(120)), cost: 0.3,
+                    id: "sess-orchard", status: .stopped,
+                    programStatus: ProgramStatus(state: .done, since: orchard.addingTimeInterval(120)), cost: 0.3,
                     descendants: [child]
                 )
             )
@@ -297,10 +297,10 @@ struct ScheduleCalendarAgendaTests {
         // app decoded anyway still costs the send nothing.
         let sentAt = Self.date("2026-11-10T17:00:00Z")
         response.entries.append(ScheduleCalendarEntry(
-            scheduleId: "hawaii01", slotKey: "manual:yesterday", at: sentAt,
+            scheduleId: "frost001", slotKey: "manual:yesterday", at: sentAt,
             run: ScheduleCalendarRun(
-                id: "run-hawaii", kind: .manual, status: .completed, createdAt: sentAt, promptDispatch: "delivered",
-                session: ScheduleCalendarSession(id: "sess-hawaii", status: .busy, cost: 40, descendants: [child])
+                id: "run-frost", kind: .manual, status: .completed, createdAt: sentAt, promptDispatch: "delivered",
+                session: ScheduleCalendarSession(id: "sess-frost", status: .busy, cost: 40, descendants: [child])
             )
         ))
         let agenda = ScheduleCalendarAgenda(response: response)
@@ -309,8 +309,8 @@ struct ScheduleCalendarAgendaTests {
             Issue.record("The night opens with its cluster")
             return
         }
-        #expect(abs((cluster.totalCost ?? 0) - (0.42 + 0.3 + 3.10)) < 0.001)
-        let sent = try #require(agenda.items.first { $0.runId == "run-hawaii" })
+        #expect(abs((cluster.totalCost ?? 0) - (0.36 + 0.3 + 2.90)) < 0.001)
+        let sent = try #require(agenda.items.first { $0.runId == "run-frost" })
         #expect(sent.cost == nil && sent.subagents.isEmpty)
         #expect(agenda.summary(on: sentAt, calendar: Self.calendar).cost == 0)
     }
@@ -325,7 +325,7 @@ struct ScheduleCalendarAgendaTests {
         response.entries = try sessions.enumerated().map { index, fields in
             let at = Int(nine.timeIntervalSince1970 * 1_000) + index * 60_000
             return try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
-            {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+            {"scheduleId":"nashi917","slotKey":"cron:\(at)","at":\(at),
              "run":{"id":"run-\(index)","kind":"due","status":"completed","createdAt":\(at),
                     "session":{"id":"sess-\(index)",\(fields)}}}
             """.utf8))
@@ -370,7 +370,7 @@ struct ScheduleCalendarAgendaTests {
             var response = try Self.answer([#""status":"ready""#])
             let at = Int(response.entries[0].at.timeIntervalSince1970 * 1_000)
             response.entries = [try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
-            {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+            {"scheduleId":"nashi917","slotKey":"cron:\(at)","at":\(at),
              "run":{"id":"r","kind":"due","status":"failed","createdAt":\(at),"error":"The Pi was off"\(extra)}}
             """.utf8))]
             return response
@@ -385,7 +385,7 @@ struct ScheduleCalendarAgendaTests {
         #expect(agenda.summary(on: response.now, calendar: Self.calendar).failed == 0)
         #expect(agenda.health(on: response.now, calendar: Self.calendar) == .init())
         #expect(agenda.monthMark(on: response.now, calendar: Self.calendar) == nil)
-        let last = ScheduleListOverview(agenda: agenda, now: response.now).facts["nanny917"]?.last
+        let last = ScheduleListOverview(agenda: agenda, now: response.now).facts["nashi917"]?.last
         #expect(last?.outcome == .skipped)
 
         let plain = ScheduleCalendarAgenda(response: try answer(""))
@@ -409,7 +409,7 @@ struct ScheduleCalendarAgendaTests {
         }
         let response = try answer("")
         let agenda = ScheduleCalendarAgenda(response: response)
-        let last = try #require(ScheduleListOverview(agenda: agenda, now: response.now).facts["nanny917"]?.last)
+        let last = try #require(ScheduleListOverview(agenda: agenda, now: response.now).facts["nashi917"]?.last)
         #expect(last.runId == "away")
         #expect(last.outcome == .failed)
         #expect(ScheduleCalendarRowViews.failureReason(last) == "no credit: at Anthropic")
@@ -442,7 +442,7 @@ struct ScheduleCalendarAgendaTests {
         #expect(agenda.items.map(\.sessionId) == ["sess-0", nil, nil])
         #expect(agenda.items.map(\.archivedSessionId) == [nil, "sess-away", nil])
         #expect(agenda.items.map(\.opensSession) == [true, true, false])
-        #expect(agenda.lastSession(of: "nanny917", before: response.now)?.runId == "run-1")
+        #expect(agenda.lastSession(of: "nashi917", before: response.now)?.runId == "run-1")
     }
 
     private static let cut = #""status":"ready","cost":0.2,"programStatus":{"state":"error","message":"Stopped at its time limit","since":1000}"#

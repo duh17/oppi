@@ -268,19 +268,19 @@ enum ToolExpandScrollMatrixCase: CaseIterable, Sendable {
 
         case .extensionLookup:
             let output = (1...80)
-                .map { "[\($0)] /journal/entry-\($0).md: matched architecture decision line \($0)" }
+                .map { "[\($0)] /logbook/entry-\($0).md: matched architecture decision line \($0)" }
                 .joined(separator: "\n")
 
             toolArgsStore.set([
                 "query": .string("scroll anchoring"),
-                "scope": .string("journal"),
+                "scope": .string("logbook"),
                 "days": .number(30),
             ], for: itemID)
             toolOutputStore.append(output, to: itemID)
             toolSegmentStore.setCallSegments([
                 StyledSegment(text: "lookup ", style: .bold),
                 StyledSegment(text: "\"scroll anchoring\"", style: .accent),
-                StyledSegment(text: " scope:journal 30d", style: .muted),
+                StyledSegment(text: " scope:logbook 30d", style: .muted),
             ], for: itemID)
             toolSegmentStore.setResultSegments([
                 StyledSegment(text: "80 matches", style: .success),
@@ -290,7 +290,7 @@ enum ToolExpandScrollMatrixCase: CaseIterable, Sendable {
                 id: itemID,
                 tool: "extensions.lookup",
                 argsSummary: "query: scroll anchoring",
-                outputPreview: "[1] /journal/entry-1.md",
+                outputPreview: "[1] /logbook/entry-1.md",
                 outputByteCount: output.utf8.count,
                 isError: false,
                 isDone: true

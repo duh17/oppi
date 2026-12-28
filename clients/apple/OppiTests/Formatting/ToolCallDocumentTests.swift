@@ -360,11 +360,11 @@ struct ToolCallDocumentTests {
     }
 
     @Test func displayHumanizerIsUniversalAndVerbatimTitlesArePreserved() {
-        for title in ["getActivityDetail", "get_activity_detail", "get-activity-detail"] {
-            #expect(ToolDisplay(title: title, group: "coros").label(fallback: "raw") == "coros · Get activity detail")
+        for title in ["getBarrelDetail", "get_barrel_detail", "get-barrel-detail"] {
+            #expect(ToolDisplay(title: title, group: "crate").label(fallback: "raw") == "crate · Get barrel detail")
         }
         #expect(ToolDisplay(title: "getURLForId").label(fallback: "raw") == "Get url for id")
-        #expect(ToolDisplay(title: "Get Activity Detail (COROS)", group: "Coros", verbatim: true).label(fallback: "raw") == "Coros · Get Activity Detail (COROS)")
+        #expect(ToolDisplay(title: "Get Barrel Detail (CRATE)", group: "Crate", verbatim: true).label(fallback: "raw") == "Crate · Get Barrel Detail (CRATE)")
         #expect(ToolDisplay(title: " ").label(fallback: "mcp__raw__name") == "mcp__raw__name")
     }
 
@@ -382,7 +382,7 @@ struct ToolCallDocumentTests {
     }
 
     @Test @MainActor func displayFactsDriveTitlesCallsAndRawWithoutClientNameParsing() throws {
-        let fact = ToolDisplay(title: "getActivityDetail", group: "coros")
+        let fact = ToolDisplay(title: "getBarrelDetail", group: "crate")
         let rawName = "arbitrarily.named.tool"
         var context = ToolPresentationBuilder.Context(args: ["labelId": "123"], expandedItemIDs: [], fullOutput: "ok", isLoadingOutput: false)
         func config(_ context: ToolPresentationBuilder.Context) -> ToolTimelineRowConfiguration {
@@ -390,11 +390,11 @@ struct ToolCallDocumentTests {
         }
         #expect(config(context).title == rawName) // Old server: no guessing from the name.
         context.display = fact
-        #expect(config(context).title == "coros · Get activity detail")
+        #expect(config(context).title == "crate · Get barrel detail")
         let calls = NestedToolCalls(calls: [.init(id: "n", name: "nested.raw", display: fact, status: "ok")], complete: true)
         let doc = try #require(ToolCallDocumentBuilder.build(args: context.args, inputPresentation: nil, nestedCalls: calls,
             output: "ok", rawOutput: "ok", details: nil, isDone: true, toolName: rawName))
-        #expect(doc.text.contains("✓ **coros · Get activity detail**"))
+        #expect(doc.text.contains("✓ **crate · Get barrel detail**"))
         #expect(!doc.text.contains("nested.raw"))
         #expect(doc.text.contains(rawName)); #expect(doc.rawText?.contains(rawName) == true)
         #expect(doc.rawText?.contains("nested.raw") == true)
@@ -408,7 +408,7 @@ struct ToolCallDocumentTests {
         let reducer = TimelineReducer()
         let correlator = ToolCallCorrelator()
         reducer.process(correlator.start(sessionId: "s", tool: "raw", args: [:], toolCallId: "t"))
-        let fact = ToolDisplay(title: "getActivityDetail", group: "coros")
+        let fact = ToolDisplay(title: "getBarrelDetail", group: "crate")
         let previousVersion = reducer.renderVersion
         reducer.processBatch([correlator.update(sessionId: "s", tool: "raw", args: [:], toolCallId: "t", display: fact)])
         #expect(reducer.renderVersion > previousVersion)
@@ -419,7 +419,7 @@ struct ToolCallDocumentTests {
     }
 
     @Test @MainActor func protocolReducerHistoryAndDescriptorParity() throws {
-        let start = try ServerMessage.decode(from: #"{"type":"tool_start","tool":"arbitrary","toolCallId":"t","args":{"source":"text(1)"},"inputPresentation":{"fields":{"source":{"role":"code","language":"javascript"}}},"display":{"title":"getActivityDetail","group":"coros"}}"#)
+        let start = try ServerMessage.decode(from: #"{"type":"tool_start","tool":"arbitrary","toolCallId":"t","args":{"source":"text(1)"},"inputPresentation":{"fields":{"source":{"role":"code","language":"javascript"}}},"display":{"title":"getBarrelDetail","group":"crate"}}"#)
         let end = try ServerMessage.decode(from: #"{"type":"tool_end","tool":"arbitrary","toolCallId":"t","nestedCalls":{"calls":[{"id":"t/1","name":"nested","status":"future"}],"complete":false}}"#)
         let live = TimelineReducer(); let correlator = ToolCallCorrelator()
         guard case .toolStart(let tool, let args, let id, let segments, let hints, let display, _, _) = start,
@@ -436,7 +436,7 @@ struct ToolCallDocumentTests {
                 context: .init(args: r.toolArgsStore.args(for: "t"), fullOutput: r.toolOutputStore.fullOutput(for: "t"),
                                inputPresentation: r.toolArgsStore.inputPresentation(for: "t"), nestedCalls: r.toolDetailsStore.nestedCalls(for: "t"), display: r.toolArgsStore.display(for: "t")))
         }
-        #expect(live.toolArgsStore.display(for: "t")?.label(fallback: tool) == "coros · Get activity detail")
+        #expect(live.toolArgsStore.display(for: "t")?.label(fallback: tool) == "crate · Get barrel detail")
         #expect(presentation(live) == presentation(history))
         #expect(presentation(live).copyOutputText == #"{"z":1,"a":2}"#)
         guard case .markdown(let d) = presentation(live).content else { Issue.record("document descriptor"); return }

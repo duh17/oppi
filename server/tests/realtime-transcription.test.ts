@@ -200,13 +200,13 @@ describe("realtime transcription client", () => {
   it("sends dictionary phrases as Yuwp's vocabulary prompt, cut to the prompt limit in order", async () => {
     const { server, client, events } = await connect({
       autoReady: false,
-      vocabulary: ["Oppi", "kypu", "Yuwp"],
+      vocabulary: ["Oppi", "kiwi", "Yuwp"],
     });
     const started = client.start(events);
     await server.waitFor("session.update");
     expect(server.received[0]).toMatchObject({
       session: {
-        audio: { input: { transcription: { prompt: "Vocabulary: Oppi, kypu, Yuwp" } } },
+        audio: { input: { transcription: { prompt: "Vocabulary: Oppi, kiwi, Yuwp" } } },
       },
     });
     server.send({ type: "session.updated" });

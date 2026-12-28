@@ -12,7 +12,7 @@ useDefault = true
 description = "Session ids (UUIDs) in session-thread fixtures"
 targetRules = ["generic-api-key"]
 paths = [
-  '''^clients/apple/OppiE2ETests/Fixtures/session-threads-2026-09-29\.json$''',
+  '''^clients/apple/OppiE2ETests/Fixtures/session-threads\.json$''',
   '''^clients/apple/OppiE2ETests/SessionThreadsE2ETests\.swift$''',
 ]
 
@@ -76,3 +76,20 @@ paths = [
 description = "A made-up Stripe key in a redaction test"
 targetRules = ["stripe-access-token"]
 paths = ['''^server/tests/logger-redaction\.test\.ts$''']
+
+[[allowlists]]
+description = "Made-up API keys in the vault store and status tests (those values only)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^server/tests/vault-store\.test\.ts$''',
+  '''^server/tests/vault-status-admin\.test\.ts$''',
+]
+regexes = ['''^sk-proj-(MIGRATED|MIGRATE|REPLACED)TWO0123456789$''']
+
+[[allowlists]]
+description = "A made-up private-key header in the file-browsing test (that value only)"
+targetRules = ["private-key"]
+condition = "AND"
+paths = ['''^pi-extensions/oppi-roam/test/files-browse\.test\.ts$''']
+regexes = ['''^-----BEGIN OPENSSH PRIVATE KEY-----\\nmade-up\\n''']

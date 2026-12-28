@@ -83,20 +83,20 @@ struct ScheduleCalendarWeekLayoutTests {
     @Test("a night's clean runs fold into one block at the band's top; a failure breaks out at its time")
     func nightFolds() {
         let layout = Self.layout([
-            ("kypu", Self.at(0, 5), .done), ("journal", Self.at(0, 15), .done),
+            ("kiwi", Self.at(0, 5), .done), ("orchard", Self.at(0, 15), .done),
             ("dream", Self.at(3, 0), .failed),
         ], columnWidth: 100)
         let today = layout.blocks.filter { $0.day == 3 }
         #expect(today.map(\.id) == ["cluster.2026-11-11", "dream.s2"])
         #expect(today[0].frame.minY == 0)
-        #expect(today[0].content.items.map(\.name) == ["kypu", "journal"])
+        #expect(today[0].content.items.map(\.name) == ["kiwi", "orchard"])
         #expect(today[1].frame.minY == 54, "The failure sits at 3:00 AM")
     }
 
     @Test("a future night folds its occurrences too")
     func futureNightFolds() {
         let layout = Self.layout([
-            ("kypu", Self.at(0, 5, days: 1), .upcoming), ("night", Self.at(3, 30, days: 1), .upcoming),
+            ("kiwi", Self.at(0, 5, days: 1), .upcoming), ("night", Self.at(3, 30, days: 1), .upcoming),
         ], columnWidth: 100)
         guard case .cluster(let cluster) = layout.blocks.first(where: { $0.day == 4 })?.content else {
             Issue.record("Thursday's night is one cluster: \(layout.blocks)")
@@ -108,7 +108,7 @@ struct ScheduleCalendarWeekLayoutTests {
     @Test("a running run is a bar to now, and the blocks over it are inset")
     func runningBar() throws {
         let layout = Self.layout([
-            ("night", Self.at(3, 30), .running), ("digest", Self.at(7, 0), .failed), ("nanny", Self.at(9, 0), .upcoming),
+            ("night", Self.at(3, 30), .running), ("digest", Self.at(7, 0), .failed), ("nashi", Self.at(9, 0), .upcoming),
         ], columnWidth: 100)
         let today = Dictionary(uniqueKeysWithValues: layout.blocks.filter { $0.day == 3 }.map { ($0.id, $0) })
         let bar = try #require(today["night.s0"])
@@ -116,7 +116,7 @@ struct ScheduleCalendarWeekLayoutTests {
         #expect(bar.frame.minY == 63)
         #expect(abs(bar.frame.maxY - (108 + (2 + 42.0 / 60) * 56)) < 0.001, "The bar ends at the now line")
         #expect(today["digest.s1"]?.frame.minX == 9, "A block over the bar is inset")
-        #expect(today["nanny.s2"]?.frame.minX == 0, "A block after now is not")
+        #expect(today["nashi.s2"]?.frame.minX == 0, "A block after now is not")
         let order = layout.blocks.map(\.id)
         #expect((order.firstIndex(of: "night.s0") ?? 99) < (order.firstIndex(of: "digest.s1") ?? 0), "The bar draws first")
     }

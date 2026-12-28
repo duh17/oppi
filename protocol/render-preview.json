@@ -249,16 +249,16 @@
       "kind": "session",
       "sessionId": "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
       "sessionName": "Training page",
-      "agentId": "agent-coach",
-      "agentName": "Coach",
-      "workspaceId": "ws-kypu",
-      "workspaceName": "kypu"
+      "agentId": "agent-cider",
+      "agentName": "Cider",
+      "workspaceId": "ws-kiwi",
+      "workspaceName": "kiwi"
     },
     "subject": {
       "kind": "document",
       "markdown": "# Training\n\nWeekly distance and the long runs.\n",
       "sourceFilePath": "notes/training.md",
-      "workspaceId": "ws-kypu",
+      "workspaceId": "ws-kiwi",
       "surface": "chat"
     },
     "page": {

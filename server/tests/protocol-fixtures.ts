@@ -368,17 +368,17 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
   },
   tool_start_with_display: {
     type: "tool_start",
-    tool: "mcp__coros__getActivityDetail",
+    tool: "mcp__crate__getBarrelDetail",
     args: { labelId: "123" },
     toolCallId: "tc-display-001",
-    display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
+    display: { title: "getBarrelDetail", group: "crate", icon: "puzzlepiece" },
   },
   tool_update_with_display: {
     type: "tool_update",
-    tool: "mcp__coros__getActivityDetail",
+    tool: "mcp__crate__getBarrelDetail",
     args: { labelId: "123" },
     toolCallId: "tc-display-001",
-    display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
+    display: { title: "getBarrelDetail", group: "crate", icon: "puzzlepiece" },
   },
   tool_start_with_segments: {
     type: "tool_start",
@@ -444,8 +444,8 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
       calls: [
         {
           id: "tc-ext-001/1",
-          name: "mcp__coros__getActivityDetail",
-          display: { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" },
+          name: "mcp__crate__getBarrelDetail",
+          display: { title: "getBarrelDetail", group: "crate", icon: "puzzlepiece" },
           arguments: { query: "notes" },
           status: "ok",
           durationMs: 1528,
@@ -1136,9 +1136,9 @@ export const PHONE_TOOLS_APP_EVENTS = {
           "oppi/caller": {
             sessionId: "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
             sessionName: "Plan the week",
-            workspaceId: "ws-kypu",
-            workspaceName: "kypu",
-            agent: "Coach",
+            workspaceId: "ws-kiwi",
+            workspaceName: "kiwi",
+            agent: "Cider",
             model: { provider: "anthropic", id: "claude-opus-4-5" },
           },
         },

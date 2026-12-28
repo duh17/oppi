@@ -32,7 +32,7 @@ struct SessionListSearchPresentationTests {
         let workspaceHit = makeSession(
             id: "ws-hit",
             name: "Unrelated title",
-            workspaceName: "chaosdonkey.dev"
+            workspaceName: "cidershop.test"
         )
         let modelHit = makeSession(
             id: "model-hit",
@@ -43,7 +43,7 @@ struct SessionListSearchPresentationTests {
 
         let workspaceMatches = SessionListSearchPresentation.flattenedMatches(
             localSessions: [workspaceHit, miss],
-            query: "chaos"
+            query: "cidersh"
         )
         let modelMatches = SessionListSearchPresentation.flattenedMatches(
             localSessions: [modelHit, miss],

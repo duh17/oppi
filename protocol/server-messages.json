@@ -1242,14 +1242,14 @@
     },
     "tool_start_with_display": {
       "type": "tool_start",
-      "tool": "mcp__coros__getActivityDetail",
+      "tool": "mcp__crate__getBarrelDetail",
       "args": {
         "labelId": "123"
       },
       "toolCallId": "tc-display-001",
       "display": {
-        "title": "getActivityDetail",
-        "group": "coros",
+        "title": "getBarrelDetail",
+        "group": "crate",
         "icon": "puzzlepiece"
       }
     },
@@ -1319,14 +1319,14 @@
     },
     "tool_update_with_display": {
       "type": "tool_update",
-      "tool": "mcp__coros__getActivityDetail",
+      "tool": "mcp__crate__getBarrelDetail",
       "args": {
         "labelId": "123"
       },
       "toolCallId": "tc-display-001",
       "display": {
-        "title": "getActivityDetail",
-        "group": "coros",
+        "title": "getBarrelDetail",
+        "group": "crate",
         "icon": "puzzlepiece"
       }
     },
@@ -1357,10 +1357,10 @@
         "calls": [
           {
             "id": "tc-ext-001/1",
-            "name": "mcp__coros__getActivityDetail",
+            "name": "mcp__crate__getBarrelDetail",
             "display": {
-              "title": "getActivityDetail",
-              "group": "coros",
+              "title": "getBarrelDetail",
+              "group": "crate",
               "icon": "puzzlepiece"
             },
             "arguments": {

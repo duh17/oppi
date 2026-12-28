@@ -1,0 +1,890 @@
+{
+ "source": "Made-up session tree of an orchard shop. Times are offsets from snapshotAtMs.",
+ "snapshotAtMs": 1790870520000,
+ "sessions": [
+  {
+   "key": "644fe0f7-4ffb-4574-9728-f5887b98149e",
+   "name": "Weekly orchard pruning round",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -14670582,
+   "lastActivityOffsetMs": -3299642,
+   "model": "xai/grok-4.6",
+   "cost": 12.73,
+   "messageCount": 334,
+   "contextTokens": 235634,
+   "contextWindow": 500000,
+   "tokens": {
+    "input": 1085141,
+    "output": 53615,
+    "cacheRead": 18583042,
+    "cacheWrite": 0
+   },
+   "agentKey": "14f249d2"
+  },
+  {
+   "key": "b2be8bc3-ba98-40eb-9023-cb516dc29bb2",
+   "parentKey": "644fe0f7-4ffb-4574-9728-f5887b98149e",
+   "name": "prune the east rows",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6997586,
+   "lastActivityOffsetMs": -6783560,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.45,
+   "messageCount": 62,
+   "contextTokens": 127892,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 50,
+    "output": 15608,
+    "cacheRead": 2202424,
+    "cacheWrite": 139583
+   }
+  },
+  {
+   "key": "da764f07-acf0-4f0e-b408-343c233b37d6",
+   "parentKey": "644fe0f7-4ffb-4574-9728-f5887b98149e",
+   "name": "sort the cider crates",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6650467,
+   "lastActivityOffsetMs": -5104956,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 6.89,
+   "messageCount": 228,
+   "contextTokens": 345306,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 244,
+    "output": 125139,
+    "cacheRead": 30227561,
+    "cacheWrite": 310303
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "cc819de9-819a-4911-b7a9-1ca129501368",
+   "name": "Morning market stock plot",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -11322484,
+   "lastActivityOffsetMs": -7928917,
+   "model": "openai-codex/gpt-6-luna",
+   "cost": 0,
+   "messageCount": 3,
+   "contextTokens": 17033,
+   "contextWindow": 272000,
+   "tokens": {
+    "input": 19121,
+    "output": 2047,
+    "cacheRead": 15024,
+    "cacheWrite": 0
+   }
+  },
+  {
+   "key": "ba84f1de-fb29-4d69-97ee-a1f2f5eabe84",
+   "name": "Daily supplier price sync",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -11322394,
+   "lastActivityOffsetMs": -7601611,
+   "model": "xai/grok-4.6",
+   "cost": 1.64,
+   "messageCount": 47,
+   "contextTokens": 165980,
+   "contextWindow": 500000,
+   "tokens": {
+    "input": 395436,
+    "output": 25679,
+    "cacheRead": 2291026,
+    "cacheWrite": 0
+   }
+  },
+  {
+   "key": "f6b273bb-8e27-4c38-9610-dd0e83f86aa8",
+   "parentKey": "ba84f1de-fb29-4d69-97ee-a1f2f5eabe84",
+   "name": "Price list shop impact",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -11127269,
+   "lastActivityOffsetMs": -10992016,
+   "model": "xai/grok-4.6",
+   "cost": 0.93,
+   "messageCount": 94,
+   "contextTokens": 143604,
+   "contextWindow": 500000,
+   "tokens": {
+    "input": 132350,
+    "output": 18139,
+    "cacheRead": 1920514,
+    "cacheWrite": 0
+   },
+   "agentKey": "8413e47a"
+  },
+  {
+   "key": "d20b4ac2-cbc0-467e-b440-4ab5bd64ebaf",
+   "name": "Check Cold Store",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6887540,
+   "lastActivityOffsetMs": -6271953,
+   "model": "xai/grok-4.7",
+   "cost": 0.42,
+   "messageCount": 52,
+   "contextTokens": 47837,
+   "contextWindow": 500000,
+   "tokens": {
+    "input": 69017,
+    "output": 10881,
+    "cacheRead": 678738,
+    "cacheWrite": 0
+   }
+  },
+  {
+   "key": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Check the Unfinished Press Order",
+   "status": "ready",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6803010,
+   "lastActivityOffsetMs": -2842463,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 7.83,
+   "messageCount": 196,
+   "contextTokens": 282586,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 289,
+    "output": 86539,
+    "cacheRead": 19836210,
+    "cacheWrite": 657210
+   }
+  },
+  {
+   "key": "e049d93a-37d4-4e8a-834e-568431f81b8e",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Fix: till shows a wrong total after refund",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6364384,
+   "lastActivityOffsetMs": -5699093,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 1.12,
+   "messageCount": 70,
+   "contextTokens": 128725,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 125,
+    "output": 36782,
+    "cacheRead": 3321662,
+    "cacheWrite": 132768
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "8caa4f9b-fe2a-43d4-b16c-95880dd866b0",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Review: label printer access (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -6364251,
+   "lastActivityOffsetMs": -5835303,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 3.65,
+   "messageCount": 69,
+   "contextTokens": 243994,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 128,
+    "output": 35915,
+    "cacheRead": 8536942,
+    "cacheWrite": 251928
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "75b459fd-3e54-470b-b050-472ac42adfb9",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Review: refund total banner (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -5639798,
+   "lastActivityOffsetMs": -5425046,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.8,
+   "messageCount": 26,
+   "contextTokens": 69792,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 38,
+    "output": 22387,
+    "cacheRead": 776614,
+    "cacheWrite": 48458
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "2c20b7b1-3a09-43f8-8773-982f82f2b4e2",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Repair: label printer access review nits",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -5163094,
+   "lastActivityOffsetMs": -3898367,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.44,
+   "messageCount": 35,
+   "contextTokens": 72067,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 67,
+    "output": 16480,
+    "cacheRead": 1164486,
+    "cacheWrite": 67138
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "1814acc8-0146-49d3-ac07-dbca1f8c4c28",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Repair: order queue double booking on retry",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -5044073,
+   "lastActivityOffsetMs": -4773481,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.32,
+   "messageCount": 23,
+   "contextTokens": 52269,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 35,
+    "output": 12706,
+    "cacheRead": 504426,
+    "cacheWrite": 42753
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "1f94cb4d-cd66-4242-b3c4-b36a2672043e",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Re-review: refund banner repair 1 (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4731846,
+   "lastActivityOffsetMs": -4395974,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.96,
+   "messageCount": 33,
+   "contextTokens": 69948,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 62,
+    "output": 24631,
+    "cacheRead": 982375,
+    "cacheWrite": 63580
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "38eb04ee-b484-43bd-81f5-8e05e4d07e83",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Repair 2: till rollback check-to-close gap",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4240978,
+   "lastActivityOffsetMs": -4139456,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.22,
+   "messageCount": 12,
+   "contextTokens": 35066,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 20,
+    "output": 10356,
+    "cacheRead": 219967,
+    "cacheWrite": 41786
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "67bc8ab4-3b45-4ec1-8abd-818dca2e3fd6",
+   "parentKey": "3a87f203-40aa-44f5-8c5c-54da42e8b0ac",
+   "name": "Orchard Master: finish the shop stock rework",
+   "status": "busy",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -2876233,
+   "lastActivityOffsetMs": 0,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.86,
+   "messageCount": 138,
+   "contextTokens": 148382,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 506,
+    "output": 106157,
+    "cacheRead": 42751132,
+    "cacheWrite": 707644
+   },
+   "agentKey": "e44ba47d"
+  },
+  {
+   "key": "1298fa5e-7fba-4a7c-af89-be0a8566d97a",
+   "parentKey": "67bc8ab4-3b45-4ec1-8abd-818dca2e3fd6",
+   "name": "Picker: cold-store stock access (P1s3)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -2772252,
+   "lastActivityOffsetMs": -195300,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 1.27,
+   "messageCount": 68,
+   "contextTokens": 120122,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 114,
+    "output": 43414,
+    "cacheRead": 4251715,
+    "cacheWrite": 111651
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "d62736a9-39ab-4d63-9476-b33ea6d05a82",
+   "parentKey": "67bc8ab4-3b45-4ec1-8abd-818dca2e3fd6",
+   "name": "Grader: cold-store stock access (P1s3) r0",
+   "status": "busy",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -82135,
+   "lastActivityOffsetMs": 0,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.47,
+   "messageCount": 33,
+   "contextTokens": 70515,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 68,
+    "output": 16228,
+    "cacheRead": 1088403,
+    "cacheWrite": 52703
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review AAB7 Storeroom",
+   "status": "ready",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -5452944,
+   "lastActivityOffsetMs": 0,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 6.68,
+   "messageCount": 300,
+   "contextTokens": 370446,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 767,
+    "output": 199170,
+    "cacheRead": 91347510,
+    "cacheWrite": 1883418
+   }
+  },
+  {
+   "key": "7fa1ab18-fc77-4eec-8f6b-c9de88096ca3",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Consult: windfall pile-up (Astra)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4986566,
+   "lastActivityOffsetMs": -4855731,
+   "model": "openai-codex/gpt-6-astra",
+   "cost": 0.77,
+   "messageCount": 36,
+   "contextTokens": 46164,
+   "contextWindow": 272000,
+   "tokens": {
+    "input": 60560,
+    "output": 3159,
+    "cacheRead": 236882,
+    "cacheWrite": 0
+   }
+  },
+  {
+   "key": "b18bddab-ba89-4aa7-9578-551c7b52b0b8",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Consult: windfall pile-up (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4986483,
+   "lastActivityOffsetMs": -4779570,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.97,
+   "messageCount": 32,
+   "contextTokens": 76083,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 37,
+    "output": 19187,
+    "cacheRead": 1164556,
+    "cacheWrite": 96946
+   }
+  },
+  {
+   "key": "34f92102-cb07-4b09-80b0-5766890a765f",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: storeroom-shelves (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4756673,
+   "lastActivityOffsetMs": -4569220,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.67,
+   "messageCount": 30,
+   "contextTokens": 46627,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 56,
+    "output": 10772,
+    "cacheRead": 815631,
+    "cacheWrite": 61062
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "cb5e1890-476e-4c53-8a5c-d049bfe5b735",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: delivery-pairing (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4756579,
+   "lastActivityOffsetMs": -4617512,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.54,
+   "messageCount": 20,
+   "contextTokens": 61723,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 34,
+    "output": 9096,
+    "cacheRead": 538605,
+    "cacheWrite": 45448
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "f6b3edf6-06fb-4aa6-b330-af4c8ba711f4",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: card-reader-expiry (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4756524,
+   "lastActivityOffsetMs": -4583993,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.72,
+   "messageCount": 26,
+   "contextTokens": 81070,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 64,
+    "output": 11586,
+    "cacheRead": 1538121,
+    "cacheWrite": 57278
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "cb5fc65d-14a6-459b-bdbd-625d85e64972",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: shop-closed-sign (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -4053416,
+   "lastActivityOffsetMs": -3839505,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.93,
+   "messageCount": 26,
+   "contextTokens": 82745,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 50,
+    "output": 17360,
+    "cacheRead": 1079018,
+    "cacheWrite": 80059
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "37f6f669-b3a1-425a-a04b-92bf63bd23ae",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: shop-closed-sign repair 1",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -3821456,
+   "lastActivityOffsetMs": -3672032,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.16,
+   "messageCount": 12,
+   "contextTokens": 35088,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 23,
+    "output": 6353,
+    "cacheRead": 200949,
+    "cacheWrite": 25682
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "b7086403-b9a5-4bd5-a4d9-0a98c04ec1e9",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Re-review: shop-closed-sign (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -3649599,
+   "lastActivityOffsetMs": -3486063,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.63,
+   "messageCount": 28,
+   "contextTokens": 55460,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 42,
+    "output": 14445,
+    "cacheRead": 553904,
+    "cacheWrite": 51485
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "d2837c52-3564-48e5-95df-cedaaf79b7ea",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: rebase loyalty-card-stamps",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -2751081,
+   "lastActivityOffsetMs": -1927686,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 2.11,
+   "messageCount": 93,
+   "contextTokens": 120809,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 216,
+    "output": 41420,
+    "cacheRead": 6553275,
+    "cacheWrite": 107775
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "de44616e-1379-4d77-853b-c4ab11c6a883",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: harvest-tally-core (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1501753,
+   "lastActivityOffsetMs": -1211923,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.2,
+   "messageCount": 30,
+   "contextTokens": 109442,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 52,
+    "output": 25783,
+    "cacheRead": 1508789,
+    "cacheWrite": 103747
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "fb82ffcb-1694-4a23-9401-78dce8285677",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Review: farm-gate-stall (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1501619,
+   "lastActivityOffsetMs": -1239923,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 0.95,
+   "messageCount": 27,
+   "contextTokens": 91637,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 61,
+    "output": 21614,
+    "cacheRead": 997105,
+    "cacheWrite": 65306
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "e487961f-3470-4e5e-bb3f-d830843831ec",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: checkpoint label trio",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1453185,
+   "lastActivityOffsetMs": -310135,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.54,
+   "messageCount": 32,
+   "contextTokens": 73767,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 73,
+    "output": 18087,
+    "cacheRead": 1166225,
+    "cacheWrite": 53985
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "4e140917-645e-4a26-a4ab-2e0ac0ff799f",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: checkpoint shop feature rows",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1453068,
+   "lastActivityOffsetMs": -826657,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.47,
+   "messageCount": 39,
+   "contextTokens": 56692,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 60,
+    "output": 17394,
+    "cacheRead": 980039,
+    "cacheWrite": 63163
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "38a66e79-80f9-4d87-9a4f-ef34ab191e15",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: checkpoint harvest and tasting rows",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1452992,
+   "lastActivityOffsetMs": -927375,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.67,
+   "messageCount": 54,
+   "contextTokens": 91146,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 81,
+    "output": 26025,
+    "cacheRead": 1424261,
+    "cacheWrite": 76900
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "ea902bb0-7840-4abe-9550-d2dbe61f05b2",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: checkpoint supplier order rows",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1452891,
+   "lastActivityOffsetMs": -365509,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.39,
+   "messageCount": 26,
+   "contextTokens": 43456,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 46,
+    "output": 16502,
+    "cacheRead": 732161,
+    "cacheWrite": 57304
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "ce8165ae-a165-468e-bde4-cae5a8b3511e",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Picker: harvest-tally-core repair 1",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -1189548,
+   "lastActivityOffsetMs": -660502,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 0.43,
+   "messageCount": 36,
+   "contextTokens": 52406,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 63,
+    "output": 13770,
+    "cacheRead": 1100750,
+    "cacheWrite": 49506
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "312aa759-3c1a-4220-a297-136011259622",
+   "parentKey": "efcc8968-5417-4496-a1a7-0dd74f9cf572",
+   "name": "Re-review: harvest-tally-core (Opus)",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -604596,
+   "lastActivityOffsetMs": -373576,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.32,
+   "messageCount": 43,
+   "contextTokens": 126828,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 73,
+    "output": 19422,
+    "cacheRead": 2734382,
+    "cacheWrite": 122149
+   },
+   "agentKey": "d6a1ac6a"
+  },
+  {
+   "key": "d0a9e0aa-586d-4acd-9860-691bec1200cb",
+   "name": "Rework Stall View for Basket Grouping",
+   "status": "busy",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -686504,
+   "lastActivityOffsetMs": 0,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.06,
+   "messageCount": 262,
+   "contextTokens": 305351,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 995,
+    "output": 394085,
+    "cacheRead": 269916054,
+    "cacheWrite": 7131512
+   }
+  },
+  {
+   "key": "fcdbd056-0df3-4964-905a-ffe9033d7617",
+   "name": "Check the Shop Stockroom Layout",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -35399010,
+   "lastActivityOffsetMs": -24947727,
+   "model": "openai-codex/gpt-6-astra",
+   "cost": 16.83,
+   "messageCount": 144,
+   "contextTokens": 235845,
+   "contextWindow": 272000,
+   "tokens": {
+    "input": 873491,
+    "output": 35093,
+    "cacheRead": 13160757,
+    "cacheWrite": 0
+   }
+  },
+  {
+   "key": "72636b8b-6655-4590-aa72-dc8955550f8c",
+   "parentKey": "fcdbd056-0df3-4964-905a-ffe9033d7617",
+   "name": "Opus stockroom layout consult",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -33288593,
+   "lastActivityOffsetMs": -33054566,
+   "model": "anthropic/claude-opus-5-5",
+   "cost": 1.49,
+   "messageCount": 65,
+   "contextTokens": 110114,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 75,
+    "output": 17419,
+    "cacheRead": 2816146,
+    "cacheWrite": 117826
+   }
+  },
+  {
+   "key": "e0fe5fd6-d589-401c-b0ce-6d95cad6f29f",
+   "parentKey": "fcdbd056-0df3-4964-905a-ffe9033d7617",
+   "name": "Sonnet shelf label adapter",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -32415529,
+   "lastActivityOffsetMs": -31015933,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 1.54,
+   "messageCount": 71,
+   "contextTokens": 176851,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 135,
+    "output": 45998,
+    "cacheRead": 4502816,
+    "cacheWrite": 134332
+   },
+   "agentKey": "becb6d54"
+  },
+  {
+   "key": "4b2e45af-d3b5-4170-96a7-71289cbfba90",
+   "parentKey": "fcdbd056-0df3-4964-905a-ffe9033d7617",
+   "name": "Sonnet max label printer access",
+   "status": "stopped",
+   "workspaceName": "oppi",
+   "createdAtOffsetMs": -29172922,
+   "lastActivityOffsetMs": -5192673,
+   "model": "anthropic/claude-sonnet-5-5",
+   "cost": 37.12,
+   "messageCount": 429,
+   "contextTokens": 871158,
+   "contextWindow": 1000000,
+   "tokens": {
+    "input": 690,
+    "output": 351612,
+    "cacheRead": 145578222,
+    "cacheWrite": 2276683
+   },
+   "agentKey": "becb6d54"
+  }
+ ],
+ "agents": [
+  {
+   "key": "14f249d2",
+   "name": "Orchard Pruning Scout",
+   "icon": {
+    "kind": "emoji",
+    "value": "🔎"
+   }
+  },
+  {
+   "key": "becb6d54",
+   "name": "Picker",
+   "icon": {
+    "kind": "emoji",
+    "value": "🛠️"
+   }
+  },
+  {
+   "key": "8413e47a",
+   "name": "Scout",
+   "icon": {
+    "kind": "emoji",
+    "value": "🔎"
+   }
+  },
+  {
+   "key": "d6a1ac6a",
+   "name": "Grader",
+   "icon": {
+    "kind": "emoji",
+    "value": "🔬"
+   }
+  },
+  {
+   "key": "e44ba47d",
+   "name": "Orchard Master",
+   "icon": {
+    "kind": "emoji",
+    "value": "🍎"
+   }
+  }
+ ]
+}

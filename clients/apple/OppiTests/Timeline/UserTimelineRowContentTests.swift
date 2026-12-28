@@ -291,10 +291,10 @@ struct UserTimelineRowContentTests {
     @Test("user row keeps reloaded skill-only turns visible as /skill:name")
     func userRowKeepsReloadedSkillOnlyTurnsVisibleAsSlashCommand() throws {
         let raw = """
-        <skill name="zwift-coros-sync" location="/Users/example/.pi/agent/skills/zwift-coros-sync/SKILL.md">
-        References are relative to /Users/example/.pi/agent/skills/zwift-coros-sync.
+        <skill name="press-crate-sync" location="/Users/example/.pi/agent/skills/press-crate-sync/SKILL.md">
+        References are relative to /Users/example/.pi/agent/skills/press-crate-sync.
 
-        # Zwift–COROS Sync
+        # Press–CRATE Sync
 
         Use the standalone CLI.
         </skill>
@@ -314,7 +314,7 @@ struct UserTimelineRowContentTests {
 
         let renderedTextView = try #require(userMessageTextView(in: view))
         let bubble = try #require(userMessageBubbleContainer(in: view))
-        #expect(renderedTextView.text == "/skill:zwift-coros-sync")
+        #expect(renderedTextView.text == "/skill:press-crate-sync")
         #expect(!renderedTextView.isHidden)
         #expect(!bubble.isHidden)
     }

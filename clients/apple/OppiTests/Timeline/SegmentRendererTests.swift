@@ -84,9 +84,9 @@ struct SegmentRendererTests {
     @Test func trailingTextFromResultSegments() {
         let segments: [StyledSegment] = [
             StyledSegment(text: "✓ Saved ", style: .success),
-            StyledSegment(text: "→ journal", style: .muted),
+            StyledSegment(text: "→ logbook", style: .muted),
         ]
-        #expect(SegmentRenderer.trailingText(from: segments) == "✓ Saved → journal")
+        #expect(SegmentRenderer.trailingText(from: segments) == "✓ Saved → logbook")
     }
 
     @Test func trailingTextNilWhenEmpty() {

@@ -185,7 +185,7 @@ describe("SessionTraceService", () => {
 
   it("keeps each script call's own display and adds only the icon Oppi names none for", () => {
     const renderers = new MobileRendererRegistry();
-    renderers.register("mcp__coros__activity", {
+    renderers.register("mcp__crate__activity", {
       icon: "figure.run",
       renderCall: () => [],
       renderResult: () => [],
@@ -194,7 +194,7 @@ describe("SessionTraceService", () => {
     const calls = [
       { id: "s/c1", name: "mcp__phone__calendar_events", status: "error" },
       { id: "s/c2", name: "mcp__phone__calendar_events", status: "ok" },
-      { id: "s/c3", name: "mcp__coros__activity", status: "ok" },
+      { id: "s/c3", name: "mcp__crate__activity", status: "ok" },
       { id: "s/c4", name: "notebook__todo", status: "ok" },
       // Its details were too large to keep: the title read from them stays, and only the
       // configured server spelling of the group is restored.
@@ -221,7 +221,7 @@ describe("SessionTraceService", () => {
           calls: [
             { ...calls[0], display: { ...phone, icon: "iphone.slash" } },
             { ...calls[1], display: { ...phone, icon: "calendar" } },
-            { ...calls[2], display: { title: "activity", group: "coros" } },
+            { ...calls[2], display: { title: "activity", group: "crate" } },
             calls[3],
             { ...calls[4], display: { title: "get-activity", group: "my_srv" } },
           ],
@@ -232,7 +232,7 @@ describe("SessionTraceService", () => {
     expect(projected[1]?.nestedCalls?.calls.map((call) => call.display)).toEqual([
       { ...phone, icon: "iphone.slash" },
       { ...phone, icon: "calendar" },
-      { title: "activity", group: "coros", icon: "figure.run" },
+      { title: "activity", group: "crate", icon: "figure.run" },
       undefined,
       { title: "get-activity", group: "my-srv", icon: "puzzlepiece" },
     ]);

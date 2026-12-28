@@ -23,7 +23,7 @@ enum FileBrowserColumnFixture {
     /// The workspace's folders, as `/workspaces/notebook/contents[/<folder>]` lists them.
     static let listings: [String: [(name: String, isDirectory: Bool, size: Int)]] = [
         "": [
-            ("journal", true, 0), ("media", true, 0), ("notes", true, 0), ("projects", true, 0),
+            ("logbook", true, 0), ("media", true, 0), ("notes", true, 0), ("projects", true, 0),
             ("inbox.org", false, 2_310), ("index.org", false, 4_120), ("README.md", false, 860),
         ],
         "projects/": [

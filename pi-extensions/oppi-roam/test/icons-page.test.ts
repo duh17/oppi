@@ -24,8 +24,8 @@ describe("a project's row", { skip: BROWSER_SKIP }, () => {
     for (const [name, inside, icon] of [
       ["Orchard", GLOBAL, { kind: "emoji", value: "🍎" }],
       ["Greenhouse", "Orchard", null],
-      ["Travel notes", GLOBAL, null],
-      ["Lisbon", "Travel notes", null],
+      ["Cellar notes", GLOBAL, null],
+      ["Barrels", "Cellar notes", null],
     ] as const) {
       const made = await pi.at(ann, inside === GLOBAL ? GLOBAL : id[inside]!, (held, ctx) => held.makeWorkspace({ kind: Project.name, name, input: { folder: pi.server.home } }, ctx));
       id[name] = made.workspace;
@@ -85,9 +85,9 @@ describe("a project's row", { skip: BROWSER_SKIP }, () => {
     assert.deepEqual([folded, opened], [[true, "-90deg"], [true, "none"]]);
     assert.equal(await page.evaluate(`${cue("Orchard")}.closest('button') === ${button("Orchard")}`), true);
     // A folder says it itself.
-    assert.equal(await page.evaluate(`${cue("Travel notes")}`), null);
+    assert.equal(await page.evaluate(`${cue("Cellar notes")}`), null);
     const left = (name: string) => page.evaluate(`${row(name)}.getBoundingClientRect().left`);
-    assert.equal(await left("Orchard"), await left("Travel notes"));
+    assert.equal(await left("Orchard"), await left("Cellar notes"));
     await page.wait(`${button("Greenhouse")}?.querySelector('img') != null && ${cue("Greenhouse")}.checkVisibility()`);
     // Roam says what its page reads for nothing once that goes.
     await page.leave();
@@ -141,16 +141,16 @@ describe("a project's row", { skip: BROWSER_SKIP }, () => {
   });
 
   it("shows Roam's open folder for a project one only passes through", async () => {
-    const rob = await person(pi.server, { name: "Rob", in: [id.Lisbon as WorkspaceId], role: "viewer" }, context);
+    const rob = await person(pi.server, { name: "Rob", in: [id.Barrels as WorkspaceId], role: "viewer" }, context);
     const page = await open(rob);
-    const through = `document.querySelector('[data-coding-inert="${id["Travel notes"]}"]')`;
-    await page.wait(`${through} !== null && ${button("Lisbon")} !== null`);
+    const through = `document.querySelector('[data-coding-inert="${id["Cellar notes"]}"]')`;
+    await page.wait(`${through} !== null && ${button("Barrels")} !== null`);
     // Ours are there by then.
-    await page.wait(`${button("Lisbon")}.querySelector('[class*=icons_]') !== null`);
+    await page.wait(`${button("Barrels")}.querySelector('[class*=icons_]') !== null`);
     const folded = async (is: boolean) => {
-      await page.evaluate(`${button("Lisbon")}.getAttribute('aria-expanded') === "${is}" && ${button("Lisbon")}.click()`);
-      await page.wait(`${button("Lisbon")}.getAttribute('aria-expanded') === "${!is}"`);
-      return shown(page, button("Lisbon"));
+      await page.evaluate(`${button("Barrels")}.getAttribute('aria-expanded') === "${is}" && ${button("Barrels")}.click()`);
+      await page.wait(`${button("Barrels")}.getAttribute('aria-expanded') === "${!is}"`);
+      return shown(page, button("Barrels"));
     };
     const opened = await folded(false);
     assert.notEqual(opened, await folded(true));

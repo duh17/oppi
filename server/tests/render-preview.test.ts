@@ -139,7 +139,7 @@ async function startHarness(): Promise<Harness> {
   const broker = new RenderPreviewBroker({ dataDir, devices: () => DEVICES, clock });
   const sessions = new Map<string, Session>();
   const workspaces: Workspace[] = [];
-  const agents = new Map([["agent-coach", { name: "Coach" }]]);
+  const agents = new Map([["agent-cider", { name: "Cider" }]]);
   const mux = new AppEventStreamMux({
     storage: { getSession: () => undefined },
     sessionRuntimes: {
@@ -771,7 +771,7 @@ describe("render preview: who may do what", () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     harness.workspaces.push(
-      { id: "ws-kypu", name: "kypu", hostMount: "/workspace", runtime: "host" } as Workspace,
+      { id: "ws-kiwi", name: "kiwi", hostMount: "/workspace", runtime: "host" } as Workspace,
       { id: "ws-box", name: "box", hostMount: "/sandbox/box", runtime: "sandbox" } as Workspace,
     );
     const session = (id: string, status: Session["status"], workspaceId: string): Session =>
@@ -780,10 +780,10 @@ describe("render preview: who may do what", () => {
         name: "Training page",
         status,
         workspaceId,
-        launch: { agentId: "agent-coach" },
+        launch: { agentId: "agent-cider" },
       }) as Session;
-    harness.sessions.set("s-live", session("s-live", "busy", "ws-kypu"));
-    harness.sessions.set("s-ended", session("s-ended", "stopped", "ws-kypu"));
+    harness.sessions.set("s-live", session("s-live", "busy", "ws-kiwi"));
+    harness.sessions.set("s-ended", session("s-ended", "stopped", "ws-kiwi"));
     harness.sessions.set("s-box", session("s-box", "busy", "ws-box"));
 
     const view = await create(harness, { callerSessionId: "s-live" });
@@ -793,13 +793,13 @@ describe("render preview: who may do what", () => {
       kind: "session",
       sessionId: "s-live",
       sessionName: "Training page",
-      agentId: "agent-coach",
-      agentName: "Coach",
-      workspaceId: "ws-kypu",
-      workspaceName: "kypu",
+      agentId: "agent-cider",
+      agentName: "Cider",
+      workspaceId: "ws-kiwi",
+      workspaceName: "kiwi",
     });
     expect(request.subject).toMatchObject({
-      workspaceId: "ws-kypu",
+      workspaceId: "ws-kiwi",
       sourceFilePath: "notes/note.md",
     });
 

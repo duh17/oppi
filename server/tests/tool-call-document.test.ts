@@ -38,7 +38,7 @@ function translate(event: unknown, ctx: TranslationContext) {
 
 describe("tool call document producer", () => {
   it("resolves display identity from live definition, then result facts, then MCP naming", () => {
-    const name = "mcp__coros__getActivityDetail";
+    const name = "mcp__crate__getBarrelDetail";
     expect(
       resolveToolDisplay(
         name,
@@ -47,18 +47,18 @@ describe("tool call document producer", () => {
       ),
     ).toEqual({ title: "get-activity", group: "configured" });
     expect(
-      resolveToolDisplay(name, undefined, { server: "coros", tool: "getActivityDetail" }),
-    ).toEqual({ title: "getActivityDetail", group: "coros" });
-    expect(resolveToolDisplay(name)).toEqual({ title: "getActivityDetail", group: "coros" });
+      resolveToolDisplay(name, undefined, { server: "crate", tool: "getBarrelDetail" }),
+    ).toEqual({ title: "getBarrelDetail", group: "crate" });
+    expect(resolveToolDisplay(name)).toEqual({ title: "getBarrelDetail", group: "crate" });
     expect(resolveToolDisplay("plain")).toBeUndefined();
     expect(resolveToolDisplay("mcp__incomplete")).toBeUndefined();
     expect(resolveToolDisplay("mcp____tool")).toBeUndefined();
     expect(
-      resolveToolDisplay("mcp__dev_radius__getActivityDetail", undefined, undefined, [
+      resolveToolDisplay("mcp__dev_radius__getBarrelDetail", undefined, undefined, [
         "dev-radius",
         "dev_radius",
       ]),
-    ).toEqual({ title: "getActivityDetail", group: "dev_radius" });
+    ).toEqual({ title: "getBarrelDetail", group: "dev_radius" });
   });
   it("names each tool's icon by its owner's declaration, MCP namespace, or failure code", () => {
     const server = new MobileRendererRegistry();
@@ -66,7 +66,7 @@ describe("tool call document producer", () => {
     expect(server.toolDisplay("read")).toEqual({ icon: "doc.text" });
     expect(server.toolDisplay("subagent__spawn")).toEqual({ icon: "person.2" });
     expect(server.toolDisplay("background_job__cancel")).toEqual({ icon: "gearshape.2" });
-    expect(server.toolDisplay("mcp__coros__getActivityDetail")?.icon).toBe("puzzlepiece");
+    expect(server.toolDisplay("mcp__crate__getBarrelDetail")?.icon).toBe("puzzlepiece");
     expect(server.toolDisplay("mcp__phone__calendar_create_event")).toEqual({
       title: "calendar_create_event",
       group: "phone",
@@ -90,11 +90,11 @@ describe("tool call document producer", () => {
   it("emits matching display facts on live, streamed and nested calls without changing raw names", () => {
     const ctx = context();
     ctx.getToolDefinition = () => ({
-      label: "coros/getActivityDetail",
-      namespace: { name: "mcp__coros" },
+      label: "crate/getBarrelDetail",
+      namespace: { name: "mcp__crate" },
     });
-    const name = "mcp__coros__getActivityDetail";
-    const display = { title: "getActivityDetail", group: "coros", icon: "puzzlepiece" };
+    const name = "mcp__crate__getBarrelDetail";
+    const display = { title: "getBarrelDetail", group: "crate", icon: "puzzlepiece" };
     expect(
       translate(
         { type: "tool_execution_start", toolCallId: "d", toolName: name, args: { labelId: "123" } },
@@ -336,12 +336,12 @@ describe("tool call document producer", () => {
       mcp = new McpService({ agentDir: dir, dataDir: dir, listWorkspaces: () => [] });
       const configured = mcp;
       const nestedHyphenated = {
-        calls: [{ ...nested.calls[0], name: "mcp__dev_radius__getActivityDetail" }],
+        calls: [{ ...nested.calls[0], name: "mcp__dev_radius__getBarrelDetail" }],
         complete: true,
       };
       const liveContext = context();
       liveContext.getToolDefinition = () => ({
-        label: "dev-radius/getActivityDetail",
+        label: "dev-radius/getBarrelDetail",
         namespace: { name: "mcp__dev-radius" },
       });
       const live = translate(
@@ -358,7 +358,7 @@ describe("tool call document producer", () => {
         liveContext,
       )[0];
       expect(live).toMatchObject({
-        nestedCalls: { calls: [{ display: { title: "getActivityDetail", group: "dev-radius" } }] },
+        nestedCalls: { calls: [{ display: { title: "getBarrelDetail", group: "dev-radius" } }] },
       });
       writeFileSync(
         path,
@@ -375,7 +375,7 @@ describe("tool call document producer", () => {
                 {
                   type: "toolCall",
                   id: "direct",
-                  name: "mcp__coros__getActivityDetail",
+                  name: "mcp__crate__getBarrelDetail",
                   arguments: { labelId: "123" },
                 },
               ],
@@ -402,11 +402,11 @@ describe("tool call document producer", () => {
             message: {
               role: "toolResult",
               toolCallId: "direct",
-              toolName: "mcp__coros__getActivityDetail",
+              toolName: "mcp__crate__getBarrelDetail",
               content: [{ type: "text", text: "ok" }],
-              details: { server: "coros", tool: "getActivityDetail" },
+              details: { server: "crate", tool: "getBarrelDetail" },
               nestedCalls: {
-                calls: [{ ...nested.calls[0], name: "mcp__coros__getActivityDetail" }],
+                calls: [{ ...nested.calls[0], name: "mcp__crate__getBarrelDetail" }],
                 complete: true,
               },
             },
@@ -445,14 +445,14 @@ describe("tool call document producer", () => {
           live.type === "tool_end" ? live.nestedCalls : undefined,
         );
         expect(trace.find((e) => e.id === "direct")?.display).toEqual(
-          new MobileRendererRegistry().toolDisplay("mcp__coros__getActivityDetail", {
-            label: "coros/getActivityDetail",
-            namespace: { name: "mcp__coros" },
+          new MobileRendererRegistry().toolDisplay("mcp__crate__getBarrelDetail", {
+            label: "crate/getBarrelDetail",
+            namespace: { name: "mcp__crate" },
           }),
         );
         expect(trace.find((e) => e.toolCallId === "direct")?.nestedCalls?.calls[0]).toMatchObject({
-          name: "mcp__coros__getActivityDetail",
-          display: { title: "getActivityDetail", group: "coros" },
+          name: "mcp__crate__getBarrelDetail",
+          display: { title: "getBarrelDetail", group: "crate" },
         });
       }
     } finally {

@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 @Suite("An Agent's icon", .serialized)
 struct AgentIconPlaybackTests {
-    private static let agentId = "nanny"
+    private static let agentId = "nashi"
 
     @Test func tappingTheCircleOpensTheIconPicker() async throws {
         let (screen, window) = try await Self.showDetail()
@@ -82,7 +82,7 @@ struct AgentIconPlaybackTests {
 /// other request is a 404, so the page's resource catalogs stay empty.
 private final class AgentIconFixtureURLProtocol: URLProtocol, @unchecked Sendable {
     static let host = "agent-icon.test"
-    private static let agentId = "nanny"
+    private static let agentId = "nashi"
     /// An id `IconChoice` accepts (`ia_` and 43 URL-safe characters); any other
     /// string decodes as the default icon.
     private static let assetId = "ia_" + String(repeating: "a", count: 43)
@@ -141,15 +141,15 @@ private final class AgentIconFixtureURLProtocol: URLProtocol, @unchecked Sendabl
 
     private static let agent = StoredAgentDefinition(
         id: agentId,
-        name: "Nanny",
+        name: "Nashi",
         icon: .image(assetId: assetId),
         description: "Chores and life admin.",
         status: .active,
         version: 3,
         definition: AgentDefinition(
-            name: "Nanny",
+            name: "Nashi",
             icon: .image(assetId: assetId),
-            instructions: AgentInstructions(text: "You are Nanny.")
+            instructions: AgentInstructions(text: "You are Nashi.")
         ),
         createdAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 2),

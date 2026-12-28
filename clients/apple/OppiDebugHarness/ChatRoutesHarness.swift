@@ -673,9 +673,9 @@ enum ChatRoutesFixture {
                     + ["mcp__gmail__account", "mcp__gmail__search", "mcp__gmail__read", "mcp__gmail__thread",
                        "mcp__gmail__labels", "mcp__gmail__save_attachments", "mcp__gmail__modify",
                        "mcp__gmail__archive", "mcp__gmail__trash", "mcp__gmail__spam", "mcp__gmail__draft",
-                       "mcp__gmail__send", "mcp__coros__queryDailyHealthData", "mcp__coros__querySleepOverview",
-                       "mcp__coros__queryRecoveryStatus", "mcp__coros__queryTrainingLoadAssessment",
-                       "mcp__coros__getActivityDetail", "mcp__coros__createScheduledWorkout"].joined(separator: ", ")
+                       "mcp__gmail__send", "mcp__crate__queryDailyHealthData", "mcp__crate__querySleepOverview",
+                       "mcp__crate__queryRecoveryStatus", "mcp__crate__queryTrainingLoadAssessment",
+                       "mcp__crate__getBarrelDetail", "mcp__crate__createScheduledWorkout"].joined(separator: ", ")
                     + ". The session continues with the remaining allowed tools. Edit the Agent's Allowed "
                     + "Tools or selected Extensions to stop this warning.",
             ]
@@ -1260,7 +1260,7 @@ private final class ChatRoutesURLProtocol: URLProtocol {
         case ("GET", "/host/contents/notebook"):
             // The home folder's notebook, as a pinned folder opens it.
             let entries: [[String: Any]] = [
-                ["name": "journal", "path": "notebook/journal/", "type": "directory", "size": 0, "modifiedAt": 1_800_000_000_000],
+                ["name": "logbook", "path": "notebook/logbook/", "type": "directory", "size": 0, "modifiedAt": 1_800_000_000_000],
                 ["name": "notes", "path": "notebook/notes/", "type": "directory", "size": 0, "modifiedAt": 1_800_000_000_000],
                 ["name": "projects", "path": "notebook/projects/", "type": "directory", "size": 0, "modifiedAt": 1_800_000_000_000],
                 ["name": "garden.org", "path": "notebook/garden.org", "type": "file", "size": 9_800, "modifiedAt": 1_900_000_000_000],

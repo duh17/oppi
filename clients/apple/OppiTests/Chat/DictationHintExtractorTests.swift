@@ -39,7 +39,7 @@ struct DictationHintWiringTests {
                 url: url, statusCode: 200, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"]
             ))
-            return (Data(#"{"phrases":["Yuwp","kypu"],"revision":1}"#.utf8), response)
+            return (Data(#"{"phrases":["Yuwp","kiwi"],"revision":1}"#.utf8), response)
         }
         let connection = ServerConnection()
         connection.setAPIClientForTesting(api)
@@ -56,7 +56,7 @@ struct DictationHintWiringTests {
         try await manager.startRecording(source: "test")
 
         #expect(manager.activeEngine == .classicDictation)
-        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kiwi"])
         #expect(!DictationDictionaryConsent.isEnabled(serverId: "server", provider: "xai"))
         await manager.cancelRecording()
     }
@@ -195,7 +195,7 @@ struct DictationHintWiringTests {
                 url: url, statusCode: 200, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"]
             ))
-            return (Data(#"{"phrases":["Yuwp","kypu"],"revision":1}"#.utf8), response)
+            return (Data(#"{"phrases":["Yuwp","kiwi"],"revision":1}"#.utf8), response)
         }
         let connection = ServerConnection()
         connection.setAPIClientForTesting(api)
@@ -239,10 +239,10 @@ struct DictationHintWiringTests {
         // hold for seconds.
         await release.open()
         #expect(await waitForMainActorCondition(timeout: .seconds(15)) {
-            latestVocabulary.withLock { $0 } == ["Yuwp", "kypu"]
+            latestVocabulary.withLock { $0 } == ["Yuwp", "kiwi"]
         })
         await lateTask.value
-        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
+        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kiwi"])
         await manager.cancelRecording()
     }
 
@@ -274,7 +274,7 @@ struct DictationHintWiringTests {
                 url: url, statusCode: 200, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"]
             ))
-            return (Data(#"{"phrases":["Yuwp","kypu"],"revision":1}"#.utf8), response)
+            return (Data(#"{"phrases":["Yuwp","kiwi"],"revision":1}"#.utf8), response)
         }
 
         let connection = ServerConnection()
@@ -352,7 +352,7 @@ struct DictationHintWiringTests {
             await release.open()
         }
         #expect(await waitForMainActorCondition(timeout: .seconds(15)) {
-            attempt2Vocabulary.withLock { $0 } == ["Yuwp", "kypu"]
+            attempt2Vocabulary.withLock { $0 } == ["Yuwp", "kiwi"]
         })
         await attempt2LateTask?.value
         await manager.cancelRecording()
@@ -382,7 +382,7 @@ struct DictationHintWiringTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         let cache = try makeDictionaryCache()
-        cache.store(["Yuwp", "kypu"], serverId: "server", workspaceId: nil)
+        cache.store(["Yuwp", "kiwi"], serverId: "server", workspaceId: nil)
         manager.dictionaryCache = cache
         manager.dictionaryFetchTimeout = .milliseconds(80)
         manager.setEngineSelection(.init(mode: .onDevice))
@@ -391,7 +391,7 @@ struct DictationHintWiringTests {
         )
 
         try await manager.startRecording(source: "stalled")
-        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kiwi"])
         await manager.cancelRecording()
 
         // A failed read uses the copy too, and leaves it as it was.
@@ -401,8 +401,8 @@ struct DictationHintWiringTests {
             return (Data(), response)
         }
         try await manager.startRecording(source: "failed")
-        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kypu"])
-        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kypu"])
+        #expect(classicProvider.lastRequest?.vocabulary.phrases == ["Yuwp", "kiwi"])
+        #expect(cache.selection(serverId: "server", workspaceId: nil) == ["Yuwp", "kiwi"])
         await manager.cancelRecording()
     }
 

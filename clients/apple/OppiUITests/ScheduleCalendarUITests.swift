@@ -35,20 +35,20 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
 
         mode.buttons["List"].tap()
         XCTAssertTrue(
-            app.buttons["schedules.row.u1C2kXLz"].waitUntilExists(timeout: 10),
+            app.buttons["schedules.row.Zt6fGm1P"].waitUntilExists(timeout: 10),
             "The List shows the schedules' cards"
         )
         XCTAssertTrue(app.buttons["schedules.filter"].exists, "The List keeps its status filter")
         capture("list")
 
         mode.buttons[dayTitle].tap()
-        let digest = pastRun(named: "Daily personalized HN + X digest")
+        let digest = pastRun(named: "Daily weather and market digest")
         XCTAssertTrue(digest.waitUntilExists(timeout: 10), "Today's failed digest is on the calendar")
         XCTAssertTrue(digest.label.contains("Failed"), "The run says how it ended: \(digest.label)")
         XCTAssertTrue(digest.label.contains("Provider returned 529"), "The run says why it failed: \(digest.label)")
-        let jobs = pastRun(named: "Weekday job hunt")
+        let jobs = pastRun(named: "Weekday jam sale")
         XCTAssertTrue(
-            jobs.label.contains("Apply to these three?"),
+            jobs.label.contains("Order these three?"),
             "A run waiting on you says what it asks: \(jobs.label)"
         )
         digest.tap()
@@ -63,10 +63,10 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         launch()
         openSchedules()
         app.segmentedControls["schedules.mode"].buttons[dayTitle].tap()
-        let nanny = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.9Bq6VFNy.' AND label CONTAINS '9:00' AND label CONTAINS ' minutes'")).firstMatch
+        let nashi = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.Eg3nTz6L.' AND label CONTAINS '9:00' AND label CONTAINS ' minutes'")).firstMatch
         // The minute it counts down from follows the posed clock's seconds: 17 or 18.
-        XCTAssertTrue(nanny.waitUntilExists(timeout: 10), "The 9:00 Nanny run counts down")
-        nanny.press(forDuration: 1.0)
+        XCTAssertTrue(nashi.waitUntilExists(timeout: 10), "The 9:00 Nashi run counts down")
+        nashi.press(forDuration: 1.0)
         for title in ["Run Now", "Pause Schedule", "Show Schedule", "Last Run's Session"] {
             XCTAssertTrue(menuButton(title).waitUntilExists(timeout: 5), "The menu offers \(title)")
         }
@@ -74,7 +74,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         attachScreenshot("menu")
     }
 
-    /// A Night shift's subagents: a strip under the run counts them with live dots while some
+    /// A Night watch's subagents: a strip under the run counts them with live dots while some
     /// work, folds into the overnight row's total once the night is done, and opens the run's
     /// thread in All Sessions.
     func testRunSubagentsStripCountsThemAndOpensTheRunsThread() {
@@ -82,30 +82,30 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         openSchedules()
         app.segmentedControls["schedules.mode"].buttons[dayTitle].tap()
 
-        // Today opens at now; tonight's running Night shift is above it.
+        // Today opens at now; tonight's running Night watch is above it.
         let list = app.collectionViews["schedules.calendar.list"]
-        let tonight = subagentsStrip(of: "u1C2kXLz")
+        let tonight = subagentsStrip(of: "Zt6fGm1P")
         for _ in 0..<4 where !(tonight.exists && tonight.isHittable) { list.swipeDown() }
-        XCTAssertTrue(waitFor(tonight.exists && tonight.isHittable, timeout: 10), "The running Night shift has its subagents strip")
+        XCTAssertTrue(waitFor(tonight.exists && tonight.isHittable, timeout: 10), "The running Night watch has its subagents strip")
         XCTAssertTrue(tonight.label.hasPrefix("14 subagents"), "The strip counts the run's subagents: \(tonight.label)")
         XCTAssertTrue(tonight.label.contains("2 working"), "The strip says how many still work: \(tonight.label)")
         attachScreenshot("today-night")
 
         // Yesterday's night is done: its four runs fold into one row, and opening it shows
-        // the Night shift with all 26 of its subagents. A swipe reaches yesterday on any
+        // the Night watch with all 26 of its subagents. A swipe reaches yesterday on any
         // weekday; on the week's first day it is in last week's strip.
         showDay(offset: -1)
         let cluster = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.cluster.'")).firstMatch
         XCTAssertTrue(cluster.waitUntilExists(timeout: 10), "Yesterday's clean night folds into one row")
         XCTAssertTrue(cluster.label.contains("4 runs, all done"), "The night's four runs fold: \(cluster.label)")
         cluster.tap()
-        let lastNight = subagentsStrip(of: "u1C2kXLz")
-        XCTAssertTrue(lastNight.waitUntilExists(timeout: 10), "The opened night shows the Night shift's subagents")
+        let lastNight = subagentsStrip(of: "Zt6fGm1P")
+        XCTAssertTrue(lastNight.waitUntilExists(timeout: 10), "The opened night shows the Night watch's subagents")
         XCTAssertTrue(lastNight.label.hasPrefix("26 subagents, 26 stopped"), "A finished night's subagents are all stopped: \(lastNight.label)")
         attachScreenshot("yesterday-overnight")
 
         lastNight.tap()
-        let thread = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'thread.nav.sess-u1C2kXLz-'")).firstMatch
+        let thread = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'thread.nav.sess-Zt6fGm1P-'")).firstMatch
         XCTAssertTrue(thread.waitUntilExists(timeout: 10), "The strip opens the run's thread in All Sessions")
         attachScreenshot("thread")
         assertRunning()
@@ -120,30 +120,30 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         listSegment.tap()
         XCTAssertTrue(waitFor(listSegment.isSelected, timeout: 5), "The switch shows the List")
 
-        // Nanny runs at 9:00 and 5:00: next at 9:00 today, the top group.
-        let nanny = app.buttons["schedules.row.9Bq6VFNy"]
-        XCTAssertTrue(nanny.waitUntilExists(timeout: 10), "Nanny has its card")
-        XCTAssertTrue(nanny.label.contains("Every day · 9:00"), "Nanny's timing: \(nanny.label)")
-        XCTAssertTrue(nanny.label.contains("next in 1"), "Nanny's next run counts down: \(nanny.label)")
-        XCTAssertTrue(nanny.label.contains("nanny workspace"), "A schedule with no Agent names its workspace: \(nanny.label)")
+        // Nashi runs at 9:00 and 5:00: next at 9:00 today, the top group.
+        let nashi = app.buttons["schedules.row.Eg3nTz6L"]
+        XCTAssertTrue(nashi.waitUntilExists(timeout: 10), "Nashi has its card")
+        XCTAssertTrue(nashi.label.contains("Every day · 9:00"), "Nashi's timing: \(nashi.label)")
+        XCTAssertTrue(nashi.label.contains("next in 1"), "Nashi's next run counts down: \(nashi.label)")
+        XCTAssertTrue(nashi.label.contains("nashi workspace"), "A schedule with no Agent names its workspace: \(nashi.label)")
         let today = app.staticTexts["Today"]
         let tomorrow = app.staticTexts["Tomorrow"]
         XCTAssertTrue(today.exists && tomorrow.exists, "Cards group by when they run next")
-        XCTAssertLessThan(today.frame.minY, nanny.frame.minY, "Nanny sits under Today")
-        XCTAssertLessThan(nanny.frame.minY, tomorrow.frame.minY, "Today comes before Tomorrow")
+        XCTAssertLessThan(today.frame.minY, nashi.frame.minY, "Nashi sits under Today")
+        XCTAssertLessThan(nashi.frame.minY, tomorrow.frame.minY, "Today comes before Tomorrow")
         capture("list")
 
-        // Night shift's latest run is the one still going.
-        let night = app.buttons["schedules.row.u1C2kXLz"]
+        // Night watch's latest run is the one still going.
+        let night = app.buttons["schedules.row.Zt6fGm1P"]
         scrollList(to: night)
-        XCTAssertTrue(night.label.contains("last run Running"), "Night shift is still running: \(night.label)")
+        XCTAssertTrue(night.label.contains("last run Running"), "Night watch is still running: \(night.label)")
 
-        let jobs = app.buttons["schedules.row.6xbwGEM4"]
+        let jobs = app.buttons["schedules.row.Cd7rPy2H"]
         scrollList(to: jobs)
         XCTAssertTrue(jobs.label.contains("Weekdays · 8:30"), "A weekday cron reads as words: \(jobs.label)")
         XCTAssertTrue(jobs.label.contains("last run Needs you"), "The card says how its latest run went: \(jobs.label)")
-        XCTAssertTrue(jobs.label.contains("$0.58"), "The card says what its latest run cost: \(jobs.label)")
-        XCTAssertTrue(jobs.label.contains("Job scout Agent"), "The card names the saved Agent that runs it: \(jobs.label)")
+        XCTAssertTrue(jobs.label.contains("$0.64"), "The card says what its latest run cost: \(jobs.label)")
+        XCTAssertTrue(jobs.label.contains("Jam scout Agent"), "The card names the saved Agent that runs it: \(jobs.label)")
         capture("list-scrolled")
         app.segmentedControls["schedules.mode"].buttons[dayTitle].tap()
     }
@@ -173,13 +173,13 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         } else {
             XCTAssertFalse(today.exists, "On the week's last day the strip turns to next week")
         }
-        let upcoming = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.9Bq6VFNy.'")).firstMatch
+        let upcoming = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.Eg3nTz6L.'")).firstMatch
         XCTAssertTrue(upcoming.waitUntilExists(timeout: 5), "Tomorrow's runs show")
         capture("day-swiped")
 
         list.swipeRight()
         XCTAssertTrue(waitFor(today.isSelected, timeout: 5), "A swipe right comes back to today")
-        XCTAssertTrue(pastRun(named: "Weekday job hunt").waitUntilExists(timeout: 5), "Today's runs are back")
+        XCTAssertTrue(pastRun(named: "Weekday jam sale").waitUntilExists(timeout: 5), "Today's runs are back")
 
         // Tapping a neighbour in this week's strip selects it.
         let neighbour = dayButton(offset: sameWeek ? 1 : -1)
@@ -256,9 +256,9 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         mode.buttons["Week"].tap()
         let grid = app.scrollViews["schedules.calendar.weekGrid"]
         XCTAssertTrue(grid.waitUntilExists(timeout: 10), "Week shows its grid")
-        let digest = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.pSo7hh0o.' AND label CONTAINS 'Failed'")).firstMatch
+        let digest = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.Ja8vLq3M.' AND label CONTAINS 'Failed'")).firstMatch
         XCTAssertTrue(digest.waitUntilExists(timeout: 10), "Today's failed digest is in the grid")
-        let jobs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.6xbwGEM4.' AND label CONTAINS 'Needs you'")).firstMatch
+        let jobs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.Cd7rPy2H.' AND label CONTAINS 'Needs you'")).firstMatch
         XCTAssertTrue(jobs.exists, "The run waiting on you is in the grid")
         let summary = app.descendants(matching: .any)["schedules.calendar.weekSummary"]
         XCTAssertTrue(summary.label.contains("failed"), "The week's summary counts failures: \(summary.label)")
@@ -270,7 +270,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         night.tap()
         let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.popover.'"))
         XCTAssertTrue(listed.firstMatch.waitUntilExists(timeout: 5), "The folded night lists its runs")
-        XCTAssertEqual(listed.count, 3, "Kypu, the journal, and the dream ran clean tonight")
+        XCTAssertEqual(listed.count, 3, "Kiwi, the orchard log, and the dream ran clean tonight")
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         capture("week-night-popover")
         app.otherElements["PopoverDismissRegion"].firstMatch.tap()
@@ -307,7 +307,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(self.app.frame.width > self.app.frame.height, timeout: 10), "The app turned to landscape")
         let summary = app.descendants(matching: .any)["schedules.calendar.summary"]
         XCTAssertTrue(waitFor(summary.exists && summary.isHittable, timeout: 10), "The summary shows in landscape")
-        XCTAssertTrue(pastRun(named: "Weekday job hunt").waitUntilExists(timeout: 5), "The morning's runs show in landscape")
+        XCTAssertTrue(pastRun(named: "Weekday jam sale").waitUntilExists(timeout: 5), "The morning's runs show in landscape")
         // The whole screen: an app screenshot of a landscape iPad comes out on a portrait
         // canvas, half of it black.
         let attachment = XCTAttachment(uprightScreenshot: XCUIScreen.main.screenshot())
@@ -329,7 +329,7 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         let schedulesRow = app.buttons["workspace.schedules.open"]
         XCTAssertTrue(schedulesRow.isHittable, "The sidebar shows beside Schedules")
         app.segmentedControls["schedules.mode"].buttons[dayTitle].tap()
-        let digest = pastRun(named: "Daily personalized HN + X digest")
+        let digest = pastRun(named: "Daily weather and market digest")
         XCTAssertTrue(digest.waitUntilExists(timeout: 10), "Today's digest run is on the calendar")
         hold()
 
@@ -378,9 +378,9 @@ final class ScheduleCalendarUITests: XCTestCase, PreviewUITestCase {
         let list = app.collectionViews["schedules.calendar.list"]
         XCTAssertTrue(review.waitUntilExists(timeout: 10), "Today's design review is in the Day")
         XCTAssertTrue(review.label.contains("calendar event"), "An event says it is one: \(review.label)")
-        let nanny = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.9Bq6VFNy.'")).firstMatch
-        XCTAssertTrue(nanny.exists)
-        XCTAssertLessThan(nanny.frame.minY, review.frame.minY, "The 9:00 run comes before the 10:00 meeting")
+        let nashi = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'schedules.calendar.entry.Eg3nTz6L.'")).firstMatch
+        XCTAssertTrue(nashi.exists)
+        XCTAssertLessThan(nashi.frame.minY, review.frame.minY, "The 9:00 run comes before the 10:00 meeting")
         capture("day-events")
 
         for _ in 0..<4 where !review.isHittable { list.swipeUp(velocity: .slow) }

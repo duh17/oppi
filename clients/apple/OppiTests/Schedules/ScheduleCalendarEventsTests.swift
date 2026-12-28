@@ -97,12 +97,12 @@ struct ScheduleCalendarEventsTests {
 
     @Test("events merge into the day's runs by time, a meeting before a run at the same minute")
     func dayMerge() {
-        let agenda = Self.agenda([("digest", Self.at(7, 0), true), ("nanny", Self.at(9, 0), false), ("evening", Self.at(17, 0), false)])
+        let agenda = Self.agenda([("digest", Self.at(7, 0), true), ("nashi", Self.at(9, 0), false), ("evening", Self.at(17, 0), false)])
         let rows = agenda.rows(
             on: Self.day, now: Self.now, calendar: Self.calendar,
             events: [Self.event("review", Self.at(10, 0), minutes: 45), Self.event("standup", Self.at(9, 0), minutes: 15)]
         )
-        #expect(Self.names(rows.day) == ["run:digest", "now", "event:standup", "run:nanny", "event:review", "run:evening"])
+        #expect(Self.names(rows.day) == ["run:digest", "now", "event:standup", "run:nashi", "event:review", "run:evening"])
     }
 
     @Test("the now line goes before an event still to come, after one that started")
@@ -117,7 +117,7 @@ struct ScheduleCalendarEventsTests {
 
     @Test("a night event joins the band and never splits an expanded cluster from its runs")
     func nightEvents() {
-        let agenda = Self.agenda([("kypu", Self.at(0, 5), true), ("journal", Self.at(0, 15), true), ("dream", Self.at(3, 0), true)])
+        let agenda = Self.agenda([("kiwi", Self.at(0, 5), true), ("orchard", Self.at(0, 15), true), ("dream", Self.at(3, 0), true)])
         let events = [Self.event("flight", Self.at(0, 10), minutes: 60), Self.event("early", Self.at(5, 30), minutes: 30)]
         let folded = agenda.rows(on: Self.day, now: Self.now, calendar: Self.calendar, events: events)
         #expect(Self.names(folded.night) == ["cluster", "event:flight", "event:early"])
@@ -126,7 +126,7 @@ struct ScheduleCalendarEventsTests {
             on: Self.day, now: Self.now, calendar: Self.calendar,
             expandedClusters: ["cluster.2026-11-11"], events: events
         )
-        #expect(Self.names(expanded.night) == ["cluster", "run:kypu", "run:journal", "run:dream", "event:flight", "event:early"])
+        #expect(Self.names(expanded.night) == ["cluster", "run:kiwi", "run:orchard", "run:dream", "event:flight", "event:early"])
         #expect(Self.names(expanded.day) == ["now"], "No event before 6 AM reaches the day section")
     }
 
@@ -179,14 +179,14 @@ struct ScheduleCalendarEventsTests {
     func runsOverEvents() throws {
         let week = (0..<7).compactMap { Self.calendar.date(byAdding: .day, value: $0 - 3, to: Self.calendar.startOfDay(for: Self.now)) }
         let layout = ScheduleCalendarWeekLayout(
-            agenda: Self.agenda([("nanny", Self.at(9, 0), false), ("evening", Self.at(17, 0), false)]),
+            agenda: Self.agenda([("nashi", Self.at(9, 0), false), ("evening", Self.at(17, 0), false)]),
             week: week, now: Self.now, calendar: Self.calendar, metrics: Self.metrics,
             events: [Self.event("standup", Self.at(8, 0), minutes: 120), Self.event("holiday", Self.at(0, 0), minutes: 1_440, allDay: true)]
         )
         #expect(layout.eventBlocks.map(\.event.id) == ["standup"])
-        let nanny = try #require(layout.blocks.first { $0.content.items.first?.name == "nanny" })
+        let nashi = try #require(layout.blocks.first { $0.content.items.first?.name == "nashi" })
         let evening = try #require(layout.blocks.first { $0.content.items.first?.name == "evening" })
-        #expect(nanny.frame.minX == Self.metrics.runningIndent)
+        #expect(nashi.frame.minX == Self.metrics.runningIndent)
         #expect(evening.frame.minX == 0)
     }
 

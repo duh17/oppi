@@ -203,7 +203,7 @@ struct AgentEditorScreensTests {
     func pluginAndSkillPagesOfferAndSaveTheirChoices() async throws {
         let editor = makeEditor(agent: makeAgent(
             capabilities: AgentCapabilities(plugins: ["notebook"]),
-            context: AgentContext(skills: ["nanny"])
+            context: AgentContext(skills: ["nashi"])
         ))
         AgentEditorURLProtocol.addExtensions([
             AgentEditorURLProtocol.piExtension("background-jobs", tools: ["background_job"]),
@@ -269,8 +269,8 @@ struct AgentEditorScreensTests {
         #expect(skills.accessibilityValue == "1 selected")
         skills.sendActions(for: .touchUpInside)
         page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
-        let nanny = try #require(await screen.waitForButton("agent.nativeEdit.skill.nanny", in: page.view))
-        #expect(nanny.accessibilityValue?.hasPrefix("Selected") == true)
+        let nashi = try #require(await screen.waitForButton("agent.nativeEdit.skill.nashi", in: page.view))
+        #expect(nashi.accessibilityValue?.hasPrefix("Selected") == true)
         let release = try #require(screen.button("agent.nativeEdit.skill.release", in: page.view))
         #expect(release.accessibilityValue?.hasPrefix("Not selected") == true)
         let broken = try #require(screen.button("agent.nativeEdit.skill.broken", in: page.view))
@@ -286,7 +286,7 @@ struct AgentEditorScreensTests {
         let saved = try #require(AgentEditorURLProtocol.savedAgent?.definition)
         #expect(Set(saved.capabilities?.plugins ?? []) == ["webtools", "secret", "voice", "background-jobs"])
         #expect(saved.capabilities?.mcp?.isEmpty == true, "the MCP map is still stated, so the server keeps it explicit")
-        #expect(saved.context?.skills == ["nanny", "release"])
+        #expect(saved.context?.skills == ["nashi", "release"])
     }
 
     @Test("a read-only Agent keeps its plugin and MCP lists when edit is toggled and codemode is turned on")
@@ -297,7 +297,7 @@ struct AgentEditorScreensTests {
                 plugins: ["webtools"],
                 mcp: [
                     "gmail": .tools(["search_emails", "read_email"]),
-                    "coros": .all,
+                    "crate": .all,
                 ]
             ))
         ))
@@ -343,7 +343,7 @@ struct AgentEditorScreensTests {
         #expect(capabilities.plugins == ["webtools"])
         #expect(capabilities.mcp == [
             "gmail": .tools(["search_emails", "read_email"]),
-            "coros": .all,
+            "crate": .all,
         ])
     }
 
@@ -429,9 +429,9 @@ struct AgentEditorScreensTests {
 
         let gmail = try #require(await screen.waitForButton("agent.nativeEdit.mcp.gmail", in: page.view))
         #expect(gmail.accessibilityValue?.hasPrefix("Selected") == true)
-        let coros = try #require(screen.button("agent.nativeEdit.mcp.coros", in: page.view))
-        #expect(coros.accessibilityValue?.hasPrefix("Not selected") == true)
-        #expect(screen.button("agent.nativeEdit.mcp.coros.disclosure", in: page.view) != nil)
+        let crate = try #require(screen.button("agent.nativeEdit.mcp.crate", in: page.view))
+        #expect(crate.accessibilityValue?.hasPrefix("Not selected") == true)
+        #expect(screen.button("agent.nativeEdit.mcp.crate.disclosure", in: page.view) != nil)
 
         // The row's disclosure opens the server's tools, with the same switch on top.
         let disclosure = try #require(screen.button("agent.nativeEdit.mcp.gmail.disclosure", in: page.view))
@@ -460,10 +460,10 @@ struct AgentEditorScreensTests {
 
         screen.navigation.popViewController(animated: false)
         #expect(screen.navigation.topViewController === page)
-        let corosRow = try #require(await screen.waitForButton("agent.nativeEdit.mcp.coros", in: page.view))
-        corosRow.sendActions(for: .touchUpInside)
+        let crateRow = try #require(await screen.waitForButton("agent.nativeEdit.mcp.crate", in: page.view))
+        crateRow.sendActions(for: .touchUpInside)
         #expect(await screen.waitFor {
-            screen.button("agent.nativeEdit.mcp.coros", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
+            screen.button("agent.nativeEdit.mcp.crate", in: page.view)?.accessibilityValue?.hasPrefix("Selected") == true
         })
         screen.navigation.popViewController(animated: false)
         #expect(await screen.waitFor { screen.button("agent.nativeEdit.mcpServers")?.accessibilityValue == "2 selected" })
@@ -472,7 +472,7 @@ struct AgentEditorScreensTests {
 
         let mcp = try #require(AgentEditorURLProtocol.savedAgent?.definition.capabilities?.mcp)
         #expect(mcp["gmail"]?.toolNames == ["archive_email", "list_threads", "read_email", "search_emails", "send_email"])
-        #expect(mcp["coros"] == .all, "a server checked here is reached with all of its tools")
+        #expect(mcp["crate"] == .all, "a server checked here is reached with all of its tools")
     }
 
     /// A project server is an Agent's to choose too: the picker lists every scope, merges a name
@@ -481,7 +481,7 @@ struct AgentEditorScreensTests {
     func mcpPickerListsEveryScopeAndKeepsSlowWorkspacePending() async throws {
         let connection = makeConnection()
         connection.workspaceStore.workspacesByServer[Self.serverId] = [
-            Workspace(id: "ws-kypu", name: "kypu", runtime: .host, createdAt: .now, updatedAt: .now),
+            Workspace(id: "ws-kiwi", name: "kiwi", runtime: .host, createdAt: .now, updatedAt: .now),
             Workspace(id: "ws-slow", name: "slow", runtime: .host, createdAt: .now, updatedAt: .now),
         ]
         let editor = makeEditor(
@@ -492,7 +492,7 @@ struct AgentEditorScreensTests {
         AgentEditorURLProtocol.setServers(
             [
                 McpServerSummary(
-                    name: "kypu-repo", transport: "stdio", config: McpServerConfig(command: "kypu"),
+                    name: "kiwi-repo", transport: "stdio", config: McpServerConfig(command: "kiwi"),
                     enabled: true, exposure: .codemode, state: "connected", tools: ["repo_status"],
                     toolExposure: nil, error: nil, supportsOAuth: false
                 ),
@@ -502,7 +502,7 @@ struct AgentEditorScreensTests {
                     tools: ["search_emails"], toolExposure: nil, error: nil, supportsOAuth: false
                 ),
             ],
-            scope: "ws-kypu"
+            scope: "ws-kiwi"
         )
         AgentEditorURLProtocol.holdScope("ws-slow")
         let screen = try Screen(editor)
@@ -513,9 +513,9 @@ struct AgentEditorScreensTests {
         let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
 
         // The project server is here, and its workspace is what the row says.
-        let project = try #require(await screen.waitForButton("agent.nativeEdit.mcp.kypu-repo", in: page.view))
-        #expect(project.accessibilityValue == "Not selected, 1 tools \u{00B7} kypu project")
-        // gmail is configured globally and in kypu's own scope: one row, the global listing's.
+        let project = try #require(await screen.waitForButton("agent.nativeEdit.mcp.kiwi-repo", in: page.view))
+        #expect(project.accessibilityValue == "Not selected, 1 tools \u{00B7} kiwi project")
+        // gmail is configured globally and in kiwi's own scope: one row, the global listing's.
         let gmailRows = screen.visibleViews(of: UIButton.self, in: page.view)
             .filter { $0.accessibilityIdentifier == "agent.nativeEdit.mcp.gmail" }
         #expect(gmailRows.count == 1)
@@ -958,8 +958,8 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let skills: [ServerSkillSummary] = [
         ServerSkillSummary(
-            id: "nanny", name: "nanny", description: "Household chores.", provenance: provenance("~/.pi/agent/skills"),
-            path: "/skills/nanny/SKILL.md", state: .enabled, loadError: nil, warnings: [], editable: true
+            id: "nashi", name: "nashi", description: "Stock orders.", provenance: provenance("~/.pi/agent/skills"),
+            path: "/skills/nashi/SKILL.md", state: .enabled, loadError: nil, warnings: [], editable: true
         ),
         ServerSkillSummary(
             id: "release", name: "release", description: "Release readiness.", provenance: provenance("~/.pi/agent/skills"),
@@ -1065,7 +1065,7 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
                 "archive_email", "trash_email", "mark_spam", "list_threads", "read_thread",
                 "list_attachments", "download_attachment",
             ]),
-            server("coros", tools: ["listWorkouts", "getWorkout", "createWorkout"]),
+            server("crate", tools: ["listCrates", "getCrate", "createCrate"]),
             server("xcode", tools: ["build", "test"], enabled: false),
         ],
         inherited: nil,

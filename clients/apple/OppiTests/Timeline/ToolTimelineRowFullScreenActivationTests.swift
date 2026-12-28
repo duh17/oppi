@@ -640,8 +640,8 @@ struct ToolTimelineRowFullScreenActivationTests {
         let host = harness.host
         let opened = try activateReader(
             configuration: makeTimelineToolConfiguration(
-                expandedContent: .text(text: "Saved to journal: 2026-03-07.md", language: nil),
-                copyOutputText: "Saved to journal: 2026-03-07.md",
+                expandedContent: .text(text: "Saved to logbook: 2026-03-07.md", language: nil),
+                copyOutputText: "Saved to logbook: 2026-03-07.md",
                 toolNamePrefix: "recall",
                 isExpanded: true
             ),

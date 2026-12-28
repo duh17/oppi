@@ -80,11 +80,11 @@ struct ToolPresentationSegmentTests {
             tool: "extensions.notes",
             resultSegments: [
                 StyledSegment(text: "✓ Saved ", style: .success),
-                StyledSegment(text: "→ journal", style: .muted),
+                StyledSegment(text: "→ logbook", style: .muted),
             ]
         )
         #expect(config.segmentAttributedTrailing != nil)
-        #expect(config.segmentAttributedTrailing!.string == "✓ Saved → journal")
+        #expect(config.segmentAttributedTrailing!.string == "✓ Saved → logbook")
         // When segment trailing is set, plain trailing should be nil
         #expect(config.trailing == nil)
     }

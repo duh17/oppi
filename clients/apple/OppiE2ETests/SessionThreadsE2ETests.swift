@@ -1,9 +1,8 @@
 import XCTest
 
-/// Session threads against a replay of real server data.
+/// Session threads against a replay of a made-up session tree.
 ///
-/// `Fixtures/session-threads-2026-09-29.json` is an export of the owner's
-/// session state at 09:23 on 2026-09-29: names, models, costs, launch parents,
+/// `Fixtures/session-threads.json` holds names, models, costs, launch parents,
 /// and statuses. Times keep their clock time when replayed on a later day.
 @MainActor
 final class SessionThreadsE2ETests: E2ETestCase {
@@ -11,24 +10,24 @@ final class SessionThreadsE2ETests: E2ETestCase {
     nonisolated(unsafe) private var sessionIds: [String: String] = [:]
     nonisolated(unsafe) private var agentIds: [String] = []
 
-    nonisolated private static let orchestratorKey = "d0dd7892-8366-4793-b923-debbc77c7ad3"
-    private static let donkeyMasterKey = "0562cb98-a36a-432f-8ddd-48eed410ab73"
-    private static let finishedFixKey = "7422b7a7-fe4c-4a8f-a41b-41562a6f2182"
-    /// Busy child of the Donkey Master: a live member listed in its live lead's card.
-    private static let liveReviewerKey = "058ed8f8-9061-42c3-b6bd-27fb4d2c12e9"
-    /// Stopped child of the Donkey Master: listed in its live lead's card, not behind the thread's Stopped row.
-    private static let leadWorkerKey = "d14dae33-307c-4bd9-b410-9812de16f328"
-    private static let reviewCleanupKey = "f7741ae5-2491-47a3-bb68-c0a0e57d32c0"
+    nonisolated private static let orchestratorKey = "3a87f203-40aa-44f5-8c5c-54da42e8b0ac"
+    private static let orchardMasterKey = "67bc8ab4-3b45-4ec1-8abd-818dca2e3fd6"
+    private static let finishedFixKey = "e049d93a-37d4-4e8a-834e-568431f81b8e"
+    /// Busy child of the Orchard Master: a live member listed in its live lead's card.
+    private static let liveReviewerKey = "d62736a9-39ab-4d63-9476-b33ea6d05a82"
+    /// Stopped child of the Orchard Master: listed in its live lead's card, not behind the thread's Stopped row.
+    private static let leadWorkerKey = "1298fa5e-7fba-4a7c-af89-be0a8566d97a"
+    private static let reviewCleanupKey = "efcc8968-5417-4496-a1a7-0dd74f9cf572"
     /// A stopped root with stopped children: history-only from both inbox targets.
-    private static let stoppedRootKey = "145f0dcd-266a-42fe-9f97-2f8e58672536"
-    private static let stoppedRootChildKey = "608460ea-1677-4f17-9900-99815dff3766"
-    /// Root of a stopped two-session thread in "oppi" (Daily upstream mirror sync).
-    nonisolated private static let mirrorRootKey = "8bac488b-aa9a-416c-bddd-921a9c51ad8d"
-    private static let mirrorChildKey = "2549460f-9896-478b-a1b5-bff6afce5e01"
+    private static let stoppedRootKey = "644fe0f7-4ffb-4574-9728-f5887b98149e"
+    private static let stoppedRootChildKey = "b2be8bc3-ba98-40eb-9023-cb516dc29bb2"
+    /// Root of a stopped two-session thread in "oppi" (Daily supplier price sync).
+    nonisolated private static let mirrorRootKey = "ba84f1de-fb29-4d69-97ee-a1f2f5eabe84"
+    private static let mirrorChildKey = "f6b273bb-8e27-4c38-9610-dd0e83f86aa8"
     /// Synthetic: an idle child of the mirror thread launched into another workspace,
     /// so the thread spans two workspaces.
     nonisolated private static let crossWorkspaceChildKey = "synthetic-cross-workspace-child"
-    nonisolated private static let crossWorkspaceName = "kypu"
+    nonisolated private static let crossWorkspaceName = "kiwi"
 
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
@@ -37,8 +36,8 @@ final class SessionThreadsE2ETests: E2ETestCase {
     override func seedE2EFixtures() throws {
         let bundle = Bundle(for: SessionThreadsE2ETests.self)
         let url = try XCTUnwrap(
-            bundle.url(forResource: "session-threads-2026-09-29", withExtension: "json", subdirectory: "Fixtures")
-                ?? bundle.url(forResource: "session-threads-2026-09-29", withExtension: "json"),
+            bundle.url(forResource: "session-threads", withExtension: "json", subdirectory: "Fixtures")
+                ?? bundle.url(forResource: "session-threads", withExtension: "json"),
             "Missing session-threads fixture"
         )
         let fixture = try XCTUnwrap(
@@ -46,11 +45,11 @@ final class SessionThreadsE2ETests: E2ETestCase {
         )
         var sessions = try XCTUnwrap(fixture["sessions"] as? [[String: Any]])
         // Only the cross-workspace test gets the extra workspace and session, so
-        // every other test replays the captured snapshot unchanged.
+        // every other test replays the snapshot unchanged.
         if name.contains("testWorkspaceListsFoldThreadsAndLinkMembersToTheirRoot") { sessions.append([
             "key": Self.crossWorkspaceChildKey,
             "parentKey": Self.mirrorRootKey,
-            "name": "Kypu mirror follow-up",
+            "name": "Kiwi price follow-up",
             "status": "ready",
             "workspaceName": Self.crossWorkspaceName,
             "createdAtOffsetMs": -9_000_000,
@@ -67,7 +66,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
             workspaceIdByName[name] = id
             workspaceIds.append(id)
         }
-        // Real saved Agents (Worker, Reviewer, Donkey Master…) recreated through the Agent API.
+        // Saved Agents (Picker, Grader, Orchard Master…) recreated through the Agent API.
         var agentIdByKey: [String: (id: String, icon: Any)] = [:]
         for agent in fixture["agents"] as? [[String: Any]] ?? [] {
             let key = try XCTUnwrap(agent["key"] as? String)
@@ -145,7 +144,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
     /// behind one "N Other Stopped" row after them, which lists them when tapped.
     func testThreadStripExpandsLiveMembersFirstAndFoldsStoppedOnesBehindOneRow() throws {
         let orchestrator = try id(Self.orchestratorKey)
-        let donkeyMaster = try id(Self.donkeyMasterKey)
+        let orchardMaster = try id(Self.orchardMasterKey)
         let liveReviewer = try id(Self.liveReviewerKey)
         let leadWorker = try id(Self.leadWorkerKey)
         let finishedFix = try id(Self.finishedFixKey)
@@ -161,7 +160,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
             "An idle root with working children should summarize its working members: \(strip.label)"
         )
         XCTAssertFalse(
-            app.buttons["session.nav.\(donkeyMaster)"].exists,
+            app.buttons["session.nav.\(orchardMaster)"].exists,
             "A collapsed thread should not list child sessions as rows"
         )
 
@@ -172,15 +171,15 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertTrue(reveal(rootBody, in: inbox), "Thread root row missing")
         // Read it now: revealing a child scrolls the list, and the root's cell may leave it.
         let rootMinX = rootBody.frame.minX
-        let working = app.buttons["session.nav.\(donkeyMaster)"]
+        let working = app.buttons["session.nav.\(orchardMaster)"]
         XCTAssertTrue(reveal(working, in: inbox), "Expanding should list the working child")
-        XCTAssertTrue(working.label.contains("Donkey Master"), working.label)
+        XCTAssertTrue(working.label.contains("Orchard Master"), working.label)
         XCTAssertGreaterThan(working.frame.minX, rootMinX + 8, "Child rows are indented under their root")
 
         // The working lead's own sessions fold into its card, closed until tapped.
         let reviewer = app.buttons["session.nav.\(liveReviewer)"]
         let worker = app.buttons["session.nav.\(leadWorker)"]
-        let leadCard = app.buttons["thread.branch.\(donkeyMaster)"]
+        let leadCard = app.buttons["thread.branch.\(orchardMaster)"]
         XCTAssertTrue(reveal(leadCard, in: inbox), "The working lead's card is missing")
         XCTAssertEqual(leadCard.value as? String, "Collapsed", "A lead's card starts closed")
         XCTAssertFalse(reviewer.exists, "A closed lead's card keeps its sessions folded")
@@ -189,7 +188,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
 
         // The open card lists the lead's live session, then folds its stopped worker behind its own
         // Stopped row; the thread's Stopped row for its other stopped members comes after the card.
-        let cardFold = app.buttons["thread.stopped.\(donkeyMaster)"]
+        let cardFold = app.buttons["thread.stopped.\(orchardMaster)"]
         XCTAssertTrue(reveal(cardFold, in: inbox), "The lead card's Stopped row is missing")
         XCTAssertEqual(cardFold.value as? String, "Collapsed", "A lead card's Stopped row starts closed")
         XCTAssertEqual(cardFold.label, "1 Stopped")
@@ -252,7 +251,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertTrue(reveal(strip, in: inbox))
         strip.tap()
         XCTAssertTrue(waitForValue(strip, "Collapsed"), "Strip did not report Collapsed")
-        XCTAssertTrue(waitForNonExistence(app.buttons["session.nav.\(donkeyMaster)"], timeout: 5), "Collapse left the child row")
+        XCTAssertTrue(waitForNonExistence(app.buttons["session.nav.\(orchardMaster)"], timeout: 5), "Collapse left the child row")
         XCTAssertTrue(waitForNonExistence(stoppedFold, timeout: 5), "Collapse left the Stopped row")
         beat(1)
     }
@@ -514,12 +513,12 @@ final class SessionThreadsE2ETests: E2ETestCase {
         try returnToInbox()
 
         // Other workspace: the child stays a row, linked to the thread by name and workspace.
-        let kypuList = try openWorkspaceList(Self.crossWorkspaceName)
-        let kypuRow = app.buttons["session.nav.\(remoteChild)"]
-        XCTAssertTrue(reveal(kypuRow, in: kypuList, timeout: 20), "Remote child row missing from its own workspace")
+        let kiwiList = try openWorkspaceList(Self.crossWorkspaceName)
+        let kiwiRow = app.buttons["session.nav.\(remoteChild)"]
+        XCTAssertTrue(reveal(kiwiRow, in: kiwiList, timeout: 20), "Remote child row missing from its own workspace")
         let link = app.buttons["thread.link.\(remoteChild)"]
         XCTAssertTrue(link.exists, "Remote child has no In thread link")
-        XCTAssertTrue(link.label.contains("Daily upstream mirror sync") && link.label.contains("oppi"), link.label)
+        XCTAssertTrue(link.label.contains("Daily supplier price sync") && link.label.contains("oppi"), link.label)
         XCTAssertFalse(app.buttons["thread.nav.\(root)"].exists, "The thread must not be drawn twice")
 
         // The link opens the thread's root chat.
@@ -562,9 +561,9 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertTrue(app.collectionViews["workspace.sessionList"].waitForExistence(timeout: 20), "Inbox missing")
         try resetRowDisplayToDefaults()
 
-        // Control: with defaults the stopped history row shows its cost (15.49 in the replayed data).
+        // Control: with defaults the stopped history row shows its cost (12.73 in the replayed data).
         let before = try workspaceStoppedRowLabel(stoppedRoot)
-        XCTAssertTrue(before.contains("$15.49"), "Default history row should show its cost: \(before)")
+        XCTAssertTrue(before.contains("$12.73"), "Default history row should show its cost: \(before)")
         XCTAssertTrue(before.contains("Stopped"), "Row should be the stopped session: \(before)")
         try returnToInbox()
 
@@ -573,7 +572,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
         try closeRowEditor()
 
         let after = try workspaceStoppedRowLabel(stoppedRoot)
-        XCTAssertFalse(after.contains("$15.49"), "Saved Cost off must apply to workspace history rows: \(after)")
+        XCTAssertFalse(after.contains("$12.73"), "Saved Cost off must apply to workspace history rows: \(after)")
         XCTAssertTrue(after.contains("Stopped"), "History row lost its status: \(after)")
         try assertStopped(stoppedRoot, "after only viewing its workspace history row")
         try returnToInbox()
@@ -583,7 +582,7 @@ final class SessionThreadsE2ETests: E2ETestCase {
     /// Opening the editor and changing rows leaves the inbox's own state alone: the
     /// stopped-day group a user toggled and an active search with its results.
     func testSearchAndStoppedGroupStateSurviveRowEditing() throws {
-        let donkey = try id(Self.donkeyMasterKey)
+        let orchard = try id(Self.orchardMasterKey)
         let inbox = app.collectionViews["workspace.sessionList"]
         XCTAssertTrue(inbox.waitForExistence(timeout: 20), "Inbox missing")
         try resetRowDisplayToDefaults()
@@ -611,10 +610,10 @@ final class SessionThreadsE2ETests: E2ETestCase {
         for _ in 0..<4 where !search.exists { inbox.swipeDown(velocity: .fast) }
         XCTAssertTrue(search.waitForExistence(timeout: 10), "Search field missing")
         search.tap()
-        search.typeText("Donkey")
-        let result = app.buttons["session.nav.\(donkey)"]
+        search.typeText("Orchard")
+        let result = app.buttons["session.nav.\(orchard)"]
         XCTAssertTrue(result.waitForExistence(timeout: 20), "Search result row missing")
-        XCTAssertTrue(result.label.contains("$2.17"), "Default search row should show its cost: \(result.label)")
+        XCTAssertTrue(result.label.contains("$1.86"), "Default search row should show its cost: \(result.label)")
         if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].tap() }
 
         // While a search is active iOS hides the inbox top bar, so Settings is reached through the
@@ -622,16 +621,16 @@ final class SessionThreadsE2ETests: E2ETestCase {
         try openRowEditor(viaEdgeSwipe: true)
         setToggle("cost", on: false)
         try closeRowEditor(returningUntil: search)
-        XCTAssertEqual(search.value as? String, "Donkey", "Editing rows changed the search query")
+        XCTAssertEqual(search.value as? String, "Orchard", "Editing rows changed the search query")
         XCTAssertTrue(result.waitForExistence(timeout: 10), "Search results vanished after editing rows")
-        XCTAssertFalse(result.label.contains("$2.17"), "Search results ignored the saved choice: \(result.label)")
+        XCTAssertFalse(result.label.contains("$1.86"), "Search results ignored the saved choice: \(result.label)")
 
         try openRowEditor(viaEdgeSwipe: true)
         restoreButton.tap()
         try closeRowEditor(returningUntil: search)
-        XCTAssertEqual(search.value as? String, "Donkey")
+        XCTAssertEqual(search.value as? String, "Orchard")
         XCTAssertTrue(result.waitForExistence(timeout: 10))
-        XCTAssertTrue(result.label.contains("$2.17"), "Restored defaults did not return Cost: \(result.label)")
+        XCTAssertTrue(result.label.contains("$1.86"), "Restored defaults did not return Cost: \(result.label)")
     }
 
     // MARK: Session Rows helpers

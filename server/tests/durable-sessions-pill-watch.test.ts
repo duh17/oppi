@@ -1830,7 +1830,7 @@ describe("subagent arguments", () => {
         excludeTools: ["subagent"],
       },
       { action: "spawn", name: "reviewer", task: "Review.", worktree: "wt_night-experience-2" },
-      { action: "spawn", name: "remote", task: "Fix.", workspace: "kypu", worktree: "new" },
+      { action: "spawn", name: "remote", task: "Fix.", workspace: "kiwi", worktree: "new" },
       { action: "spawn", name: "ios", task: "Build.", worktree: { branch: "subagent/ios" } },
       {
         action: "spawn",

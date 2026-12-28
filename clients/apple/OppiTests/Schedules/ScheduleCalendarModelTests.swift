@@ -56,12 +56,12 @@ struct ScheduleCalendarModelTests {
         ISO8601DateFormatter().date(from: iso) ?? .distantPast
     }
 
-    /// Wed Nov 11 2026, 8:59:30 AM Pacific; the Nanny run is due at 9:00.
+    /// Wed Nov 11 2026, 8:59:30 AM Pacific; the Nashi run is due at 9:00.
     private static let morning = date("2026-11-11T16:59:30Z")
     private static let nine = date("2026-11-11T17:00:00Z")
 
-    private static let nanny = ScheduleCalendarSchedule(
-        id: "nanny", name: "Nanny", status: .active,
+    private static let nashi = ScheduleCalendarSchedule(
+        id: "nashi", name: "Nashi", status: .active,
         trigger: .cron(expression: "0 9 * * *", timeZone: "America/Los_Angeles"),
         action: AgentScheduleActionSummary(type: .newSession, workspaceId: "home", promptChars: 10),
         upcomingTruncated: false
@@ -72,17 +72,17 @@ struct ScheduleCalendarModelTests {
         now: Date,
         entries: [ScheduleCalendarEntry] = []
     ) -> ScheduleCalendarResponse {
-        ScheduleCalendarResponse(from: range.start, to: range.end, now: now, schedules: [nanny], entries: entries)
+        ScheduleCalendarResponse(from: range.start, to: range.end, now: now, schedules: [nashi], entries: entries)
     }
 
     private static func nineOClock(_ run: ScheduleCalendarRun? = nil) -> ScheduleCalendarEntry {
-        ScheduleCalendarEntry(scheduleId: "nanny", slotKey: "cron:9", at: nine, run: run)
+        ScheduleCalendarEntry(scheduleId: "nashi", slotKey: "cron:9", at: nine, run: run)
     }
 
     private static func run(_ status: AgentScheduleRunStatus, session: Bool = false) -> ScheduleCalendarRun {
         ScheduleCalendarRun(
-            id: "run-nanny", kind: .due, status: status, createdAt: nine,
-            session: session ? ScheduleCalendarSession(id: "sess-nanny", status: .busy, cost: 0.1) : nil
+            id: "run-nashi", kind: .due, status: status, createdAt: nine,
+            session: session ? ScheduleCalendarSession(id: "sess-nashi", status: .busy, cost: 0.1) : nil
         )
     }
 
@@ -325,7 +325,7 @@ struct ScheduleCalendarModelTests {
             for _ in 0..<3 { model.follow(sessions) }
             await settle(model)
         }
-        let working = session("sess-nanny", .busy)
+        let working = session("sess-nashi", .busy)
         await passes([working, session("old", .busy), session("elsewhere", .busy, in: "garden", after: 90)])
         #expect(server.calls.count == 2, "Nothing ended, and nothing new started where the schedule runs")
 
@@ -334,7 +334,7 @@ struct ScheduleCalendarModelTests {
         await passes([working, started])
         #expect(server.calls.count == 3)
 
-        await passes([session("sess-nanny", .ready), started])
+        await passes([session("sess-nashi", .ready), started])
         #expect(server.calls.count == 4)
 
         // A load that fails isn't asked for again by the same session, but by the next minute; the
@@ -362,7 +362,7 @@ struct ScheduleCalendarModelTests {
         run.session?.programStatus = ProgramStatus(state: .blocked, kind: .question, since: Self.nine)
         let waiting = run
         let server = Server { Self.response($0, now: clock.now, entries: [Self.nineOClock(run)]) }
-        var sessions = [makeTestSession(id: "sess-nanny", workspaceId: "home")]
+        var sessions = [makeTestSession(id: "sess-nashi", workspaceId: "home")]
         sessions[0].standing = SessionStanding(mark: .needsYou)
         let model = ScheduleCalendarModel(calendar: Self.calendar, clock: { clock.now }, sessions: { sessions }, fetch: { from, to in
             try await server.fetch(from: from, to: to)
@@ -402,7 +402,7 @@ struct ScheduleCalendarModelTests {
         var run = Self.run(.completed, session: true)
         run.session?.programStatus = ProgramStatus(state: .working, since: Self.nine)
         let server = Server { Self.response($0, now: clock.now, entries: [Self.nineOClock(run)]) }
-        var row = makeTestSession(id: "sess-nanny", workspaceId: "home", status: .busy)
+        var row = makeTestSession(id: "sess-nashi", workspaceId: "home", status: .busy)
         row.standing = SessionStanding(mark: .working)
         let model = ScheduleCalendarModel(calendar: Self.calendar, clock: { clock.now }, sessions: { [row] }, fetch: { from, to in
             try await server.fetch(from: from, to: to)
@@ -494,7 +494,7 @@ struct ScheduleCalendarModelTests {
         model.appear()
         await settle(model)
 
-        let key = model.insertStarting(scheduleId: "nanny")
+        let key = model.insertStarting(scheduleId: "nashi")
         #expect(model.agenda(live: [:])?.items.map(\.outcome) == [.starting])
 
         // A load that is not the Run Now's (a pull) leaves it: the server has not answered.
@@ -514,7 +514,7 @@ struct ScheduleCalendarModelTests {
         await settle(model)
         #expect(server.calls.count == calls + 1)
         #expect(model.startingEntries.isEmpty, "The answer holds the real run; the ghost is gone")
-        #expect(model.agenda(live: [:])?.items.map(\.runId) == ["run-nanny"])
+        #expect(model.agenda(live: [:])?.items.map(\.runId) == ["run-nashi"])
     }
 
     @Test("a Run Now that failed takes its Starting row with it and leaves another's alone")
@@ -525,8 +525,8 @@ struct ScheduleCalendarModelTests {
         model.appear()
         await settle(model)
 
-        let failed = model.insertStarting(scheduleId: "nanny")
-        let waiting = model.insertStarting(scheduleId: "nanny")
+        let failed = model.insertStarting(scheduleId: "nashi")
+        let waiting = model.insertStarting(scheduleId: "nashi")
         model.removeStarting(failed)
         #expect(model.startingEntries.map(\.slotKey) == [waiting])
     }

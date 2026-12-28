@@ -1461,7 +1461,7 @@ struct ToolPresentationBuilderTests {
                 ],
                 resultSegments: [
                     StyledSegment(text: "✓ Saved ", style: .success),
-                    StyledSegment(text: "→ journal", style: .muted),
+                    StyledSegment(text: "→ logbook", style: .muted),
                 ]
             )
         )
@@ -1469,7 +1469,7 @@ struct ToolPresentationBuilderTests {
         let title = try #require(config.segmentAttributedTitle)
         let trailing = try #require(config.segmentAttributedTrailing)
         #expect(title.string == "notes \"Some important discovery\" [oppi, ios]")
-        #expect(trailing.string == "✓ Saved → journal")
+        #expect(trailing.string == "✓ Saved → logbook")
     }
 
     @Test("extension markdown expanded auto-detects markdown content")
@@ -1845,7 +1845,7 @@ struct ToolPresentationBuilderTests {
 
 
 
-        Saved to journal: 2026-02-28-mac-studio.md
+        Saved to logbook: 2026-02-28-mac-studio.md
         """
 
         let config = genericDocument(
@@ -1862,14 +1862,14 @@ struct ToolPresentationBuilderTests {
         }
         #expect(text.contains("remember tags: [6 items], text:"))
         #expect(text.contains("M3 complete, dispatch M4"))
-        #expect(text.contains("Saved to journal: 2026-02-28-mac-studio.md"))
+        #expect(text.contains("Saved to logbook: 2026-02-28-mac-studio.md"))
         #expect(config.copyOutputText == noisyOutput)
 
         let namespacedOutput = """
         extensions.remember(tags: [2], text: first line
         second line)
 
-        Saved to journal: 2026-02-28-mac-studio.md
+        Saved to logbook: 2026-02-28-mac-studio.md
         """
 
         let namespaced = genericDocument(
@@ -1885,7 +1885,7 @@ struct ToolPresentationBuilderTests {
             return
         }
         #expect(namespacedText.contains("extensions.remember(tags: [2], text: first line"))
-        #expect(namespacedText.contains("Saved to journal:"))
+        #expect(namespacedText.contains("Saved to logbook:"))
     }
 
     @Test("extension expanded quoted invocation + ansi progress lines reproduces empty-space bug")
@@ -1897,7 +1897,7 @@ struct ToolPresentationBuilderTests {
         remember "Compacted summary and details"
         \(ansiProgressBlock)
 
-        Saved to journal: 2026-02-28-mac-studio.md
+        Saved to logbook: 2026-02-28-mac-studio.md
         """
 
         let config = genericDocument(
@@ -1912,7 +1912,7 @@ struct ToolPresentationBuilderTests {
             Issue.record("Expected sanitized Markdown text fence")
             return
         }
-        #expect(text.contains("Saved to journal: 2026-02-28-mac-studio.md"))
+        #expect(text.contains("Saved to logbook: 2026-02-28-mac-studio.md"))
         #expect(text.contains("remember \"Compacted"))
         #expect(!text.contains("\u{001B}["))
         #expect(config.copyOutputText == noisyOutput)
@@ -1930,7 +1930,7 @@ struct ToolPresentationBuilderTests {
                 callSegments: [
                     StyledSegment(text: "lookup ", style: .bold),
                     StyledSegment(text: "\"architecture decisions\"", style: .muted),
-                    StyledSegment(text: " scope:journal", style: .dim),
+                    StyledSegment(text: " scope:logbook", style: .dim),
                     StyledSegment(text: " 7d", style: .dim),
                 ],
                 resultSegments: [
@@ -1943,7 +1943,7 @@ struct ToolPresentationBuilderTests {
 
         let title = try #require(config.segmentAttributedTitle)
         let trailing = try #require(config.segmentAttributedTrailing)
-        #expect(title.string == "lookup \"architecture decisions\" scope:journal 7d")
+        #expect(title.string == "lookup \"architecture decisions\" scope:logbook 7d")
         #expect(trailing.string == "5 match(es) — top: [0.85] Design doc")
     }
 
@@ -1977,7 +1977,7 @@ struct ToolPresentationBuilderTests {
                     "presentationFormat": .string("markdown"),
                 ]),
                 expanded: ["t-expanded"],
-                fullOutput: "Saved to journal: 2026-03-04.md"
+                fullOutput: "Saved to logbook: 2026-03-04.md"
             )
         )
 
@@ -1988,7 +1988,7 @@ struct ToolPresentationBuilderTests {
 
         #expect(md.contains("Important discovery about architecture"))
         #expect(md.contains("Tags: oppi, design"))
-        #expect(!md.contains("Saved to journal"))
+        #expect(!md.contains("Saved to logbook"))
     }
 
     @Test("extension expandedText takes precedence over the live-only tui snapshot")

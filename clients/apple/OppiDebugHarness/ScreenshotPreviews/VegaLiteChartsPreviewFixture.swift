@@ -32,7 +32,7 @@ enum VegaLiteChartsPreviewFixture {
     ```
 
     ```vega-lite
-    {"title": {"text": "Pace against your run zones", "subtitle": "Bands from your Strava run zones"},
+    {"title": {"text": "Price against your stock bands", "subtitle": "Bands from your Stall price list"},
      "height": 180,
      "layer": [
       {"data": {"values": [

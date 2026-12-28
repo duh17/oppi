@@ -196,8 +196,8 @@ describe("Sandbox workspace CRUD", () => {
     ).toThrow(/mcpServers must be an array/);
     expect(storage.getWorkspace(ws.id)!.sandboxConfig).toBeUndefined();
 
-    storage.updateWorkspace(ws.id, { sandboxConfig: { mcpServers: ["echo", "echo", "kypu-2"] } });
-    expect(storage.getWorkspace(ws.id)!.sandboxConfig).toEqual({ mcpServers: ["echo", "kypu-2"] });
+    storage.updateWorkspace(ws.id, { sandboxConfig: { mcpServers: ["echo", "echo", "kiwi-2"] } });
+    expect(storage.getWorkspace(ws.id)!.sandboxConfig).toEqual({ mcpServers: ["echo", "kiwi-2"] });
   });
 
   it("stores host extension IDs, refuses anything else, and keeps them through a write that omits them", () => {

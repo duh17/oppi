@@ -281,7 +281,7 @@ private final class RouterModalSitesResponse {
 /// `playing` starts fixture playback, so the Now Playing pill shows.
 @MainActor
 private enum RouterModalSitesFixtures {
-    static let workspaces = [workspace(id: "oppi", icon: "iphone"), workspace(id: "kypu", icon: "figure.run")]
+    static let workspaces = [workspace(id: "oppi", icon: "iphone"), workspace(id: "kiwi", icon: "leaf")]
     static let serverId = "sha256:router-modal-sites"
 
     /// `durable` advertises Durable sessions, as a current server does.
@@ -348,7 +348,7 @@ private enum RouterModalSitesFixtures {
     })
 
     /// One launch tree across two workspaces: an idle root with a working child, a finished
-    /// child with its own child, and a child that runs in kypu, plus a plain session.
+    /// child with its own child, and a child that runs in kiwi, plus a plain session.
     /// `SCREENSHOT_THREAD_STOPPED_COUNT` adds that many day-old stopped workers to the tree, the
     /// shape of a big thread whose live members sit among stopped ones. `SCREENSHOT_LIST_FILLER`
     /// adds that many plain idle sessions, which list above the thread.
@@ -417,7 +417,7 @@ private enum RouterModalSitesFixtures {
         return filler + oldWorkers + addedLiveWorkers + [
             session(
                 "thread-root", "Plan the router migration", status: .ready, minutesAgo: 60, cost: 1.42,
-                agent: ("agent-nanny", .emoji("🧸"))
+                agent: ("agent-nashi", .emoji("🧸"))
             ),
             session(
                 "child-working", "Migrate the chat routes", parent: "thread-root",
@@ -434,7 +434,7 @@ private enum RouterModalSitesFixtures {
             ),
             // A child launched from plain Pi, so the indented rows show a Pi mark too.
             session(
-                "child-kypu", "Check the kypu client", workspace: "kypu", parent: "thread-root", status: .ready,
+                "child-kiwi", "Check the kiwi client", workspace: "kiwi", parent: "thread-root", status: .ready,
                 minutesAgo: 25, cost: 0.2
             ),
             session(
@@ -594,7 +594,7 @@ enum OrchestratorThreadFixture {
             }
             return session
         }
-        let workspaces = ["oppi", "kypu"]
+        let workspaces = ["oppi", "kiwi"]
         let tail = (0..<36).map { index in
             session(
                 "orch-old-\(index)", index % 5 == 0 ? "review-pass-\(index + 1)" : "worker-sweep-\(index + 1)",
@@ -615,7 +615,7 @@ enum OrchestratorThreadFixture {
             session("s-dead-ios-proof", "review-dead-code-ios-proof", parent: "s-dead-ios", agent: reviewer,
                     status: .done, minutesAgo: 14, cost: 0.74, context: 0.27),
             session("w-empty-states", "worker-find-empty-states", parent: "lead-cleanup", agent: worker,
-                    status: .done, minutesAgo: 38, cost: 1.92, context: 0.71, workspace: "kypu"),
+                    status: .done, minutesAgo: 38, cost: 1.92, context: 0.71, workspace: "kiwi"),
             session("w-find-idle", "worker-find-idle-routes", parent: "lead-cleanup", agent: worker,
                     status: .idle, minutesAgo: 36, cost: 0.61, context: 0.31),
             session("w-find-proof", "worker-find-everywhere-proof", parent: "lead-cleanup", agent: reviewer,

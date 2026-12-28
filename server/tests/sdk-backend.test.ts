@@ -1971,25 +1971,25 @@ describe("SdkBackend saved Agent definitions", () => {
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     writeFileSync(join(agentDir, "auth.json"), "{}");
-    const skillDir = join(agentDir, "skills", "fruitstand");
+    const skillDir = join(agentDir, "skills", "fig-grower");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(
       join(skillDir, "SKILL.md"),
-      ["---", "name: fruitstand", "description: Turned off in Pi settings.", "---", "Fruit."].join(
+      ["---", "name: fig-grower", "description: Turned off in Pi settings.", "---", "Fruit."].join(
         "\n",
       ),
     );
     // The live shape of a disabled Skill: its folder is discovered, its SKILL.md is filtered out.
     writeFileSync(
       join(agentDir, "settings.json"),
-      JSON.stringify({ skills: ["~/.pi/agent/skills", "-skills/fruitstand/SKILL.md"] }),
+      JSON.stringify({ skills: ["~/.pi/agent/skills", "-skills/fig-grower/SKILL.md"] }),
     );
 
     // Pi's own discovery drops it before any override could keep it, which is the whole problem.
     const settingsManager = PiSdk.SettingsManager.create(cwd, agentDir);
     const packageManager = new PiSdk.DefaultPackageManager({ cwd, agentDir, settingsManager });
     const discovered = await packageManager.resolve(async () => "skip");
-    expect(discovered.skills.find((entry) => entry.path.includes("fruitstand"))?.enabled).toBe(
+    expect(discovered.skills.find((entry) => entry.path.includes("fig-grower"))?.enabled).toBe(
       false,
     );
 
@@ -2008,7 +2008,7 @@ describe("SdkBackend saved Agent definitions", () => {
         agentDefinition: {
           name: "Fruit Agent",
           capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
-          context: { skills: ["fruitstand"] },
+          context: { skills: ["fig-grower"] },
         },
         onEvent: vi.fn(),
         onEnd: vi.fn(),
@@ -2019,7 +2019,7 @@ describe("SdkBackend saved Agent definitions", () => {
         }
       ).runtime.services.resourceLoader;
       // Naming it wins over the setting: the Agent asked for this Skill by name.
-      expect(resourceLoader.getSkills().skills.map((skill) => skill.name)).toEqual(["fruitstand"]);
+      expect(resourceLoader.getSkills().skills.map((skill) => skill.name)).toEqual(["fig-grower"]);
     } finally {
       await backend?.dispose();
       rmSync(cwd, { recursive: true, force: true });

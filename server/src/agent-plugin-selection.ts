@@ -120,7 +120,7 @@ export interface ResolvedAgentSkillPaths {
 /**
  * Resolve an Agent's Skill names to the `SKILL.md` paths Pi loads, **including Skills its settings
  * disable**. Pi's enabled discovery drops a disabled Skill before an override can keep it, so an
- * Agent that names `finance-inbox` would silently lose it; the resolved list still has its path,
+ * Agent that names `order-inbox` would silently lose it; the resolved list still has its path,
  * and a session loads exactly the named paths (`noSkills` plus `additionalSkillPaths`).
  *
  * Undefined means the Agent named no Skills: Pi discovery decides, and this resolves nothing.

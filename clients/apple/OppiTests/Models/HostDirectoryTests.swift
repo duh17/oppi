@@ -63,8 +63,8 @@ struct HostDirectoryTests {
                     "language": "TypeScript"
                 },
                 {
-                    "path": "~/workspace/kypu",
-                    "name": "kypu",
+                    "path": "~/workspace/kiwi",
+                    "name": "kiwi",
                     "isGitRepo": true,
                     "hasAgentsMd": false,
                     "projectType": "go",
@@ -78,7 +78,7 @@ struct HostDirectoryTests {
         let response = try JSONDecoder().decode(Response.self, from: json)
         #expect(response.directories.count == 2)
         #expect(response.directories[0].name == "oppi")
-        #expect(response.directories[1].name == "kypu")
+        #expect(response.directories[1].name == "kiwi")
     }
 
     // MARK: - Identifiable

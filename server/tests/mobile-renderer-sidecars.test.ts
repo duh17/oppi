@@ -135,7 +135,7 @@ describe("loadRenderer", () => {
       export default {
         web_search: { ...row, icon: " globe " },
         codemode: { ...row, icon: "globe" },
-        mcp__coros__getActivityDetail: { ...row, icon: "figure.run" },
+        mcp__crate__getBarrelDetail: { ...row, icon: "figure.run" },
         mcp__phone__calendar_events: { ...row, icon: "globe" },
         blank: { ...row, icon: "" },
       };`,
@@ -148,8 +148,8 @@ describe("loadRenderer", () => {
       icon: "globe",
     });
     // A renderer's icon beats the generic MCP one, never one Oppi names for the tool.
-    expect(reg.toolDisplay("mcp__coros__getActivityDetail")?.icon).toBe("figure.run");
-    expect(reg.toolDisplay("mcp__coros__other")?.icon).toBe("puzzlepiece");
+    expect(reg.toolDisplay("mcp__crate__getBarrelDetail")?.icon).toBe("figure.run");
+    expect(reg.toolDisplay("mcp__crate__other")?.icon).toBe("puzzlepiece");
     expect(reg.toolDisplay("mcp__phone__calendar_events")?.icon).toBe("calendar");
     expect(reg.toolDisplay("codemode")).toEqual({ icon: "function" });
     expect(reg.toolDisplay("blank")).toBeUndefined();

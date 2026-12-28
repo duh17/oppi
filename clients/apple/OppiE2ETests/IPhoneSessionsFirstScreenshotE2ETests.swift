@@ -731,12 +731,12 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         let composer = app.textViews["chat.input"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10), "Schedule prompt composer did not appear")
         composer.tap()
-        composer.typeText("Brief me on coaching trends every Monday morning")
+        composer.typeText("Brief me on cidering trends every Monday morning")
         tap(app.buttons["chat.send"], named: "schedule prompt send")
         allowAISharingIfAsked()
 
         XCTAssertTrue(
-            app.navigationBars["Schedule: Brief me on coaching trends every Monday morning"].waitForExistence(timeout: 15),
+            app.navigationBars["Schedule: Brief me on cidering trends every Monday morning"].waitForExistence(timeout: 15),
             "Schedule prompt did not open its session"
         )
         XCTAssertTrue(app.textViews["chat.input"].waitForExistence(timeout: 15))

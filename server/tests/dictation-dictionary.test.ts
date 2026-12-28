@@ -10,13 +10,13 @@ describe("dictation dictionary persistence", () => {
     const store = new DictationDictionaryStore(dir);
     store.add(null, "Alex Ifone");
     store.add("ws-a", "Yuwp");
-    store.add("ws-b", "kypu");
+    store.add("ws-b", "kiwi");
     expect(store.get(null).phrases).toEqual(["Alex Ifone"]);
     expect(store.get("ws-a").phrases).toEqual(["Yuwp"]);
-    expect(store.get("ws-b").phrases).toEqual(["kypu"]);
+    expect(store.get("ws-b").phrases).toEqual(["kiwi"]);
     store.remove("ws-a", "Yuwp");
     expect(new DictationDictionaryStore(dir).get("ws-a").phrases).toEqual([]);
-    expect(new DictationDictionaryStore(dir).get("ws-b").phrases).toEqual(["kypu"]);
+    expect(new DictationDictionaryStore(dir).get("ws-b").phrases).toEqual(["kiwi"]);
     store.forget("ws-b");
     expect(store.get(null).phrases).toEqual(["Alex Ifone"]);
     expect(store.get("ws-b").phrases).toEqual([]);
@@ -75,11 +75,11 @@ describe("dictation dictionary persistence", () => {
   it("selects workspace phrases before global ones, without duplicates, within the hint limits", () => {
     const dir = makeTempDir("oppi-dictionary-selected-");
     const store = new DictationDictionaryStore(dir);
-    store.addMany(null, ["Oppi", "kypu"]);
+    store.addMany(null, ["Oppi", "kiwi"]);
     store.addMany("ws-a", ["Yuwp", "Oppi"]);
-    expect(store.selected("ws-a")).toEqual(["Yuwp", "Oppi", "kypu"]);
-    expect(store.selected("ws-unknown")).toEqual(["Oppi", "kypu"]);
-    expect(store.selected(undefined)).toEqual(["Oppi", "kypu"]);
+    expect(store.selected("ws-a")).toEqual(["Yuwp", "Oppi", "kiwi"]);
+    expect(store.selected("ws-unknown")).toEqual(["Oppi", "kiwi"]);
+    expect(store.selected(undefined)).toEqual(["Oppi", "kiwi"]);
 
     // 100 phrases in each scope: the union stops at 100, workspace first.
     const wide = new DictationDictionaryStore(makeTempDir("oppi-dictionary-cap-"));

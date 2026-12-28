@@ -29,14 +29,14 @@ struct ScheduleCalendarContractTests {
         let pulse = try #require(try Self.body().schedules.first { $0.id == "pulse015" })
         #expect(pulse.upcomingTruncated)
         #expect(pulse.trigger == .every(intervalMs: 300_000, timeZone: "America/Los_Angeles"))
-        let hawaii = try #require(try Self.body().schedules.first { $0.id == "hawaii01" })
-        #expect(hawaii.action.type == .existingSession)
-        #expect(hawaii.action.sessionId == "sess-hawaii")
+        let frost = try #require(try Self.body().schedules.first { $0.id == "frost001" })
+        #expect(frost.action.type == .existingSession)
+        #expect(frost.action.sessionId == "sess-frost")
     }
 
     @Test func readsARunAndItsSession() throws {
         let entries = try Self.body().entries
-        let jobs = try #require(entries.first { $0.run?.id == "run-jobs" }?.run)
+        let jobs = try #require(entries.first { $0.run?.id == "run-jam" }?.run)
         #expect(jobs.kind == .due)
         #expect(jobs.status == .completed)
         #expect(jobs.promptDispatch == "delivered")
@@ -44,7 +44,7 @@ struct ScheduleCalendarContractTests {
         #expect(session.status == .ready)
         #expect(session.programStatus?.state == .blocked)
         #expect(session.programStatus?.kind == .question)
-        #expect(session.cost == 0.58)
+        #expect(session.cost == 0.64)
         #expect(session.settledAt == nil)
         #expect(session.descendants.isEmpty)
 
@@ -56,14 +56,14 @@ struct ScheduleCalendarContractTests {
         #expect(scout.launch?.agentId == "scout")
         #expect(scout.launch?.agentIcon == .emoji("🔎"))
         #expect(scout.programStatus?.state == .working)
-        #expect(scout.cost == 0.74)
+        #expect(scout.cost == 0.81)
 
         let failed = try #require(entries.first { $0.run?.id == "run-mirror" }?.run)
         #expect(failed.status == .failed)
         #expect(failed.error == "approval_required_noninteractive: bash git push")
         #expect(failed.session == nil)
 
-        let manual = try #require(entries.first { $0.run?.id == "run-nanny-manual" })
+        let manual = try #require(entries.first { $0.run?.id == "run-nashi-manual" })
         #expect(manual.slotKey == "manual:req-7f3a")
         #expect(manual.run?.kind == .manual)
         #expect(manual.run?.startedAt == nil)
@@ -71,7 +71,7 @@ struct ScheduleCalendarContractTests {
 
     @Test func anUpcomingOccurrenceHasNoRun() throws {
         let upcoming = try Self.body().entries.filter { $0.run == nil }
-        #expect(upcoming.map(\.scheduleId) == ["hawaii01", "nanny917", "nanny917"])
+        #expect(upcoming.map(\.scheduleId) == ["frost001", "nashi917", "nashi917"])
         #expect(upcoming.first?.slotKey.hasPrefix("at:") == true)
     }
 }

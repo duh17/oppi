@@ -11,49 +11,49 @@ import { makeTempDir } from "./harness/temp-dir.js";
 
 /**
  * The catalogs the startup migration reads are built from the live server: Oppi's workspaces store
- * their folder in display form (`~/workspace/nanny`), and a project's `.pi/mcp.json` and its cached
+ * their folder in display form (`~/workspace/nashi`), and a project's `.pi/mcp.json` and its cached
  * tool list only exist under that folder. A hand-built catalog cannot show that, so these tests
  * build the catalogs the way startup does, from files on disk.
  */
 
-/** The 34 tools the coros server reported, as the live server's cache has them. */
-const COROS_TOOLS = [
-  "createScheduledWorkout",
-  "createSingleWorkout",
-  "createTrainingPlan",
-  "downloadActivityFitFiles",
-  "getActivityDetail",
-  "queryActivityFitFileDownloadUrls",
-  "queryActivityLapData",
-  "queryAvgHeartRate",
-  "queryCustomActivityLapData",
+/** The 34 tools the crate server reported, as the live server's cache has them. */
+const CRATE_TOOLS = [
+  "createPickingPlan",
+  "createScheduledBatch",
+  "createSingleBatch",
+  "downloadHarvestScaleFiles",
+  "getHarvestDetail",
+  "queryAvgBinWeight",
+  "queryBatchDetails",
+  "queryBatchLibrary",
+  "queryCustomHarvestRowData",
   "queryDailyHealthData",
   "queryDevices",
-  "queryFitnessAssessmentOverview",
-  "queryHealthCheckTimeSeries",
-  "queryMenstruationCycles",
-  "queryRecoveryStatus",
-  "queryRestingHeartRate",
-  "queryScheduledWorkoutDetails",
-  "querySleepHrv",
-  "querySleepOverview",
-  "querySportRecords",
-  "queryStressLevel",
-  "queryStressTimeSeries",
-  "queryTrainingLoadAssessment",
-  "queryTrainingPlanDetails",
-  "queryTrainingPlanLibrary",
-  "queryTrainingSchedule",
+  "queryFrostLevel",
+  "queryFrostTimeSeries",
+  "queryHarvestRowData",
+  "queryHarvestScaleFileDownloadUrls",
+  "queryHiveCheckTimeSeries",
+  "queryOrchardAssessmentOverview",
+  "queryPickingLoadAssessment",
+  "queryPickingPlanDetails",
+  "queryPickingPlanLibrary",
+  "queryPickingSchedule",
+  "queryPruningCycles",
+  "queryRestingBinWeight",
+  "queryRipeningStatus",
+  "queryScheduledBatchDetails",
+  "querySoilDamp",
+  "querySoilOverview",
+  "queryStockRecords",
   "queryUserInfo",
-  "queryWorkoutDetails",
-  "queryWorkoutLibrary",
-  "scheduleWorkout",
-  "updateScheduledWorkout",
-  "updateTrainingPlan",
-  "uploadRouteFile",
+  "scheduleBatch",
+  "updatePickingPlan",
+  "updateScheduledBatch",
+  "uploadMapFile",
 ];
 
-const COROS_SERVER = { command: "bun", args: ["coros.ts"] };
+const CRATE_SERVER = { command: "bun", args: ["crate.ts"] };
 const XCODE_SERVER = { command: "xcrun", args: ["mcpbridge"] };
 
 const originalHome = process.env.HOME;
@@ -120,36 +120,36 @@ describe("the migration's startup catalogs", () => {
     const home = homeDir();
     const dataDir = makeTempDir("oppi-migration-data-");
     const agentDir = makeTempDir("oppi-migration-agent-");
-    const nanny = writeProject(home, "nanny", { coros: COROS_SERVER });
-    await cacheProjectTools(dataDir, agentDir, nanny, "coros", COROS_TOOLS);
+    const nashi = writeProject(home, "nashi", { crate: CRATE_SERVER });
+    await cacheProjectTools(dataDir, agentDir, nashi, "crate", CRATE_TOOLS);
 
     const catalogs = await buildAgentMigrationCatalogs({
       extensions: [],
-      workspaces: [workspace("nanny-id", "~/projects/nanny")],
+      workspaces: [workspace("nashi-id", "~/projects/nashi")],
       agentDir,
       dataDir,
     });
 
-    // coros is configured in the project scope, not the user scope.
-    expect(catalogs.workspaceMcpServers.get("nanny-id")).toEqual(["coros"]);
+    // crate is configured in the project scope, not the user scope.
+    expect(catalogs.workspaceMcpServers.get("nashi-id")).toEqual(["crate"]);
     expect(catalogs.userMcpServers).toEqual([]);
 
     // A wildcard minus two tools states the 32 tools that are left, because the list is known.
     const result = migrateAgentDefinitionV1(
       v1Agent(
-        ["read", "write", "bash", "mcp__coros__*"],
-        ["mcp__coros__createSingleWorkout", "mcp__coros__updateWorkoutDetails"],
+        ["read", "write", "bash", "mcp__crate__*"],
+        ["mcp__crate__createSingleBatch", "mcp__crate__updateBatchDetails"],
       ),
       catalogs,
     );
     expect(result.definition?.capabilities.mcp).toEqual({
-      coros: COROS_TOOLS.filter(
-        (tool) => tool !== "createSingleWorkout" && tool !== "updateWorkoutDetails",
+      crate: CRATE_TOOLS.filter(
+        (tool) => tool !== "createSingleBatch" && tool !== "updateBatchDetails",
       ),
     });
-    expect(result.notes.filter((note) => note.includes("coros"))).toEqual([
-      "listed coros's 32 other tools instead of all but createSingleWorkout",
-      "listed coros's 32 other tools instead of all but updateWorkoutDetails",
+    expect(result.notes.filter((note) => note.includes("crate"))).toEqual([
+      "listed crate's 32 other tools instead of all but createSingleBatch",
+      "listed crate's 32 other tools instead of all but updateBatchDetails",
     ]);
   });
 
@@ -182,11 +182,11 @@ describe("the migration's startup catalogs", () => {
     const home = homeDir();
     const dataDir = makeTempDir("oppi-migration-data-");
     const agentDir = makeTempDir("oppi-migration-agent-");
-    writeProject(home, "nanny", { coros: COROS_SERVER });
+    writeProject(home, "nashi", { crate: CRATE_SERVER });
 
     const catalogs = await buildAgentMigrationCatalogs({
       extensions: [],
-      workspaces: [workspace("nanny-id", "~/projects/nanny")],
+      workspaces: [workspace("nashi-id", "~/projects/nashi")],
       agentDir,
       dataDir,
     });
@@ -195,16 +195,16 @@ describe("the migration's startup catalogs", () => {
     // which tools come back with it.
     const result = migrateAgentDefinitionV1(
       v1Agent(
-        ["read", "write", "mcp__coros__*"],
-        ["mcp__coros__createSingleWorkout", "mcp__coros__updateWorkoutDetails"],
+        ["read", "write", "mcp__crate__*"],
+        ["mcp__crate__createSingleBatch", "mcp__crate__updateBatchDetails"],
       ),
       catalogs,
     );
-    expect(result.definition?.capabilities.mcp).toEqual({ coros: "all" });
+    expect(result.definition?.capabilities.mcp).toEqual({ crate: "all" });
     // One note for the server, not one per refused tool, after the tool set's own.
     expect(result.notes).toEqual([
       "sessionDefaults.tools became the Agent's own Pi tools: read, write",
-      "kept all of coros: no session has listed its tools here, so createSingleWorkout, updateWorkoutDetails stay reachable. Check this Agent.",
+      "kept all of crate: no session has listed its tools here, so createSingleBatch, updateBatchDetails stay reachable. Check this Agent.",
     ]);
   });
 });

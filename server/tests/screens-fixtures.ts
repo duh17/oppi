@@ -1380,13 +1380,13 @@ function groupsPages() {
 /** The Dictation Dictionary's pages in a workspace's scope: both lists, and one phrase. */
 function dictionaryPages() {
   const read = {
-    global: { revision: 3, phrases: ["Oppi", "kypu"] },
-    workspace: { revision: 1, phrases: ["kypu", "OppiCore"] },
+    global: { revision: 3, phrases: ["Oppi", "kiwi"] },
+    workspace: { revision: 1, phrases: ["kiwi", "OppiCore"] },
     provider: "xai",
   };
   return {
     dictionary: dictionaryListPage(read),
-    dictionaryPhrase: phrasePage(read, phrasePath("global", "kypu")) as ScreenPage,
+    dictionaryPhrase: phrasePage(read, phrasePath("global", "kiwi")) as ScreenPage,
   };
 }
 

@@ -200,7 +200,7 @@
       "toolCallId": "tc-replay-ext",
       "result": {
         "content": [
-          { "type": "text", "text": "Saved to journal: 2026-02-18-session.md" }
+          { "type": "text", "text": "Saved to logbook: 2026-02-18-session.md" }
         ],
         "details": { "file": "2026-02-18-session.md", "redacted": false }
       },

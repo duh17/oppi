@@ -123,8 +123,8 @@ struct ANSIParserTests {
         #expect(darkColor != lightColor)
     }
 
-    @Test("handles kypu status output")
-    func kypuStatus() {
+    @Test("handles kiwi status output")
+    func kiwiStatus() {
         let input = """
         \u{1B}[1mStatus\u{1B}[0m \u{1B}[1;36m2026\u{1B}[0m-\u{1B}[1;36m02\u{1B}[0m-\u{1B}[1;36m07\u{1B}[0m
         CTL \u{1B}[1;36m115\u{1B}[0m │ ATL \u{1B}[1;36m94\u{1B}[0m │ TSB \u{1B}[1;32m+\u{1B}[0m\u{1B}[1;32m21\u{1B}[0m

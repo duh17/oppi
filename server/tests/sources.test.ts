@@ -168,19 +168,19 @@ describe("source reads: names and formats", () => {
   it("answers wrong_format with the path to write", async () => {
     const { definition } = rowsSource();
     const map = defineDataSource({
-      name: "kypu/route",
+      name: "kiwi/route",
       kind: "geojson",
       description: "A track.",
       params: obj({}),
       read: async () => ({ geojson: { type: "FeatureCollection", features: [] } }),
     });
     const reader = new SourceReader();
-    const asCsv = await read(reader, hosted(definition, map), "/data-sources/kypu/route.csv");
+    const asCsv = await read(reader, hosted(definition, map), "/data-sources/kiwi/route.csv");
     expect(asCsv.status).toBe(406);
-    expect(errorOf(asCsv).message).toBe("kypu/route is a map; write kypu/route.geojson");
+    expect(errorOf(asCsv).message).toBe("kiwi/route is a map; write kiwi/route.geojson");
     const asJson = await read(reader, hosted(definition, map), "/data-sources/metrics/series.json");
     expect(errorOf(asJson).message).toBe("metrics/series is a table; write metrics/series.csv");
-    const geojson = await read(reader, hosted(definition, map), "/data-sources/kypu/route.geojson");
+    const geojson = await read(reader, hosted(definition, map), "/data-sources/kiwi/route.geojson");
     expect(geojson.status).toBe(200);
     expect(geojson.headers["Content-Type"]).toBe("application/geo+json");
     expect(JSON.parse(geojson.body ?? "")).toEqual({ type: "FeatureCollection", features: [] });

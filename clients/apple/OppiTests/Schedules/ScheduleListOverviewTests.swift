@@ -22,13 +22,13 @@ struct ScheduleListOverviewTests {
     func nextAndLast() throws {
         let response = try Self.response()
         let overview = ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: response), now: response.now)
-        let nanny = try #require(overview.facts["nanny917"])
-        let upcoming = ScheduleCalendarAgenda(response: response).items.filter { $0.scheduleId == "nanny917" && $0.outcome == .upcoming }
-        #expect(nanny.next == upcoming.first?.at)
-        #expect(nanny.last?.outcome == .starting, "The Run Now still starting is its latest run")
+        let nashi = try #require(overview.facts["nashi917"])
+        let upcoming = ScheduleCalendarAgenda(response: response).items.filter { $0.scheduleId == "nashi917" && $0.outcome == .upcoming }
+        #expect(nashi.next == upcoming.first?.at)
+        #expect(nashi.last?.outcome == .starting, "The Run Now still starting is its latest run")
         let digest = try #require(overview.facts["digest07"])
         #expect(digest.last?.outcome == .failed)
-        #expect(digest.last?.cost == 1.65)
+        #expect(digest.last?.cost == 1.35)
         #expect(digest.next == nil, "Nothing of the digest's is still to come in the range")
     }
 
@@ -45,7 +45,7 @@ struct ScheduleListOverviewTests {
         let last = ScheduleListOverview(agenda: agenda, now: response.now).facts["digest07"]?.last
         #expect(last?.outcome == .failed)
         #expect(last?.sessionMessage != nil)
-        #expect(last?.cost == 1.65)
+        #expect(last?.cost == 1.35)
     }
 
     @Test("a run that waits, works or starts stays the last run over the ones skipped after it; a newer run that ran wins",
@@ -63,11 +63,11 @@ struct ScheduleListOverviewTests {
             response.entries = try runs.enumerated().map { index, fields in
                 let at = Int((now.timeIntervalSince1970 - Double(runs.count - 1 - index) * interval) * 1_000)
                 return try JSONDecoder().decode(ScheduleCalendarEntry.self, from: Data("""
-                {"scheduleId":"nanny917","slotKey":"cron:\(at)","at":\(at),
+                {"scheduleId":"nashi917","slotKey":"cron:\(at)","at":\(at),
                  "run":{"id":"run-\(index)","kind":"due","createdAt":\(at),\(fields)}}
                 """.utf8))
             }
-            return ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: response), now: now).facts["nanny917"]?.last
+            return ScheduleListOverview(agenda: ScheduleCalendarAgenda(response: response), now: now).facts["nashi917"]?.last
         }
         let waits = try last([done, question, skipped, skipped])
         #expect(waits?.runId == "run-1" && waits?.outcome == .needsYou(.question))

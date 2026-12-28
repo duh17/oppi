@@ -94,9 +94,9 @@ struct ProtocolSnapshotTests {
         guard case .toolStart(let raw, _, _, _, _, let startDisplay, _, _) = start,
               case .toolUpdate(_, _, _, _, _, let updateDisplay, _, _) = update,
               case .toolEnd(_, _, _, _, _, let nested, _, _, _) = end else { Issue.record("Display fixtures"); return }
-        #expect(raw == "mcp__coros__getActivityDetail")
+        #expect(raw == "mcp__crate__getBarrelDetail")
         #expect(startDisplay == updateDisplay)
-        #expect(startDisplay?.label(fallback: raw) == "coros · Get activity detail")
+        #expect(startDisplay?.label(fallback: raw) == "crate · Get barrel detail")
         #expect(startDisplay?.icon == "puzzlepiece")
         #expect(nested?.calls.first?.display == startDisplay)
     }

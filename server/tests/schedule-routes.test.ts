@@ -646,7 +646,7 @@ describe("schedule routes", () => {
   it("joins a run's session and its children by parent, never reading every session", async () => {
     const schedule = store.createSchedule(
       {
-        name: "Night shift",
+        name: "Night watch",
         trigger: { type: "every", intervalMs: 3_600_000, timeZone: "UTC" },
         action: { type: "new_session", workspaceId: workspace.id, prompt: "go" },
       },

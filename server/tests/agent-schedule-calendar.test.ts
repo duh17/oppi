@@ -102,36 +102,39 @@ describe("schedule calendar", () => {
       ["America/New_York", "2026-10-29T00:00:00Z", 9],
       ["Australia/Lord_Howe", "2026-04-02T00:00:00Z", 10],
       ["Asia/Kolkata", "2026-03-05T00:00:00Z", 11],
-    ])("agree with the runner's minute-by-minute walk in %s from %s", (timeZone, weekStart, seed) => {
-      const random = seededRandom(seed);
-      const expressions = [
-        "30 1 * * *",
-        "30 2 * * *",
-        "0,30 0-3 * * *",
-        "*/20 1-2 * * *",
-        "15 9 * * 1-5",
-        "45 23 * * 0",
-        "0 6 1,15 * 1",
-        "5 0 * * *",
-      ];
-      for (const expression of expressions) {
-        const from = Date.parse(weekStart) + Math.floor(random() * 12) * HOUR;
-        const to = from + 4 * DAY;
-        // Sometimes created inside the range, so the repeated-hour rule's `createdAt`
-        // branch is exercised too.
-        const createdAt = from - DAY + Math.floor(random() * 3 * DAY);
-        const schedule = cron(expression, timeZone, createdAt);
-        const expected = minuteWalk(schedule, from, to);
-        const { at, truncated } = cronOccurrences(expression, timeZone, {
-          from,
-          to,
-          createdAt,
-          limit: 10_000,
-        });
-        expect({ expression, at }).toEqual({ expression, at: expected });
-        expect(truncated).toBe(false);
-      }
-    });
+    ])(
+      "agree with the runner's minute-by-minute walk in %s from %s",
+      (timeZone, weekStart, seed) => {
+        const random = seededRandom(seed);
+        const expressions = [
+          "30 1 * * *",
+          "30 2 * * *",
+          "0,30 0-3 * * *",
+          "*/20 1-2 * * *",
+          "15 9 * * 1-5",
+          "45 23 * * 0",
+          "0 6 1,15 * 1",
+          "5 0 * * *",
+        ];
+        for (const expression of expressions) {
+          const from = Date.parse(weekStart) + Math.floor(random() * 12) * HOUR;
+          const to = from + 4 * DAY;
+          // Sometimes created inside the range, so the repeated-hour rule's `createdAt`
+          // branch is exercised too.
+          const createdAt = from - DAY + Math.floor(random() * 3 * DAY);
+          const schedule = cron(expression, timeZone, createdAt);
+          const expected = minuteWalk(schedule, from, to);
+          const { at, truncated } = cronOccurrences(expression, timeZone, {
+            from,
+            to,
+            createdAt,
+            limit: 10_000,
+          });
+          expect({ expression, at }).toEqual({ expression, at: expected });
+          expect(truncated).toBe(false);
+        }
+      },
+    );
 
     it("skip a spring-forward gap and list a fall-back hour once", () => {
       const createdAt = Date.parse("2026-03-01T00:00:00Z");
@@ -268,7 +271,7 @@ describe("schedule calendar", () => {
     }
 
     it("lists children and grandchildren oldest first, as list rows, beside the session's own cost", async () => {
-      const nightly = cron("30 3 * * *", "UTC", 0, "Night shift");
+      const nightly = cron("30 3 * * *", "UTC", 0, "Night watch");
       await completeRun(nightly.id, `cron:${ranAt}`, ranAt, "sess-night");
       sessions.set("sess-night", session({ id: "sess-night", cost: 13.22 }));
       child("kid-b", "sess-night", ranAt + 2_000, {
@@ -299,7 +302,7 @@ describe("schedule calendar", () => {
     });
 
     it("leaves out a descendant that is another run's session, with everything under it", async () => {
-      const nightly = cron("30 3 * * *", "UTC", 0, "Night shift");
+      const nightly = cron("30 3 * * *", "UTC", 0, "Night watch");
       await completeRun(nightly.id, `cron:${ranAt}`, ranAt, "sess-night");
       sessions.set("sess-night", session({ id: "sess-night", cost: 5 }));
       child("kid", "sess-night", ranAt + 1_000);
@@ -320,7 +323,7 @@ describe("schedule calendar", () => {
     });
 
     it("lists each descendant once through a parent cycle, and none for a session without children", async () => {
-      const nightly = cron("30 3 * * *", "UTC", 0, "Night shift");
+      const nightly = cron("30 3 * * *", "UTC", 0, "Night watch");
       await completeRun(nightly.id, `cron:${ranAt}`, ranAt, "sess-night");
       sessions.set("sess-night", session({ id: "sess-night" }));
       child("loop-a", "sess-night", ranAt + 1_000);
@@ -335,12 +338,15 @@ describe("schedule calendar", () => {
       await completeRun(digest.id, `cron:${digestAt}`, digestAt, "sess-digest");
       sessions.set("sess-digest", session({ id: "sess-digest" }));
 
-      const calendar = buildScheduleCalendar(sources, { from, to: from + DAY, now: from + 8 * HOUR });
+      const calendar = buildScheduleCalendar(sources, {
+        from,
+        to: from + DAY,
+        now: from + 8 * HOUR,
+      });
 
-      expect(runSession(calendar, "sess-night")?.descendants?.map((summary) => summary.id)).toEqual([
-        "loop-a",
-        "loop-b",
-      ]);
+      expect(runSession(calendar, "sess-night")?.descendants?.map((summary) => summary.id)).toEqual(
+        ["loop-a", "loop-b"],
+      );
       expect(runSession(calendar, "sess-digest")).not.toHaveProperty("descendants");
     });
 
@@ -402,14 +408,12 @@ describe("schedule calendar", () => {
     const calendar = buildScheduleCalendar(sources, { from, to: now + 2 * 60_000, now });
 
     expect(calendar.entries.map((entry) => entry.at - from - 7 * HOUR)).toEqual([
-      0,
-      60_000,
-      120_000,
+      0, 60_000, 120_000,
     ]);
   });
 
   it("keeps a paused schedule's runs and lists no upcoming ones for it", async () => {
-    const nightly = cron("30 3 * * *", "UTC", 0, "Night shift");
+    const nightly = cron("30 3 * * *", "UTC", 0, "Night watch");
     const ranAt = Date.parse("2026-11-11T03:30:00Z");
     await completeRun(nightly.id, `cron:${ranAt}`, ranAt, "sess-night");
     store.pauseSchedule(nightly.id);

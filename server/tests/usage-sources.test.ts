@@ -98,7 +98,7 @@ async function table(path: string): Promise<string[][]> {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-  store.workspaces = [workspace("w1", "oppi"), workspace("w2", "kypu")];
+  store.workspaces = [workspace("w1", "oppi"), workspace("w2", "kiwi")];
   store.sessions = [
     // Opus, from two providers, one with a date stamp: one model.
     session("a1111111aaaa", {
@@ -126,7 +126,7 @@ beforeEach(() => {
       createdAt: NOW - 3 * DAY,
       tokens: { input: 300, output: 200, cacheRead: 0, cacheWrite: 0 },
       workspaceId: "w2",
-      workspaceName: "kypu",
+      workspaceName: "kiwi",
     }),
     // A local model: tokens, no cost.
     session("d4444444dddd", {
@@ -136,7 +136,7 @@ beforeEach(() => {
       createdAt: NOW - 2 * HOUR,
       tokens: { input: 150, output: 50, cacheRead: 0, cacheWrite: 0 },
       workspaceId: "w2",
-      workspaceName: "kypu",
+      workspaceName: "kiwi",
     }),
     // Before every range but all.
     session("e5555555eeee", {
@@ -204,7 +204,7 @@ describe("usage sources", () => {
     ]);
     expect(await table("/data-sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
       ["workspace", "sessions", "cost", "cost_share"],
-      ["kypu", "1", "2", "100"],
+      ["kiwi", "1", "2", "100"],
     ]);
   });
 
@@ -212,11 +212,11 @@ describe("usage sources", () => {
     expect(await table("/data-sources/usage/workspaces.csv?range=all")).toEqual([
       ["workspace", "sessions", "cost", "cost_share"],
       ["oppi", "3", "14", "87.5"],
-      ["kypu", "2", "2", "12.5"],
+      ["kiwi", "2", "2", "12.5"],
     ]);
     expect(await table("/data-sources/usage/workspaces.csv?model=qwen-3")).toEqual([
       ["workspace", "sessions", "cost", "cost_share"],
-      ["kypu", "1", "0", "0"],
+      ["kiwi", "1", "0", "0"],
     ]);
   });
 
@@ -231,17 +231,17 @@ describe("usage sources", () => {
           createdAt: Date.UTC(2026, 10, 27, 20 - index),
           tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
           workspaceId: "w2",
-          workspaceName: "kypu",
+          workspaceName: "kiwi",
         }),
       );
     const costliest = await table("/data-sources/usage/costliest.csv?tz=America/Los_Angeles");
     expect(costliest.slice(0, 5)).toEqual([
       ["name", "cost", "model", "workspace", "tokens", "day"],
       ["Fix the chart", "3", "opus-4-6", "oppi", "10K", "2026-11-29"],
-      ["Sync runs", "2", "gpt-5.5", "kypu", "500", "2026-11-26"],
+      ["Sync runs", "2", "gpt-5.5", "kiwi", "500", "2026-11-26"],
       // 06:00 UTC on the 29th, the 28th in Los Angeles.
       ["Session b2222222", "1", "opus-4-6", "oppi", "1K", "2026-11-28"],
-      ["Half 9", "0.5", "gpt-5.5", "kypu", "2", "2026-11-27"],
+      ["Half 9", "0.5", "gpt-5.5", "kiwi", "2", "2026-11-27"],
     ]);
     // Ten unless asked: the three latest halves and the free session are left out.
     expect(costliest.slice(1).map((row) => row[0])).toEqual([
@@ -257,8 +257,8 @@ describe("usage sources", () => {
       ["Fix the chart", "3", "opus-4-6", "oppi", "10K", "2026-11-29"],
     ]);
     expect(
-      (await table("/data-sources/usage/costliest.csv?model=qwen-3&workspace=kypu")).slice(1),
-    ).toEqual([["Local draft", "0", "qwen-3", "kypu", "200", "2026-11-29"]]);
+      (await table("/data-sources/usage/costliest.csv?model=qwen-3&workspace=kiwi")).slice(1),
+    ).toEqual([["Local draft", "0", "qwen-3", "kiwi", "200", "2026-11-29"]]);
     expect(await table("/data-sources/usage/costliest.csv?workspace=none")).toEqual([
       ["name", "cost", "model", "workspace", "tokens", "day"],
     ]);
@@ -323,7 +323,7 @@ describe("usage sources", () => {
     ]);
     expect(await table("/data-sources/usage/sessions.csv?day=2026-11-26&tz=UTC")).toEqual([
       ["time", "name", "model", "cost", "tokens", "workspace"],
-      ["8:00 PM", "Sync runs", "gpt-5.5", "2", "500", "kypu"],
+      ["8:00 PM", "Sync runs", "gpt-5.5", "2", "500", "kiwi"],
     ]);
   });
 

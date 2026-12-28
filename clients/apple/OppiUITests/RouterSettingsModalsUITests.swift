@@ -433,7 +433,7 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
 
     func testAgentCapabilitiesEditor() {
         launch(page: "agents")
-        let row = app.buttons["agents.row.agent-nanny"]
+        let row = app.buttons["agents.row.agent-nashi"]
         XCTAssertTrue(row.waitUntilExists(timeout: 10), "Agents list did not load")
         row.tap()
         let edit = app.buttons["agents.detail.edit"]
@@ -532,9 +532,9 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         attachScreenshot("agent-editor-mcp-tools")
         app.buttons.matching(identifier: "BackButton").firstMatch.tap()
         XCTAssertTrue(gmail.waitUntilExists(timeout: 10))
-        let strava = app.buttons["agent.nativeEdit.mcp.strava"]
-        scrollIntoView(strava)
-        XCTAssertFalse(isSelected(strava), "a server the Agent does not name is off")
+        let stall = app.buttons["agent.nativeEdit.mcp.stall"]
+        scrollIntoView(stall)
+        XCTAssertFalse(isSelected(stall), "a server the Agent does not name is off")
         app.buttons.matching(identifier: "BackButton").firstMatch.tap()
 
         // Skills: by name.
@@ -548,7 +548,7 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         tapBarButton(save)
         XCTAssertTrue(app.navigationBars["Edit Agent"].waitUntilGone(timeout: 10), "Save closes the editor")
         XCTAssertTrue(
-            waitFor(lastWrite.contains("PATCH /agents/agent-nanny"), timeout: 10),
+            waitFor(lastWrite.contains("PATCH /agents/agent-nashi"), timeout: 10),
             "Save must reach the server: \(lastWrite)"
         )
         XCTAssertTrue(

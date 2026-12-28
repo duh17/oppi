@@ -39,7 +39,7 @@ final class PinnedSessionsE2ETests: E2ETestCase {
     override func seedE2EFixtures() throws {
         let oppi = try createLabWorkspace(named: "oppi")
         let notebook = try createLabWorkspace(named: "notebook")
-        let kypu = try createLabWorkspace(named: "kypu")
+        let kiwi = try createLabWorkspace(named: "kiwi")
         let minute = 60_000.0
         let sessions: [[String: Any]] = [
             Self.session("lead", "Build 60: App Store release lead", "busy", oppi, agent: "🧭",
@@ -58,15 +58,15 @@ final class PinnedSessionsE2ETests: E2ETestCase {
                          created: -120 * minute, activity: -25 * minute, cost: 3.1, messages: 58),
             Self.session("retro", "Build 59 retrospective notes", "stopped", oppi,
                          created: -360 * minute, activity: -240 * minute, cost: 2.2, messages: 47),
-            Self.session("nanny", "Nanny", "ready", notebook, agent: "🩺",
+            Self.session("nashi", "Nashi", "ready", notebook, agent: "🌿",
                          created: -20 * 1_440 * minute, activity: -180 * minute, cost: 18.2, messages: 640),
             Self.session("week", "Plan the week", "stopped", notebook,
                          created: -420 * minute, activity: -300 * minute, cost: 0.6, messages: 12),
-            Self.session("coach", "Coach: recovery week check-in", "busy", kypu, agent: "🏃",
+            Self.session("cider", "Cider: market week check-in", "busy", kiwi, agent: "🧺",
                          created: -15 * minute, activity: -1 * minute, cost: 0.9, messages: 18),
-            Self.session("tenK", "Plan the 10K build", "ready", kypu,
+            Self.session("press", "Plan the cider run", "ready", kiwi,
                          created: -90 * minute, activity: -45 * minute, cost: 1.4, messages: 26),
-            Self.session("coros", "Import COROS runs", "stopped", kypu,
+            Self.session("tally", "Import crate tallies", "stopped", kiwi,
                          created: -500 * minute, activity: -420 * minute, cost: 0.3, messages: 9),
         ]
         let response = try e2eLabAPIJSON(
@@ -75,7 +75,7 @@ final class PinnedSessionsE2ETests: E2ETestCase {
             body: ["workspaceId": oppi, "nowMs": Date().timeIntervalSince1970 * 1_000, "sessions": sessions]
         )
         sessionIds = try XCTUnwrap(response["sessionIds"] as? [String: String], "Session fixture ids missing")
-        for key in ["lead", "nanny"] {
+        for key in ["lead", "nashi"] {
             _ = try e2eLabAPIJSON(method: "POST", path: "/pins", body: ["target": ["kind": "session", "id": try id(key)]])
         }
     }
@@ -91,17 +91,17 @@ final class PinnedSessionsE2ETests: E2ETestCase {
 
     func testPinnedSessionsLeadAllSessionsAndTheirWorkspacesList() throws {
         let lead = try id("lead")
-        let nanny = try id("nanny")
+        let nashi = try id("nashi")
         let list = app.collectionViews["workspace.sessionList"]
         XCTAssertTrue(list.buttons["workspace.sessionList.pinned.edit"].waitForExistence(timeout: 20), "Pinned shows, with its Edit")
         let leadRow = list.buttons["session.nav.\(lead)"]
-        let nannyRow = list.buttons["session.nav.\(nanny)"]
+        let nashiRow = list.buttons["session.nav.\(nashi)"]
         let yourTurn = list.staticTexts["Your Turn"]
-        XCTAssertTrue(leadRow.waitForExistence(timeout: 20) && nannyRow.exists && yourTurn.exists, "the pinned rows and Your Turn")
-        XCTAssertLessThan(leadRow.frame.minY, nannyRow.frame.minY, "pin order")
-        XCTAssertLessThan(nannyRow.frame.maxY, yourTurn.frame.minY, "Pinned comes before Your Turn")
+        XCTAssertTrue(leadRow.waitForExistence(timeout: 20) && nashiRow.exists && yourTurn.exists, "the pinned rows and Your Turn")
+        XCTAssertLessThan(leadRow.frame.minY, nashiRow.frame.minY, "pin order")
+        XCTAssertLessThan(nashiRow.frame.maxY, yourTurn.frame.minY, "Pinned comes before Your Turn")
         XCTAssertEqual(list.buttons.matching(identifier: "session.nav.\(lead)").count, 1, "the lead is listed once")
-        XCTAssertEqual(list.buttons.matching(identifier: "session.nav.\(nanny)").count, 1, "the helper is listed once")
+        XCTAssertEqual(list.buttons.matching(identifier: "session.nav.\(nashi)").count, 1, "the helper is listed once")
         // The lead's strip starts closed: its crew is listed nowhere, so Your Turn stays on the first screen.
         let strip = list.buttons["thread.nav.\(lead)"]
         let worker = list.buttons["session.nav.\(try id("worker"))"]
@@ -134,7 +134,7 @@ final class PinnedSessionsE2ETests: E2ETestCase {
         XCTAssertTrue(workspaceList.buttons["workspace.sessionList.pinned.edit"].exists, "its Pinned")
         XCTAssertTrue(workspaceList.buttons["session.nav.\(lead)"].exists, "the lead runs in oppi")
         XCTAssertFalse(workspaceList.buttons["session.nav.\(try id("worker"))"].exists, "its strip starts closed here too")
-        XCTAssertFalse(workspaceList.buttons["session.nav.\(nanny)"].exists, "the helper runs in notebook")
+        XCTAssertFalse(workspaceList.buttons["session.nav.\(nashi)"].exists, "the helper runs in notebook")
         beat(2)
         try saveLabScreenshot(name: "pinned-workspace-oppi")
     }
@@ -170,13 +170,13 @@ final class PinnedSessionsE2ETests: E2ETestCase {
     /// Edit's reorder control moves a pin, to the top too, and Done saves the order on the server.
     func testEditMovesAPinToTheTop() throws {
         let lead = try id("lead")
-        let nanny = try id("nanny")
+        let nashi = try id("nashi")
         let list = app.collectionViews["workspace.sessionList"]
         let edit = list.buttons["workspace.sessionList.pinned.edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 20), "Pinned shows, with its Edit")
         let leadRow = list.buttons["session.nav.\(lead)"]
-        let nannyRow = list.buttons["session.nav.\(nanny)"]
-        XCTAssertTrue(leadRow.waitForExistence(timeout: 20) && nannyRow.exists, "the pinned rows")
+        let nashiRow = list.buttons["session.nav.\(nashi)"]
+        XCTAssertTrue(leadRow.waitForExistence(timeout: 20) && nashiRow.exists, "the pinned rows")
         beat()
 
         tap(edit, named: "Pinned's Edit")
@@ -185,14 +185,14 @@ final class PinnedSessionsE2ETests: E2ETestCase {
         // A row's reorder control sits at its trailing edge: the helper's goes onto the lead's
         // row, near its top. Above the row is Pinned's header, where a drop moves nothing.
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: list.frame.maxX - 24, dy: nannyRow.frame.midY))
+        let start = origin.withOffset(CGVector(dx: list.frame.maxX - 24, dy: nashiRow.frame.midY))
         let end = origin.withOffset(CGVector(dx: list.frame.maxX - 24, dy: leadRow.frame.minY + leadRow.frame.height * 0.2))
         start.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(waitUntil { nannyRow.frame.minY < leadRow.frame.minY }, "the helper moves above the lead")
+        XCTAssertTrue(waitUntil { nashiRow.frame.minY < leadRow.frame.minY }, "the helper moves above the lead")
         beat()
         tap(edit, named: "Pinned's Done")
-        XCTAssertTrue(waitForPins { $0 == [nanny, lead] }, "Done saves the new order")
-        XCTAssertTrue(waitUntil { edit.label == "Edit" && nannyRow.frame.minY < leadRow.frame.minY }, "the order stays")
+        XCTAssertTrue(waitForPins { $0 == [nashi, lead] }, "Done saves the new order")
+        XCTAssertTrue(waitUntil { edit.label == "Edit" && nashiRow.frame.minY < leadRow.frame.minY }, "the order stays")
         beat(2)
     }
 
