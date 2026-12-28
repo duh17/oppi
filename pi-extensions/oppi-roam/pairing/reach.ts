@@ -83,6 +83,7 @@ const troubleOf = ({ code = "", message }: NodeJS.ErrnoException): Reached => {
 /** One plain request: no redirect followed, nothing sent but itself, and little read. */
 const get = (url: URL, pin: string | undefined, over: AbortSignal): Promise<Answer> =>
   new Promise((resolve) => {
+    if (over.aborted) return resolve("slow");
     const options: RequestOptions = { method: "GET", agent: false, timeout: ANSWER_MS, headers: { accept: "application/json" }, ...(pin === undefined ? {} : { rejectUnauthorized: false }) };
     const asked = request(url, options, (answer) => {
       const chunks: Buffer[] = [];
@@ -101,7 +102,6 @@ const get = (url: URL, pin: string | undefined, over: AbortSignal): Promise<Answ
       resolve(value);
     };
     const limit = setTimeout(() => done("slow"), ANSWER_MS);
-    if (over.aborted) return done("slow");
     over.addEventListener("abort", () => done("slow"), { once: true });
     asked.on("socket", (socket) => {
       if (pin === undefined) return;

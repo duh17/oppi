@@ -11,6 +11,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { waitingNow } from "../inbox/requests.ts";
 import { PhoneAddress, PhoneAlerts, PhonePairing } from "../pairing/contract.ts";
+import { PairingCore } from "../pairing/core.ts";
 import { DevicePaired } from "../pairing/paired-request.ts";
 import { PairDevice } from "../phone/pair-request.ts";
 import { watchNotices } from "../pairing/notices.ts";
@@ -95,6 +96,16 @@ describe("a fresh Pi", () => {
     // Not only once the try gives up.
     assert.ok(Date.now() - left < 5_000);
     mute.close();
+  });
+
+  // An error nobody hears fails the test here, and ends Pi Roam there.
+  it("outlives a page that goes before its address is asked, while another page keeps the gate open", async () => {
+    const core = (await its.roam.server.host.registry(PairingCore, context)).value!;
+    const [gone, stays] = [{}, {}];
+    const tries = [core.check(gone, { url: "https://localhost:1" }, context), core.check(stays, { url: "https://localhost:2" }, context)];
+    core.leave(gone);
+    assert.deepEqual((await Promise.all(tries)).map(({ result }) => result), ["slow", "unreachable"]);
+    await until("the gate closed", async () => !(await fetch(`http://127.0.0.1:${gate}/`).then(() => true, () => false)));
   });
 
   it("says in one word what is wrong with an address, and saves none of them", async () => {
