@@ -151,7 +151,7 @@ it("runs a page only while it is open, as its person, live, and ends it with the
   const watch = await open(ann);
   await watch.until(({ title }) => title === "Moon, list");
   const [run] = runs;
-  assert.deepEqual([run!.at, (run!.ctx.principal as { person?: string }).person], [{ session: chat, page: "list", draws: ["cards"] }, ann.person]);
+  assert.deepEqual([run!.at, (run!.ctx.principal as { person?: string }).person], [{ session: chat, page: "list", draws: ["cards"], anyFile: true }, ann.person]);
   const name = await run!.ctx.get(Workspace, { workspace: chat as never });
   assert.equal(name.info.value.name, "Moon garden");
   run!.tell(page("Waxing"));
@@ -435,7 +435,7 @@ it("has a row in the sidebar, with a number asked for only while one shows", asy
   await until("the end", () => lives[0]!.ctx.abortSignal?.aborted);
   const page = phone.watch(ID, "list", ["cards"]);
   await page.until(({ title }) => title === "Moon, list");
-  assert.deepEqual(runs.at(-1)!.at, { page: "list", draws: ["cards"] });
+  assert.deepEqual(runs.at(-1)!.at, { page: "list", draws: ["cards"], anyFile: true });
   // Not where it doesn't stand.
   await phone.watch(ID, "list", [], `session:${chat}`).until((_value, { type, reason }) => type === "ended" && reason === "unsupported");
   page.end();
@@ -543,7 +543,7 @@ it("puts one view in all five places, each asked with what it is about", async (
   for (const [scope, about] of [["server", {}], [`session:${chat}`, { session: chat }], [`workspace:${shop}`, { project: shop }]] as const) {
     const page = phone.watch(ID, "list", [], scope);
     await page.until(({ title }) => title === "Moon, list");
-    assert.deepEqual(runs.at(-1)!.at, { ...about, page: "list", draws: [] });
+    assert.deepEqual(runs.at(-1)!.at, { ...about, page: "list", draws: [], anyFile: true });
     page.end();
   }
 });

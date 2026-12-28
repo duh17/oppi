@@ -377,9 +377,9 @@ describe("a page's secrets", () => {
     assert.equal(answers[0], "Be brief.");
     assert.match(answers[2]!, new RegExp(`"id":"${rules}".*"status":"ok","rev":"`));
     assert.deepEqual(JSON.parse(answers[4]!), { matches: [{ origin: "session", path: "beds.md", kind: "file" }] });
-    // A file outside the folders, by its full path: no message names this one, which only the phone's own access is told.
+    // A file outside the folders, by its full path: for the phone's own access, whose person has Use on the computer.
     const outside = `/files/current?origin=session&sessionId=${talk}&path=${encodeURIComponent("/etc/hosts")}`;
-    for (const method of ["GET", "HEAD"]) assert.deepEqual(await Promise.all([{ token: page.token }, page, { token: first.token }].map(async (with_) => (await ask(method, outside, headersOf(with_))).status)), [401, 401, 403], method);
+    for (const method of ["GET", "HEAD"]) assert.deepEqual(await Promise.all([{ token: page.token }, page, { token: first.token }].map(async (with_) => (await ask(method, outside, headersOf(with_))).status)), [401, 401, 200], method);
     // The pages of settings, of access and of "Write for the phone" come by one socket, and a chat by its own.
     for (const path of ["/screens/stream", `/workspaces/${orchard}/sessions/${talk}/stream`]) {
       const opened = await Promise.all([{ token: page.token }, page].map((with_) => live(with_, gate, path)));

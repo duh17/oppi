@@ -103,6 +103,12 @@ export type ViewAt = ViewScope & {
   readonly page: string;
   /** What the app says it draws besides what every app does, such as `cards`. */
   readonly draws: readonly string[];
+  /**
+   * A link to a file of a chat may name a file anywhere on the computer by its full path, for a person who has Use there;
+   * where macOS guards a folder, a message of the chat still has to name it. Left out by an oppi-roam from before that:
+   * there a message has to name each.
+   */
+  readonly anyFile?: true;
 };
 /** What a pill or a row in the sidebar says beside its title: a number, a few words, or both. */
 export type ViewLive = {

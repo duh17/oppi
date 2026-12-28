@@ -616,7 +616,9 @@ describe("Pi Roam files browsing", () => {
       const wsRes = await phoneFetch(`/files/current?origin=workspace&workspaceId=${projectId}&path=${encodeURIComponent(attack)}`);
       assert.equal(wsRes.status, 403, `use workspace escape ${JSON.stringify(attack)} -> ${wsRes.status}`);
       const sessRes = await phoneFetch(`/files/current?origin=session&sessionId=${sessionId}&path=${encodeURIComponent(attack)}`);
-      assert.equal(sessRes.status, 403, `use session escape ${JSON.stringify(attack)} -> ${sessRes.status}`);
+      // A whole path is no escape for who has Use on the computer: it opens in a chat, where there is such a file.
+      const wanted = { "/etc/passwd": 200, "C:\\Windows\\win.ini": 404 }[attack] ?? 403;
+      assert.equal(sessRes.status, wanted, `use session escape ${JSON.stringify(attack)} -> ${sessRes.status}`);
     }
     for (const rawAttack of rawEncodedEscapes) {
       const wsRes = await phoneFetch(`/files/current?origin=workspace&workspaceId=${projectId}&path=${rawAttack}`);

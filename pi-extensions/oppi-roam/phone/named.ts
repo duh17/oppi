@@ -4,16 +4,19 @@
 // that computer's home, then in the folders its answer names near it, then what ends in it below the chat's folder; a full
 // path is never searched.
 //
-// Inside the chat's folder or its project's, the app opens what it names as any file there. One file outside both is read
-// only where a message of the chat names it (`readNamed`), which this plugin looks up itself before it asks the computer:
-// never a folder there, a list or a search, and one answer for all that no message names, whether it is there or not.
+// Inside the chat's folder or its project's, the app opens what it names as any file there. A file outside both is one
+// file to read (`readNamed`), never a folder there, a list or a search. Whoever has Use on the computer opens any by its
+// full path, as on Pi Roam's page; Pi Roam is asked for that each time (`hasUse`). Where macOS might ask, only once they
+// tapped its path in the chat: the app also reads by itself, such as a picture for its tile. Anybody else, and they without
+// that tap, only one that a message of the chat names, which this plugin looks up itself before it asks the computer: all
+// that no message names gets one answer, whether it is there or not.
 
 import { setImmediate } from "node:timers/promises";
 import { awaitWithContext, type Ctx, fileUrlPath, isFullPath, lastName, parentPath, pathBelow, pathParts, resolvedPath, until, withAbortSignal, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import type { FileEntry } from "@earendil-works/pi-roam/v1/files";
 import { type HttpRequest, type HttpResponse, Marked } from "@earendil-works/pi-roam/v1/server";
 import type { Entry, JsonRecord } from "../core/oppi.js";
-import { BrowseFailure, CREDENTIAL_REFUSED, currentFile, failureResponse, type FileReadLimiter, type LocalMachine, messageKeyOf, type OpenedRoot, openRoot, resolveProjectRoot, resolveSessionRoot, resolveTarget } from "./browse.ts";
+import { BrowseFailure, CREDENTIAL_REFUSED, currentFile, failureResponse, type FileReadLimiter, type LocalMachine, messageKeyOf, NO_FOLDER_CODE, type OpenedFiles, openFiles, type OpenedRoot, openRoot, phoneKeyOf, placeRoot, resolveProjectRoot, resolveSessionRoot, resolveTarget } from "./browse.ts";
 import { hasHomeCredentialName } from "./credentials.ts";
 import { saidFrom } from "./entries.ts";
 import { refused } from "./follow.ts";
@@ -200,6 +203,13 @@ function saidOf(chat: string): Said {
 /** What was found named, by chat and path: it stays so, and the app reads a clip piece by piece. Never who may read the chat. */
 const known = new Set<string>();
 const KNOWN_MAX = 200;
+function remember(paths: Set<string>, key: string): void {
+  for (const oldest of paths) if (paths.size >= KNOWN_MAX) paths.delete(oldest);
+  paths.add(key);
+}
+/** What a person with Use tapped outside the folders, by phone, chat and path: nothing in the read that follows says so. */
+const tapped = new Set<string>();
+const tapOf = (ctx: Ctx, chat: string, path: string) => `${phoneKeyOf(ctx)}\n${chat}\n${path}`;
 
 /**
  * Whether a message of chat `chat`, which this person must be allowed to read, names `path`. `isQuick`: for what nobody
@@ -210,35 +220,47 @@ async function chatNames(ctx: Ctx, chat: string, path: string, place: (written: 
   const key = `${chat}\n${isQuick}\n${path}`;
   if (known.has(key)) return true;
   if (!(await saidOf(chat).names((bounds) => read.entries(bounds, ctx), path, place, ANSWER_MS, isQuick ? quickSpans : codeSpans))) return false;
-  for (const oldest of known) if (known.size >= KNOWN_MAX) known.delete(oldest);
-  known.add(key);
+  remember(known, key);
   return true;
 }
 
-const homeOf = async ({ files }: OpenedRoot, ctx: Ctx): Promise<string> => {
+const homeOf = async ({ files }: OpenedFiles, ctx: Ctx): Promise<string> => {
   const read = await until(files.home, () => true, ctx);
   if (read.kind === "found") return read.home;
   throw new BrowseFailure(503, "This computer isn't reachable right now.");
 };
 
+/** Whether the person has Use on the computer now, where the chat is: then Pi Roam opens every file there for them. */
+const hasUse = async ({ files }: OpenedFiles, ctx: Ctx): Promise<boolean> => (await until(files.access, () => true, ctx)).kind === "use";
+
+/** Where the folder of `opened` really is, or the refusal when it is gone, as a removed worktree: files outside it still open. */
+const placedOrGone = (opened: OpenedFiles, ctx: Ctx): Promise<string | BrowseFailure> =>
+  placeRoot(opened, ctx).catch((error: unknown) => {
+    if (error instanceof BrowseFailure && error.code === NO_FOLDER_CODE) return error;
+    throw error;
+  });
+
 /** Whether a file outside the folders has a name that is only ordinary in a project (`tokens.json`), as written or where it leads. */
 const secretOutside = (path: string, { path: real }: FileEntry) => hasHomeCredentialName(path) || hasHomeCredentialName(real);
 
-/** Opens file `path`, full, outside chat `chat`'s folders, to read: only where a message of the chat names it. */
+/** Opens file `path`, full, outside chat `chat`'s folders, to read: for a person without Use only where a message of the chat names it. */
 async function openNamed(ctx: Ctx, chat: string, path: string, local: LocalMachine) {
   const refuse = () => new BrowseFailure(403, NOT_NAMED);
   if (path.length > PATH_MAX || resolvedPath(path, "") !== path) throw refuse();
   const root = await resolveSessionRoot(ctx, chat);
-  const work = await openRoot(ctx, root, local);
+  const work = await openFiles(ctx, root, local);
   let folder: string;
   let name: string;
   try {
-    const home = await homeOf(work, ctx);
+    const [home, placedRoot] = await Promise.all([homeOf(work, ctx), placedOrGone(work, ctx)]);
+    const own = [root.folder, placedRoot].filter((each) => typeof each === "string");
+    const isOpen = (await hasUse(work, ctx)) ? (at: string) => tapped.has(tapOf(ctx, chat, path)) || !isGuarded(home, own, at) : () => false;
+    const isNamed = () => chatNames(ctx, chat, path, (written) => placedPath(home, root.folder, written));
     // Before the computer is asked: a refusal must not tell whether there is such a file.
-    if (!(await chatNames(ctx, chat, path, (written) => placedPath(home, root.folder, written)))) throw refuse();
+    if (!isOpen(path) && !(await isNamed())) throw refuse();
     if (work.isRefused(path)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
     const info = await work.files.info({ path }, ctx);
-    if (info.kind !== "file") throw refuse();
+    if (info.kind !== "file" || (!isOpen(info.path) && !(await isNamed()))) throw refuse();
     if (secretOutside(path, info)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
     if (info.size > NAMED_MAX) throw new BrowseFailure(413, TOO_BIG);
     // Where it really is: from here on the rules for a file in a folder hold, credentials and links that move included.
@@ -265,7 +287,7 @@ const OUTSIDE: Answer = { matches: [], outside: true };
 const UNSEEN: Answer = { matches: [], unseen: true };
 
 /** What macOS asks about before Pi may read it, in the home folder. */
-const GUARDED = ["Documents", "Desktop", "Downloads", "Pictures", "Library/Mobile Documents", "Library/CloudStorage"];
+const GUARDED = ["Documents", "Desktop", "Downloads", "Pictures", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers", "Library/Group Containers"];
 /** Other disks, and macOS's other names for every place. */
 const ELSEWHERE = /^\/(?:volumes|system\/volumes|\.nofollow|\.resolve|\.vol)(?:\/|$)/;
 /**
@@ -317,9 +339,10 @@ export const NEAR_MAX = 3;
  */
 async function naming<T>(ctx: Ctx, place: WorkspaceId | undefined, chat: string | undefined, local: LocalMachine, isTapped: boolean, work: (names: (asked: Asked) => Promise<Answer>) => Promise<T>): Promise<T> {
   const root = chat ? await resolveSessionRoot(ctx, chat) : await resolveProjectRoot(ctx, place as WorkspaceId);
-  const opened = await openRoot(ctx, root, local);
+  const opened = await openFiles(ctx, root, local);
   try {
-    const home = await homeOf(opened, ctx);
+    const [home, placedRoot] = await Promise.all([homeOf(opened, ctx), placedOrGone(opened, ctx)]);
+    const own = [root.folder, placedRoot].filter((each) => typeof each === "string");
     const placed = (written: string) => placedPath(home, root.folder, written);
     let project: ReturnType<typeof projectFolder> | undefined;
     const projectNow = async () => (chat ? await (project ??= projectFolder(ctx, chat, root.machine, local)) : undefined);
@@ -327,55 +350,62 @@ async function naming<T>(ctx: Ctx, place: WorkspaceId | undefined, chat: string 
       const folder = await projectNow();
       return folder ? pathBelow(folder, path) : undefined;
     };
+    let use: Promise<boolean> | undefined;
     /** What is at `full`; undefined where nothing is, as far as this person may know. `how`: put together from a folder named near it, or named by the message itself. */
     const at = async (full: string, how?: "near" | "named"): Promise<Answer | undefined> => {
       if (opened.isRefused(full)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-      const isNamed = async () => chat !== undefined && (how === "named" || (await chatNames(ctx, chat, full, placed, !isTapped)));
-      const isInChat = [root.folder, opened.placedRoot].some((folder) => pathBelow(folder, full) !== undefined);
-      // Before the computer is asked: no answer may tell whether there is something nobody named.
+      const mayOpen = async () => chat !== undefined && (how === "named" || (await (use ??= hasUse(opened, ctx))) || (await chatNames(ctx, chat, full, placed, !isTapped)));
+      const isInChat = own.some((folder) => pathBelow(folder, full) !== undefined);
+      // Before the computer is asked: no answer may tell who has no Use whether there is something nobody named.
       const isOutside = !isInChat && !(await inProject(full));
       if (!isTapped) {
         if (isOutside && how === "near") return OUTSIDE;
-        const folders = [root.folder, opened.placedRoot, isInChat ? undefined : await projectNow()].filter((folder) => folder !== undefined);
+        const folders = [...own, isInChat ? undefined : await projectNow()].filter((folder) => folder !== undefined);
         if (isGuarded(home, folders, full)) return how === "near" ? OUTSIDE : UNSEEN;
       }
-      if (isOutside && !(await isNamed())) return OUTSIDE;
+      if (isOutside && !(await mayOpen())) return OUTSIDE;
       let info: FileEntry;
       try {
         info = await opened.files.info({ path: full }, ctx);
       } catch (error) {
         const key = messageKeyOf(error);
         if (key === "unreachable") throw error;
-        if (key === "notFound" || key === "notFolder" || !(await isNamed())) return undefined;
+        if (key === "notFound" || key === "notFolder" || !(await mayOpen())) return undefined;
         if (key === "outsideFolders") return OUTSIDE;
         throw error;
       }
       const kind = kindOf(info);
-      const within = pathBelow(opened.placedRoot, info.path);
+      const within = typeof placedRoot === "string" ? pathBelow(placedRoot, info.path) : undefined;
       const ofProject = within ? undefined : await inProject(info.path);
-      // A link in the folders that leads out of them: that something is there says only what a message names.
-      if (!within && !ofProject && !(await isNamed())) return undefined;
+      // A link in the folders that leads out of them: that something is there is said only to who may open it.
+      if (!within && !ofProject && !(await mayOpen())) return undefined;
       if (opened.isRefused(info.path)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
       if (within) return { matches: [{ origin: root.kind, path: within.join("/"), kind }] };
       if (ofProject) return { matches: [{ origin: "workspace", path: ofProject.join("/"), kind }] };
       if (kind !== "file") return OUTSIDE;
       if (secretOutside(full, info)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+      if (isTapped && chat !== undefined && (await use)) remember(tapped, tapOf(ctx, chat, full));
       return { matches: [{ origin: "session", path: full, kind }] };
     };
     const searches = new Map<string, Promise<Answer>>();
     return await work(async ({ path: written, folders, isNamed }) => {
       const full = placed(written);
       if (full === undefined) return NOTHING;
+      const isFull = isFullPath(written) || FROM_HOME.test(written);
+      if (typeof placedRoot !== "string" && (!isFull || pathBelow(root.folder, full))) {
+        if (isTapped) throw placedRoot;
+        return NOTHING;
+      }
       const there = await at(full, isNamed && "named");
       if (there?.matches.length) return there;
-      if (isFullPath(written) || FROM_HOME.test(written)) return there ?? NOTHING;
+      if (isFull || typeof placedRoot !== "string") return there ?? NOTHING;
       const bases = folders.slice(0, NEAR_MAX).map(placed);
       const near = await Promise.all(
         [...new Set(bases.map((base) => base && placedPath(home, base, written)))].map((each) => (each === undefined || each === full ? undefined : at(each, "near").catch(notRefused))),
       );
       const found = near.find((answer) => answer?.matches.length) ?? there;
       if (found) return found;
-      const search = searches.get(written) ?? endingIn(opened, root.kind, written, home, ctx);
+      const search = searches.get(written) ?? endingIn({ ...opened, placedRoot }, root.kind, written, home, ctx);
       searches.set(written, search);
       return search;
     });

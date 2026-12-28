@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT as context, type Ctx, until as untilValue, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { Files } from "@earendil-works/pi-roam/v1/files";
@@ -60,7 +60,7 @@ it("finds in a message the paths the app makes links of", async () => {
 
 it("knows where looking may bring up macOS's question, or wake another disk", () => {
   const guarded = (path: string, ...folders: string[]) => isGuarded("/Users/ann", folders, path);
-  for (const path of ["/Users/ann/Documents/a.md", "/users/ANN/documents/a.md", "/Users/ann/Desktop", "/Users/ann/Downloads/x/y.pdf", "/Users/ann/Pictures/a.png", "/Users/ann/Library/Mobile Documents/com~apple~CloudDocs/a.md", "/Users/ann/Library/CloudStorage/Dropbox/a.md", "/Volumes/Backup/a.md", "/System/Volumes/Data/Users/ann/Documents/a.md", "/.nofollow/Users/ann/a.md"])
+  for (const path of ["/Users/ann/Documents/a.md", "/users/ANN/documents/a.md", "/Users/ann/Desktop", "/Users/ann/Downloads/x/y.pdf", "/Users/ann/Pictures/a.png", "/Users/ann/Library/Mobile Documents/com~apple~CloudDocs/a.md", "/Users/ann/Library/CloudStorage/Dropbox/a.md", "/Users/ann/Library/Containers/com.apple.Notes/a.md", "/Users/ann/Library/Group Containers/group.notes/a.md", "/Volumes/Backup/a.md", "/System/Volumes/Data/Users/ann/Documents/a.md", "/.nofollow/Users/ann/a.md"])
     assert.ok(guarded(path, "/Users/ann/work") && guarded(path, "/Users/ann"), path);
   for (const path of ["/Users/ann/notes/a.md", "/etc/hosts", "/tmp/a.png", "/Users/ann/Documents2/a.md", "/Users/ann/work/Documents/a.md", "/Users/ann/Library/Logs/a.log"]) assert.ok(!guarded(path, "/Users/ann/work"), path);
   // A project that lies there itself, and what is beside it.
@@ -151,6 +151,8 @@ describe("a path tapped on the phone", () => {
   let ann: PagePerson;
   let bob: PagePerson;
   let mallory: PagePerson;
+  /** Has Use on the computer, as Ann has, until it is taken away. */
+  let dana: PagePerson;
   let dir: string;
   let projectId: string;
   let chat: string;
@@ -193,10 +195,11 @@ describe("a path tapped on the phone", () => {
       ...who,
       signIn: await pi.as(ann, async (ctx) => (await (await ctx.get(SignIns, {})).issue({ person: who.person, name: who.name, provider: "oppi.mobile", subject, label: subject, kind: "device" }, ctx)).signIn),
     }) as PagePerson;
-  /** A chat in the project whose agent answers `answer`. */
-  const chatWith = async (answer: string, words = "Which files?") => {
+  /** A chat in the project whose agent answers `answer`, asked with `ask`'s words. */
+  const chatWith = async (answer: string, ask = async (_chat: string) => "Which files?") => {
     const provider = await testModelProvider(pi.server, { workspace: global as never, by: ann as never, script: [answer], name: `Faux ${(models += 1)}` }, context);
     const { workspace } = await pi.at(ann, projectId, (held, ctx) => held.makeWorkspace({ kind: SessionWorkspace.name, name: "Files", input: { model: { provider, model: "faux-1", thinking: "off" } } }, ctx));
+    const words = await ask(workspace);
     await pi.as(ann, async (ctx) => void (await withTicks((await openSession(ctx as Ctx, workspace)).feed, "send")?.submit({ parts: [words], whenBusy: "followUp", requestId: `${workspace}1` as never }, ctx)));
     for (const end = Date.now() + 20_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
       const entries = await pi.as(ann, async (ctx) => (await withTicks((await openSession(ctx as Ctx, workspace)).feed, "read")!.entries({ order: "descending", limit: 20 }, ctx)).items);
@@ -205,6 +208,17 @@ describe("a path tapped on the phone", () => {
     }
     return workspace;
   };
+  /** A file `name` in the folder for what is sent to `sessionId`: outside the chat's folder, and all who may see the chat reach it. */
+  const upload = (sessionId: string, name: string) =>
+    pi.as(ann, async (ctx) => {
+      const root = await resolveSessionRoot(ctx as Ctx, sessionId);
+      const { path } = await (await ctx.get(Files, { workspace: root.workspace, machine: root.machine })).attach({ name }, ctx);
+      writeFileSync(path, name);
+      return path;
+    });
+
+  /** `path`, which has a blank in it, as a message names it. */
+  const quoted = (path: string) => `\`${pathToFileURL(path).href}\``;
 
   before(async () => {
     pi = await roam(TEST_MODEL_PROVIDER);
@@ -242,6 +256,7 @@ describe("a path tapped on the phone", () => {
     moved = await chatWith("`plan.md`");
     bob = await signedIn(await person(pi.server, { name: "Bob", in: [chat as never], role: "viewer" }, context), "bob-phone");
     mallory = await signedIn(await person(pi.server, { name: "Mallory", in: [], role: "viewer" }, context), "mallory-phone");
+    dana = await signedIn(await person(pi.server, { name: "Dana", in: [projectId as never], role: "editor" }, context), "dana-phone");
   });
   after(async () => {
     await pi.close();
@@ -266,8 +281,7 @@ describe("a path tapped on the phone", () => {
     assert.deepEqual(await tap("nothing.md"), { matches: [] });
     // Never offered: it leads out of the folder. And a full path has one place, as one from home.
     assert.deepEqual(await tap("leads-out.md"), { matches: [] });
-    assert.deepEqual(await tap("/install.md"), OUTSIDE);
-    assert.deepEqual(await tap("~/install.md"), OUTSIDE);
+    for (const path of ["/install.md", "~/install.md"]) assert.deepEqual([await tap(path), await tap(path, chat, bob)], [{ matches: [] }, OUTSIDE]);
     assert.deepEqual(await tap(join(realpathSync(dir), "project/install.md")), { matches: [] });
   });
 
@@ -298,16 +312,18 @@ describe("a path tapped on the phone", () => {
     assert.deepEqual(await tap("a.md", chat, ann, ["none/", "plan.md/", "deep/", "docs/"]).then(({ matches }) => (matches as JsonRecord[]).length), 2);
     assert.deepEqual(await tap("../ui/form.ts", chat, ann, ["web/ui/"]), file("web/ui/form.ts"));
     assert.deepEqual(await tap("plan.md", chat, ann, ["docs/"]), file("plan.md"));
-    // One outside is still opened only where a message names it by its place, and a secret is never offered.
-    assert.deepEqual(await tap("quiet.md", chat, ann, [join(dir, "outside/")]), { matches: [] });
+    // One outside too for who has Use there, once they tap it. A secret is never offered.
+    assert.deepEqual(await tap("quiet.md", chat, ann, [join(dir, "outside/")]), file(join(dir, "outside/quiet.md")));
+    assert.deepEqual(await tap("quiet.md", chat, bob, [join(dir, "outside/")]), { matches: [] });
+    assert.deepEqual(await marked([{ path: "quiet.md", near: [join(dir, "outside/")] }]), ["none"]);
     assert.deepEqual(await tap("tokens.json", chat, ann, ["../outside/"]), file("tokens.json"));
     assert.deepEqual(await marked([{ path: "id_rsa", near: ["~/.ssh/"] }, { path: "hosts.yml", near: ["~/.config/gh/"] }]), ["none", "none"]);
   });
 
   it("marks of many paths those a tap opens, and says of all others one thing", async () => {
     const plan = join(dir, "outside/plan.md");
-    const paths = ["plan.md", "docs/", "install.md", "a.md", "ui/", plan, "JSON.stringify", "/server/info", "gone.ts", ".env", "docs/leads-out.md", join(dir, "outside/quiet.md"), join(dir, "outside/folder/"), join(dir, "outside/no-such-file.md"), join(dir, "outside/.env")];
-    const kinds = ["file", "directory", "file", "file", "directory", "file", ...Array(9).fill("none")];
+    const paths = ["plan.md", "docs/", "install.md", "a.md", "ui/", plan, "docs/leads-out.md", join(dir, "outside/quiet.md"), "JSON.stringify", "/server/info", "gone.ts", ".env", join(dir, "outside/folder/"), join(dir, "outside/no-such-file.md"), join(dir, "outside/.env")];
+    const kinds = ["file", "directory", "file", "file", "directory", "file", "file", "file", ...Array(7).fill("none")];
     assert.deepEqual(await marked(paths), kinds);
     for (const [index, path] of paths.entries()) assert.equal(((await tap(path)).matches as JsonRecord[] | undefined)?.length ?? 0, kinds[index] === "none" ? 0 : path === "a.md" ? 2 : 1, path);
     // As the person: a viewer has no file outside, somebody else not even an answer.
@@ -328,6 +344,16 @@ describe("a path tapped on the phone", () => {
     assert.deepEqual(await marked(["~/Documents/letter.md", "~/Documents/other.md", letter, "/Volumes/none/x.md", "~/from-home.md"], lettered), ["unseen", "unseen", "unseen", "unseen", "file"]);
     assert.deepEqual(await tap("~/Documents/letter.md", lettered), file(letter));
     assert.deepEqual(await tap("~/Documents/other.md", lettered), { matches: [] });
+    // One that no message of the chat names as well.
+    // The app reads by itself too, as for a tile: that isn't a tap, by the file's own place or by a link to it.
+    const link = join(dir, "outside/letter.md");
+    symlinkSync(letter, link);
+    for (const path of [letter, link]) assert.equal(await read(path), `403 ${NOT_NAMED}`);
+    assert.equal(await read(letter, lettered), "Dear Bob");
+    assert.deepEqual([await marked([letter]), await tap(letter), await read(letter)], [["unseen"], file(letter), "Dear Bob"]);
+    // Her tap, in this chat: nobody else's.
+    assert.equal(await read(letter, moved), `403 ${NOT_NAMED}`);
+    assert.equal(await read(letter, chat, dana), `403 ${NOT_NAMED}`);
     // By a folder named near it neither: that is no link.
     assert.deepEqual(await marked([{ path: "letter.md", near: ["~/Documents/"] }], lettered), ["none"]);
     // In a project's folder as in any: the chat's own is looked at wherever it is.
@@ -337,7 +363,13 @@ describe("a path tapped on the phone", () => {
   it("parses no message for paths nobody tapped, whatever is in it", async () => {
     const plan = join(dir, "outside/plan.md");
     const hostile = (times: number) => `${"**a_".repeat(times)} \`${plan}\` and \`${join(dir, "outside/none.md")}\``;
-    const said = await chatWith(hostile(2000));
+    // Bob has no Use on the computer: for him the messages are looked through.
+    const names: string[] = [];
+    const said = await chatWith(hostile(2000), async (made) => {
+      await pi.at(ann, made, (held, ctx) => held.setRole({ party: { kind: "person", person: bob.person as never }, role: "viewer" }, ctx));
+      names.push(await upload(made, "sent.md"), await upload(made, "quiet.md"));
+      return `${"**a_".repeat(2000)} ${quoted(names[0]!)}`;
+    });
     const parsed = mock.method(Marked.prototype, "lexer");
     try {
       const views = [{ id: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: hostile(4000) }] }] }];
@@ -348,47 +380,76 @@ describe("a path tapped on the phone", () => {
         return paths.add(views)?.finally(() => paths.close());
       });
       assert.deepEqual(sent?.map(({ paths }) => paths), [{ [plan]: "file" }]);
-      assert.deepEqual(await marked([plan, join(dir, "outside/none.md"), join(dir, "outside/quiet.md")], said), ["file", "none", "none"]);
+      assert.deepEqual(await marked([plan, join(dir, "outside/none.md")], said), ["file", "none"]);
+      assert.deepEqual(await marked(names, said, bob), ["file", "none"]);
       assert.equal(parsed.mock.callCount(), 0);
       // A tap still does, and it counts here.
-      assert.deepEqual(await tap(join(dir, "outside/link.md")), file(join(dir, "outside/link.md")));
+      assert.deepEqual(await tap(names[0]!, said, bob), file(names[0]!));
       assert.ok(parsed.mock.callCount() > 0);
     } finally {
       parsed.mock.restore();
     }
   });
 
-  it("opens a file outside the folders only where a message of the chat names it, whole and to read", async () => {
+  it("opens any file outside the folders for who has Use on the computer, named by a message or not, whole and to read", async () => {
     const plan = join(dir, "outside/plan.md");
-    assert.deepEqual(await tap(plan), file(plan));
-    assert.equal(await read(plan), "outside/plan.md");
     const other = join(realpathSync(dir), "outside/other.md");
+    const quiet = join(dir, "outside/quiet.md");
+    for (const who of [ann, dana])
+      for (const sessionId of [chat, moved])
+        for (const path of [plan, other, quiet]) {
+          assert.deepEqual(await tap(path, sessionId, who), file(path));
+          assert.equal(await read(path, sessionId, who), path.slice(path.indexOf("outside/")));
+        }
     assert.deepEqual(await tap("../outside/other.md"), file(other));
-    assert.equal(await read(other), "outside/other.md");
     assert.deepEqual(await tap("~/from-home.md"), file(join(pi.server.home, "from-home.md")));
     assert.equal(await read(join(pi.server.home, "from-home.md")), "from-home");
     assert.equal(await read(join(dir, "outside/link.md")), "outside/other.md");
-
     const spaced = join(dir, "outside/my plan.md");
     assert.deepEqual(await tap(spaced), file(spaced));
     assert.equal(await read(spaced), "outside/my plan.md");
-    writeFileSync(join(dir, "outside/after-a-span.md"), "found");
-    assert.equal(await read(join(dir, "outside/after-a-span.md")), "found");
-
-    // Written, but not in backticks; in no message; in another chat; not there at all: one answer for all.
-    const quiet = join(dir, "outside/quiet.md");
-    const refused = `403 ${NOT_NAMED}`;
-    assert.deepEqual(await tap(quiet), OUTSIDE);
-    assert.equal(await read(quiet), refused);
-    assert.deepEqual(await tap(plan, moved), OUTSIDE);
-    assert.equal(await read(plan, moved), refused);
-    for (const unnamed of [quiet, "outside/no-such-file.md", "outside/no-such-folder/x.md", "outside/device.md", "outside/quiet.md/x", "outside/folder/"].map((path) => (path === quiet ? path : join(dir, path)))) {
-      assert.deepEqual(await tap(unnamed), OUTSIDE, unnamed);
-      assert.equal(await read(unnamed), refused, unnamed);
+    // What isn't there is said to be missing, and what is no file isn't opened.
+    for (const none of ["no-such-file.md", "no-such-folder/x.md", "quiet.md/x"].map((path) => join(dir, "outside", path))) {
+      assert.deepEqual(await tap(none), { matches: [] }, none);
+      assert.equal(await read(none), "404 Not found", none);
     }
-    for (const unnamed of ["~/no-such-file.md", "~/.config", "/etc/hosts", "../outside/quiet.md", "../outside/none.md"]) assert.deepEqual(await tap(unnamed), OUTSIDE, unnamed);
-    assert.deepEqual(await tap(join(dir, "outside/no-such-file.md"), ""), OUTSIDE);
-    assert.equal(await read(`${dir}/outside/../outside/plan.md`), refused);
+    assert.deepEqual(await tap(join(dir, "outside/folder/")), OUTSIDE);
+    assert.deepEqual((await tap(join(dir, "outside/device.md"))).matches ?? [], []);
+    assert.match(await read(join(dir, "outside/device.md")), /^\d{3} /);
+    assert.equal(await read(`${dir}/outside/../outside/plan.md`), `403 ${NOT_NAMED}`);
+    // Not from a document of the project, which has no chat to read it by.
+    assert.deepEqual(await tap(quiet, ""), OUTSIDE);
+  });
+
+  it("opens one for anybody else only where a message of the chat names it, and only what Pi Roam lets them read", async () => {
+    const [named, unnamed] = [await upload(chat, "sent.md"), await upload(chat, "unsaid.md")];
+    const refused = `403 ${NOT_NAMED}`;
+    assert.deepEqual([await tap(named, chat, bob), await read(named, chat, bob)], [OUTSIDE, refused]);
+    await pi.as(ann, async (ctx) => void (await withTicks((await openSession(ctx as Ctx, chat)).feed, "send")?.submit({ parts: [`Sent ${quoted(named)}, not ${unnamed}.`], whenBusy: "followUp", requestId: `${chat}2` as never }, ctx)));
+    for (const end = Date.now() + 20_000; (await read(named, chat, bob)) !== "sent.md"; await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() < end);
+    assert.deepEqual(await tap(named, chat, bob), file(named));
+    // Written, but not in backticks; in no message; not there at all; named, but not his to read: one answer for all.
+    const [plan, quiet] = [join(dir, "outside/plan.md"), join(dir, "outside/quiet.md")];
+    for (const path of [unnamed, join(unnamed, "../none.md"), plan, quiet, join(dir, "outside/no-such-file.md"), join(dir, "outside/folder/"), "/etc/hosts", join(pi.server.home, "none.md")]) {
+      assert.deepEqual(await tap(path, chat, bob), OUTSIDE, path);
+      assert.match(await read(path, chat, bob), /^403 /, path);
+      if (path !== plan) assert.equal(await read(path, chat, bob), refused, path);
+    }
+    assert.deepEqual(await marked([named, unnamed, plan, quiet], chat, bob), ["file", "none", "none", "none"]);
+    assert.equal(await read(unnamed), "unsaid.md");
+  });
+
+  it("ends with the right: the next look, and a file on its way", async () => {
+    const quiet = join(dir, "outside/quiet.md");
+    await pi.as(dana, async (ctx) => {
+      const answer = (await readNamed(request("", { origin: "session", sessionId: chat, path: quiet }), pi.server.port, ctx as Ctx, local()))!;
+      assert.ok(answer.kind === "bytes");
+      assert.equal(Buffer.from(await answer.read(0, 3, ctx as Ctx)).toString(), "out");
+      await pi.at(ann, projectId, (held, by) => held.setRole({ party: { kind: "person", person: dana.person as never }, role: "viewer" }, by));
+      for (const end = Date.now() + 20_000; (await read(quiet, chat, dana)) !== `403 ${NOT_NAMED}`; await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() < end);
+      await assert.rejects(async () => answer.read(3, 3, ctx as Ctx));
+    });
+    assert.deepEqual([await tap(quiet, chat, dana), await marked([quiet, "plan.md"], chat, dana)], [OUTSIDE, ["none", "file"]]);
   });
 
   it("never opens a folder there, a secret, a file too large, or a link that leads to one", async () => {
@@ -396,22 +457,30 @@ describe("a path tapped on the phone", () => {
     assert.deepEqual(await tap(at("folder/")), OUTSIDE);
     assert.equal(await read(at("folder")), `403 ${NOT_NAMED}`);
     for (const name of [".env", "looks-fine.txt"]) assert.deepEqual(await tap(at(name)), { status: 403, error: "This file holds credentials, so it isn't shown here.", code: "credential_file" });
-    for (const name of [".env", "looks-fine.txt", "letter.txt"]) assert.equal(await read(at(name)), "403 This file holds credentials, so it isn't shown here.", name);
+    // Named by a message or not.
+    writeFileSync(join(dir, "outside/id_rsa"), "made-up");
+    symlinkSync(join(dir, "outside/id_rsa"), join(dir, "outside/unsaid.txt"));
+    for (const name of ["id_rsa", "unsaid.txt"]) for (const sessionId of [chat, moved]) assert.equal((await tap(at(name), sessionId)).code, "credential_file", name);
+    assert.deepEqual(await marked([at("id_rsa"), at("unsaid.txt")]), ["none", "none"]);
+    for (const name of [".env", "looks-fine.txt", "letter.txt", "id_rsa", "unsaid.txt"]) assert.equal(await read(at(name)), "403 This file holds credentials, so it isn't shown here.", name);
     // Names that are only ordinary in a project, by the name written and by where it leads.
     for (const name of ["tokens.json", "looks-plain.txt"]) {
       assert.equal((await tap(at(name))).code, "credential_file", name);
       assert.equal(await read(at(name)), "403 This file holds credentials, so it isn't shown here.", name);
     }
     assert.deepEqual(await tap("tokens.json"), file("tokens.json"));
-    assert.match(await read(at("big.bin")), /^413 /);
+    for (const sessionId of [chat, moved]) assert.match(await read(at("big.bin"), sessionId), /^413 /);
     assert.deepEqual((await tap(".env")).status, 403);
   });
 
-  it("says of a link that leads out of the folders what it says of one that leads nowhere", async () => {
+  it("says of a link that leads out of the folders what it says of one that leads nowhere, but to who has Use there", async () => {
     const links = { "leads-out.md": "quiet.md", "leads-nowhere.md": "no-such-file.md", "leads-to-a-login.md": ".env", "leads-to-a-folder.md": "folder", "leads-to-a-device.md": "device.md" };
     for (const [name, target] of Object.entries(links)) if (name !== "leads-out.md") symlinkSync(join(dir, "outside", target), join(dir, "project/docs", name));
     for (const name of Object.keys(links))
-      for (const written of [`docs/${name}`, join(realpathSync(dir), "project/docs", name)]) for (const who of [ann, bob]) assert.deepEqual(await tap(written, chat, who), { matches: [] }, `${who.name} ${written}`);
+      for (const written of [`docs/${name}`, join(realpathSync(dir), "project/docs", name)]) assert.deepEqual(await tap(written, chat, bob), { matches: [] }, written);
+    assert.deepEqual(await tap("docs/leads-out.md"), file(join(realpathSync(dir), "project/docs/leads-out.md")));
+    assert.equal((await tap("docs/leads-to-a-login.md")).code, "credential_file");
+    for (const name of ["leads-nowhere.md", "leads-to-a-folder.md", "leads-to-a-device.md"]) assert.deepEqual((await tap(`docs/${name}`)).matches ?? [], [], name);
   });
 
   it("knows a login by every other name macOS has for its folder", async () => {
@@ -483,5 +552,31 @@ describe("a path tapped on the phone", () => {
     assert.equal(await read("plan.md", moved), "the worktree's");
     assert.deepEqual(await tap(join(realpathSync(dir), "project/only-project.md"), moved), file("only-project.md", "workspace"));
     assert.deepEqual(await tap("only-project.md", moved), { matches: [] });
+  });
+
+  it("opens a file outside also once the chat's folder is gone, by the same right, and says of the folder that it is", async () => {
+    const [gone, plan, quiet] = ["worktree", "outside/plan.md", "outside/quiet.md"].map((path) => join(dir, path)) as [string, string, string];
+    let sent = "";
+    const chatIn = await chatWith(`Moved to \`${plan}\`.`, async (made) => {
+      await pi.at(ann, made, (held, ctx) => held.setRole({ party: { kind: "person", person: bob.person as never }, role: "viewer" }, ctx));
+      sent = await upload(made, "kept.md");
+      return `Keep ${quoted(sent)}.`;
+    });
+    mkdirSync(gone, { recursive: true });
+    await pi.as(ann, async (ctx) => {
+      const { agent } = await openSession(ctx as Ctx, chatIn);
+      const at = await untilValue(agent.location, (value) => value !== null, ctx);
+      await withTicks(agent, "configure")!.moveLocation({ location: { machine: at!.machine, folder: gone } }, ctx);
+    });
+    rmSync(gone, { recursive: true });
+    // With Use: named by a message or not.
+    for (const path of [plan, quiet]) assert.deepEqual([await tap(path, chatIn), await read(path, chatIn)], [file(path), path.slice(path.indexOf("outside/"))]);
+    assert.deepEqual(await tap(join(realpathSync(dir), "project/only-project.md"), chatIn), file("only-project.md", "workspace"));
+    assert.equal((await tap(join(dir, "outside/.env"), chatIn)).code, "credential_file");
+    assert.match(await read(join(dir, "outside/.env"), chatIn), /^403 This file holds credentials/);
+    // Without: Pi Roam refuses the folder itself, so a named file, any other and none get one answer.
+    for (const path of [sent, quiet, join(dir, "outside/none.md")]) assert.deepEqual([(await tap(path, chatIn, bob)).status, await read(path, chatIn, bob)], [403, "403 You don't have permission to view files here."], path);
+    assert.deepEqual(await marked([plan, quiet, "plan.md", join(gone, "plan.md")], chatIn), ["file", "file", "none", "none"]);
+    for (const path of ["plan.md", "../outside/plan.md", join(realpathSync(dir), "worktree/plan.md")]) assert.deepEqual(await tap(path, chatIn), { status: 404, error: "This folder is no longer on the computer.", code: "no_folder" }, path);
   });
 });

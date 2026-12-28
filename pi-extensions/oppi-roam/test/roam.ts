@@ -177,6 +177,7 @@ export type Place = {
   renameThing: Call<{ thing: string; name: string }>;
   removeThing: Call<{ thing: string }>;
   hideThing: Call<{ thing: string; shown: boolean }>;
+  setRole: Call<{ party: object; role: string }>;
   unsetRole: Call<{ party: object }>;
   raise: Call<{ type: string; input: object; why: string }, unknown>;
 };

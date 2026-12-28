@@ -152,7 +152,7 @@ export function viewPage(id: string, name: string, draws: readonly unknown[], vi
       }
     };
     // In this run's own root, which acts as the person: what the plugin holds goes, and its `ctx` ends, when the run is over.
-    const running = (async () => view.page({ ...standing.scope, page: name, draws: words }, show, ctx))();
+    const running = (async () => view.page({ ...standing.scope, page: name, draws: words, anyFile: true }, show, ctx))();
     running.catch(() => {});
     try {
       await Promise.race([running, refused, ended]);

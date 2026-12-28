@@ -149,7 +149,9 @@ it("opens it from a chat that names the skill", async () => {
 it("marks as files the paths a tap opens, and no others", async () => {
   const beside = join(skill, "references/read-only.md");
   const others = [join(skill, "references/none.md"), join(skill, "references"), join(skill, "leads-out.md"), join(skill, ".env"), "/etc/hosts"];
-  for (const where of [{}, { place: everywhere }, { session: chat }]) assert.deepEqual(await marks([beside, ...others], where), ["file", ...others.map(() => "none")], JSON.stringify(where));
+  for (const where of [{}, { place: everywhere }]) assert.deepEqual(await marks([beside, ...others], where), ["file", ...others.map(() => "none")], JSON.stringify(where));
+  // In a chat Ann, who has Use on the computer, opens any file by its full path.
+  assert.deepEqual(await marks([beside, ...others], { session: chat }), ["file", "none", "none", "file", "none", "file"]);
   assert.deepEqual(await marks([beside, join(dir, "orchard/docs/plan.md"), "docs/plan.md"]), ["file", "file", "file"]);
   assert.equal(await marks([beside], { who: mallory }), 404);
   assert.equal(await marks([""]), 400);
@@ -160,17 +162,16 @@ it("marks as files the paths a tap opens, and no others", async () => {
 it("opens no home folder for a skill that is a link to it", async () => {
   await itemIn("skills", "house");
   const letter = join(dir, ".agents/skills/house/letter.md");
-  for (const session of ["", chat]) {
-    assert.deepEqual(await names(letter, { session }), OUTSIDE);
-    assert.match(await reads(letter, session ? { origin: "session", sessionId: session } : undefined), /^403 /);
-    assert.deepEqual(await marks([letter], { session }), ["none"]);
-  }
+  assert.deepEqual(await names(letter), OUTSIDE);
+  assert.match(await reads(letter), /^403 /);
+  assert.deepEqual(await marks([letter]), ["none"]);
 });
 
 it("opens nothing else on the computer: no neighbour of a skill, no way out by a link, no secret, no folder", async () => {
   for (const session of ["", chat]) {
     const from: Record<string, string> = session ? { origin: "session", sessionId: session } : { origin: "workspace", workspaceId: project };
-    for (const path of [join(dirname(skill), "stray.md"), join(dirname(skill), "none.md"), join(dir, "shared/nobody.md"), join(dir, "shared/prune/references/read-only.md"), join(skill, "leads-out.md"), "/etc/hosts"]) {
+    // In a chat who has Use on the computer opens any file by its full path, a skill's or not.
+    for (const path of session ? [] : [join(dirname(skill), "stray.md"), join(dirname(skill), "none.md"), join(dir, "shared/nobody.md"), join(dir, "shared/prune/references/read-only.md"), join(skill, "leads-out.md"), "/etc/hosts"]) {
       assert.deepEqual(await names(path, { session }), OUTSIDE, path);
       assert.match(await reads(path, from), /^403 /, path);
     }

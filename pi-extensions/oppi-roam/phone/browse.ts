@@ -397,16 +397,36 @@ export async function resolveSessionRoot(ctx: Ctx, chatId: string): Promise<Reso
   return { kind: "session", workspace: session, machine: at.machine, folder: at.folder };
 }
 
-export type OpenedRoot = {
+export type OpenedFiles = {
   readonly root: ResolvedRoot;
   readonly files: Reference<typeof Files>;
-  readonly placedRoot: string;
   readonly isRefused: (absolutePath: string) => boolean;
   readonly release: () => void;
 };
+export type OpenedRoot = OpenedFiles & { readonly placedRoot: string };
 
-/** Opens `Files` for `root`, places its root folder through Roam, and anchors Oppi's credential/protected-folder rule. */
+/** Opens `Files` for `root` and places its root folder through Roam. */
 export async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine): Promise<OpenedRoot> {
+  const opened = await openFiles(ctx, root, local);
+  try {
+    return { ...opened, placedRoot: await placeRoot(opened, ctx) };
+  } catch (error) {
+    opened.release();
+    throw error;
+  }
+}
+
+/** Where the root folder of `opened` really is. */
+export async function placeRoot({ root, files, isRefused }: OpenedFiles, ctx: Ctx): Promise<string> {
+  const placedRoot = await files.folder({ path: root.folder }, ctx).catch((error) => {
+    throw mapRoamError(error, "root");
+  });
+  if (isRefused(placedRoot)) throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
+  return placedRoot;
+}
+
+/** Opens `Files` for `root`, whose folder may be gone, and anchors Oppi's credential/protected-folder rule. */
+export async function openFiles(ctx: Ctx, root: ResolvedRoot, local: LocalMachine): Promise<OpenedFiles> {
   let files: Reference<typeof Files>;
   try {
     files = await ctx.get(Files, { workspace: root.workspace, machine: root.machine });
@@ -414,12 +434,7 @@ export async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine
     throw mapRoamError(error, "root");
   }
   try {
-    const [homeRead, placedRoot] = await Promise.all([
-      until(files.home, () => true, ctx),
-      files.folder({ path: root.folder }, ctx).catch((error) => {
-        throw mapRoamError(error, "root");
-      }),
-    ]);
+    const homeRead = await until(files.home, () => true, ctx);
     if (homeRead.kind === "failed") {
       throw readFailureToError(homeRead, true);
     }
@@ -440,10 +455,7 @@ export async function openRoot(ctx: Ctx, root: ResolvedRoot, local: LocalMachine
       roamDataDirs,
     };
     const isRefused = (absolutePath: string): boolean => isCredentialPath(absolutePath, protectedRoots);
-    if (isRefused(placedRoot)) {
-      throw new BrowseFailure(403, CREDENTIAL_REFUSED, "credential_file");
-    }
-    return { root, files, placedRoot, isRefused, release: () => files.release() };
+    return { root, files, isRefused, release: () => files.release() };
   } catch (error) {
     files.release();
     throw error;
