@@ -71,14 +71,18 @@ enum OppiTestLaunch {
     ///   - resetToken: Launches that share a token share state after the first.
     ///     `nil` uses the target's token: one per test in UI, one per process in E2E.
     ///   - animations: `false` turns UIKit animations off for the launch.
+    ///   - chatTabs: the chat tabs switch (`off`, `beside`, `everywhere`); every suite
+    ///     keeps the path it tested before whatever `ChatTabsSwitch.ships` says.
     static func makeApp(
         resetToken: String? = nil,
-        animations: Bool = true
+        animations: Bool = true,
+        chatTabs: String = "off"
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
             "-\(resetTokenKey)", resetToken ?? currentTestToken(),
+            "-dev.chenda.Oppi.test.chatTabs", chatTabs,
         ]
         setAnimations(animations, on: app)
         return app

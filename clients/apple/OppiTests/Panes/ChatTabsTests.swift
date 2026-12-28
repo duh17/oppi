@@ -21,8 +21,7 @@ struct ChatTabsTests {
     @Suite("Chat tabs switch", .serialized)
     @MainActor
     struct SwitchTests {
-        @Test func shipsOffAndOverrideWins() {
-            #expect(ChatTabsSwitch.ships == .off)
+        @Test func isOffUnderTestAndOverrideWins() {
             #expect(ChatTabsSwitch.level == .off)
             #expect(ChatTabsSwitch.Level.off < .beside)
             #expect(ChatTabsSwitch.Level.beside < .everywhere)

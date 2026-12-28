@@ -162,9 +162,9 @@ extension ChatViewController {
     /// opens as there, and an extension panel to its full-screen page.
     func updateAttachedLeaf() {
         guard let root else { return }
-        // Taken off the screen by a lock, the chat still gets a pass with no pane host around it: closing the panel
-        // there would lose what is written in it.
-        guard parent != nil || view.window != nil else { return }
+        // Taken off the screen by a lock, or out of its stack by a back swipe that can still be called off, the chat
+        // gets a pass with no pane host around it: closing the panel there would lose what is written in it.
+        guard parent != nil || view.window != nil, !isLeavingStack else { return }
         if !AdaptiveWidth.isWide(traitCollection), !attachedLeaf.coversBelowBar {
             // Cleared on the model, not through `showPanel`: the route the
             // reader moves to still names its payload.
@@ -204,6 +204,11 @@ extension ChatViewController {
             },
             root: panel == nil ? nil : root
         )
+    }
+
+    /// Whether a pop, or a back swipe still held, has taken the chat's screen out of its stack.
+    private var isLeavingStack: Bool {
+        screen.parent == nil && screen.presentingViewController == nil && view.window?.rootViewController !== screen
     }
 
     /// A panel's link, so the window restores it beside this chat: Files and
@@ -467,7 +472,7 @@ extension ChatViewController {
             var closing = target
             closing.reviewCommentSelectionScope = SessionFilePages.closingPanelScope(
                 target.reviewCommentSelectionScope,
-                closePanel: closePanel
+                closePanel: { [weak self] in self?.closeForComposer(.timeline(target)) }
             )
             return ChatTimelineDestinationPresenter(connection: connection).panelScreen(
                 for: closing,
@@ -584,7 +589,7 @@ extension ChatViewController {
     /// leaf out, which replaces the landed row's cell, so the jump's arrival
     /// waits until the leaf is gone. A sheet's close already holds it
     /// (the timeline waits while a presentation covers the chat).
-    private func closeOutline() {
+    func closeOutline() {
         closePanel(.outline)
         guard opensPanelsBeside else { return }
         timeline.holdsNavigationArrival = true

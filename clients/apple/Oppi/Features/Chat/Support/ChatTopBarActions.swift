@@ -45,15 +45,27 @@ enum ChatTopBarAction: CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// The panel it opens in a tab; nil for the terminal, which is a page of its own.
+    var panel: ChatPanel? {
+        switch self {
+        case .files: .files
+        case .git: .git
+        case .outline: .outline
+        case .context: .context
+        case .terminal: nil
+        case .view(let id): .panel(id)
+        }
+    }
+
     /// What the button and the settings row say. The terminal's label names the
     /// app; the ring's names the panel it opens. A view's title comes from its
     /// server entry (`row(views:)`); without one its id stands in.
     var label: String {
         switch self {
         case .files: String(localized: "Files")
-        case .git: String(localized: "Git")
+        case .git: String(localized: "Changes")
         case .outline: String(localized: "Outline")
-        case .context: String(localized: "Context")
+        case .context: String(localized: "Session Info")
         case .terminal: String(localized: "Terminal")
         case .view(let id): id
         }
@@ -64,9 +76,9 @@ enum ChatTopBarAction: CaseIterable, Identifiable, Hashable {
     var accessibilityLabel: String {
         switch self {
         case .files: String(localized: "Open chat files")
-        case .git: String(localized: "Open Git")
+        case .git: String(localized: "Open Changes")
         case .outline: String(localized: "Open session outline")
-        case .context: String(localized: "Open context inspector")
+        case .context: String(localized: "Open Session Info")
         case .terminal: String(localized: "Open terminal here")
         case .view(let id): id
         }
@@ -163,12 +175,16 @@ enum ChatTopBarAction: CaseIterable, Identifiable, Hashable {
 @MainActor
 enum GitLogoImage {
     static func image(textStyle: UIFont.TextStyle?) -> UIImage? {
-        SymbolSizedLogo.image(
-            named: "git-logo",
-            reference: "diamond.fill",
+        image(
             configuration: textStyle.map { UIImage.SymbolConfiguration(textStyle: $0) }
                 ?? UIImage.SymbolConfiguration(textStyle: .body, scale: .small),
             fallbackSide: UIFont.preferredFont(forTextStyle: textStyle ?? .body).pointSize
+        )
+    }
+
+    static func image(configuration: UIImage.SymbolConfiguration, fallbackSide: CGFloat = 20) -> UIImage? {
+        SymbolSizedLogo.image(
+            named: "git-logo", reference: "diamond.fill", configuration: configuration, fallbackSide: fallbackSide
         )
     }
 }
@@ -182,7 +198,8 @@ extension ChatTopBarAction: BarLayoutAction {
     /// a folder a shell can start in). The order is still every action, so a
     /// button someone pins lands in a sensible place. An action added after a
     /// layout was saved (Git) is appended to its order and offered in the menu.
-    static let defaultShown: Set<ChatTopBarAction> = [.context]
+    /// With tabs the ring is around the chat's icon, so no button shows.
+    static var defaultShown: Set<ChatTopBarAction> { ChatTabsSwitch.level == .off ? [.context] : [] }
     static let unseen = BarLayoutUnseenRule.appendHidden
 }
 
@@ -200,16 +217,22 @@ extension BarSurface where Action == ChatTopBarAction {
     /// and in the default Reset restores.
     static func chatTopBar(
         views: [PluginScreenSidebarEntry] = [],
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        behindAdd: Bool = ChatTabsSwitch.level != .off
     ) -> Self {
         let placed: (ChatTopBarLayout) -> ChatTopBarLayout = { $0.placingUnseen(views.map { .view($0.id) }) }
         return BarSurface(
-            title: BarCustomizeEntry.title,
-            footer: String(localized: "A button turned off moves into the … menu, which always stays last. A button that doesn't fit the bar moves there too. Terminal also needs a folder on your computer to start in. A plugin's view shows only where that computer has the plugin."),
+            title: behindAdd ? String(localized: "Edit Views") : BarCustomizeEntry.title,
+            footer: behindAdd
+                ? String(localized: "Every view is behind + in a chat, in this order. One turned on also has a button in the bar, while there is room for it. Terminal also needs a folder on your computer to start in. A plugin's view shows only where that computer has the plugin.")
+                : String(localized: "A button turned off moves into the … menu, which always stays last. A button that doesn't fit the bar moves there too. Terminal also needs a folder on your computer to start in. A plugin's view shows only where that computer has the plugin."),
             identifierPrefix: "settings.chat.topBar",
-            layout: { placed(AppPreferences.ChatTopBar.preference.layout(in: defaults)) },
-            defaultLayout: { placed(.defaultValue) },
-            save: { AppPreferences.ChatTopBar.preference.save($0, in: defaults) },
+            layout: { placed(AppPreferences.ChatTopBar.layout(in: defaults, hasTabs: behindAdd)) },
+            defaultLayout: { placed(behindAdd ? .defaultValue : .defaultValue.setting(.context, shown: true)) },
+            save: {
+                let current = placed(AppPreferences.ChatTopBar.layout(in: defaults, hasTabs: behindAdd))
+                AppPreferences.ChatTopBar.preference.save($0, over: current, in: defaults)
+            },
             reset: { AppPreferences.ChatTopBar.preference.reset(in: defaults) },
             row: { action in
                 let row = action.row(views: views)

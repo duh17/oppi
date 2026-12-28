@@ -268,6 +268,12 @@ final class DocumentEditEditorPage: UIViewController {
         editor.finishEditing()
     }
 
+    var mayDiscardWork: Bool { session.mayDiscardChanges() }
+
+    func discardWork() { session.discardChanges() }
+
+    var wordsAreSaved: Bool { !session.hasUnsavedChanges }
+
     // MARK: The banner's sheets
 
     func presentConflictReview() {

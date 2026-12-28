@@ -95,7 +95,7 @@ final class ExtensionPanelViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "extensionPanel.\(source.surfaceId.extensionAccessibilityIdentifierComponent)"
-        if let onClose {
+        if let onClose, chatTab == nil {
             let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { _ in onClose() })
             close.accessibilityIdentifier = "extensionPanel.close"
             navigationItem.leftBarButtonItem = close
@@ -162,7 +162,7 @@ final class ExtensionPanelViewController: UIViewController {
 
         let palette = (AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()).palette
         view.backgroundColor = palette.ui.bg
-        navigationItem.title = lastSnapshot?.title ?? String(localized: "Panel")
+        title = lastSnapshot?.title ?? String(localized: "Panel")
         navigationItem.subtitle = lastSnapshot?.subtitle
         let extensionName = lastSnapshot?.extensionDisplayName ?? String(localized: "Extension")
         sourceIcon.image = UIImage.scaledSymbol(

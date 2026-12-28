@@ -53,7 +53,7 @@ import UIKit
 /// on tap, so an action it carries is never sent; the page then ends with
 /// one footnote to update the app.
 @MainActor
-final class PluginScreenViewController: ListScreenController<String, String> {
+final class PluginScreenViewController: ListScreenController<String, String>, EditsInTab {
     let entry: String
     /// `server`, `workspace:<id>`, or `session:<id>` for a chat view.
     let scope: String
@@ -533,6 +533,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
+    /// A form whose answer closes the page has been sent.
+    var wordsAreSaved: Bool { closedByAction }
+
     /// Leaves the page: its host closes it, else its stack or presentation does.
     func close() {
         if let onClose { onClose() } else { Router.finish(self) }
@@ -667,20 +670,26 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
             submitItem.isEnabled = !pending.contains(submit.action) && requirementsMet && held[Self.pageScope] == nil
             isModalInPresentation = pending.contains(submit.action)
-            let cancel = barButtons["\u{1}cancel"] ?? UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
-                guard let self else { return }
-                Router.finish(self)
+            let cancel = barButtons["\u{1}cancel"] ?? LeaveBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+                self?.close()
             })
             barButtons["\u{1}cancel"] = cancel
             ListScreen.setBarItems(trailing: [submitItem], leading: [cancel], on: pinnedRouteNavigationItem)
+            chatTab?.pageMayHaveChanged()
             return
         }
         let items = chatLocked ? [] : (content?.bar ?? []).reversed().map(barButton) + [headlineButton()].compactMap(\.self)
-        let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
+        let leading = chatTab == nil && (showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self))
             ? [closeButton()] : []
         let more = pinMenu == nil ? [] : [moreButton()]
         let edit = chatLocked || content?.edit == nil || content?.state != nil ? [] : [updatedEditItem()]
         ListScreen.setBarItems(trailing: more + edit + serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
+        chatTab?.pageMayHaveChanged()
+    }
+
+    /// A form until it is sent, and Edit until its Done.
+    var isEditingInTab: Bool {
+        editOrder != nil || (!isScopedChatLocked && !floatsFoot && content?.submit != nil)
     }
 
     /// A query filters the page's items now.

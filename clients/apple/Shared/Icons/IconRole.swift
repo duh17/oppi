@@ -105,6 +105,9 @@ enum IconRole: String, CaseIterable, Sendable {
     case actionMore = "action.more"
     /// The mark in an answer that is picked.
     case actionPicked = "action.picked"
+    /// Closes a tab, on the tab itself.
+    case actionClose = "action.close"
+    case actionSearch = "action.search"
     /// Shows a picture or file large.
     case actionViewLarge = "action.viewLarge"
     /// Puts something into a chat's message field.
@@ -144,6 +147,8 @@ enum IconRole: String, CaseIterable, Sendable {
     case entityBranch = "entity.branch"
     /// The follow-ups and steering messages waiting to send.
     case entityMessageQueue = "entity.messageQueue"
+    /// What a chat has made: its boards, tables, pages.
+    case entityMadeThings = "entity.madeThings"
 
     // MARK: Education: what a feature tip teaches
 

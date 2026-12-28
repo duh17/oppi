@@ -40,36 +40,45 @@ extension ChatViewController {
     /// that column's own navigation, with a back button to this panel,
     /// instead of presenting as a sheet. A review staged for this session, or
     /// a comment started in a file review, closes the panel so it reaches the
-    /// composer; a session started from it closes the panel and pushes onto
-    /// this chat's stack.
+    /// composer (a tab stays open, `showMessageField`); a session started from
+    /// it closes the panel and pushes onto this chat's stack.
     func gitPanelController(hostedInPanel: Bool) -> () -> UIViewController {
         { [weak self] in
             guard let self else { preconditionFailure("The Git panel presents only while its chat is alive") }
-            let closePanel: () -> Void = { [weak self] in self?.closePanel(.git) }
             return GitPanelViewController(
                 context: { [weak self] in self?.gitPanelContext },
-                options: .init(
-                    onReviewInCurrentSession: { [weak self] prompt, files in
-                        closePanel()
-                        self?.stageInComposer(prompt: prompt, files: files)
-                    },
-                    fileDetailReviewCommentScope: SessionFilePages.closingPanelScope(
-                        .activeSession(self.reviewCommentSelectionRouter),
-                        closePanel: closePanel
-                    ),
-                    // A session started from the panel, or from a commit or
-                    // review pushed in its column, opens on this chat's
-                    // stack, not inside the sheet or column.
-                    pushChat: { [weak self] chat in
-                        self?.closePanelThenPush(chat)
-                    },
-                    hostedInPanel: hostedInPanel
-                ),
+                options: gitPanelOptions(hostedInPanel: hostedInPanel),
                 connection: self.connection,
                 navigation: self.appNavigation,
-                onClose: closePanel
+                onClose: { [weak self] in self?.closePanel(.git) }
             )
         }
+    }
+
+    func gitPanelOptions(hostedInPanel: Bool) -> WorkspaceContextBarView.Options {
+        .init(
+            onReviewInCurrentSession: { [weak self] prompt, files in
+                self?.closeForComposer(.git)
+                self?.stageInComposer(prompt: prompt, files: files)
+            },
+            fileDetailReviewCommentScope: SessionFilePages.closingPanelScope(
+                .activeSession(reviewCommentSelectionRouter),
+                closePanel: { [weak self] in self?.closeForComposer(.git) }
+            ),
+            // A session started from the panel, or from a commit or
+            // review pushed in its column, opens on this chat's
+            // stack, not inside the sheet or column.
+            pushChat: { [weak self] chat in
+                self?.closePanelThenPush(chat)
+            },
+            hostedInPanel: hostedInPanel
+        )
+    }
+
+    /// Closes `panel` before something goes from it into the message field. A tab stays open: `showMessageField` takes
+    /// it off the chat where it covers it.
+    func closeForComposer(_ panel: ChatPanel) {
+        if !usesTabs { closePanel(panel) }
     }
 
     /// Closes the Git panel, then pushes `chat` once the attached leaf has

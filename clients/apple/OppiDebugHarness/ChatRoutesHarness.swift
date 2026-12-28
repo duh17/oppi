@@ -25,8 +25,8 @@ import os
 /// the notice chip above the composer, the text only in the drawer a tap opens.
 /// `SCREENSHOT_COLOR_SCHEME=light` shows the chat in the light theme.
 /// `CHAT_ROUTES_SESSION_TITLE=<title>` names the chat (a long-title check).
-/// `CHAT_ROUTES_COST=0.17` gives the session that cost, shown beside the title's
-/// name, and `CHAT_ROUTES_DURABLE=1` puts it on the durable engine.
+/// `CHAT_ROUTES_COST=0.17` gives the session that cost, shown in Session Info,
+/// and `CHAT_ROUTES_DURABLE=1` puts it on the durable engine.
 /// `CHAT_ROUTES_AGENT=1` launches the fixture session with a saved Agent, so the
 /// title's and the empty hero's icon is that Agent's, and the stub answers `/agents`
 /// with its name and description; `CHAT_ROUTES_EMPTY=1` leaves the timeline empty, so
@@ -908,6 +908,7 @@ enum ChatRoutesFixture {
         if environment["CHAT_ROUTES_LIVE_WORK"] == "1" {
             events += liveWorkEvents
         }
+        ChatRoutesTools.seed(&events, in: reducer)
         reducer.loadSession(events)
     }
 
@@ -1144,6 +1145,29 @@ enum ChatRoutesFixture {
     }()
 }
 
+/// What the chat has made (`CHAT_ROUTES_THINGS=<n>`): all but the last at the first question, all of them from then on.
+private enum ChatRoutesMadeThings {
+    private static let asked = OSAllocatedUnfairLock(initialState: 0)
+    private static let names = [
+        ("Harvest board", "Board", "rectangle.3.group"), ("Seed prices", "Table", "tablecells"),
+        ("Garden plan", "Document", "doc.richtext"), ("Watering week", "Checklist", "checklist"),
+        ("Orchard map", "Map", "map"), ("Rain and yield", "Chart", "chart.xyaxis.line"),
+    ]
+
+    static func next() -> [[String: String]] {
+        let count = ProcessInfo.processInfo.environment["CHAT_ROUTES_THINGS"].flatMap(Int.init) ?? 0
+        let isFirst = asked.withLock { asked in
+            asked += 1
+            return asked == 1
+        }
+        return (0..<max(0, isFirst ? count - 1 : count)).map { index in
+            let (title, type, symbol) = names[index % names.count]
+            let link = "oppi://thing/made-\(index)?server=\(ChatRoutesFixture.serverId)"
+            return ["title": title, "type": type, "symbol": symbol, "link": link]
+        }
+    }
+}
+
 /// The chat's server, for the requests the routes make: Git status, the
 /// commit graph, a commit and its diff, a review diff, file text, the workspace root listing, a
 /// skill and its file, models, session changes, and a new session (counted).
@@ -1219,8 +1243,17 @@ private final class ChatRoutesURLProtocol: URLProtocol {
             body = Self.json([
                 "path": "Sources/",
                 "entries": [
+                    ["name": "Views", "path": "Sources/Views/", "type": "directory", "size": 0, "modifiedAt": 1_800_000_000_000],
                     ["name": "App.swift", "path": "Sources/App.swift", "type": "file", "size": 20, "modifiedAt": 1_800_000_000_000],
                     ["name": "RouteView.swift", "path": "Sources/RouteView.swift", "type": "file", "size": 30, "modifiedAt": 1_800_000_000_000],
+                ],
+                "truncated": false,
+            ])
+        case ("GET", "\(workspace)/contents/Sources/Views"):
+            body = Self.json([
+                "path": "Sources/Views/",
+                "entries": [
+                    ["name": "MapView.swift", "path": "Sources/Views/MapView.swift", "type": "file", "size": 30, "modifiedAt": 1_800_000_000_000],
                 ],
                 "truncated": false,
             ])
@@ -1255,6 +1288,8 @@ private final class ChatRoutesURLProtocol: URLProtocol {
         case ("GET", "/files/current") where (url.query ?? "").contains(".org"):
             contentType = "text/plain"
             body = Data(FileBrowserColumnFixture.gardenOrg.utf8)
+        case ("GET", "/sessions/chat-routes-session/things"):
+            body = Self.json(["things": ChatRoutesMadeThings.next()])
         case ("GET", "/pins"):
             body = ChatRoutesPins.list()
         case ("POST", "/pins"):
@@ -1277,6 +1312,8 @@ private final class ChatRoutesURLProtocol: URLProtocol {
         case ("GET", "/files/current") where !(url.query ?? "").contains(ChatRoutesFixture.removedFileName):
             contentType = "text/plain"
             body = Data(ChatRoutesFixture.fileText.utf8)
+        case ("GET", "/server/info") where ChatRoutesTools.edits:
+            body = ChatRoutesTools.serverInfo
         case ("GET", "/agents"):
             body = Self.json(["agents": [ChatRoutesFixture.agentJSON]])
         case ("GET", "/models"):
@@ -1304,6 +1341,7 @@ private final class ChatRoutesURLProtocol: URLProtocol {
             statusCode: body == nil ? 404 : 200,
             httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": contentType, "Content-Length": String(payload.count)]
+                .merging(ChatRoutesTools.edits ? ["ETag": "\"1\""] : [:]) { $1 }
         ) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return

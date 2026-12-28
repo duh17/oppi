@@ -1351,7 +1351,9 @@ extension UserTimelineRowContentView: TimelineRowInteractionProvider {
         return [
             UIAction(title: String(localized: "Open Full Screen"), image: .icon(.actionFullScreen)) { [weak self] _ in
                 guard let self else { return }
-                ToolTimelineRowPresentationHelpers.presentFullScreenContent(.terminal(content: text, command: nil), from: self)
+                ToolTimelineRowPresentationHelpers.presentFullScreenContent(
+                    .terminal(content: text, command: nil), from: self, source: currentConfiguration.agentMessage?.readerSource
+                )
             }
         ]
     }

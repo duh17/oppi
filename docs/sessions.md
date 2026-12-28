@@ -72,7 +72,7 @@ With an empty composer during a turn, the main button is **Stop**. When the agen
 
 In a durable session, a plugin such as [`composer-suggestions`](settings.md#extensions) can suggest up to 3 replies, shown as chips above the empty composer while the chat is idle or while a single-question Ask card allows a typed answer. A tap puts the text in the composer to edit; it never sends. Typing or sending hides them.
 
-Tap a tool row to inspect command, output, diff, or file; double-tap for full screen. Tap the chat title for **Copy Session ID**, **Rename** (or enable [`auto-name`](settings.md#extensions)), **Share Session** (previews redactions first; shown when the server has GitHub CLI installed and signed in, since a share is a secret gist), and **Edit Agent** / **Pi Settings**.
+Tap a tool row to inspect command, output, diff, or file; double-tap for full screen. A chat's **…** has **Pin Session**, **Rename** (or enable [`auto-name`](settings.md#extensions)), **Copy Session ID**, **Share Session** (previews redactions first; shown when the server has GitHub CLI installed and signed in, since a share is a secret gist), and **Edit Agent** / **Pi Settings**.
 
 ## Siri, Shortcuts, and the share sheet
 
@@ -90,12 +90,12 @@ Tap **+** in the composer for **Photo Library**, **Camera**, **Scan Object**, or
 
 ## Review what changed
 
-The chat top bar and **…** menu open four panels (sheet on iPhone, side column on iPad; customize bar buttons in **Settings → Chat → Top Bar**):
+**+** beside the chat's name opens its views, each as a tab: over the chat on iPhone, in a side column on iPad. A plugin's views and what the chat made are there too. A check marks an open one, and **+2** says that two open ones have no room in the bar. When the chat makes something, or a plugin adds a view, **+** shows its symbol for a moment and keeps a dot until you open it; it stands first in the menu, under **New**. Tap a tab to show it, hold it to close it or the others. **…** at the right acts on what is shown: the file, the page, or the chat itself. The ring around the chat's icon is how full its context window is. **Edit Views…** in **+** (also **Settings → Chat → Top Bar**) sets their order and gives some a button in the bar. On an iPhone Duo's outer display, wherever its bar stands at the side, and in a split pane there is no **+**: the same views open from the bar's buttons and from **…**, and the ring is a button that opens **Session Info**.
 
-- **Git:** Branch, changed files, and commit graph. Worktree sessions open on **This worktree**; main-checkout sessions open on **This session** (files touched by `edit`/`write`) with **All changes** for the whole checkout.
+- **Changes:** Branch, changed files, and commit graph. Worktree sessions open on **This worktree**; main-checkout sessions open on **This session** (files touched by `edit`/`write`) with **All changes** for the whole checkout.
 - **Files:** Checkout browser and search with changed-file indicators; hold a file to share, open, copy path, or pin.
 - **Outline:** Message jump list, plus **Tree** for session branches.
-- **Context:** Context-window usage and exact prompt breakdown in tokens (**Whole prompt**, **Base prompt**, **Oppi additions**, `AGENTS.md`, Skills, tools, MCP servers, and extensions—on-demand MCP tools are listed by server name/description only). Tap a section to inspect or toggle it; reload runs `/reload` (asks first because it invalidates the prompt cache).
+- **Session Info:** Context-window usage and exact prompt breakdown in tokens (**Whole prompt**, **Base prompt**, **Oppi additions**, `AGENTS.md`, Skills, tools, MCP servers, and extensions—on-demand MCP tools are listed by server name/description only). Tap a section to inspect or toggle it; reload runs `/reload` (asks first because it invalidates the prompt cache).
 
 **Comments:** Select text in a message, file, or diff and choose **Comment** to attach staged review comments to your next message. On a [Pi Roam](pi-roam.md), comments on a diff under **All changes** or a commit are those of Pi Roam's Changes pane: they show on both sides, and **Send** gives them to the agent. File links open in [viewers](viewers.md).
 

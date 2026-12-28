@@ -252,6 +252,26 @@ struct WorkspaceSettingsPagesTests {
         #expect(editor.text == "Be brief.")
     }
 
+    @Test func instructionsHandSaveToTheChatsBarWhileTheTextIsUnsaved() throws {
+        let root = makeTestAppRoot()
+        let model = WorkspaceSettingsModel(seed: makeTestWorkspace(id: "w1", systemPrompt: "Old"))
+        let page = WorkspaceInstructionsViewController(model: model, root: root)
+        let stack = RouterNavigationController(rootViewController: page)
+        stack.isChatTab = true
+        page.loadViewIfNeeded()
+        stack.pageMayHaveChanged()
+        #expect(!stack.page.isEdited && stack.isNavigationBarHidden, "a tab's page has no bar while nothing changed")
+        let editor = try #require(find(UITextView.self, "workspace.edit.instructions.editor", in: page.view))
+        editor.text = "Prefer small changes."
+        editor.delegate?.textViewDidChange?(editor)
+        page.updateProperties()
+        #expect(stack.isNavigationBarHidden)
+        #expect(stack.page.done?.accessibilityLabel == "Save" && stack.page.done?.isEnabled == true, "unsaved words have a Save")
+        editor.text = "Old"
+        editor.delegate?.textViewDidChange?(editor)
+        #expect(!stack.page.isEdited && stack.isNavigationBarHidden)
+    }
+
     // MARK: - Details
 
     @Test func savingDetailsSendsOnlyTheChangedFields() async throws {

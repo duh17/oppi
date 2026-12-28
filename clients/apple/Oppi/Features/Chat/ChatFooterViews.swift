@@ -819,37 +819,16 @@ enum ChatTitleMetrics {
 }
 
 /// The session title in the bar: the session's icon on its circle, the name,
-/// its cost, and the pi-tui mirror mark, all on one line centred on the bar's
-/// buttons. `ChatTitleControl` owns the tap, the menu, and accessibility.
+/// and the pi-tui mirror mark, all on one line centred on the bar's buttons.
+/// `ChatTitleControl` owns the tap, the menu, and accessibility.
 final class ChatTitleView: UIView {
     weak var chat: ChatViewController?
     /// The Pi mark or the session's Agent icon on its 40 pt circle. It draws
     /// and never takes a touch: the whole title opens the session's menu.
-    private let avatar = ChatTitleAvatar()
+    private let avatar = ChatIdentityIconView(side: ChatTitleMetrics.iconSide)
     private let nameLabel = ExtensionChromeFont.label(.subheadline, .semibold)
-    private let costLabel = UILabel()
     private let mirror = TerminalMirrorIndicatorUIView()
     private var maxWidth: NSLayoutConstraint?
-    private var appliedAvatar: AvatarKey?
-    /// A moment asked for before the circle had anything to draw: the chat can
-    /// appear before the bar's first pass, and a burst then would play nothing.
-    private var waitsForContent = false
-
-    /// What the avatar shows; it renders again only when this changes.
-    private struct AvatarKey: Equatable {
-        let identity: AssistantIdentityPresentation
-        let icon: IconChoice?
-        let themeID: ThemeID
-        let hasAssetCache: Bool
-
-        /// What the circle draws: the Agent's icon, or the Pi mark.
-        var content: IconChoiceUIView.Content {
-            switch identity {
-            case .agent: .choice(icon, purpose: .agent, sandbox: false)
-            case .globalAvatar: .piAvatar
-            }
-        }
-    }
 
     init(chat: ChatViewController) {
         self.chat = chat
@@ -857,12 +836,10 @@ final class ChatTitleView: UIView {
         clipsToBounds = true
         isUserInteractionEnabled = false
         nameLabel.lineBreakMode = .byTruncatingTail
+        // Without it a name cut shorter under the bar's animation shows its old drawing until the end.
+        nameLabel.contentMode = .redraw
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        costLabel.font = UIFont.scaled(.caption2, monospacedDigits: true)
-        costLabel.adjustsFontForContentSizeCategory = true
-        costLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        costLabel.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [avatar, nameLabel, costLabel, mirror])
+        let row = UIStackView(arrangedSubviews: [avatar, nameLabel, mirror])
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = ChatTitleMetrics.iconGap
@@ -893,43 +870,16 @@ final class ChatTitleView: UIView {
         maxWidth?.constant = chat.model.titleMaxWidth
         nameLabel.text = chat.sessionDisplayName
         nameLabel.textColor = palette.ui.fg
-        if let cost = session?.cost, cost > 0 {
-            costLabel.text = SessionFormatting.costString(cost)
-            costLabel.isHidden = false
-        } else {
-            costLabel.isHidden = true
-        }
-        costLabel.textColor = palette.ui.comment
         let mirrorPresentation = TerminalMirrorIndicatorPresentation(session: session)
         mirror.isHidden = mirrorPresentation == nil
         if let mirrorPresentation { mirror.apply(mirrorPresentation) }
 
-        let assetCache = chat.connection.iconAssetCache
-        let key = AvatarKey(
-            identity: chat.assistantIdentityPresentation,
-            icon: session?.launch?.agentIcon,
-            themeID: themeID,
-            hasAssetCache: assetCache != nil
-        )
-        guard key != appliedAvatar else { return }
-        appliedAvatar = key
-        avatar.apply(key.content, assetCache: assetCache)
-        if waitsForContent {
-            waitsForContent = false
-            avatar.playBurst()
-        }
+        avatar.apply(chat)
     }
 
     /// One burst of the circle: the chat opened, a turn ended, or the session
-    /// needs the person (`ChatViewController.playIconMoment()`). A chat that
-    /// appears before its icon has content plays it when the content lands.
-    func playIconMoment() {
-        guard appliedAvatar != nil else {
-            waitsForContent = true
-            return
-        }
-        avatar.playBurst()
-    }
+    /// needs the person (`ChatViewController.playIconMoment()`).
+    func playIconMoment() { avatar.playMoment() }
 
     /// The circle in window coordinates: where the empty chat's own circle
     /// lands when the first message arrives.
@@ -939,17 +889,35 @@ final class ChatTitleView: UIView {
     }
 }
 
-/// The session's icon in the chat title: the Agent's, else the Pi mark, on a
-/// 40 pt circle. A moment plays it for 2.4 s, and it rests on its first frame
+/// The session's icon in the chat's bar: the Agent's, else the Pi mark, on a
+/// circle. A moment plays it for 2.4 s, and it rests on its first frame
 /// after that.
-private final class ChatTitleAvatar: UIView {
-    /// The largest circle that sits in the bar with the title's own line, as
-    /// the identity of the chat (`ChatTitleMetrics.iconSide`).
-    static let side = ChatTitleMetrics.iconSide
-    private let icon = IconChoiceUIView(frameSize: side, shape: .circle)
+final class ChatIdentityIconView: UIView {
+    private let icon: IconChoiceUIView
+    private var applied: Key?
+    /// A moment asked for before the circle had anything to draw: the chat can
+    /// appear before the bar's first pass, and a burst then would play nothing.
+    private var waitsForContent = false
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    /// What the icon shows; it renders again only when this changes.
+    private struct Key: Equatable {
+        let identity: AssistantIdentityPresentation
+        let icon: IconChoice?
+        let themeID: ThemeID
+        let hasAssetCache: Bool
+
+        /// What the circle draws: the Agent's icon, or the Pi mark.
+        var content: IconChoiceUIView.Content {
+            switch identity {
+            case .agent: .choice(icon, purpose: .agent, sandbox: false)
+            case .globalAvatar: .piAvatar
+            }
+        }
+    }
+
+    init(side: CGFloat) {
+        icon = IconChoiceUIView(frameSize: side, shape: .circle)
+        super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
         isAccessibilityElement = false
         isUserInteractionEnabled = false
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -959,19 +927,37 @@ private final class ChatTitleAvatar: UIView {
             icon.trailingAnchor.constraint(equalTo: trailingAnchor),
             icon.topAnchor.constraint(equalTo: topAnchor),
             icon.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: Self.side),
-            heightAnchor.constraint(equalToConstant: Self.side),
+            widthAnchor.constraint(equalToConstant: side),
+            heightAnchor.constraint(equalToConstant: side),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func apply(_ content: IconChoiceUIView.Content, assetCache: IconAssetCache?) {
-        icon.apply(content, assetCache: assetCache)
+    func apply(_ chat: ChatViewController) {
+        let assetCache = chat.connection.iconAssetCache
+        let key = Key(
+            identity: chat.assistantIdentityPresentation,
+            icon: chat.session?.launch?.agentIcon,
+            themeID: chat.chromeThemeID,
+            hasAssetCache: assetCache != nil
+        )
+        guard key != applied else { return }
+        applied = key
+        icon.apply(key.content, assetCache: assetCache)
+        if waitsForContent {
+            waitsForContent = false
+            icon.playBurst()
+        }
     }
 
-    func playBurst() {
+    /// One burst. Asked for before the icon has content, it plays when that lands.
+    func playMoment() {
+        guard applied != nil else {
+            waitsForContent = true
+            return
+        }
         icon.playBurst()
     }
 }

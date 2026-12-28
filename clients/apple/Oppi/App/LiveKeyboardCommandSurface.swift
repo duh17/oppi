@@ -93,11 +93,14 @@ final class LiveKeyboardCommandSurface {
         case search(UISearchController, on: UIViewController)
         /// Content a screen shows (`FindHosting`: a file, a page).
         case content(any FindableContent)
+        /// A screen's search in a row of its own (`RowSearching`).
+        case row(any RowSearching)
 
         func run() {
             switch self {
             case .search(let search, let screen): ScreenSearchController.begin(search, on: screen)
             case .content(let content): content.presentFind()
+            case .row(let screen): screen.beginRowSearch()
             }
         }
     }
@@ -112,6 +115,7 @@ final class LiveKeyboardCommandSurface {
             if let search, search.isActive { return .search(search, on: screen) }
             if let content = screen.shownFindableContent { return .content(content) }
             if let search { return .search(search, on: screen) }
+            if let row = screen as? any RowSearching, row.searchesInRow { return .row(row) }
         }
         return nil
     }
@@ -255,6 +259,9 @@ final class LiveKeyboardCommandSurface {
         if let search = findScreens.lazy.compactMap(ScreenSearchController.search(on:)).first(where: \.isActive) {
             return { Router.endSearch(search) }
         }
+        if let row = findScreens.lazy.compactMap({ $0 as? any RowSearching }).first(where: \.isSearchingInRow) {
+            return { row.endRowSearch() }
+        }
         if let presented = topPresented {
             guard !(presented is UIAlertController) else { return nil }
             guard presented.isModalInPresentation else { return { Router.dismiss(presented) } }
@@ -341,7 +348,7 @@ final class LiveKeyboardCommandSurface {
     private func focusComposer() -> (@MainActor () -> Void)? {
         guard let chat = frontChat, chat.canFocusComposer,
               !(window.firstResponderDescendant is CodeEditorTextView) else { return nil }
-        return { [weak chat] in chat?.composer.requestFocus() }
+        return { [weak chat] in chat?.showMessageField() }
     }
 
     private func openAdjacentSession(offset: Int) -> (@MainActor () -> Void)? {

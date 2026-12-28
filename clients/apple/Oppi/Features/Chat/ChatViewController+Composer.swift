@@ -258,7 +258,7 @@ extension ChatViewController {
         model.activeReviewCommentRequest = request
         composerDraftController.setMode(.reviewComment, resetTransientInput: true)
         model.composerTextBeforeRecording = nil
-        composer.requestFocus()
+        showMessageField()
         if request.startsDictation { composer.requestDictation(owner: .reviewCommentMenu) }
     }
 
@@ -273,7 +273,7 @@ extension ChatViewController {
         } else {
             composerDraftController.text += "\n" + text
         }
-        composer.requestFocus()
+        showMessageField()
     }
 
     func cancelReviewCommentInput() {
@@ -571,7 +571,7 @@ extension ChatViewController {
            let error = reviewComments.restage(places, localScopeId: reviewCommentLocalScopeId, sessionId: sessionId) {
             connection.extensionToast = error
         }
-        if !model.showComposer { composer.requestFocus() }
+        if !model.showComposer { showMessageField() }
     }
 
     private func sendActiveReviewComment() {
@@ -617,7 +617,7 @@ extension ChatViewController {
     }
 
     /// Puts the things handed to this chat (`ScenePanes.hand`) into its message field, once its draft is there and
-    /// nothing is on its way. On a phone, where he came back for it, the field takes the cursor.
+    /// nothing is on its way. On a phone or from a tab over the chat, where he came back for it, the field takes the cursor.
     func takeHandedThings() {
         guard !appNavigation.panes.handedThings(for: sessionId).isEmpty, observed.draftKey?.key != nil, session != nil,
               !composerDraftController.isSubmissionInFlight else { return }
@@ -626,7 +626,7 @@ extension ChatViewController {
             let things = appNavigation.panes.takeHandedThings(for: sessionId)
             guard !things.isEmpty else { return }
             composerDraftController.add(things)
-            if isStopped || !AdaptiveWidth.windowIsWide(view) { revealComposer() }
+            if isStopped || tabCoversChat || !AdaptiveWidth.windowIsWide(view) { revealComposer() }
         }
     }
 
@@ -700,14 +700,21 @@ extension ChatViewController {
         revealComposer()
     }
 
+    /// The chat with its message field, once something was put in there: a tab over it steps back, still open.
+    func showMessageField(focused: Bool = true) {
+        if tabCoversChat { showTab(nil) }
+        if focused { composer.requestFocus() }
+    }
+
     /// Shows the expanded composer for a stopped session it can resume, else
     /// focuses the inline one.
     private func revealComposer() {
         if isStopped {
             guard resumesHere else { return }
             model.showComposer = true
+            showMessageField(focused: false)
         } else if !model.showComposer {
-            composer.requestFocus()
+            showMessageField()
         }
     }
 

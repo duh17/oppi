@@ -76,12 +76,7 @@ final class FileBrowserBreadcrumbCell: UICollectionViewListCell {
         var buttons: [UIButton] = []
         for (index, segment) in segments.enumerated() {
             if index > 0 {
-                let chevron = UIImageView(image: UIImage(
-                    systemName: "chevron.right",
-                    withConfiguration: UIImage.SymbolConfiguration(font: Self.font(.caption2, .semibold))
-                ))
-                chevron.contentMode = .center
-                chevron.isAccessibilityElement = false
+                let chevron = Self.makeChevron()
                 scrollView.addSubview(chevron)
                 pieces.append(chevron)
             }
@@ -147,6 +142,17 @@ final class FileBrowserBreadcrumbCell: UICollectionViewListCell {
         needsScrollToEnd = false
         // The current folder, at the end, stays in view.
         scrollView.contentOffset = CGPoint(x: max(0, x - scrollView.bounds.width), y: 0)
+    }
+
+    /// What stands between two folders of a path.
+    static func makeChevron() -> UIImageView {
+        let chevron = UIImageView(image: UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(font: font(.caption2, .semibold))
+        ))
+        chevron.contentMode = .center
+        chevron.isAccessibilityElement = false
+        return chevron
     }
 
     static func font(_ style: UIFont.TextStyle, _ weight: UIFont.Weight) -> UIFont {

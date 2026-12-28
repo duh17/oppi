@@ -370,7 +370,7 @@ final class IPadAdaptiveShellScreenshotE2ETests: E2ETestCase {
         XCTAssertTrue(contextButton.waitForExistence(timeout: 10), "Context inspector toolbar button missing")
         tap(contextButton, named: "context inspector toolbar button", timeout: 1)
 
-        let contextNavigationBar = app.navigationBars["Context"]
+        let contextNavigationBar = app.navigationBars["Session Info"]
         XCTAssertTrue(contextNavigationBar.waitForExistence(timeout: 10), "Context inspector did not open")
         assertNavigationSurfaceFillsScreen(contextNavigationBar, name: "Context inspector")
     }

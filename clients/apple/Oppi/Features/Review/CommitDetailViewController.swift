@@ -264,10 +264,11 @@ final class CommitDetailViewController: UIViewController {
         }
         // Hosted SwiftUI bars tint their items with the root's `.themeBlue`.
         closeItem.tintColor = palette.ui.blue
-        let leading = onClose == nil ? nil : closeItem
+        let leading = onClose == nil || chatTab != nil ? nil : closeItem
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftBarButtonItem = leading
         }
+        chatTab?.pageMayHaveChanged()
         if !hostedInPanel, let root {
             updateDiffPanel(root: root)
         }
@@ -790,6 +791,7 @@ final class CommitFileDiffViewController: UIViewController {
         let trailing = diffReader.flatMap { $0.offersViewingOptions ? [$0.viewingOptionsItem] : nil } ?? []
         if !(navigationItem.rightBarButtonItems ?? []).elementsEqual(trailing, by: ===) {
             navigationItem.rightBarButtonItems = trailing
+            chatTab?.pageMayHaveChanged()
         }
         stashButton.update(
             on: view,

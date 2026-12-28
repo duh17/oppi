@@ -68,12 +68,16 @@ final class ChatFilePanelViewController: UIViewController {
         let item = UIBarButtonItem(
             title: String(localized: "Forward"),
             image: UIImage(systemName: "chevron.right"),
-            primaryAction: UIAction { [weak self] _ in self?.browser?.showForwardDirectory() }
+            primaryAction: UIAction { [weak self] _ in self?.goForward() }
         )
         item.accessibilityIdentifier = "fileBrowser.inlineForward"
         return item
     }()
     private lazy var viewOptionsItem = FileBrowserViewController.makeViewOptionsItem()
+    /// The one row of a chat's tab, and where it has been.
+    private(set) var pathRow: FilesPathRow?
+    private(set) var history = FolderHistory()
+    private var browserTop: NSLayoutConstraint?
 
     init(
         root: AppRootEnvironment,
@@ -108,18 +112,21 @@ final class ChatFilePanelViewController: UIViewController {
             noWorkspace.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             noWorkspace.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        search.onTextChange = { [weak self] text in
-            guard let self, searchText != text else { return }
-            searchText = text
-            setNeedsUpdateProperties()
-        }
+        search.onTextChange = { [weak self] in self?.setSearchText($0) }
         search.scopeAccessibilityIdentifier = "fileBrowser.searchScope"
-        search.onScopeChange = { [weak self] index in
-            guard let self else { return }
-            searchScope = FileBrowserSearchScope(rawValue: index) ?? .everywhere
-            setNeedsUpdateProperties()
-        }
+        search.onScopeChange = { [weak self] in self?.setSearchScope($0) }
         search.keepsNavigationBarInWideWindow()
+    }
+
+    private func setSearchText(_ text: String) {
+        guard searchText != text else { return }
+        searchText = text
+        setNeedsUpdateProperties()
+    }
+
+    private func setSearchScope(_ index: Int) {
+        searchScope = FileBrowserSearchScope(rawValue: index) ?? .everywhere
+        setNeedsUpdateProperties()
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -207,19 +214,21 @@ final class ChatFilePanelViewController: UIViewController {
         let browser = Self.makeBrowser(root: root, inputs: inputs, workspaceId: workspaceId)
         browser.onEmbeddedChromeChange = { [weak self] chrome in
             self?.chrome = chrome
+            self?.history.visit(chrome.path)
             self?.setNeedsUpdateProperties()
         }
         addChild(browser)
         browser.view.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(browser.view, belowSubview: noWorkspace)
         NSLayoutConstraint.activate([
-            browser.view.topAnchor.constraint(equalTo: view.topAnchor),
             browser.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             browser.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             browser.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         browser.didMove(toParent: self)
         self.browser = browser
+        history = FolderHistory()
+        if chatTab != nil, pathRow == nil { addPathRow() } else { placeBrowser() }
     }
 
     /// The panel's browser: compact only, on the panel's server stores and
@@ -249,6 +258,7 @@ final class ChatFilePanelViewController: UIViewController {
     /// holds still, Back and Forward disabled when there is nowhere to go;
     /// the search in the bar, with Everywhere / this folder below the root.
     private func syncBar(browses: Bool) {
+        if chatTab != nil { return syncTab(browses: browses) }
         let key = BarKey(
             title: browses ? chrome.title : String(localized: "Files"),
             browses: browses,
@@ -281,6 +291,73 @@ final class ChatFilePanelViewController: UIViewController {
             searchInstalled = false
             search.uninstall(from: self)
         }
+    }
+
+    // MARK: A chat's tab
+
+    /// As a tab the panel has no bar but one row of its own (`FilesPathRow`). The chat's Back walks the folders it
+    /// was in, and Forward waits in the chat's … while there is one ahead.
+    private func syncTab(browses: Bool) {
+        let row = pathRow ?? addPathRow()
+        row.isHidden = !browses
+        row.show(
+            .init(
+                segments: chrome.segments, searches: readInputs()?.connection.hasPlaces != true,
+                scopes: chrome.searchScopeTitles, scope: chrome.searchScope.rawValue
+            ),
+            text: searchText, themeID: root.themeStore.activeThemeID
+        )
+        navigationItem.title = browses ? chrome.title : String(localized: "Files")
+        let forward = history.forward.isEmpty || row.isSearching ? [] : [forwardItem]
+        if (navigationItem.rightBarButtonItems ?? []) != forward { navigationItem.rightBarButtonItems = forward }
+        navigationItem.backAction = history.back.last.map { path in
+            UIAction(title: path.split(separator: "/").last.map(String.init) ?? String(localized: "Files")) { [weak self] _ in
+                self?.history.goBack()
+                self?.showHistory()
+            }
+        }
+        chatTab?.pageMayHaveChanged()
+    }
+
+    private func goForward() {
+        guard chatTab != nil else {
+            browser?.showForwardDirectory()
+            return
+        }
+        history.goForward()
+        showHistory()
+    }
+
+    private func showHistory() {
+        browser?.showDirectory(history.current)
+    }
+
+    @discardableResult
+    private func addPathRow() -> FilesPathRow {
+        let row = FilesPathRow(viewOptions: viewOptionsItem)
+        row.onOpen = { [weak self] in self?.browser?.showAncestor(depth: $0) }
+        row.onTextChange = { [weak self] in self?.setSearchText($0) }
+        row.onScopeChange = { [weak self] in self?.setSearchScope($0) }
+        row.onSearchingChange = { [weak self] in self?.setNeedsUpdateProperties() }
+        row.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            row.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+        ])
+        pathRow = row
+        placeBrowser()
+        return row
+    }
+
+    /// The browser fills the panel, below the row where there is one.
+    private func placeBrowser() {
+        guard let browser else { return }
+        browser.panelShowsPath = pathRow != nil
+        browserTop?.isActive = false
+        browserTop = browser.view.topAnchor.constraint(equalTo: pathRow?.bottomAnchor ?? view.topAnchor)
+        browserTop?.isActive = true
     }
 
     private func log(_ message: String) {
@@ -327,6 +404,13 @@ private extension FileBrowserEmbeddedChrome {
             searchScope: .everywhere
         )
     }
+}
+
+extension ChatFilePanelViewController: RowSearching {
+    var searchesInRow: Bool { pathRow.map { !$0.isHidden } == true && readInputs()?.connection.hasPlaces != true }
+    var isSearchingInRow: Bool { pathRow?.isSearching == true }
+    func beginRowSearch() { pathRow?.beginSearch() }
+    func endRowSearch() { pathRow?.endSearch() }
 }
 
 #if DEBUG

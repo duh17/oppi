@@ -114,6 +114,7 @@ final class ServerItemViewController: PlaceScreenController<PlaceItemPage>, Pinn
     override func updateProperties() {
         super.updateProperties()
         (content as? FileViewerViewController)?.bar.apply(to: navigationItem)
+        chatTab?.pageMayHaveChanged()
         showChatLine()
     }
 

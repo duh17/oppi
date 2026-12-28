@@ -184,12 +184,20 @@ struct ChatFileAccessReviewCommentStashTests {
 
     /// A file with no text diff shows the file itself; its viewer's Share, which
     /// sends the file it read, is on the review's bar.
-    @Test func reviewOfAFileWithNoTextDiffSharesItFromTheBar() async throws {
+    ///
+    /// The picture is read after the diff and decoded off the main actor. One turn
+    /// budget for all of it ran out on a loaded host with the read still in flight
+    /// ("bar: []"), so the answer comes late here too, and the test waits for it
+    /// and then for the viewer's load.
+    @Test(.timeLimit(.minutes(1)))
+    func reviewOfAFileWithNoTextDiffSharesItFromTheBar() async throws {
         let file = GitFileStatus(status: "D", path: "art/logo.png", addedLines: 0, removedLines: 0).toReviewFile()
         let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
             UIColor.systemTeal.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
         }
+        let late = LateAnswer(after: .seconds(2))
+        let pictureAnswer = RouteAnswer()
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard let path = request.url?.path else { return nil }
             if path.hasSuffix("/quick-actions") {
@@ -202,6 +210,8 @@ struct ChatFileAccessReviewCommentStashTests {
                 """, for: request)
             }
             guard path.hasSuffix("/git/blob") else { return nil }
+            if let held = late.hold() { throw held }
+            pictureAnswer.answered(request)
             return try mockBinaryResponse(contentType: "image/png", body: png, for: request)
         })
         defer { routes.end() }
@@ -209,6 +219,9 @@ struct ChatFileAccessReviewCommentStashTests {
         defer { fixture.window.isHidden = true }
         let detail = try #require((fixture.host as? UINavigationController)?.topViewController)
 
+        try await waitForAnswer(pictureAnswer, toPathEndingIn: "/git/blob") { fixture.host.view.layoutIfNeeded() }
+        let preview = try #require(detail.children.lazy.compactMap { $0 as? NonTextDiffPreviewViewController }.first)
+        await preview.viewer?.waitForLoadForTesting()
         let shared = await waitForMainActorCondition {
             fixture.host.view.layoutIfNeeded()
             return (detail.navigationItem.rightBarButtonItems ?? []).contains { $0.accessibilityIdentifier == "fileViewer.share" }

@@ -107,6 +107,7 @@ final class WebPageViewController: UIViewController {
         view.addSubview(stateView)
         applyState()
         pinnedRouteNavigationItem.rightBarButtonItem = menuItem
+        chatTab?.pageMayHaveChanged()
         pencil = WebPagePencil(on: self, isShowing: { [weak self] in self?.state == .showing }, send: { [weak self] in self?.send($0) })
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardCame), name: UIResponder.keyboardDidShowNotification, object: nil)
     }
@@ -199,10 +200,10 @@ final class WebPageViewController: UIViewController {
     private func applyBack() {
         let goesBack = state == .showing && webView?.previousPlace != nil
         let item = pinnedRouteNavigationItem
-        // On a screen with nothing behind it there is no button to act anew.
-        let isRoot = navigationController?.viewControllers.first.map { $0 === self || $0 === parent } == true
+        // On a screen with nothing behind it there is no button to act anew; in a chat's tab the chat's Back does it.
+        let isRoot = chatTab == nil && navigationController?.viewControllers.first.map { $0 === self || $0 === parent } == true
         if (goesBack && !isRoot) != (item.backAction != nil) {
-            item.backAction = goesBack && !isRoot ? UIAction(title: String(localized: "Back")) { [weak self] _ in
+            item.backAction = goesBack && !isRoot ? UIAction(title: "") { [weak self] _ in
                 self?.webView?.goToPreviousPlace()
             } : nil
         }
@@ -210,6 +211,7 @@ final class WebPageViewController: UIViewController {
             hasOwnBack = goesBack && isRoot
             item.setLeadingItems([], back: hasOwnBack ? ownBackItem : nil)
         }
+        chatTab?.pageMayHaveChanged()
         if viewIfLoaded?.window != nil { contentPop.hold(navigationController, edge: goesBack) }
         backSwipe.watch(webView, in: viewIfLoaded?.window == nil ? nil : navigationController)
     }

@@ -585,7 +585,7 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         launchPreview(screen: "pane-restore", environment: ["PANE_RESTORE_SEED": "git-below"], colorScheme: "dark", ready: nil)
         let pane = app.descendants(matching: .any)["pane.leaf.leaf-git"]
-        let gitBar = pane.navigationBars["Git"]
+        let gitBar = pane.navigationBars["Changes"]
         XCTAssertTrue(gitBar.waitUntilExists(timeout: 10), "The pane below shows the workspace's Git")
         let fileRow = pane.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "App.swift", "+2")).firstMatch
         XCTAssertTrue(fileRow.waitUntilExists(timeout: 10), "The Git pane lists the changed file")
@@ -649,7 +649,7 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         let git = app.buttons["chat.toolbar.git"]
         XCTAssertTrue(git.waitUntilExists(timeout: 10), "The chat opened")
         git.tap()
-        let gitBar = app.navigationBars["Git"]
+        let gitBar = app.navigationBars["Changes"]
         XCTAssertTrue(gitBar.waitUntilExists(timeout: 10), "The chat's Git panel opened")
         let scope = app.segmentedControls["workspace-context-bar.scope"]
         XCTAssertTrue(scope.waitUntilExists(timeout: 5), "The panel offers This session / All changes")

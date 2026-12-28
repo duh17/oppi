@@ -165,8 +165,14 @@ struct BarLayoutPreference<Action: BarLayoutAction>: Sendable {
         return BarLayout(storedOrder: order, storedShown: shown)
     }
 
-    func save(_ layout: BarLayout<Action>, in defaults: UserDefaults) {
-        guard layout != self.layout(in: defaults) else { return }
+    /// Whether somebody has chosen.
+    func isSaved(in defaults: UserDefaults) -> Bool {
+        defaults.stringArray(forKey: orderKey) != nil && defaults.stringArray(forKey: shownKey) != nil
+    }
+
+    /// `current`: what the person saw as they chose, where that is not the stored or default layout.
+    func save(_ layout: BarLayout<Action>, over current: BarLayout<Action>? = nil, in defaults: UserDefaults) {
+        guard layout != current ?? self.layout(in: defaults) else { return }
         defaults.set(layout.storedOrder, forKey: orderKey)
         defaults.set(layout.storedShown, forKey: shownKey)
         NotificationCenter.default.post(name: didChangeNotification, object: nil)

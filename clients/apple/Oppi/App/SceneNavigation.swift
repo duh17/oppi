@@ -862,10 +862,11 @@ final class SceneNavigation {
         return nil
     }
 
-    /// Whether a leaf's route still shows this reader: a reader opened from a
-    /// chat opens in that chat's pane, which can be any leaf.
+    /// Whether a leaf's route still shows this reader (a reader opened from a
+    /// chat opens in that chat's pane, which can be any leaf), or a chat holds
+    /// it as a tab, shown or not.
     func containsChatReader(_ target: ChatReaderNavTarget) -> Bool {
-        panes.stacks.values.contains { stack in
+        panes.anyChatHoldsReader(target) || panes.stacks.values.contains { stack in
             stack.stack.contains { element in
                 if case .chatReader(let stacked) = element { return stacked == target }
                 return false

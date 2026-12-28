@@ -325,6 +325,13 @@ enum AppPreferences {
         static func layout(in defaults: UserDefaults) -> ChatTopBarLayout {
             preference.layout(in: defaults)
         }
+
+        /// What a chat draws. One without tabs has no ring around its icon, so there the ring stays a button until
+        /// somebody chooses.
+        static func layout(in defaults: UserDefaults = .standard, hasTabs: Bool) -> ChatTopBarLayout {
+            let layout = preference.layout(in: defaults)
+            return hasTabs || preference.isSaved(in: defaults) ? layout : layout.setting(.context, shown: true)
+        }
     }
 
     // MARK: - Reader bar

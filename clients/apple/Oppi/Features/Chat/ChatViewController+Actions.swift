@@ -330,7 +330,7 @@ extension ChatViewController {
         )
 
         if viewUpdate.shouldFocusComposer {
-            composer.requestFocus()
+            showMessageField()
         }
     }
 

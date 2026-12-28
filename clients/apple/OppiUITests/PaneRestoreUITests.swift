@@ -32,7 +32,7 @@ final class PaneRestoreUITests: XCTestCase, PreviewUITestCase {
         let wide = app.windows.firstMatch.frame.width >= 640
         if wide {
             git.tap()
-            XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 5), "The Git panel opened beside the chat")
+            XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 5), "The Git panel opened beside the chat")
         }
         // Past the 500 ms settle, so the tree is written before the process dies.
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -41,7 +41,7 @@ final class PaneRestoreUITests: XCTestCase, PreviewUITestCase {
         launchShell(orientation: landscape)
         XCTAssertTrue(git.waitUntilExists(timeout: 10), "The chat is back after a relaunch")
         if wide {
-            XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 10), "Its Git panel is back beside it")
+            XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 10), "Its Git panel is back beside it")
         }
         attachScreenshot("restore-after-relaunch")
     }

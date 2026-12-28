@@ -21,7 +21,7 @@ extension ChatViewController {
     /// on Back would close the screen below too.
     func navigateBackFromChat() {
         if usesTabs, tabCoversChat, let shown = model.tabs.shown {
-            closeTab(shown)
+            if !attachedLeaf.stepBack() { closeTab(shown) }
             return
         }
         barItems.clear()

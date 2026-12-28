@@ -148,7 +148,7 @@ extension WorkspaceDetailViewController {
             // Git, Terminal, then Config: the same order in both bar shapes.
             if bars.showsGit {
                 let git = UIBarButtonItem(
-                    title: String(localized: "Git"),
+                    title: String(localized: "Changes"),
                     image: GitLogoImage.image(textStyle: .body),
                     primaryAction: UIAction { [weak self] _ in self?.openWorkspaceGit() }
                 )

@@ -187,16 +187,20 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
 
         switch next {
         case .page:
+            title = payload?.tabTitle
             if let payload { mountPage(for: payload) }
         case .lockCover(let origin):
+            title = nil
             mountCover(ScopedLockCoverViewController(target: origin, title: String(localized: "Reader")))
         case .closeCover:
+            title = nil
             mountCover(ScopedLockCoverViewController(
                 title: String(localized: "Reader"),
                 closeTitle: String(localized: "Close"),
                 onClose: { [weak self] in self?.leave() }
             ))
         case .unavailable:
+            title = nil
             let palette = (AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()).palette
             contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(
                 .empty(

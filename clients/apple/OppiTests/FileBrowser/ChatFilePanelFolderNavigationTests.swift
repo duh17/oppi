@@ -6,7 +6,7 @@ import UIKit
 
 /// The chat Files panel: Back and Forward sit trailing in the bar and
 /// retrace the folder trail.
-@Suite("Chat file panel folder Back and Forward")
+@Suite("Chat file panel folder Back and Forward", .serialized)
 @MainActor
 struct ChatFilePanelFolderNavigationTests {
     @Test(.timeLimit(.minutes(1)))
@@ -76,6 +76,69 @@ struct ChatFilePanelFolderNavigationTests {
         try await tap(Self.backID, in: panel, expecting: "Files")
         try await openFolder("docs", after: listings, answersFolder: "", count: rootLoadsBeforeReturn + 1, in: panel)
         #expect(try enabled(in: panel) == [true, false])
+    }
+
+    /// In a chat's tab the panel has one row, the path, and its history is behind the chat's Back.
+    @Test(.timeLimit(.minutes(1)))
+    func inAChatsTabTheRowShowsThePathAndBackWalksTheHistory() async throws {
+        let listings = ListingCounter()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard let path = request.url?.path(percentEncoded: false),
+                  path.hasPrefix("/workspaces/ws-1/contents/") else { return nil }
+            let answer = try Self.listing(for: request)
+            listings.record(folder: String(path.dropFirst("/workspaces/ws-1/contents/".count)))
+            return answer
+        })
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "folders-tab.test", scheme: "http"))
+        let inputs = ChatFilePanelInputs(
+            sessionId: "session-1", workspaceId: "ws-1", serverId: "server-1", worktreeId: nil,
+            reviewCommentSelectionScope: nil, connection: connection,
+            fileIndexStore: FileIndexStore(), navigation: SceneNavigation()
+        )
+        let panel = ChatFilePanelViewController(root: makeTestAppRoot(), inputs: { inputs }, onClose: {})
+        let tab = RouterNavigationController(rootViewController: panel)
+        tab.isChatTab = true
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = tab
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        window.layoutIfNeeded()
+        func goBack() throws {
+            guard case .place(let action)? = tab.page.step else { return try #require(Bool(false), "nothing to go back to") }
+            action.performWithSender(nil, target: nil)
+        }
+
+        try await openFolder("src", after: listings, answersFolder: "", count: 1, in: panel)
+        try await openFolder("lib", after: listings, answersFolder: "src/", count: 1, in: panel)
+        let row = try #require(panel.pathRow)
+        #expect(tab.isNavigationBarHidden && panel.navigationItem.searchController == nil)
+        #expect(tab.page.deeperName == "lib")
+        #expect(tab.page.stepLabel == "Back to src")
+        #expect(tab.page.rows.isEmpty, "no way ahead yet, and View Options is in the row")
+
+        row.onOpen(0)
+        try await waitForTitle("Files", in: panel)
+        #expect(tab.page.stepLabel == "Back to lib", "the tap on the path was made in lib")
+        try goBack()
+        try await waitForTitle("lib", in: panel)
+        #expect(tab.page.rows.count == 1, "Forward waits in the page's rows")
+        try goBack()
+        try await waitForTitle("src", in: panel)
+        try goBack()
+        try await waitForTitle("Files", in: panel)
+        #expect(tab.page.step == nil, "the first place: Back closes the tab")
+
+        row.beginSearch()
+        #expect(row.isSearching)
+        #expect(tab.page.stepLabel == "End Search")
+        guard case .rowSearch(let searching)? = tab.page.step else { return try #require(Bool(false), "Back ends the search") }
+        searching.endRowSearch()
+        #expect(!row.isSearching)
     }
 
     private static let backID = "fileBrowser.inlineBack"

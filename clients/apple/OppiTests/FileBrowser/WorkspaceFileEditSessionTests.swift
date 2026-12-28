@@ -1193,6 +1193,58 @@ struct WorkspaceFileEditSessionTests {
         #expect(await eventually { session.status == .saved })
     }
 
+    /// Discarded on their way to the server and not taken there, the words are gone: no draft, no conflict, and an
+    /// editor opened on the file meanwhile shows what is on disk.
+    @Test(arguments: [
+        WorkspaceFileWriteOutcome.stale, .missing, .rejected(status: 409, message: "refused"), .notSent, .unknown,
+    ], [false, true])
+    func wordsDiscardedDuringTheirWriteDoNotComeBack(outcome: WorkspaceFileWriteOutcome, opensAgain: Bool) async {
+        let harness = Harness()
+        let session = harness.open()
+        harness.type(" one", into: session)
+        session.flush()
+        #expect(await eventually { harness.scripted.pending.count == 1 })
+        #expect(harness.store.load(harness.identity) != nil)
+
+        #expect(session.discardChanges())
+        session.detachEditor(session.attachment)
+        #expect(harness.store.load(harness.identity) == nil, "nor would a crash bring them back")
+        if opensAgain {
+            harness.buffer = session.currentText
+            session.attachEditor(showText: { harness.buffer = $0 }, textProvider: { harness.buffer })
+        }
+        harness.scripted.resolveNext(outcome)
+        #expect(await eventually { session.status == .saved })
+        #expect(!session.hasUnsavedChanges && session.isSettled == !opensAgain)
+        #expect(session.currentText == "hello")
+        #expect(harness.store.load(harness.identity) == nil)
+
+        // What is written after that is as before.
+        if opensAgain {
+            harness.type(" two", into: session)
+            session.flush()
+            #expect(await eventually { harness.scripted.writeLog.count == 2 })
+            #expect(harness.scripted.writeLog.last?.bytes == Data("hello two".utf8))
+            harness.scripted.resolveNext(.saved(etag: tag("b")))
+            #expect(await eventually { session.status == .saved })
+        }
+    }
+
+    /// Saved by hand after the Discard, the same words are the person's again.
+    @Test func aSaveAfterTheDiscardKeepsTheWords() async {
+        let harness = Harness()
+        let session = harness.open(autoSave: false)
+        harness.type(" one", into: session)
+        #expect(session.saveNow())
+        #expect(await eventually { harness.scripted.pending.count == 1 })
+        #expect(session.discardChanges())
+        #expect(session.saveNow())
+        harness.scripted.resolveNext(.stale)
+        #expect(await eventually { session.status == .conflict })
+        #expect(session.currentText == "hello one")
+        #expect(harness.store.load(harness.identity) != nil)
+    }
+
     /// A refused Discard says so in its own words (Done's, or Vim's), and the
     /// notice goes once the write it waited for lands.
     @Test func aRefusedDiscardNoticeClearsWhenTheWriteLands() async {
@@ -2386,6 +2438,30 @@ struct WorkspaceFileEditEntryTests {
         #expect(file.writes.allSatisfy { $0 == Data(typed.utf8) }, "nothing but the typed text was ever sent")
         last.finishEditing()
         #expect(session.discardChanges())
+    }
+
+    /// The question a chat's tab asks before it closes: Discard leaves no draft behind, Keep and everything else does.
+    @Test func discardingThePagesWorkLeavesNoDraft() async throws {
+        let file = try await PushedFile(refusal: .success(409))
+        defer { file.close() }
+        func type() async throws -> WorkspaceFileEditSession {
+            let viewer = await file.open()
+            let editor = try await file.edit(viewer)
+            editor.textView.selectedRange = NSRange(location: 6, length: 0)
+            editor.textView.insertText("Delta")
+            editor.session.checkpoint()
+            return editor.session
+        }
+        let session = try await type()
+        #expect(WorkspaceFileDraftStore.shared.load(session.identity) != nil, "a crash now keeps it")
+        #expect(Router.discardWork(on: [try #require(file.stack.topViewController)]))
+        file.stack.popViewController(animated: false)
+        #expect(await file.settle { !session.isEditorAttached })
+        #expect(WorkspaceFileDraftStore.shared.load(session.identity) == nil)
+        #expect(file.writes.isEmpty)
+        let reopened = await file.open()
+        #expect(reopened.shownTextContent == "Alpha\n")
+        #expect(file.note(in: reopened) == nil && file.editor(in: reopened) == nil)
     }
 
     /// The reader shows what was typed from Done on: while the server has not

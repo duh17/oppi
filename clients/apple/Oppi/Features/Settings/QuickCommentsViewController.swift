@@ -50,6 +50,7 @@ final class QuickCommentsViewController: ListScreenController<QuickCommentsViewC
         collectionView.isEditing = editing
         // Rows carry delete and reorder accessories only while editing.
         setNeedsUpdateProperties()
+        chatTab?.pageMayHaveChanged()
     }
 
     // MARK: - Sections

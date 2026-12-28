@@ -16,7 +16,7 @@ import UIKit
 /// text changed, so inline players survive; a missing or denied file replaces
 /// stale text.
 @MainActor
-final class FileViewerViewController: UIViewController, NavigationBarHiding, FindHosting {
+final class FileViewerViewController: UIViewController, NavigationBarHiding, EditsInTab, FindHosting {
     struct Configuration {
         let workspaceId: String
         var worktreeId: String? = nil
@@ -399,7 +399,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bg
-        // Observed: the connection's client arriving re-runs this pass.
         reloadAfterMissingClient()
         reconcileContent(palette: palette)
         updateMountedContent(palette: palette)
@@ -899,6 +898,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
             editorItems: editing ? editOwner.barItems : [], isEditing: editing
         )
         bar.apply(to: navigationItem)
+        chatTab?.pageMayHaveChanged()
     }
 
     /// The … menu's document actions: the editor's, then Open in New Pane
@@ -1034,6 +1034,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         if case .loading = content { return settledHidesHostBar }
         return readerOwnsBar
     }
+    var isEditingInTab: Bool { bar.isEditing } // For the editor's Done.
 
     private func updateHostNavigationBar(animated: Bool) {
         guard configuration.chromeMode == .pushed else { return }

@@ -47,6 +47,8 @@ final class ChatScreenModel {
     /// `panel` stays what every reader reads and equals `tabs.shown` when tabs
     /// are in use.
     var tabs = ChatTabs<ChatPanel>()
+    /// The known screen titles of the tabs that take their name from their screen.
+    var tabTitles: [ChatPanel: String] = [:]
     /// The session's full touched list, read by the Git button and the Git
     /// panel alike (`loadSessionTouchedListIfNeeded`).
     var sessionTouchedList: SessionTouchedList?
@@ -191,6 +193,8 @@ final class ChatViewController: UIViewController {
     lazy var attachedLeaf = AttachedLeafController(screen: self)
     /// Holds the stack's back gestures while a covering tab shows.
     var tabPopHold = ContentPopHold()
+    /// The question that stands before a tab or its page goes with words.
+    weak var discardQuestion: UIAlertController?
     /// Whether the panels were tabs at the last update pass; the window's width decides.
     var tabsInUse = false
     /// Whether this chat has read the tabs remembered for its session.
@@ -198,6 +202,8 @@ final class ChatViewController: UIViewController {
     /// Modals the chat presents; each is one router presentation slot.
     let modals = ChatModalSlots()
     let barItems = ChatBarItems()
+    /// What this chat has made, as its server lists it now (`loadMadeThingsIfNeeded`).
+    let madeThings = ChatMadeThings()
 
     /// The bottom the timeline and footer sit on: the keyboard's top, or the
     /// safe area while a field in another leaf has the keyboard
@@ -433,11 +439,13 @@ final class ChatViewController: UIViewController {
 
     lazy var canvasDestination = ComposerCanvasDestination(sessionId: sessionId) { [weak self] attachment, recognizedText in
         guard let self, connection.uploadsAvailable else { return false }
-        return Self.deliverCanvasToComposer(
+        let isTaken = Self.deliverCanvasToComposer(
             attachment: attachment,
             recognizedText: recognizedText,
             draftController: composerDraftController
         )
+        if isTaken { showMessageField(focused: false) }
+        return isTaken
     }
 
     /// The canvas destination handed to viewers and the chat's anchor: nil on

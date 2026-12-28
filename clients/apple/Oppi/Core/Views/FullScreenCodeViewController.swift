@@ -85,6 +85,7 @@ final class FullScreenCodeViewController: UIViewController {
         return bar
     }()
     private var lastNavigationPresentation: NavigationPresentation?
+    private weak var innerNavigationController: UINavigationController?
     /// Back, embedded in a pushed screen, or the sheet's and pane's close.
     private var dismissItem: UIBarButtonItem?
     /// The main pane's sidebar button, drawn after Back in this reader's own
@@ -256,6 +257,7 @@ final class FullScreenCodeViewController: UIViewController {
         setupBackSwipeDismissIfNeeded()
 
         let nav = UINavigationController(rootViewController: makeContentController())
+        innerNavigationController = nav
         // Without a title UIKit names the bar by the class of its screen.
         nav.navigationBar.accessibilityIdentifier = "fullScreen.code.bar"
         if case .contentOnly = presentationMode {
@@ -725,6 +727,7 @@ final class FullScreenCodeViewController: UIViewController {
         viewController.navigationItem.additionalOverflowItems = readerBar.overflow
         // New items carry the app palette's tints; a body on paper wants its ink.
         applyContentSurface()
+        chatTab?.pageMayHaveChanged()
     }
 
     /// The source toggle: an icon like the bar's other buttons, so they stay
@@ -1098,8 +1101,8 @@ final class FullScreenCodeViewController: UIViewController {
         }
         viewingOptionsController = options
 
-        // Turned off, the item runs from the … menu and has no place to point
-        // at, so the options open as a sheet.
+        // Turned off, or in a chat's tab, the item runs from a … menu and has
+        // no place to point at, so the options open as a sheet.
         let onBar: Bool = if case .contentOnly = presentationMode {
             // The embedding screen, or a screen over it, shows the exported item.
             sequence(first: self as UIViewController, next: \.parent).contains { screen in
@@ -1108,7 +1111,7 @@ final class FullScreenCodeViewController: UIViewController {
         } else {
             readerBar.trailingItems.contains { $0 === viewingOptionsBarItem }
         }
-        options.configurePresentation(barItem: onBar ? viewingOptionsBarItem : nil)
+        options.configurePresentation(barItem: onBar && chatTab == nil ? viewingOptionsBarItem : nil)
         present(options, animated: true)
     }
 

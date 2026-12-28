@@ -81,6 +81,26 @@ struct QuickCommentsPageTests {
         #expect(page.trailingSwipeActions(for: .add) == nil)
     }
 
+    @Test("Being edited in a chat's tab, the list hands its Done to the chat's bar and has none of its own")
+    func editingInATabHasOneBar() throws {
+        let page = QuickCommentsViewController(root: makeTestAppRoot(), store: makeStore(["a", "b"]))
+        let tab = RouterNavigationController(rootViewController: page)
+        tab.isChatTab = true
+        var told = 0
+        tab.onPageChange = { told += 1 }
+        page.loadViewIfNeeded()
+        tab.pageMayHaveChanged()
+        #expect(!tab.page.isEdited && tab.page.done == nil && tab.isNavigationBarHidden)
+        told = 0
+
+        page.setEditing(true, animated: false)
+        #expect(tab.page.isEdited && tab.isNavigationBarHidden)
+        #expect(tab.page.done === page.editButtonItem, "Done ends it")
+        #expect(told == 1, "the chat's bar hears of it")
+        page.setEditing(false, animated: false)
+        #expect(!tab.page.isEdited && tab.page.done == nil && told == 2)
+    }
+
     @Test("The editor saves trimmed text, refuses a blank title or text, and a new template starts blank")
     func editorValidatesAndTrims() throws {
         let blank = QuickCommentTemplate(id: UUID(), title: "", systemImage: "text.bubble", promptPrefix: "", sortOrder: 3)

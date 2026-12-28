@@ -56,7 +56,10 @@ final class ShareSessionRedactionReview {
 /// (`.inNavigation()`): the redaction switches, remembered for future
 /// shares, and a preview of what the export redacts. It reads `review` live,
 /// so the preview updates while the sheet is up.
-final class ShareSessionRedactionViewController: ListScreenController<ShareSessionRedactionViewController.Section, ShareSessionRedactionViewController.Item> {
+final class ShareSessionRedactionViewController: ListScreenController<ShareSessionRedactionViewController.Section, ShareSessionRedactionViewController.Item>, EditsInTab {
+    /// A question, answered by its Share or left.
+    let isEditingInTab = true
+
     enum Section: Hashable, Sendable { case settings, preview }
 
     enum Item: Hashable, Sendable {
@@ -136,7 +139,7 @@ final class ShareSessionRedactionViewController: ListScreenController<ShareSessi
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+        navigationItem.leftBarButtonItem = LeaveBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.onCancel()
         })
         review.reset()
@@ -159,8 +162,10 @@ final class ShareSessionRedactionViewController: ListScreenController<ShareSessi
                 switches[index].setOn(policy[keyPath: toggle.keyPath], animated: true)
             }
         }
-        shareItem.isEnabled = !review.isAnalyzing
-        navigationItem.rightBarButtonItem = isSharing() ? sharingItem : shareItem
+        shareItem.isEnabled = !review.isAnalyzing && !isSharing()
+        // A chat's tab draws the button itself and has no place for the spinner.
+        navigationItem.rightBarButtonItem = isSharing() && chatTab == nil ? sharingItem : shareItem
+        chatTab?.pageMayHaveChanged()
     }
 
     private func setPolicy(_ keyPath: WritableKeyPath<ShareSessionRedactionPolicy, Bool>, _ isOn: Bool) {

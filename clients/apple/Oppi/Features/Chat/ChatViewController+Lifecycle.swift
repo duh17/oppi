@@ -106,8 +106,17 @@ extension ChatViewController {
         }
         attachedLeaf.onBackRequested = { [weak self] in
             guard let self, usesTabs, let shown = model.tabs.shown else { return }
-            closeTab(shown)
+            if !attachedLeaf.stepBack() { closeTab(shown) }
         }
+        attachedLeaf.onLeaveWords = { [weak self] leave in
+            guard let self, let shown = model.tabs.shown else { return }
+            askToDiscard(in: [shown], then: leave)
+        }
+        attachedLeaf.menuAnchor = { [weak self] in
+            guard let self else { return nil }
+            return barItems.pageMenuButton(for: self)
+        }
+        attachedLeaf.onPageChange = { [weak self] in self?.setNeedsUpdateProperties() }
         attachedLeaf.onPlacementChanged = { [weak self] in self?.setNeedsUpdateProperties() }
         appNavigation.panes.register(chat: self)
 
@@ -190,6 +199,12 @@ extension ChatViewController {
         callCenterShowingChat = calls
     }
 
+    /// A lock can take the chat away while it still comes in, and then it hears of no disappearance.
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil { tabPopHold.hold(nil) }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         // A covering tab holds no back gesture once the chat leaves the screen,
@@ -255,7 +270,7 @@ extension ChatViewController {
     /// chat opening, a turn ending, and the session needing the person; nothing
     /// here loops.
     func playIconMoment() {
-        barItems.titleControl.playIconMoment()
+        barItems.playIconMoment()
         timeline.ownedClock.emptyOverlay?.playIconMoment()
     }
 
@@ -359,14 +374,16 @@ extension ChatViewController {
         updateTimelineChrome()
         composer.view.isHidden = isStopped
         loadSessionTouchedListIfNeeded()
+        updateTabs()
         barItems.update()
         updateTopBarTip()
-        updateTabs()
         updateAttachedLeaf()
+        barItems.updateTitlesAfterLeaf(for: self)
         openPendingPanel()
         openPendingEntry()
         takeHandedThings()
         loadOffersIfNeeded()
+        loadMadeThingsIfNeeded()
         followChatViews()
         updateModals()
         canvasAnchor.sessionId = sessionId

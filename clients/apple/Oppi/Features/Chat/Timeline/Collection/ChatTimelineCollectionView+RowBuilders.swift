@@ -764,7 +764,11 @@ extension ChatTimelineController {
             }
         }
         if let onOpenChatReader {
-            configuration.openFullScreen = onOpenChatReader
+            // Whatever the row opens is named and drawn as the row is; the wrench as for any tool without an icon.
+            let name = inspection.title, glyph = configuration.glyph ?? .symbol("")
+            configuration.openFullScreen = {
+                onOpenChatReader($0.opened(from: ChatReaderSource(name: name, picture: .chatIcon(glyph))))
+            }
         }
         // Tool Markdown hosts file reads only; inline media stays unavailable there.
         configuration.resourceAccess = markdownResourceAccess(includesInlineMedia: false)

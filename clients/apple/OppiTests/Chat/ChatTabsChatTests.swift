@@ -335,8 +335,8 @@ struct ChatTabsChatTests {
         host.chat.showPanel(.files)
         host.chat.showPanel(.outline)
         #expect(await host.eventually { host.chat.attachedLeaf.frontScreen is SessionOutlineViewController })
-        let close = try #require(host.chat.attachedLeaf.frontScreen?.navigationItem.leftBarButtonItem?.primaryAction)
-        close.performWithSender(nil, target: nil)
+        #expect(host.chat.attachedLeaf.frontScreen?.navigationItem.leftBarButtonItem == nil, "a tab root has no close item")
+        host.chat.closeOutline()
         #expect(host.chat.model.panel == .files)
         #expect(await host.eventually { !host.chat.timeline.holdsNavigationArrival })
         #expect(await host.eventually { host.chat.attachedLeaf.frontScreen is ChatFilePanelViewController })
@@ -344,8 +344,7 @@ struct ChatTabsChatTests {
         host.chat.closePanel(.files)
         host.chat.showPanel(.outline)
         #expect(await host.eventually { host.chat.attachedLeaf.frontScreen is SessionOutlineViewController })
-        let last = try #require(host.chat.attachedLeaf.frontScreen?.navigationItem.leftBarButtonItem?.primaryAction)
-        last.performWithSender(nil, target: nil)
+        host.chat.closeOutline()
         #expect(host.chat.timeline.holdsNavigationArrival, "the leaf slides out first")
         #expect(await host.eventually { !host.chat.timeline.holdsNavigationArrival && host.chat.attachedLeaf.frontScreen == nil })
     }
@@ -408,6 +407,29 @@ struct ChatTabsChatTests {
         chat.showPanel(.context)
         #expect(chat.model.panel == .context)
         #expect(await host.eventually { chat.attachedLeaf.frontScreen is ContextInspectorViewController })
+    }
+
+    /// With the system's bar at the side there is no bar to draw tabs in: a panel beside the chat has its own.
+    @Test(arguments: [UIUserInterfaceSizeClass.compact, .regular])
+    func aBarAtTheSideTakesTheTabs(sizeClass: UIUserInterfaceSizeClass) async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: sizeClass)
+        defer { host.hide() }
+        #expect(host.chat.usesTabs)
+        host.window.standBarAtTheSide()
+        try #require(SystemVerticalBar.traitIsActive(host.chat.traitCollection))
+        #expect(!host.chat.usesTabs)
+
+        host.chat.showPanel(.context)
+        guard sizeClass == .regular else {
+            #expect(await host.eventually { host.sheet != nil })
+            return
+        }
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ContextInspectorViewController })
+        let panel = try #require(host.chat.attachedLeaf.rootScreen)
+        #expect(panel.navigationController?.isNavigationBarHidden == false)
+        #expect(panel.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "chat.context.close")
     }
 
     // MARK: - The iPad turns
@@ -619,6 +641,58 @@ struct ChatTabsChatTests {
         #expect(await eventually { route.chat?.tabCoversChat == true })
         #expect(route.chat?.model.tabs.order == [.files, .outline])
         #expect(route.chat?.model.panel == .outline)
+    }
+
+    /// The question names what is written, so it does not stand over the lock's cover: gone with it, it is Keep.
+    @Test func aLockClosesTheQuestionAndKeepsTheWords() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let serverId = "sha256:tabs-question-lock-\(UUID().uuidString)"
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "ready-server.test"))
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w", status: .stopped))
+        let locks = ScopedLockService.shared, project = ScopedLockTarget.workspace(serverId: serverId, workspaceId: "w")
+        let window = makeSceneWindow()
+        window.traitOverrides.appRootEnvironment = root
+        window.traitOverrides.horizontalSizeClass = .compact
+        let route = ChatRouteViewController(target: .init(serverId: serverId, sessionId: "s", workspaceId: "w"), root: root)
+        let stack = UINavigationController(rootViewController: UIViewController())
+        stack.pushViewController(route, animated: false)
+        let panes = PaneHostController(primary: stack, panes: root.navigation.panes)
+        panes.traitOverrides.appRootEnvironment = root
+        window.rootViewController = panes
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            locks.forgetServer(serverId)
+        }
+        func eventually(_ predicate: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(10)) {
+                window.layoutIfNeeded()
+                return predicate()
+            }
+        }
+        #expect(await eventually { route.chat?.usesTabs == true })
+        let chat = try #require(route.chat)
+        chat.showPanel(.files)
+        #expect(await eventually { chat.tabCoversChat && chat.attachedLeaf.frontScreen != nil })
+        addWords(to: try #require(chat.attachedLeaf.frontScreen))
+        chat.closeTab(.files)
+        #expect(await eventually { panes.presentedViewController is UIAlertController && panes.presentedViewController?.isBeingPresented == false })
+
+        locks.lock(project.scope)
+        #expect(await eventually { route.chat == nil && panes.presentedViewController == nil }, "nothing stands over the cover")
+        locks.noteCreated(project)
+        #expect(await eventually { route.chat?.tabCoversChat == true })
+        #expect(route.chat === chat && chat.model.tabs.order == [.files])
+        #expect(chat.attachedLeaf.workIDs.contains(AnyHashable(ChatPanel.files)), "the words are kept")
+        chat.closeTab(.files)
+        #expect(await eventually { panes.presentedViewController is UIAlertController }, "and are asked for again")
     }
 
     /// A panel closed while its chat is held under a lock closes its tab
@@ -908,6 +982,629 @@ struct ChatTabsChatTests {
         #expect(host.chat.model.tabs.order.contains(.files), "the tab holding words stays")
         #expect(!host.chat.model.tabs.order.contains(.git), "the tab shown longest ago that can close goes")
         #expect(host.chat.model.tabs.shown == .panel("5"))
+    }
+
+    // MARK: - Discarding words and VoiceOver
+
+    private func addWords(to screen: UIViewController) {
+        let field = UITextView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        field.isEditable = true
+        field.text = "Half a thought"
+        screen.view.addSubview(field)
+    }
+
+    private func alert(in host: Host) async -> UIAlertController? {
+        var found: UIAlertController?
+        _ = await waitForMainActorCondition(timeout: .seconds(3)) {
+            guard let alert = host.window.rootViewController?.presentedViewController as? UIAlertController,
+                  !alert.isBeingPresented else { return false }
+            found = alert
+            return true
+        }
+        return found
+    }
+
+    private func tap(_ title: String, on alert: UIAlertController) async throws {
+        let action = try #require(alert.actions.first { $0.title == title })
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let block = unsafeBitCast(try #require(action.value(forKey: "handler") as AnyObject?), to: Handler.self)
+        alert.dismiss(animated: false)
+        block(action)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { alert.presentingViewController == nil })
+    }
+
+    @Test func closingOtherTabsOrAllAsksOnceBeforeDiscardingWords() async throws {
+        ChatTabsSwitch.override = .beside
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .regular)
+        defer { host.hide() }
+
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ChatFilePanelViewController })
+        addWords(to: try #require(host.chat.attachedLeaf.rootScreen))
+        #expect(host.chat.attachedLeaf.workIDs.contains(AnyHashable(ChatPanel.files)))
+        host.chat.showPanel(.outline)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is SessionOutlineViewController })
+        host.window.layoutIfNeeded()
+        host.chat.updateProperties()
+        host.window.layoutIfNeeded()
+        let bar = host.chat.barItems.titleTabs
+
+        bar.onCloseOthers?("outline")
+        let others = try #require(await alert(in: host))
+        #expect(others.title == "Discard what you wrote in Files?")
+        #expect(others.actions.map(\.title) == ["Discard", "Keep"])
+        try await tap("Keep", on: others)
+        #expect(host.chat.model.tabs.order == [.files, .outline], "Keep leaves the tab open")
+
+        bar.onCloseAll?()
+        let all = try #require(await alert(in: host))
+        #expect(all.title == "Discard what you wrote in Files?", "Close All asks once")
+        try await tap("Discard", on: all)
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty && host.chat.model.panel == nil })
+        #expect(host.window.rootViewController?.presentedViewController == nil, "one question, not one per tab")
+    }
+
+    @Test func closingATabWithWordsByBackOrXAsksAndWithoutWordsItDoesNot() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+
+        host.chat.showPanel(.files)
+        #expect(await host.eventually {
+            host.window.layoutIfNeeded()
+            return host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen is ChatFilePanelViewController
+        })
+        addWords(to: try #require(host.chat.attachedLeaf.rootScreen))
+        #expect(host.chat.attachedLeaf.workIDs.contains(AnyHashable(ChatPanel.files)))
+
+        host.chat.navigateBackFromChat()
+        let back = try #require(await alert(in: host))
+        #expect(back.title == "Discard what you wrote in Files?")
+        #expect(back.actions.map(\.title) == ["Discard", "Keep"])
+        try await tap("Keep", on: back)
+        #expect(host.chat.model.tabs.order == [.files], "Keep holds the covering tab")
+
+        host.chat.closeTab(.files)
+        let close = try #require(await alert(in: host))
+        #expect(close.title == "Discard what you wrote in Files?")
+        try await tap("Discard", on: close)
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty && host.chat.model.panel == nil })
+
+        host.chat.showPanel(.outline)
+        #expect(await host.eventually {
+            host.window.layoutIfNeeded()
+            return host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen is SessionOutlineViewController
+        })
+        host.chat.closeTab(.outline)
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty })
+        #expect(host.window.rootViewController?.presentedViewController == nil, "nothing asks without words")
+    }
+
+    /// A view's button in the bar and the keyboard's Close close what is shown: they ask as its × does.
+    @Test func closingTheShownPanelByItsBarButtonAsksToo() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .regular)
+        defer { host.hide() }
+        host.chat.toggleContextPanel()
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ContextInspectorViewController && host.chat.opensPanelsBeside })
+        addWords(to: try #require(host.chat.attachedLeaf.rootScreen))
+
+        host.chat.toggleContextPanel()
+        let again = try #require(await alert(in: host), "a second tap on its button asks")
+        try await tap("Keep", on: again)
+        #expect(host.chat.model.panel == .context && host.chat.model.tabs.order == [.context])
+
+        host.chat.showPanel(nil)
+        let close = try #require(await alert(in: host))
+        try await tap("Discard", on: close)
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty && host.chat.model.panel == nil })
+    }
+
+    /// Back from a page over a tab's first, by the button and by the swipe.
+    @Test func goingBackFromADeeperPageWithWordsAsks() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let root = try #require(host.chat.attachedLeaf.rootScreen)
+        let stack = try #require(root.navigationController)
+        let page = UIViewController()
+        page.title = "Notes"
+        stack.pushViewController(page, animated: false)
+        #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+        let swipe = try #require(stack.interactivePopGestureRecognizer)
+        let delegate = try #require(swipe.delegate)
+        #expect(delegate.gestureRecognizerShouldBegin?(swipe) == true, "without words it goes back")
+        addWords(to: page)
+
+        host.chat.navigateBackFromChat()
+        let back = try #require(await alert(in: host))
+        #expect(back.title == "Discard what you wrote in Notes?")
+        try await tap("Keep", on: back)
+        #expect(stack.topViewController === page)
+
+        #expect(delegate.gestureRecognizerShouldBegin?(swipe) == false)
+        let swiped = try #require(await alert(in: host))
+        try await tap("Discard", on: swiped)
+        #expect(await host.eventually { stack.topViewController === root })
+        #expect(host.chat.model.tabs.order == [.files], "the tab stays")
+
+        stack.pushViewController(page, animated: false)
+        #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+        #expect(stack.accessibilityPerformEscape(), "VoiceOver's scrub is a way back too")
+        try await tap("Keep", on: #require(await alert(in: host)))
+        #expect(stack.topViewController === page)
+    }
+
+    enum Reader: CaseIterable {
+        case file, review
+    }
+
+    /// The readers have a swipe of their own, which the stack's does not stop.
+    @Test(arguments: Reader.allCases)
+    func aReadersOwnSwipeAsksBeforeItTakesACommentWithIt(reader: Reader) async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard let path = request.url?.path else { return nil }
+            if path.hasSuffix("/quick-actions") {
+                return try mockJSONResponse(encoding: WorkspaceQuickActionsResponse(actions: []), for: request)
+            }
+            if path.hasSuffix("/diff") {
+                return try mockJSONResponse(json: """
+                {"workspaceId": "w1", "path": "Sources/App.swift", "baselineText": "let a = 1",
+                 "currentText": "let a = 2", "addedLines": 1, "removedLines": 1,
+                 "hunks": [{"oldStart": 1, "oldCount": 1, "newStart": 1, "newCount": 1, "lines": [
+                   {"kind": "removed", "text": "let a = 1", "oldLine": 1, "newLine": null, "spans": null},
+                   {"kind": "added", "text": "let a = 2", "oldLine": null, "newLine": 1, "spans": null}]}]}
+                """, for: request)
+            }
+            guard path.hasSuffix("App.swift") || path == "/files/current" else { return nil }
+            return try mockBinaryResponse(contentType: "text/plain", body: Data("let a = 2\n".utf8), for: request)
+        })
+        defer { routes.end() }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.git)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let root = try #require(host.chat.attachedLeaf.rootScreen)
+        let stack = try #require(root.navigationController)
+
+        let page: UIViewController
+        switch reader {
+        case .file:
+            page = FileViewerViewController(
+                configuration: .init(workspaceId: "w1", filePath: "Sources/App.swift", fileName: "App.swift", chromeMode: .pushed),
+                services: .init(apiClient: makeTestURLProtocolClient())
+            )
+        case .review:
+            let connection = ServerConnection()
+            connection.setAPIClientForTesting(makeTestURLProtocolClient())
+            page = WorkspaceReviewFileDetailViewController(
+                configuration: .init(
+                    workspaceId: "w1", selectedSessionId: "session-1",
+                    file: GitFileStatus(status: " M", path: "Sources/App.swift", addedLines: 1, removedLines: 1).toReviewFile()
+                ),
+                connection: connection, navigation: host.appNavigation, hostedInPanel: true
+            )
+        }
+        stack.pushViewController(page, animated: false)
+        /// Its recognizers, once what they lie on is drawn.
+        func swipes() -> [(HorizontalBackSwipeGestureInstaller, UIView)] {
+            timelineAllViews(in: page.view).flatMap { view in
+                (view.gestureRecognizers ?? []).compactMap { ($0.delegate as? HorizontalBackSwipeGestureInstaller).map { ($0, view) } }
+            }
+        }
+        #expect(await host.eventually {
+            stack.topViewController === page && stack.transitionCoordinator == nil && !swipes().isEmpty
+                && timelineAllTextViews(in: page.view).contains { timelineRenderedText(of: $0).contains("let a = 2") }
+        }, "\(reader) shows the file")
+        func edge(_ view: UIView) -> CGPoint { CGPoint(x: 5, y: view.bounds.midY) }
+        let (swipe, text) = try #require(swipes().last {
+            $0.0.shouldBeginNavigationSwipe(velocity: CGPoint(x: 900, y: 0), in: $0.1, touchLocationInHost: edge($0.1))
+        })
+        func swipeBack(withTheStacks: Bool = false) {
+            // The stack's own hears the same finger first.
+            if withTheStacks, let pop = stack.interactivePopGestureRecognizer { _ = pop.delegate?.gestureRecognizerShouldBegin?(pop) }
+            swipe.handleNavigationSwipeEnded(
+                translation: CGSize(width: 200, height: 0), in: text, touchLocationInHost: edge(text)
+            )
+        }
+        ReviewCommentInlineDraftPresenter.present(
+            sourceView: text,
+            request: ReviewCommentSelectionRequest(
+                selectedText: "let a", source: ReviewCommentSourceContext(sessionId: "s", surface: .fullScreenCode)
+            ),
+            router: ReviewCommentSelectionRouter(dispatch: { _ in }, inlineSave: { _, _ in true }),
+            text: "Half a comment"
+        )
+
+        swipeBack(withTheStacks: true)
+        let question = try #require(await alert(in: host))
+        #expect(question.presentedViewController == nil, "one swipe is one question")
+        try await tap("Keep", on: question)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { stack.topViewController === page })
+        #expect(timelineAllTextViews(in: page.view).contains { $0.text == "Half a comment" })
+
+        swipeBack()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { stack.topViewController === root })
+    }
+
+    /// The bubble a held line opens, in the page it was opened on: the swipe and Back ask alike.
+    @Test func aCommentBeingWrittenIsAskedForBeforeItsPageGoesBack() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.git)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        let page = UIViewController()
+        page.title = "layout.py"
+        stack.pushViewController(page, animated: false)
+        #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+        ReviewCommentInlineDraftPresenter.present(
+            sourceView: page.view,
+            request: ReviewCommentSelectionRequest(
+                selectedText: "ROWS", source: ReviewCommentSourceContext(sessionId: "s", surface: .fullScreenDiff)
+            ),
+            router: ReviewCommentSelectionRouter(dispatch: { _ in }, inlineSave: { _, _ in true }),
+            text: "Half a comment"
+        )
+
+        host.chat.navigateBackFromChat()
+        try await tap("Keep", on: #require(await alert(in: host)))
+        #expect(stack.topViewController === page)
+        let swipe = try #require(stack.interactivePopGestureRecognizer)
+        #expect(swipe.delegate?.gestureRecognizerShouldBegin?(swipe) == false)
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { stack.topViewController !== page })
+    }
+
+    private final class Editor: UIViewController, HoldsUnsavedWork {
+        var mayDiscardWork = true
+        var discarded = 0
+        func discardWork() { discarded += 1 }
+    }
+
+    /// Discard is said of the work, so what the page keeps of it for another time goes too, from Back and from ×.
+    @Test func discardDropsWhatThePageKeepsAndKeepDoesNot() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        // The editor lies inside the file's page.
+        func open() async -> (page: UIViewController, editor: Editor) {
+            let page = UIViewController(), editor = Editor()
+            page.addChild(editor)
+            page.view.addSubview(editor.view)
+            editor.didMove(toParent: page)
+            addWords(to: editor)
+            stack.pushViewController(page, animated: false)
+            #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+            return (page, editor)
+        }
+
+        let first = await open()
+        host.chat.navigateBackFromChat()
+        try await tap("Keep", on: #require(await alert(in: host)))
+        #expect(first.editor.discarded == 0)
+        first.editor.mayDiscardWork = false
+        host.chat.navigateBackFromChat()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(first.editor.discarded == 0 && stack.topViewController === first.page, "a save under way holds it")
+        first.editor.mayDiscardWork = true
+        host.chat.navigateBackFromChat()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { stack.topViewController !== first.page })
+        #expect(first.editor.discarded == 1)
+
+        let second = await open()
+        host.chat.closeTab(.files)
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty })
+        #expect(second.editor.discarded == 1)
+    }
+
+    /// The viewer's own editor: a file opened to be edited and left as it was has nothing to ask about.
+    @Test func anUntouchedFileIsLeftUnasked() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let info = """
+        {"name":"Test","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"test","nodeVersion":"22","piVersion":"1",
+         "configVersion":1,"capabilities":{"currentFiles":{"version":1},"workspaceFileEditing":{"version":1,"maxBytes":1048576}},
+         "stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}
+        """
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard let url = request.url else { return nil }
+            if url.path == "/server/info" { return try mockJSONResponse(json: info, for: request) }
+            guard url.path == "/files/current", let answer = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "text/plain", "ETag": "\"sha256-\(String(repeating: "a", count: 64))\""]
+            ) else { return nil }
+            return (Data("Prune in April.\n".utf8), answer)
+        })
+        defer { routes.end() }
+        let client = makeTestURLProtocolClient()
+        _ = try await client.serverInfo()
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let root = try #require(host.chat.attachedLeaf.rootScreen)
+        let stack = try #require(root.navigationController)
+        func edit() async throws -> CodeEditorTextView {
+            let page = FileViewerViewController(
+                configuration: .init(
+                    workspaceId: "w1", serverId: UUID().uuidString, filePath: "notes.txt", fileName: "notes.txt", chromeMode: .pushed
+                ),
+                services: .init(apiClient: client)
+            )
+            stack.pushViewController(page, animated: false)
+            #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+            await page.waitForLoadForTesting()
+            page.beginEditingForTesting()
+            func field() -> CodeEditorTextView? { timelineAllViews(in: page.view).lazy.compactMap { $0 as? CodeEditorTextView }.first }
+            #expect(await host.eventually { field()?.text == "Prune in April.\n" })
+            return try #require(field())
+        }
+
+        _ = try await edit()
+        host.chat.navigateBackFromChat()
+        #expect(await host.eventually { stack.topViewController === root })
+        #expect(host.window.rootViewController?.presentedViewController == nil)
+
+        try await edit().insertText("Water twice.")
+        host.chat.navigateBackFromChat()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { stack.topViewController === root })
+    }
+
+    enum Staging: CaseIterable {
+        case thing, review, gitComment, selection, editorText, markup
+    }
+
+    /// What goes into the message field from a tab over the chat brings the chat to the front with it, where the field
+    /// is seen and typed in. The tab stays open.
+    @Test(arguments: Staging.allCases, [false, true])
+    func whatGoesIntoTheMessageFieldShowsTheChat(staging: Staging, isPadUpright: Bool) async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: isPadUpright ? .regular : .compact)
+        defer { host.hide() }
+        if isPadUpright { host.window.frame = CGRect(x: 0, y: 0, width: 744, height: 1133) }
+        let chat = host.chat
+        let tab: ChatPanel = staging == .review || staging == .gitComment ? .git : .files
+        chat.showPanel(tab)
+        #expect(await host.eventually { chat.tabCoversChat && chat.attachedLeaf.frontScreen != nil && chat.view.accessibilityElementsHidden })
+
+        switch staging {
+        case .thing:
+            let chip = ThingCard(title: "Harvest day", symbol: "leaf", type: "Canvas", link: "oppi://thing/harvest?server=\(Self.serverId)")
+            chat.connection.currentServerId = Self.serverId
+            host.appNavigation.panes.hand(chip, to: chat.sessionId)
+        case .review: chat.gitPanelOptions(hostedInPanel: true).onReviewInCurrentSession?("Read this again.", [])
+        case .gitComment, .selection:
+            let scope = staging == .selection ? .activeSession(chat.reviewCommentSelectionRouter)
+                : chat.gitPanelOptions(hostedInPanel: true).fileDetailReviewCommentScope
+            guard case .activeSession(let router) = scope else { return #expect(Bool(false), "comments go to this chat") }
+            router.dispatch(ReviewCommentSelectionRequest(
+                selectedText: "let a", source: ReviewCommentSourceContext(sessionId: chat.sessionId, surface: .fullScreenCode)
+            ))
+        case .editorText: chat.applyExtensionEditorText("Read this again.")
+        case .markup:
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { _ in }
+            let attachment = PendingImage.from(data: Data(), mimeType: "image/png", image: picture).pendingAttachment
+            #expect(chat.canvasDestination.accept(attachment: attachment, recognizedText: ""))
+        }
+        #expect(await host.eventually { !chat.tabCoversChat && !chat.view.accessibilityElementsHidden })
+        #expect(chat.model.tabs.order == [tab] && chat.model.tabs.shown == nil, "the tab stays open")
+        let field = chat.composer.bar.textView
+        #expect(await host.eventually { field.isFirstResponder == (staging != .markup) })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { field.isFirstResponder == (staging != .markup) })
+        #expect(!chat.composerDraftController.text.isEmpty || staging != .review && staging != .editorText)
+        #expect(chat.composerDraftController.repoPointers.compactMap(\.thing).count == (staging == .thing ? 1 : 0))
+    }
+
+    /// An open editor whose words are saved has nothing to ask about; one with a letter more has.
+    @Test func aSavedEditorIsNotAskedFor() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        let tags = AsyncStream.makeStream(of: String.self)
+        defer { tags.continuation.finish() }
+        let saved = "\"sha256-\(String(repeating: "b", count: 64))\""
+        let transport = WorkspaceFileEditTransport(read: { _ in .failed }, write: { [answers = tags.stream] _, _, _ in
+            for await tag in answers { return .saved(etag: tag) }
+            return .notSent
+        })
+        let opened = WorkspaceFileEditSession(
+            identity: .init(serverId: "srv", workspaceId: "w1", worktreeId: nil, path: "race.txt"),
+            disk: .init(bytes: Data("Alpha\n".utf8), etag: "\"sha256-\(String(repeating: "a", count: 64))\""),
+            maxBytes: 1_024,
+            transport: transport,
+            draftStore: WorkspaceFileDraftStore(
+                directory: FileManager.default.temporaryDirectory.appending(path: "tab-drafts-\(UUID().uuidString)")
+            ),
+            idleDelay: .milliseconds(20),
+            isAutoSaveOn: { true }
+        )
+        let session = try #require(opened)
+        let editor = DocumentEditEditorPage(
+            session: session, checkoutSubtitle: nil, reviewCommentSelectionScope: nil,
+            onDone: {}, onReplaced: {}, onTogglePreview: {}, makePreview: { _ in UIViewController() },
+            saveConfirmationName: "race.txt", onUseDisk: {}
+        )
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        // As a file's page holds it.
+        let page = UIViewController()
+        page.addChild(editor)
+        page.view.addSubview(editor.view)
+        editor.didMove(toParent: page)
+        stack.pushViewController(page, animated: false)
+        #expect(await host.eventually { stack.topViewController === page && stack.transitionCoordinator == nil })
+
+        editor.editor.textView.insertText("Delta")
+        host.chat.navigateBackFromChat()
+        try await tap("Keep", on: #require(await alert(in: host), "its save is not answered yet"))
+        tags.continuation.yield(saved)
+        #expect(await host.eventually { session.status == .saved })
+        host.chat.navigateBackFromChat()
+        #expect(await host.eventually { stack.topViewController !== page }, "saved, it goes at once")
+        #expect(host.window.rootViewController?.presentedViewController == nil)
+        #expect(session.currentText.contains("Delta"))
+    }
+
+    enum Leaving: CaseIterable {
+        case back, close
+    }
+
+    /// The bar moves to the side while the question stands: the panel goes on without tabs, and nothing of it may go.
+    @Test(arguments: Leaving.allCases)
+    func discardDoesNothingOnceTheTabsAreGone(leaving: Leaving) async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .regular)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        let editor = Editor()
+        addWords(to: editor)
+        stack.pushViewController(editor, animated: false)
+        #expect(await host.eventually { stack.topViewController === editor && stack.transitionCoordinator == nil })
+
+        switch leaving {
+        case .back: _ = host.chat.attachedLeaf.stepBack()
+        case .close: host.chat.closeTab(.files)
+        }
+        let question = try #require(await alert(in: host))
+        host.window.standBarAtTheSide()
+        #expect(await host.eventually { !host.chat.usesTabs && host.chat.model.tabs.order.isEmpty })
+        try await tap("Discard", on: question)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) {
+            editor.discarded == 0 && stack.topViewController === editor && host.chat.model.panel == .files
+        })
+    }
+
+    /// Its save is under way in a tab nobody sees: that tab comes to the front, where its page says so.
+    @Test func closeAllShowsTheTabThatCannotCloseYet() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        let editor = Editor()
+        addWords(to: editor)
+        editor.mayDiscardWork = false
+        stack.pushViewController(editor, animated: false)
+        #expect(await host.eventually { stack.topViewController === editor && stack.transitionCoordinator == nil })
+        host.chat.showPanel(.outline)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is SessionOutlineViewController })
+
+        host.chat.closeAllTabs()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { host.chat.attachedLeaf.frontScreen === editor })
+        #expect(host.chat.model.tabs.shown == .files && host.chat.model.tabs.order == [.files, .outline])
+        #expect(editor.discarded == 0)
+
+        editor.mayDiscardWork = true
+        host.chat.closeAllTabs()
+        try await tap("Discard", on: #require(await alert(in: host)))
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty })
+        #expect(editor.discarded == 1)
+    }
+
+    /// A form that was sent closes its tab as its answer says; one that is gone from the server still holds the words.
+    @Test func aSentFormClosesItsTabUnasked() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.rootScreen != nil })
+        let stack = try #require(host.chat.attachedLeaf.rootScreen?.navigationController)
+        let form = PluginScreenViewController(
+            entry: "garden", page: "plant", title: "Plant a bed", root: host.appRoot,
+            onClose: { [chat = host.chat] in chat.closePanel(.files) }
+        )
+        stack.setViewControllers([form], animated: false)
+        #expect(await host.eventually { form.view.window != nil })
+        addWords(to: form)
+
+        form.receive(.ended(watch: "w", reason: "gone"))
+        try await tap("Keep", on: #require(await alert(in: host)))
+        #expect(host.chat.model.tabs.order == [.files])
+        form.apply(.init(ok: true, nav: PluginScreenNav(kind: "pop")), section: nil)
+        #expect(await host.eventually { host.chat.model.tabs.order.isEmpty })
+        #expect(host.window.rootViewController?.presentedViewController == nil)
+    }
+
+    /// Without tabs a reader opened beside the chat; as the tabs come back it is one, but not in the place of a
+    /// preview somebody writes in.
+    @Test func aPreviewWithWordsStaysAsTheTabsComeBack() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .regular)
+        defer { host.hide() }
+        host.chat.openTimelineReader(.document(content: .fromText("one", filePath: "one.md")))
+        let first = try #require(host.chat.model.tabs.order.first)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ChatReaderViewController })
+        addWords(to: try #require(host.chat.attachedLeaf.rootScreen))
+        host.chat.showPanel(.files)
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ChatFilePanelViewController })
+
+        host.window.standBarAtTheSide()
+        #expect(await host.eventually { !host.chat.usesTabs && host.chat.model.tabs.order == [first] })
+        host.chat.openTimelineReader(.document(content: .fromText("two", filePath: "two.md")))
+        #expect(await host.eventually { host.chat.attachedLeaf.rootScreen is ChatReaderViewController })
+        host.window.standBarAtTheSide(false)
+        #expect(await host.eventually { host.chat.usesTabs && host.chat.model.tabs.order.count == 2 })
+        #expect(host.chat.model.tabs.order.contains(first))
+        #expect(host.chat.attachedLeaf.workIDs.contains(AnyHashable(first)))
+    }
+
+    @Test func voiceOverHearsTheTabCoverAndGiveTheChatBack() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer {
+            ChatTabsSwitch.override = nil
+            ChatViewController._postScreenChangedForTesting = nil
+        }
+        var posted: [Any?] = []
+        ChatViewController._postScreenChangedForTesting = { posted.append($0) }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+
+        host.chat.showPanel(.files)
+        #expect(await host.eventually {
+            host.window.layoutIfNeeded()
+            return host.chat.tabCoversChat && host.chat.attachedLeaf.frontScreen != nil
+        })
+        let panelView = try #require(host.chat.attachedLeaf.frontScreen?.view)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            posted.contains { ($0 as? UIView) === panelView }
+        }, "covering the chat moves VoiceOver to the panel's view")
+
+        posted.removeAll()
+        host.chat.showTab(nil)
+        #expect(await host.eventually { !host.chat.tabCoversChat && !host.chat.view.accessibilityElementsHidden })
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            posted.contains { ($0 as? UIView) === host.chat.view }
+        }, "giving the chat back moves VoiceOver to the chat")
     }
 
     // MARK: - Reader payloads

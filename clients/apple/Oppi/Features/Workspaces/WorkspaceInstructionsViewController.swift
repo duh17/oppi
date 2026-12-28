@@ -8,7 +8,7 @@ import UIKit
 /// Pushed from Workspace Settings, which already made the workspace's server
 /// the active one and bound `model` to it.
 @MainActor
-final class WorkspaceInstructionsViewController: UIViewController, UITextViewDelegate {
+final class WorkspaceInstructionsViewController: UIViewController, UITextViewDelegate, EditsInTab {
     private let model: WorkspaceSettingsModel
     private let root: AppRootEnvironment
 
@@ -22,6 +22,7 @@ final class WorkspaceInstructionsViewController: UIViewController, UITextViewDel
     private var text: String {
         didSet { setNeedsUpdateProperties() }
     }
+    var isEditingInTab: Bool { isDirty }
     private var isSaving = false {
         didSet { setNeedsUpdateProperties() }
     }
@@ -195,6 +196,7 @@ final class WorkspaceInstructionsViewController: UIViewController, UITextViewDel
         countBackground.backgroundColor = style.card
         saveItem.isEnabled = isDirty && !isSaving
         ListScreen.setBarItems(trailing: [saveItem], leading: [], on: navigationItem)
+        chatTab?.pageMayHaveChanged()
     }
 
     func textViewDidChange(_ textView: UITextView) {

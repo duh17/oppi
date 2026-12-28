@@ -1,7 +1,6 @@
 import Foundation
 
 /// The one switch for chat tabs. Release builds read `ships` alone.
-@MainActor
 enum ChatTabsSwitch {
     enum Level: Int, Comparable, Sendable {
         case off, beside, everywhere
@@ -11,10 +10,10 @@ enum ChatTabsSwitch {
         }
     }
 
-    static let ships: Level = .off
+    static let ships: Level = .everywhere
 
     /// Unit tests set and reset this.
-    static var override: Level?
+    nonisolated(unsafe) static var override: Level?
 
     static var level: Level {
         #if DEBUG

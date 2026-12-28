@@ -91,13 +91,30 @@ enum FeatureEducationTips {
     static let topBarMoreTools = FeatureEducationTipDescriptor(
         id: "chat-top-bar-more",
         title: "Chat tools are in the menu",
-        message: "Files, Git, and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar.",
+        message: "Files, Changes, and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar.",
         icon: .educationMoreTools
     )
 
     /// Tailors the top-bar menu tip to the tools this server actually offers in the `•••` menu.
     /// Returns `nil` when the server offers no extra tools (only `Edit` is in the menu).
     static func topBarMoreToolsDescriptor(
+        offersFiles: Bool,
+        offersGit: Bool,
+        offersOutline: Bool,
+        offersTerminal: Bool,
+        behindAdd: Bool = false
+    ) -> FeatureEducationTipDescriptor? {
+        let menu = topBarMenuDescriptor(
+            offersFiles: offersFiles, offersGit: offersGit, offersOutline: offersOutline, offersTerminal: offersTerminal
+        )
+        guard behindAdd, let menu else { return menu }
+        return FeatureEducationTipDescriptor(
+            id: menu.id, title: "Chat tools are behind +",
+            message: menu.message.replacingOccurrences(of: "in the \u{2022}\u{2022}\u{2022} menu", with: "behind +"), icon: .actionAdd
+        )
+    }
+
+    private static func topBarMenuDescriptor(
         offersFiles: Bool,
         offersGit: Bool,
         offersOutline: Bool,
@@ -111,8 +128,8 @@ enum FeatureEducationTips {
                 : "Files is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
         } else if offersGit {
             message = (offersOutline || offersTerminal)
-                ? "Git and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
-                : "Git is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+                ? "Changes and more are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
+                : "Changes is in the \u{2022}\u{2022}\u{2022} menu. Pin it to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
         } else if offersOutline, offersTerminal {
             message = "Outline and Terminal are in the \u{2022}\u{2022}\u{2022} menu. Pin them to the top bar in Settings \u{2192} Chat \u{2192} Top Bar."
         } else if offersOutline {

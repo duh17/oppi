@@ -167,9 +167,7 @@ extension ChatViewController {
         // The store keeps only what the shell's stack still names, or a chat
         // still holds open as a reader tab; a panel reader holds its payload
         // once it resolves it.
-        let target = store.store(readerPayload, retaining: { target in
-            appNavigation.containsChatReader(target) || appNavigation.panes.anyChatHoldsReader(target)
-        })
+        let target = store.store(readerPayload, retaining: appNavigation.containsChatReader)
         if opensPanelsBeside {
             showPanel(.reader(target))
         } else {

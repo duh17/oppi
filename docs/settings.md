@@ -41,7 +41,7 @@ The server switcher at the top changes servers and opens **Providers**, **Usage*
 - **Full** (default): shows every tool call and thinking block.
 - **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand. A subagent's report, a compaction, a fresh start, and a background job's result are each one line you tap to open in place.
 
-**Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Elves** (the sidebar's π, two elves in the model's color moving its blocks around). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, **Terminal**, and a plugin's views on the chat bar; the rest stay in **…**.
+**Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Elves** (the sidebar's π, two elves in the model's color moving its blocks around). **Top Bar** chooses and orders **Files**, **Changes**, **Outline**, **Session Info**, **Terminal**, and a plugin's views on the chat bar; all of them are behind the chat's **+**.
 
 ### Voice & Dictation
 

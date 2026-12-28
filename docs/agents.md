@@ -53,7 +53,7 @@ For an animated icon, use WebP (a GIF is refused; `gif2webp old.gif -o icon.webp
 
 ## What an agent sees
 
-A session's prompt is built from these parts. A chat's **Context** panel shows what one session loaded.
+A session's prompt is built from these parts. A chat's **Session Info** panel shows what one session loaded.
 
 | Part | Comes from | You control it with |
 |---|---|---|

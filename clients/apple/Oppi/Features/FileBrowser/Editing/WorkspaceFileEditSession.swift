@@ -112,6 +112,9 @@ final class WorkspaceFileEditSession {
     @ObservationIgnored private var confirmedGeneration = 0
     /// The generation a person agreed may empty the file.
     @ObservationIgnored private var emptiedGeneration: Int?
+    /// The generation a person discarded while a write of those very words was on its way: they may land, but where
+    /// they don't they are gone.
+    @ObservationIgnored private var discardedGeneration: Int?
     /// The notice a refused Discard left, so the write that was in flight can
     /// clear it when it lands instead of leaving a stale sentence behind.
     @ObservationIgnored private var refusedDiscardNotice: String?
@@ -288,7 +291,7 @@ final class WorkspaceFileEditSession {
 
     /// Synchronous protected draft write. Clean buffers remove the draft.
     func checkpoint() {
-        guard hasUnsavedChanges else {
+        guard hasUnsavedChanges, discardedGeneration != editGeneration else {
             draftStore.remove(identity)
             if draftPersistenceError != nil { draftPersistenceError = nil }
             return
@@ -328,6 +331,7 @@ final class WorkspaceFileEditSession {
     ///   its banner, or the question, is what the person reads.
     @discardableResult
     func saveNow() -> Bool {
+        discardedGeneration = nil
         cancelIdleSave()
         checkpoint()
         guard !status.stopsAutosave, !needsEmptyConfirmation else { return false }
@@ -385,6 +389,16 @@ final class WorkspaceFileEditSession {
         }
     }
 
+    /// Whether `discardChanges` would do it now. Refused, the notice line says why.
+    func mayDiscardChanges(from source: DiscardSource = .page) -> Bool {
+        guard let flight = writes.inFlight,
+              flight.generation != editGeneration || flight.bytes != WorkspaceFileTextCodec.encode(currentText) else { return true }
+        let notice = source.refusalNotice
+        refusedDiscardNotice = notice
+        draftNotice = notice
+        return false
+    }
+
     /// The person discarded the changes: back to the disk bytes, draft dropped.
     /// The editor's own buffer goes first: while a text view is attached it *is*
     /// `currentText`, so restoring `bufferText` alone would leave the discarded
@@ -393,25 +407,27 @@ final class WorkspaceFileEditSession {
     /// A write in flight holds the bytes it is writing, so discarding now would
     /// show disk while the server takes the buffer: it is refused, and the
     /// notice line says why. A write that already carries every edit is the
-    /// exception — nothing would be lost, so the caller may simply close.
+    /// exception — nothing would be lost, so the caller may simply close, and a
+    /// write that then fails takes the edits with it (`handleWrite`).
     /// - Returns: whether the edits were discarded (or already on their way).
     @discardableResult
     func discardChanges(from source: DiscardSource = .page) -> Bool {
-        if let flight = writes.inFlight {
-            if flight.generation == editGeneration,
-               flight.bytes == WorkspaceFileTextCodec.encode(currentText) {
-                // The write out is exactly what is on screen: closing loses nothing.
-                return true
-            }
-            let notice = source.refusalNotice
-            refusedDiscardNotice = notice
-            draftNotice = notice
-            return false
+        guard mayDiscardChanges(from: source) else { return false }
+        if writes.isWriting {
+            discardedGeneration = editGeneration
+            draftStore.remove(identity)
+            return true
         }
+        textProvider = nil
+        dropChanges()
+        return true
+    }
+
+    /// Back to the disk bytes, draft dropped.
+    private func dropChanges() {
         draftNotice = nil
         refusedDiscardNotice = nil
         cancelPendingWork()
-        textProvider = nil
         bufferText = WorkspaceFileTextCodec.decode(diskBytes) ?? ""
         reviewedDisk = nil
         recoveredDraft = false
@@ -420,7 +436,6 @@ final class WorkspaceFileEditSession {
         draftStore.remove(identity)
         setStatus(.saved)
         notifySettledIfNeeded()
-        return true
     }
 
     /// Auto-Save was turned on or off while this editor is open: on, an editor
@@ -655,6 +670,10 @@ final class WorkspaceFileEditSession {
         switch outcome {
         case .saved(let etag):
             acknowledge(bytes: write.bytes, condition: .version(etag), generation: write.generation)
+        case _ where discardedGeneration == editGeneration:
+            dropChanges()
+            // The file may have been opened again meanwhile.
+            showEditorText?(bufferText)
         case .stale:
             // Nothing a person queued can be sent now: their save was made
             // against a version that is gone, and Review or Use Disk decides

@@ -137,8 +137,15 @@ extension NativeFullScreenMarkdownBody {
         list.modalPresentationStyle = .popover
         list.preferredContentSize = CGSize(width: 380, height: 560)
         if let popover = list.popoverPresentationController {
-            popover.sourceItem = sourceItem
-            popover.permittedArrowDirections = .up
+            if let anchor = host.shownAnchor(for: sourceItem) {
+                popover.sourceItem = anchor
+                popover.permittedArrowDirections = .up
+            } else {
+                // From a … menu there is nothing to point at.
+                popover.sourceView = host.view
+                popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.safeAreaInsets.top, width: 1, height: 1)
+                popover.permittedArrowDirections = []
+            }
             popover.adaptiveSheetPresentationController.detents = [.medium(), .large()]
             popover.adaptiveSheetPresentationController.prefersGrabberVisible = true
         }

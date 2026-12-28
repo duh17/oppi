@@ -96,6 +96,54 @@ struct ChatMadeThingsTests {
         #expect(made.unseen == [c.link])
     }
 
+    /// The motion is for what comes while the chat is here, and each has it once.
+    @Test func arrivalsAreWhatCameSinceTheFirstAnswerAndAreTakenOnce() async throws {
+        let stub = Stub()
+        let scope = stub.scope()
+        defer { scope.end() }
+        let api = makeTestURLProtocolClient()
+        let made = ChatMadeThings()
+        let (a, b) = (Self.card("a"), Self.card("b", title: "Harvest board"))
+        stub.reply = .success((200, try Self.json([a])))
+        made.load("s1", on: Self.server, api: api, offered: true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { made.things == [a] })
+        #expect(made.news.isEmpty && made.takeArrivals().isEmpty)
+        stub.reply = .success((200, try Self.json([a, b])))
+        made.load("s1", on: Self.server, api: api, offered: true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { made.things == [a, b] })
+        #expect(made.news.map(\.title) == ["Harvest board"] && made.news.map(\.kind) == ["Document"])
+        #expect(made.takeArrivals() == made.news)
+        #expect(made.takeArrivals().isEmpty)
+        #expect(made.news.count == 1, "new until it is opened")
+        made.markSeen(try #require(made.news.first))
+        #expect(made.news.isEmpty)
+    }
+
+    @Test func aViewTheChatDidNotHaveBeforeIsNewAndOneThatComesBackIsNot() throws {
+        func view(_ name: String) throws -> PluginScreenSidebarEntry {
+            try JSONDecoder().decode(PluginScreenSidebarEntry.self, from: Data(
+                #"{"id":"acme.\#(name)","title":"\#(name)","icon":"calendar","order":0,"scopes":["workspace"]}"#.utf8
+            ))
+        }
+        let made = ChatMadeThings()
+        let (almanac, tides) = (try view("Almanac"), try view("Tides"))
+        made.list(views: [almanac])
+        #expect(made.news.isEmpty)
+        made.list(views: [almanac, tides])
+        #expect(made.news.map(\.title) == ["Tides"] && made.takeArrivals().map(\.title) == ["Tides"])
+        made.list(views: [])
+        #expect(made.news.isEmpty, "gone with its plugin")
+        made.markSeen()
+        made.list(views: [almanac, tides])
+        #expect(made.news.isEmpty)
+        // A lock takes every name away, and what is there after it is the first list again.
+        made.list(views: [almanac])
+        made.clear()
+        #expect(made.views.isEmpty)
+        made.list(views: [tides, almanac])
+        #expect(made.news.isEmpty)
+    }
+
     @Test func markSeenEmptiesUnseen() async throws {
         let stub = Stub()
         let scope = stub.scope()

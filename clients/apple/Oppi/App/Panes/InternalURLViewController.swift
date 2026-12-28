@@ -52,7 +52,7 @@ final class InternalURLViewController: UIViewController {
         self.onClose = onClose
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.title = source.url
+        title = source.url
     }
 
     @available(*, unavailable)
@@ -61,7 +61,7 @@ final class InternalURLViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "internalURL.view"
-        if let onClose {
+        if let onClose, chatTab == nil {
             let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { _ in onClose() })
             close.accessibilityIdentifier = "internalURL.close"
             navigationItem.leftBarButtonItem = close
@@ -156,7 +156,7 @@ final class InternalURLViewController: UIViewController {
         window.apply(next.output)
         let first = shown == nil
         shown = next
-        navigationItem.title = next.title
+        title = next.title
         navigationItem.subtitle = next.url
         header.isHidden = false
         header.apply(next, stopping: stopping)
@@ -222,6 +222,7 @@ final class InternalURLViewController: UIViewController {
         )
         bar.title = shown?.title ?? source.url
         bar.apply(to: navigationItem)
+        chatTab?.pageMayHaveChanged()
     }
 
     // MARK: Stop

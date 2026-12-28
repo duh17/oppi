@@ -12,9 +12,9 @@ Further down, **Session defaults** says which model, thinking level and folder n
 
 ## Chats
 
-Open a chat to follow it live: the answer as it is written, each command, each changed file. Write a message to begin. While the agent works, your message steers it or waits for the end of its turn, and **Stop** ends the turn. **+** attaches photos and files, `@` names a file, `/` offers your prompts and the skills the agent can use.
+Open a chat to follow it live: the answer as it is written, each command, each changed file. Write a message to begin. While the agent works, your message steers it or waits for the end of its turn, and **Stop** ends the turn. **+** beside the message attaches photos and files, `@` names a file, `/` offers your prompts and the skills the agent can use.
 
-Before your words first go to a model provider, the app names it and asks. **Outline** in the **…** menu lists all that happened in a chat and leads to any of it. Pictures, charts, tables and [pages an agent makes](viewers.md#html-pages) show in the chat.
+Before your words first go to a model provider, the app names it and asks. **Outline** behind the **+** beside the chat's name lists all that happened in a chat and leads to any of it. On an iPhone Duo's outer display, wherever its bar stands at the side, and in a split pane there is no **+** beside the name: look behind **…** instead. Pictures, charts, tables and [pages an agent makes](viewers.md#html-pages) show in the chat.
 
 ![A chat with a chart, the Inbox, and a question with pictures](demo/chat-inbox.webp)
 
@@ -26,11 +26,11 @@ The number beside **Inbox** says how many of these wait, failed sessions too. Wh
 
 To hear of it while the app is closed, turn on [alerts](notifications.md#on-pi-roam). They are off at first.
 
-## Files and Git
+## Files and Changes
 
-**Files**, in a chat's **…** menu or as the folder button of a project's page, shows the folder on your computer. Text files can be changed. If a file changed there meanwhile, you see both versions and choose. A file an agent names in backticks opens with a tap.
+**Files**, behind the **+** beside a chat's name or as the folder button of a project's page, shows the folder on your computer. Text files can be changed. If a file changed there meanwhile, you see both versions and choose. A file an agent names in backticks opens with a tap.
 
-**Git** in the same menu shows the changed files, the commits and each diff. Select words in a line and choose **Comment**. Under **All changes** and in a commit, these comments are the ones of Pi Roam's Changes pane, and **Send** gives them to the agent. Committing stays with the agent or your computer.
+**Changes** in the same menu shows the changed files, the commits and each diff. Select words in a line and choose **Comment**. Under **All changes** and in a commit, these comments are the ones of Pi Roam's Changes pane, and **Send** gives them to the agent. Committing stays with the agent or your computer.
 
 ![A diff with a comment, the schedules, and saved agents](demo/git-schedules.webp)
 
@@ -46,7 +46,7 @@ A chat whose agent gave work to others says how many are at work. The pill **Sub
 
 ## Canvas
 
-**Canvas** behind **+** in a chat opens a board that you and your agent share. Draw with Apple Pencil or a finger; what the agent draws shows at once. It is the same board as in Pi Roam. [How it works](pi-roam.md#canvas).
+**Canvas** behind the message's **+** in a chat opens a board that you and your agent share. Draw with Apple Pencil or a finger; what the agent draws shows at once. It is the same board as in Pi Roam. [How it works](pi-roam.md#canvas).
 
 ![The canvas on an iPad mini](demo/canvas.webp)
 

@@ -762,6 +762,33 @@ struct ContextInspectorReloadTests {
         #expect(texts.contains(SessionFormatting.costString(2.5)), "\(texts)")
     }
 
+    /// Session Info keeps the cost when the chat title no longer shows it, for a
+    /// main chat and for a Pi Roam subagent's unlisted chat too.
+    @Test(arguments: [false, true])
+    func totalCostShowsForAMainAndASubagentChat(subagent: Bool) async throws {
+        let recorder = Recorder()
+        let row = LiveRow()
+        var session = makeTestSession(
+            id: subagent ? "parent.worker" : "main",
+            workspaceId: "w1",
+            name: subagent ? "Worker" : "Main"
+        )
+        session.cost = 5.95
+        if subagent {
+            session.parentSessionId = "parent"
+            session.standing = SessionStanding(mark: nil)
+            #expect(session.isUnlisted)
+        }
+        row.session = session
+        let mounted = mount(row: row, recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await shows(.usage(.cost), in: mounted))
+        try mounted.open(.usage)
+        let texts = try mounted.texts(of: .usage(.cost))
+        #expect(texts.contains("Total cost"), "\(texts)")
+        #expect(texts.contains(SessionFormatting.costString(5.95)), "\(texts)")
+    }
+
     /// Whatever a server repeats, in one section or in several, stands in the panel once.
     @Test func nothingARepeatingServerSendsStandsTwice() async throws {
         func tool(_ source: String, _ path: String?) -> ContextToolSnapshot {

@@ -30,6 +30,57 @@ extension ChatViewController {
         }
     }
 
+    /// Loads what this chat has made while its tabs are on and no lock covers it
+    /// (`ChatMadeThings`). Asks when the stream comes up, when the session goes from busy
+    /// to not busy, when a lock lifts and when forced after a thing opened from "New…";
+    /// clears when a lock falls.
+    func loadMadeThingsIfNeeded(force: Bool = false) {
+        let capabilities = connection.serverCapabilities
+        let offered = usesTabs
+            && connection.takesThingsInChats
+            && capabilities?.offersThings == true
+            && PlaceItemPage.draws.contains("dressed")
+        let streamUp = sessionManager.showsHostState
+        let busy = sessionManager.isBusy
+        let server = resolvedServerId
+        let lockTarget = server.map { serverId in
+            ScopedLockService.shared.sessionTarget(
+                serverId: serverId,
+                sessionId: sessionId,
+                workspaceId: session?.workspaceId ?? workspaceIdHint
+            )
+        }
+        let locked = lockTarget.map { ScopedLockService.shared.isLocked($0) } ?? false
+        let previous = barItems.madeThingsGate
+        barItems.madeThingsGate = MadeThingsGateState(
+            offered: offered, streamUp: streamUp, busy: busy, locked: locked, serverId: server
+        )
+
+        if locked {
+            if previous?.locked != true { madeThings.clear() }
+            return
+        }
+        if !offered {
+            if previous?.offered != false { madeThings.clear() }
+            return
+        }
+        guard let server else {
+            if previous?.serverId != nil || previous?.offered != false { madeThings.clear() }
+            return
+        }
+        let cameUp = streamUp && previous?.streamUp != true
+        let wentIdle = previous?.busy == true && !busy
+        let unlocked = previous?.locked == true
+        let becameOffered = previous?.offered != true
+        let switchedServer = previous?.serverId != server && previous?.serverId != nil
+        let event = cameUp || wentIdle || unlocked || becameOffered || switchedServer
+        if force || (streamUp && event) {
+            madeThings.load(sessionId, on: server, api: connection.apiClient, offered: true)
+        }
+        // Before the session is known the chat has no views, and all of them would count as new after it.
+        if capabilities != nil, session != nil { madeThings.list(views: menuChatViews) }
+    }
+
     /// Finds or makes what `offer` stands for and opens it, beside this chat where there is room. When that takes
     /// `APIClient.chatOfferLimit` or is refused, it says so, and "+" is as before.
     func open(_ offer: ChatOffer) {
@@ -46,7 +97,12 @@ extension ChatViewController {
             switch opened {
             case .success(let link):
                 dismissKeyboard()
-                root?.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: server))
+                if usesTabs, case .thing(let id) = link.route {
+                    showPanel(.thing(id))
+                    loadMadeThingsIfNeeded(force: true)
+                } else {
+                    root?.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: server))
+                }
             case .failure(let why):
                 // What isn't there any more goes from "+" too: the server says what is.
                 if why.isGone {

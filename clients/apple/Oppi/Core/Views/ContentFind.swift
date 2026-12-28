@@ -79,6 +79,15 @@ protocol FindHosting: UIViewController {
     var findableContent: (any FindableContent)? { get }
 }
 
+/// A screen whose search stands in a row of its own, not in its bar (the Files tab). Find begins it.
+@MainActor
+protocol RowSearching: UIViewController {
+    var searchesInRow: Bool { get }
+    var isSearchingInRow: Bool { get }
+    func beginRowSearch()
+    func endRowSearch()
+}
+
 extension FindHosting {
     /// Takes the first responder as the screen appears, so ⌘F reaches it at
     /// once: the command goes to the first responder, and nothing in a page is

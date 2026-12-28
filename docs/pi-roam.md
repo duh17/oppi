@@ -97,7 +97,7 @@ In the app, **Agents** in the sidebar lists the agents you may start. Open one t
 
 ## Canvas
 
-Each chat has a canvas behind **+** in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It comes with `oppi-roam`, and needs iOS or iPadOS 26.2 or newer.
+Each chat has a canvas behind the **+** beside the message in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It comes with `oppi-roam`, and needs iOS or iPadOS 26.2 or newer.
 
 The board opens as Pi Roam's own page in the app, which is on by default. Such a page is signed in as you and can do in Pi Roam what you can; write `"pages": false` in `oppi.mobile.json` to turn Pi Roam's own pages off, and the canvas with them ([what they allow, and what they keep out](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app)). In Pi Roam itself, boards look and work as before. [How the canvas works](../pi-extensions/oppi-roam/docs/reference.md#canvas) has pen and finger, and its limits.
 

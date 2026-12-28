@@ -320,7 +320,8 @@ final class PaneLeafStateViewController: UIViewController {
         case .file: String(localized: "File")
         case .files, .hostFiles: String(localized: "Files")
         case .sessions: String(localized: "Sessions")
-        case .git, .commit: String(localized: "Git")
+        case .git: String(localized: "Changes")
+        case .commit: String(localized: "Git")
         case .browser: String(localized: "Web Page")
         case .stream: String(localized: "Live Stream")
         case .thing: ServerPlaceWords.thing

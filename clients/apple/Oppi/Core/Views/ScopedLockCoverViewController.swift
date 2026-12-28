@@ -116,6 +116,17 @@ final class ScopedLockCoverViewController: UIViewController {
         return cover
     }
 
+    /// A chat's tab hides its page's name and buttons behind the cover, and says them again once it goes.
+    override func willMove(toParent parent: UIViewController?) {
+        super.willMove(toParent: parent)
+        if parent == nil, let tab = chatTab { DispatchQueue.main.async { tab.pageMayHaveChanged() } }
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        chatTab?.pageMayHaveChanged()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         symbol.image = UIImage(

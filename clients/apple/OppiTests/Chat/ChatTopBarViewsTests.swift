@@ -82,6 +82,17 @@ struct ChatTopBarViewsTests {
         #expect(view.image(textStyle: .body) == nil)
     }
 
+    @Test func theBuiltInsReadAsTheSameWordsAsTheirTabsAndEditRows() {
+        #expect(ChatTopBarAction.git.label == "Changes")
+        #expect(ChatTopBarAction.context.label == "Session Info")
+        #expect(ChatTopBarAction.git.menuTitle(filesOpen: false) == "Changes")
+        #expect(ChatTopBarAction.context.menuTitle(filesOpen: false) == "Session Info")
+        #expect(ChatTopBarAction.git.row(views: [])?.title == "Changes")
+        #expect(ChatTopBarAction.context.row(views: [])?.title == "Session Info")
+        #expect(ChatTopBarAction.git.accessibilityLabel == "Open Changes")
+        #expect(ChatTopBarAction.context.accessibilityLabel == "Open Session Info")
+    }
+
     @Test func aViewMissingOnThisServerKeepsItsStoredPlaceWhenAnotherRowChanges() throws {
         let defaults = try makeSettingsDefaults()
         let views = try [Self.almanac, Self.tides].map(Self.listing)
@@ -114,6 +125,36 @@ struct ChatTopBarViewsTests {
         #expect(layout.order.last == .view("acme.almanac"))
         #expect(!layout.isShown(.view("acme.almanac")))
         #expect(layout.order.dropLast() == ChatTopBarAction.allCases)
+    }
+
+    /// The ring is around the icon of a chat with tabs. One without them (a split pane) has it as its button, until
+    /// somebody turns that off.
+    @Test func aChatWithoutTabsKeepsTheRingsButtonUntilItIsTurnedOff() throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let defaults = try makeSettingsDefaults()
+        #expect(AppPreferences.ChatTopBar.layout(in: defaults, hasTabs: true).shown.isEmpty)
+        #expect(AppPreferences.ChatTopBar.layout(in: defaults, hasTabs: false).shown == [.context])
+
+        let edit = BarSurface<ChatTopBarAction>.chatTopBar(defaults: defaults, behindAdd: false)
+        #expect(edit.layout().isShown(.context) && edit.layout() == edit.defaultLayout())
+        edit.save(edit.layout().setting(.context, shown: false))
+        #expect(!edit.layout().isShown(.context), "its switch turns it off")
+        #expect(AppPreferences.ChatTopBar.layout(in: defaults, hasTabs: false).shown.isEmpty)
+        edit.reset()
+        #expect(edit.layout().isShown(.context))
+    }
+
+    @Test func aChatOutsideTheTabsPaneDrawsTheRingsButton() async throws {
+        let restore = Self.preserveTopBarDefaults()
+        defer { restore() }
+        AppPreferences.ChatTopBar.preference.reset(in: .standard)
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let rig = try await ChatRig()
+        defer { rig.close() }
+        #expect(!rig.chat.usesTabs)
+        #expect(rig.chat.barItems.placement(of: rig.chat).bar == [.context])
     }
 
     @Test func theEditSurfaceListsViewsAndResetPutsThemLastAndOff() throws {

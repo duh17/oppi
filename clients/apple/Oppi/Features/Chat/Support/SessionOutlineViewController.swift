@@ -147,11 +147,13 @@ final class SessionOutlineViewController: UIViewController, UICollectionViewDele
         super.viewDidLoad()
         title = "Session Outline"
         navigationItem.largeTitleDisplayMode = .never
-        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.close()
-        })
-        close.accessibilityIdentifier = "chat.outline.close"
-        navigationItem.leftBarButtonItem = close
+        if chatTab == nil {
+            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                self?.close()
+            })
+            close.accessibilityIdentifier = "chat.outline.close"
+            navigationItem.leftBarButtonItem = close
+        }
 
         search.install(on: self, alwaysVisible: false)
         search.keepsNavigationBarInWideWindow()

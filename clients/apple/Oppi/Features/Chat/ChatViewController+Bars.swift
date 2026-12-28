@@ -38,7 +38,12 @@ final class ChatBarItems {
     private let ringButton = ContextUsageRingButton()
     private lazy var railSessionItem = makeRailSessionItem()
     private lazy var moreItem = makeMoreItem()
-    private lazy var moreButton: UIButton = {
+    private(set) lazy var moreButton = makeMoreButton()
+    /// With tabs, the … for what is shown, in an item of its own: it stands still while the chosen buttons before it
+    /// come and go.
+    private(set) lazy var actionsButton = makeActionsButton()
+    private(set) lazy var actionsItem = UIBarButtonItem(customView: actionsButton)
+    private func makeMoreButton() -> UIButton {
         let button = Self.barButton(
             image: UIImage(systemName: "ellipsis"), textStyle: .subheadline, weight: .regular,
             identifier: "chat.toolbar.more", label: "More actions"
@@ -46,7 +51,35 @@ final class ChatBarItems {
         button.showsMenuAsPrimaryAction = true
         button.menu = makeTopBarMenu()
         return button
+    }
+    /// The two bars that draw the chat's tabs: in the title (compact) and above the column (beside).
+    let chatIcon = ChatTabIconView()
+    private(set) lazy var titleTabs = ChatTabsBarView(chatIcon: chatIcon)
+    let columnTabs = ChatTabsBarView(at: .column)
+    /// The row the leaf puts above a panel beside the chat: Back, the column tabs and the page's ….
+    let columnHeader = UIView()
+    /// What `loadMadeThingsIfNeeded` last saw, so a pass that changes none of it asks nothing.
+    var madeThingsGate: MadeThingsGateState?
+    /// The column's header: Back while its page has a step back, and the page's ….
+    let columnBackButton = UIButton(configuration: .plain())
+    let columnMoreButton: UIButton = {
+        var configuration = UIButton.Configuration.glass()
+        configuration.cornerStyle = .capsule
+        return UIButton(configuration: configuration)
     }()
+    /// While the shown tab's page is edited, its Done at the bar's far end, in the chat's bar or the column's.
+    private(set) lazy var doneItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(primaryAction: UIAction { [weak self] action in self?.pageDone(from: action.sender) })
+        item.style = .prominent
+        return item
+    }()
+    let columnDoneButton: UIButton = {
+        var configuration = UIButton.Configuration.prominentGlass()
+        configuration.cornerStyle = .capsule
+        return UIButton(configuration: configuration)
+    }()
+    /// What the shown tab's page last said (`updateTitlesAfterLeaf`).
+    var saidOfPage: [String?] = []
     private lazy var backItem = makeBackItem()
     private lazy var backButton = Self.barButton(
         image: UIImage(systemName: "chevron.left"), textStyle: .headline, weight: .semibold,
@@ -76,6 +109,8 @@ final class ChatBarItems {
     private static let platterSide: CGFloat = 36
     private lazy var terminal = ActionControls(rail: makeRailItem(.terminal), button: makeActionButton(.terminal))
     private lazy var outline = ActionControls(rail: makeRailItem(.outline), button: makeActionButton(.outline))
+    /// Session Info with tabs, where the ring is around the chat's icon.
+    private lazy var contextButton = makeActionButton(.context)
     /// The server's views' controls, built when a view first draws on the bar
     /// and kept by view id.
     private var viewControls: [String: ActionControls] = [:]
@@ -89,7 +124,12 @@ final class ChatBarItems {
     /// What the trailing glass group currently holds, so a pass that changes
     /// nothing leaves an open menu attached to its owner. Nil until the first
     /// pass builds the group: nothing drawn is still a group holding only ….
-    private var appliedBar: [ChatTopBarAction]?
+    private var appliedBar: TrailingGroup?
+    private struct TrailingGroup: Equatable {
+        var drawn: [ChatTopBarAction]
+        /// The … has an item of its own.
+        var isAlone: Bool
+    }
     /// What the title's menu was built from (`sessionMenuKey`).
     private var appliedSessionMenuKey: String?
 
@@ -109,8 +149,12 @@ final class ChatBarItems {
         let palette = AppRootEnvironment.near(chat)?.themeStore.activeThemeID.palette
             ?? ThemeRuntimeState.currentPalette()
         let colors = ComposerThemeColors(palette: palette)
+        let tabsOn = chat.usesTabs
+        updateTabsBars(for: chat, colors: colors)
 
         let drawn = placement(of: chat).bar
+        // A group that leaves the bar keeps its buttons while it does.
+        let groupLeaves = tabsOn && drawn.isEmpty
 
         // A shown action draws its own control; a hidden one is only in the …
         // menu. Nothing refills a place another action could not fill.
@@ -121,7 +165,7 @@ final class ChatBarItems {
             (ChatTopBarAction.files, files), (.git, git), (.terminal, terminal), (.outline, outline),
         ] {
             controls.rail.isHidden = !drawnSet.contains(action)
-            controls.button.isHidden = !drawnSet.contains(action)
+            if !groupLeaves { controls.button.isHidden = !drawnSet.contains(action) }
             // Every pass, so a text size change reaches the Git logo, which
             // is drawn for one size, as it reaches the symbols.
             controls.rail.image = action.image(textStyle: .body, isActive: open.contains(action))
@@ -135,7 +179,7 @@ final class ChatBarItems {
             let action = ChatTopBarAction.view(id)
             let shown = drawnSet.contains(action) && viewEntries[id] != nil
             controls.rail.isHidden = !shown
-            controls.button.isHidden = !shown
+            if !groupLeaves { controls.button.isHidden = !shown }
             // A view its server no longer lists loses its button and keeps
             // nothing to update.
             guard let entry = viewEntries[id] else { continue }
@@ -160,6 +204,7 @@ final class ChatBarItems {
             item.isHidden = false
         }
         moreButton.isHidden = false
+        actionsButton.isHidden = false
         ringButton.isHidden = false
         leadingStack.isHidden = false
         trailingStack.isHidden = false
@@ -168,7 +213,8 @@ final class ChatBarItems {
         // On the side rail the system draws the title as its own strip above
         // the timeline. The rail session menu carries the name.
         navigationItem.title = joinsRail ? "" : chat.sessionDisplayName
-        navigationItem.titleView = joinsRail ? nil : titleControl
+        let title: UIView? = joinsRail ? nil : tabsOn ? titleTabs : titleControl
+        if navigationItem.titleView !== title { navigationItem.titleView = title }
         navigationItem.hidesBackButton = true
         navigationItem.largeTitleDisplayMode = .never
 
@@ -221,8 +267,12 @@ final class ChatBarItems {
         gitButton.apply(changedFiles: gitSummary?.changedFiles ?? 0, color: colors.fg)
         backItem.tintColor = colors.fg
         backButton.tintColor = colors.fg
+        updateBackLabels(backLabel(for: chat))
         moreItem.tintColor = colors.fg
         moreButton.tintColor = colors.fg
+        actionsButton.tintColor = colors.fg
+        Self.showOpen(openInColumn == .context, button: contextButton, colors: colors)
+        contextButton.tintColor = colors.fg
         for ring in [railRing, ringButton] {
             ring.apply(usage: chat.contextUsageSnapshot, colors: colors)
             ring.onTap = { [weak chat] in chat?.toggleContextPanel() }
@@ -248,8 +298,10 @@ final class ChatBarItems {
             // them in declaration order from the top.
             setItems(back: nil, right: rail.reversed(), on: navigationItem)
         } else {
-            applyTrailingGroup(drawn: drawn)
-            setItems(back: leadingGroup, right: [trailingGroup], on: navigationItem)
+            if !groupLeaves { applyTrailingGroup(TrailingGroup(drawn: drawn, isAlone: tabsOn)) }
+            var right = !tabsOn ? [trailingGroup] : drawn.isEmpty ? [actionsItem] : [actionsItem, trailingGroup]
+            if tabsOn, chat.tabCoversChat, shownPage(of: chat)?.done != nil { right.insert(doneItem, at: 0) }
+            setItems(back: leadingGroup, right: right, on: navigationItem)
         }
 
         // The title's menu reads live state; a pass that changes none of it
@@ -257,16 +309,18 @@ final class ChatBarItems {
         let menuKey = sessionMenuKey(for: chat)
         if menuKey != appliedSessionMenuKey {
             appliedSessionMenuKey = menuKey
-            titleControl.menu = makeSessionMenu()
+            let menu = makeSessionMenu()
+            titleControl.menu = menu
         }
         titleControl.accessibilityLabel = "Session menu"
         titleControl.accessibilityValue = chat.sessionDisplayName
+        titleTabs.settleWithBar()
     }
 
     /// Which actions this chat can offer right now. One owner for the bar and
     /// for the … menu, so a button that leaves the bar appears in the menu on
     /// the same pass.
-    private func currentAvailability(of chat: ChatViewController) -> Set<ChatTopBarAction> {
+    func currentAvailability(of chat: ChatViewController) -> Set<ChatTopBarAction> {
         var available = Self.availableActions(
             hasWorkspace: chat.session?.workspaceId != nil,
             servesFiles: chat.connection.offersFiles,
@@ -281,8 +335,8 @@ final class ChatBarItems {
     /// The layout this chat reads: the stored one with the views its server
     /// lists placed unseen at the end. Reading this places views; only the
     /// Edit screen saves a layout.
-    private func layout(for chat: ChatViewController) -> ChatTopBarLayout {
-        AppPreferences.ChatTopBar.layout.placingUnseen(chat.menuChatViews.map { .view($0.id) })
+    func layout(for chat: ChatViewController) -> ChatTopBarLayout {
+        AppPreferences.ChatTopBar.layout(hasTabs: chat.usesTabs).placingUnseen(chat.menuChatViews.map { .view($0.id) })
     }
 
     /// The bar and the … menu for this chat now: one owner for both, so a
@@ -290,9 +344,14 @@ final class ChatBarItems {
     /// horizontal bar draws what fits its width (`capacity`); the Duo rail
     /// draws every shown button and the system overflows it.
     func placement(of chat: ChatViewController) -> BarPlacement<ChatTopBarAction> {
-        let capacity = SystemVerticalBar.traitIsActive(chat.traitCollection)
-            ? Int.max
-            : Self.capacity(barWidth: chat.timelineWidth, leadingItems: leadingItemCount(of: chat))
+        let capacity: Int
+        if SystemVerticalBar.traitIsActive(chat.traitCollection) {
+            capacity = Int.max
+        } else if tabsInTitle(for: chat), !AdaptiveWidth.isWide(chat.traitCollection) {
+            capacity = 0
+        } else {
+            capacity = Self.capacity(barWidth: chat.timelineWidth, leadingItems: leadingItemCount(of: chat), addsButton: chat.usesTabs)
+        }
         return layout(for: chat).placement(
             available: currentAvailability(of: chat), capacity: capacity, slots: { [$0] }
         )
@@ -312,15 +371,18 @@ final class ChatBarItems {
     private static let titleGaps: CGFloat = 2 * 8
     static let titleMinimumWidth = ChatTitleMetrics.minimumWidth
     private static let moreWidth: CGFloat = 44 + 2 * 4
+    /// "+"'s own slot and the gap before it, counted when tabs draw it in the bar.
+    private static let addButtonWidth: CGFloat = 46
 
     /// How many buttons the horizontal bar has room for beside Back, the
     /// title, and …, in a bar `barWidth` wide. The chat passes its timeline's
     /// width, which a pane holds while its divider moves, so the bar settles
     /// with the timeline instead of dropping buttons under the finger. Before
     /// the first layout (no width yet) nothing is crowded out.
-    static func capacity(barWidth: CGFloat, leadingItems: Int) -> Int {
+    static func capacity(barWidth: CGFloat, leadingItems: Int, addsButton: Bool = false) -> Int {
         guard barWidth > 0 else { return .max }
-        let fixed = barMargins + CGFloat(leadingItems) * leadingItemWidth + titleGaps + titleMinimumWidth + moreWidth
+        let add = addsButton ? addButtonWidth : 0
+        let fixed = barMargins + CGFloat(leadingItems) * leadingItemWidth + titleGaps + titleMinimumWidth + moreWidth + add
         return BarCapacity.slots(width: barWidth, fixed: fixed, slotWidth: barButtonSize.width)
     }
 
@@ -389,10 +451,15 @@ final class ChatBarItems {
         outline.button.isHidden = true
         for controls in viewControls.values { controls.button.isHidden = true }
         moreButton.isHidden = true
+        actionsButton.isHidden = true
         ringButton.isHidden = true
         leadingStack.isHidden = true
         trailingStack.isHidden = true
         titleControl.isHidden = true
+        titleTabs.isHidden = true
+        columnTabs.isHidden = true
+        columnHeader.isHidden = true
+        actionsItem.isHidden = true
     }
 
     /// The action's own rail item and bar button. The ring is not one of these:
@@ -411,22 +478,22 @@ final class ChatBarItems {
 
     /// The trailing glass group: the shown buttons in the user's order, with …
     /// last. The ring takes the place `.context` has in that order.
-    private func applyTrailingGroup(drawn: [ChatTopBarAction]) {
-        guard appliedBar != drawn else { return }
-        appliedBar = drawn
+    private func applyTrailingGroup(_ group: TrailingGroup) {
+        if appliedBar == group { return }
+        appliedBar = group
         for view in trailingStack.arrangedSubviews {
             trailingStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for action in drawn {
+        for action in group.drawn {
             if action == .context {
-                trailingStack.addArrangedSubview(ringButton)
+                trailingStack.addArrangedSubview(group.isAlone ? contextButton : ringButton)
             } else if let controls = controls(for: action) {
                 controls.button.isHidden = false
                 trailingStack.addArrangedSubview(controls.button)
             }
         }
-        trailingStack.addArrangedSubview(moreButton)
+        if !group.isAlone { trailingStack.addArrangedSubview(moreButton) }
     }
 
     /// The … menu, built once: the hidden actions are resolved when the menu
@@ -450,28 +517,37 @@ final class ChatBarItems {
         // while a pane fills the window, Restore Panes.
         let panes = UIDeferredMenuElement.uncached { [weak self] completion in
             MainActor.assumeIsolated {
-                guard let chat = self?.chat, let host = PaneHostController.containing(chat) else { return completion([]) }
-                let items = host.screenMenuItems(for: chat).map(\.element)
-                completion(items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)])
+                guard let self, let chat = self.chat else { return completion([]) }
+                completion([self.paneRows(of: chat)].compactMap(\.self))
             }
         }
         // Pin Session or Unpin Session, read when the menu opens.
         let pin = UIDeferredMenuElement.uncached { [weak self] completion in
             MainActor.assumeIsolated {
-                guard let chat = self?.chat else { return completion([]) }
-                let connection = chat.connection
-                let route = PaneRoute.session(chat.sessionId)
-                guard connection.takesPin(route), let api = connection.apiClient else { return completion([]) }
-                let toggle = PinMenu.toggle(
-                    route: route,
-                    titles: (String(localized: "Pin Session"), String(localized: "Unpin Session")),
-                    identifiers: ("chat.toolbar.menu.pin", "chat.toolbar.menu.unpin"),
-                    pins: connection.pins, api: api, view: chat.view
-                )
-                completion([UIMenu(options: .displayInline, children: [toggle.action])])
+                guard let self, let chat = self.chat, let row = self.pinRow(of: chat) else { return completion([]) }
+                completion([UIMenu(options: .displayInline, children: [row])])
             }
         }
         return UIMenu(children: [hidden, pin, panes, customize])
+    }
+
+    /// Pin Session or Unpin Session.
+    func pinRow(of chat: ChatViewController) -> UIMenuElement? {
+        let connection = chat.connection
+        let route = PaneRoute.session(chat.sessionId)
+        guard connection.takesPin(route), let api = connection.apiClient else { return nil }
+        return PinMenu.toggle(
+            route: route,
+            titles: (String(localized: "Pin Session"), String(localized: "Unpin Session")),
+            identifiers: ("chat.toolbar.menu.pin", "chat.toolbar.menu.unpin"),
+            pins: connection.pins, api: api, view: chat.view
+        ).action
+    }
+
+    /// Split Right, Split Down and Restore Panes, where the window offers them.
+    func paneRows(of chat: ChatViewController) -> UIMenu? {
+        let items = PaneHostController.containing(chat)?.screenMenuItems(for: chat).map(\.element) ?? []
+        return items.isEmpty ? nil : UIMenu(options: .displayInline, children: items)
     }
 
     /// The actions without a button (turned off, or crowded out of a narrow
@@ -510,7 +586,7 @@ final class ChatBarItems {
 
     /// What a hidden action's button would have shown at a glance, for the
     /// menu: the ring's usage, and Git's changes and upstream counts.
-    private func menuDetail(for action: ChatTopBarAction, chat: ChatViewController) -> String? {
+    func menuDetail(for action: ChatTopBarAction, chat: ChatViewController) -> String? {
         switch action {
         case .context:
             chat.contextUsageSnapshot.progress == nil ? nil : chat.contextUsageSnapshot.percentText
@@ -554,7 +630,7 @@ final class ChatBarItems {
         return parts.isEmpty ? nil : parts.joined(separator: "  ")
     }
 
-    private static func barButton(
+    static func barButton(
         image: UIImage?,
         textStyle: UIFont.TextStyle,
         weight: UIImage.SymbolWeight,
@@ -598,7 +674,11 @@ final class ChatBarItems {
     private func setItems(back: UIBarButtonItem?, right: [UIBarButtonItem], on navigationItem: UINavigationItem) {
         navigationItem.setLeadingItems([], back: back)
         if navigationItem.rightBarButtonItems?.elementsEqual(right, by: ===) != true {
-            navigationItem.rightBarButtonItems = right
+            // Beside a … that stays, the chosen buttons come and go in the tabs' own motion.
+            let turns = right.contains(actionsItem) && navigationItem.rightBarButtonItems?.contains(actionsItem) == true
+            navigationItem.setRightBarButtonItems(
+                right, animated: turns && chat?.viewIfLoaded?.window != nil && !UIAccessibility.isReduceMotionEnabled
+            )
         }
     }
 
@@ -623,6 +703,11 @@ final class ChatBarItems {
         return item
     }
 
+    func updateBackLabels(_ label: String) {
+        if backItem.accessibilityLabel != label { backItem.accessibilityLabel = label }
+        if backButton.accessibilityLabel != label { backButton.accessibilityLabel = label }
+    }
+
     /// An action's item on the Duo's vertical rail.
     private func makeRailItem(_ action: ChatTopBarAction) -> UIBarButtonItem {
         let item = UIBarButtonItem(
@@ -639,16 +724,20 @@ final class ChatBarItems {
     /// item's selected state on the rail.
     private static func showOpen(_ isOpen: Bool, controls: ActionControls, colors: ComposerThemeColors) {
         controls.rail.isSelected = isOpen
-        controls.button.configuration?.background.backgroundColor = isOpen
+        showOpen(isOpen, button: controls.button, colors: colors)
+    }
+
+    private static func showOpen(_ isOpen: Bool, button: UIButton, colors: ComposerThemeColors) {
+        button.configuration?.background.backgroundColor = isOpen
             ? colors.fg.withAlphaComponent(0.14)
             : .clear
         let horizontal = (barButtonSize.width - platterSide) / 2
         let vertical = (barButtonSize.height - platterSide) / 2
-        controls.button.configuration?.background.backgroundInsets = NSDirectionalEdgeInsets(
+        button.configuration?.background.backgroundInsets = NSDirectionalEdgeInsets(
             top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal
         )
-        controls.button.configuration?.background.cornerRadius = platterSide / 2
-        controls.button.accessibilityTraits = isOpen ? [.button, .selected] : .button
+        button.configuration?.background.cornerRadius = platterSide / 2
+        button.accessibilityTraits = isOpen ? [.button, .selected] : .button
     }
 
     private func makeMoreItem() -> UIBarButtonItem {
@@ -687,9 +776,13 @@ final class ChatBarItems {
     /// The rail avatar alone, for artwork that arrived after the bar was built:
     /// redrawing it must not rerun the chat's whole update pass.
     func refreshRailSessionImage() {
-        guard let chat, !isSuspended else { return }
-        guard SystemVerticalBar.traitIsActive(chat.traitCollection) else { return }
+        guard let chat, !isSuspended, SystemVerticalBar.traitIsActive(chat.traitCollection) else { return }
         railSessionItem.image = chat.railSessionImage()
+    }
+
+    /// One burst of the chat's icon, wherever the bar draws it.
+    func playIconMoment() {
+        if chat?.usesTabs == true { chatIcon.playMoment() } else { titleControl.playIconMoment() }
     }
 
     private func makeRailSessionItem() -> UIBarButtonItem {
@@ -705,20 +798,25 @@ final class ChatBarItems {
     /// session launched without one).
     func makeSessionMenu() -> UIMenu {
         guard let chat else { return UIMenu() }
-        var actions: [UIMenuElement] = [
-            UIAction(title: "Copy Session ID", image: UIImage(systemName: "doc.on.doc")) { [weak chat] _ in
-                chat?.copySessionID()
-            },
-            UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak chat] _ in
-                chat?.presentRenameAlert()
-            },
-        ]
+        return UIMenu(children: [UIMenu(title: chat.sessionDisplayName, options: .displayInline, children: sessionRows(of: chat))])
+    }
+
+    /// What can be done with the session itself. In the chat's … Rename comes first and the ID after Share.
+    func sessionRows(of chat: ChatViewController, namesFirst: Bool = false) -> [UIMenuElement] {
+        let copyID = UIAction(title: "Copy Session ID", image: UIImage(systemName: "doc.on.doc")) { [weak chat] _ in
+            chat?.copySessionID()
+        }
+        let rename = UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak chat] _ in
+            chat?.presentRenameAlert()
+        }
+        var actions: [UIMenuElement] = namesFirst ? [rename] : [copyID, rename]
         // The server lists `/share` only while it can publish one.
         if chat.hasShareSlashCommand {
             actions.append(UIAction(title: "Share Session", image: UIImage(systemName: "square.and.arrow.up")) { [weak chat] _ in
                 chat?.shareSessionFromTitleMenu()
             })
         }
+        if namesFirst { actions.append(copyID) }
         if offersAgentPage(for: chat) {
             actions.append(chat.assistantIdentityPresentation == .globalAvatar
                 ? UIAction(title: "Pi Settings", image: UIImage(systemName: "gearshape")) { [weak chat] _ in
@@ -728,7 +826,7 @@ final class ChatBarItems {
                     chat?.openSessionAgentPage()
                 })
         }
-        return UIMenu(children: [UIMenu(title: chat.sessionDisplayName, options: .displayInline, children: actions)])
+        return actions
     }
 
     /// Whether this server serves the page the menu's Pi Settings or Edit Agent opens.
@@ -744,7 +842,7 @@ final class ChatBarItems {
     }
 }
 
-/// The session title in the bar: `ChatTitleView` (icon, name, cost and mirror
+/// The session title in the bar: `ChatTitleView` (icon, name and mirror
 /// mark) and the session's menu. A tap
 /// anywhere on it, the icon or the name, opens that menu: a header with the
 /// whole session name, then what the title can do, the Agent's page included.
@@ -830,7 +928,7 @@ final class ContextUsageRingButton: UIControl {
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = ChatTopBarAction.context.accessibilityIdentifier
-        accessibilityLabel = "Open context inspector"
+        accessibilityLabel = "Open Session Info"
         platter.isHidden = true
         self.layer.addSublayer(platter)
         for layer in [track, fill] {
@@ -967,18 +1065,12 @@ extension ChatViewController {
             }
             return
         }
-        let previous = model.panel
-        let work = attachedLeaf.workIDs
-        let protecting = Set(model.tabs.order.filter { work.contains(AnyHashable($0)) })
-        let closed: [ChatPanel]
-        if let panel {
-            closed = model.tabs.open(panel, preview: panel.opensAsPreview, protecting: protecting)
-        } else if let shown = model.tabs.shown {
-            closed = model.tabs.close(shown, then: tabCoversChat ? .chat : .neighbour) ? [shown] : []
-        } else {
-            closed = []
+        guard let panel else {
+            if let shown = model.tabs.shown { closeTab(shown) }
+            return
         }
-        cleanClosedTabs(closed)
+        let previous = model.panel
+        cleanClosedTabs(model.tabs.open(panel, preview: panel.opensAsPreview, protecting: tabsWithWork))
         syncShownPanel()
         if panel == .outline, previous != .outline {
             Telemetry.record(AppFeatureOpen(feature: .outline))
@@ -1105,7 +1197,7 @@ extension ChatViewController {
     /// customized stays in view and redraws as it changes.
     func customizeTopBar() {
         BarCustomizeViewController<ChatTopBarAction, Never>(
-            surface: .chatTopBar(views: menuChatViews)
+            surface: .chatTopBar(views: menuChatViews, behindAdd: usesTabs)
         ).presentSheet(from: self)
     }
 
@@ -1119,7 +1211,8 @@ extension ChatViewController {
             offersFiles: connection.offersFiles,
             offersGit: mayHaveGit,
             offersOutline: connection.offersSessionOutline,
-            offersTerminal: hasUsableTerminalFolder
+            offersTerminal: hasUsableTerminalFolder,
+            behindAdd: usesTabs
         )
         let eligible = hasAppeared
             && viewIfLoaded?.window != nil

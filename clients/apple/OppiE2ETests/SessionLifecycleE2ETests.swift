@@ -213,7 +213,7 @@ final class SessionLifecycleE2ETests: E2ETestCase {
         )
 
         contextButton.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
-        let contextNavigationBar = app.navigationBars["Context"]
+        let contextNavigationBar = app.navigationBars["Session Info"]
         XCTAssertTrue(
             contextNavigationBar.waitForExistence(timeout: 10),
             "A tap near the lower edge of the Context hit target did not open Context"

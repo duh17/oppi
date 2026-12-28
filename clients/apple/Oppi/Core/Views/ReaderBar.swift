@@ -188,6 +188,9 @@ final class ReaderBar {
     /// Whether the bar offers Edit, to choose its buttons. A picture has none of a reader's to choose from.
     var offersCustomize = true
 
+    static let customizeIdentifier = "fileViewer.menu.customize"
+    static let customizeInTab = String(localized: "Edit Buttons\u{2026}")
+
     private let defaults: UserDefaults
     nonisolated(unsafe) private var observer: NSObjectProtocol?
 
@@ -215,6 +218,7 @@ final class ReaderBar {
         } && nextActions.elementsEqual(documentActions, by: ===)
         guard !same else { return false }
         offers = next
+        for (action, items) in next { items.forEach { $0.readerAction = action } }
         documentActions = nextActions
         return true
     }
@@ -290,7 +294,7 @@ final class ReaderBar {
             primaryAction: UIAction { [weak self] _ in self?.customize() }
         )
         item.title = BarCustomizeEntry.title
-        item.accessibilityIdentifier = "fileViewer.menu.customize"
+        item.accessibilityIdentifier = Self.customizeIdentifier
         return item
     }()
 
@@ -319,14 +323,17 @@ final class ReaderBar {
     func overflowElements() -> [UIMenuElement] {
         var sections: [UIMenuElement] = []
         let hidden = layout.menu(available: Set(offers.keys)).compactMap { action -> UIMenuElement? in
-            guard let item = offers[action]?.first else { return nil }
-            return Self.menuElement(for: action, item: item)
+            offers[action]?.first?.menuRow(
+                title: action.label, image: UIImage(systemName: action.systemImage), identifier: action.menuIdentifier
+            )
         }
         if !hidden.isEmpty { sections.append(UIMenu(options: .displayInline, children: hidden)) }
         if !documentActions.isEmpty { sections.append(UIMenu(options: .displayInline, children: documentActions)) }
         // Edit has its own button on a bar that draws it (`drawsCustomizeItem`).
         if offersCustomize, !drawsCustomizeItem {
-            sections.append(BarCustomizeEntry.item(identifier: "fileViewer.menu.customize") { [weak self] in
+            // In a chat's tab the menu is the file's, where "Edit" alone would edit the file.
+            let title = presenter?.chatTab == nil ? BarCustomizeEntry.title : Self.customizeInTab
+            sections.append(BarCustomizeEntry.item(title, identifier: Self.customizeIdentifier) { [weak self] in
                 self?.customize()
             })
         }
@@ -338,28 +345,15 @@ final class ReaderBar {
         BarCustomizeViewController<ReaderBarAction, Never>(surface: .readerBar(defaults: defaults, listed: listed))
             .presentSheet(from: presenter)
     }
+}
 
-    /// A turned-off button as a menu item that does what the button does: the
-    /// row it shows when the bar crowds it into the … (`menuRepresentation`:
-    /// Share, Outline, the source toggle), else its own menu (a table's Copy)
-    /// as a submenu, else its action.
-    private static func menuElement(for action: ReaderBarAction, item: UIBarButtonItem) -> UIMenuElement {
-        if let representation = item.menuRepresentation { return representation }
-        let image = UIImage(systemName: action.systemImage)
-        if item.primaryAction == nil, item.action == nil, let menu = item.menu {
-            let submenu = UIMenu(title: action.label, image: image, children: menu.children)
-            submenu.accessibilityIdentifier = action.menuIdentifier
-            return submenu
-        }
-        let element = UIAction(title: action.label, image: image, attributes: item.isEnabled ? [] : .disabled) { _ in
-            if let primary = item.primaryAction {
-                primary.performWithSender(item, target: nil)
-            } else if let selector = item.action {
-                UIApplication.shared.sendAction(selector, to: item.target, from: item, for: nil)
-            }
-        }
-        element.accessibilityIdentifier = action.menuIdentifier
-        return element
+nonisolated(unsafe) private var readerActionKey: UInt8 = 0
+
+extension UIBarButtonItem {
+    /// The reader's action this button is, for a menu that groups them (`ChatTabPage.menu`).
+    var readerAction: ReaderBarAction? {
+        get { objc_getAssociatedObject(self, &readerActionKey) as? ReaderBarAction }
+        set { objc_setAssociatedObject(self, &readerActionKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 }
 

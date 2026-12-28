@@ -4,7 +4,7 @@ On iPad, and in any window wide enough, Oppi shows several things side by side: 
 
 ## The column beside a chat
 
-**Files**, **Git**, **Outline**, **Context**, **Share Session**, and any file or commit you tap in the chat open in one column beside it.
+**Files**, **Changes**, **Outline**, **Session Info**, **Share Session**, and any file or commit you tap in the chat open in one column beside it.
 
 - Drag the divider to resize the column. Oppi keeps the width for each kind of content.
 - Double-tap the divider for the default width.
@@ -57,7 +57,7 @@ With a hardware keyboard, these commands are in the iPad menu bar and in the lis
 | ⌃⌘S | Show or hide the sidebar |
 | ⇧⌘P | Show **Pinned** |
 | ⇧⌘L | Show or hide the file tree in a workspace's **Files** |
-| ⌥⌘1 to ⌥⌘4 | Show or hide **Files**, **Git**, **Outline**, **Context** |
+| ⌥⌘1 to ⌥⌘4 | Show or hide **Files**, **Changes**, **Outline**, **Session Info** |
 | ⌘. | Stop Response |
 | ⌘L | Focus Composer |
 | ⇧⌘] and ⇧⌘[ | Next and previous session |

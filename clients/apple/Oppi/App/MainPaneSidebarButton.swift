@@ -66,14 +66,21 @@ extension UINavigationItem {
     /// `back` (a Back the screen draws itself), before the rest, as it follows
     /// the system's Back.
     func setLeadingItems(_ items: [UIBarButtonItem], back: UIBarButtonItem? = nil) {
+        guard !leads(back: back, items) else { return }
         setLeadingGroups(items.isEmpty ? [] : [UIBarButtonItemGroup(barButtonItems: items, representativeItem: nil)], back: back)
     }
 
     func setLeadingGroups(_ groups: [UIBarButtonItemGroup], back: UIBarButtonItem? = nil) {
-        let next = [back, mainPaneSidebarItem].compactMap { $0.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) } }
-            + groups
-        guard !next.flatMap(\.barButtonItems).elementsEqual(leadingItemGroups.flatMap(\.barButtonItems), by: ===) else { return }
-        leadingItemGroups = next
+        guard !leads(back: back, groups.flatMap(\.barButtonItems)) else { return }
+        leadingItemGroups = [back, mainPaneSidebarItem]
+            .compactMap { $0.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) } } + groups
+    }
+
+    /// Whether these lead already. Asked before any group is made: a new group takes its items out of the shown one,
+    /// and the bar then takes the button under a finger off the screen and back, which loses the tap.
+    private func leads(back: UIBarButtonItem?, _ items: [UIBarButtonItem]) -> Bool {
+        ([back, mainPaneSidebarItem].compactMap(\.self) + items)
+            .elementsEqual(leadingItemGroups.flatMap(\.barButtonItems), by: ===)
     }
 
     /// The stack's half: shows or removes its button, which leads until the

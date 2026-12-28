@@ -159,9 +159,54 @@ final class RouterNavigationController: UINavigationController, RouterModalConta
     var interfaceStyle: (() -> UIUserInterfaceStyle)? {
         didSet { setNeedsUpdateProperties() }
     }
+    /// A chat's tab, whose pages have no bar: the chat's bar names them, goes back and lists their buttons (`page`).
+    var isChatTab = false {
+        didSet {
+            guard isChatTab, backSwipe == nil else { return }
+            // Not from `viewDidLoad`: a stack made with its first screen has loaded its view by now.
+            backSwipe = HiddenBarBackSwipe(navigation: self, fromContent: true)
+            backSwipe?.asksFirst = { [weak self] in self?.asksBeforeLeaving?() == true }
+        }
+    }
+    /// The … that lists the pages' buttons, for what a button points at.
+    var menuAnchor: (() -> (any UIPopoverPresentationControllerSourceItem)?)?
+    /// Whether it asks first, as the page in front of a chat's tab holds words. Every way back a person has passes here:
+    /// the chat's Back, this stack's swipes, a page's own swipe (`HorizontalBackSwipeGestureInstaller`) and VoiceOver's
+    /// scrub.
+    var asksBeforeLeaving: (() -> Bool)?
+    /// The page in front of a chat's tab says something else of itself now.
+    var onPageChange: (() -> Void)?
+    var page: ChatTabPage { ChatTabPage(stack: self) }
+    private var backSwipe: HiddenBarBackSwipe?
+    private var titleObservation: NSKeyValueObservation?
+    private weak var titledScreen: UIViewController?
+    private var saidOfPage: [String?] = []
+
+    /// A page calls this when its title, its buttons, its way back or its need for a bar may have changed.
+    func pageMayHaveChanged(animated: Bool = false) {
+        guard isChatTab, let topViewController else { return }
+        if titledScreen !== topViewController {
+            titledScreen = topViewController
+            titleObservation = topViewController.observe(\.title) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.pageMayHaveChanged() }
+            }
+        }
+        let page = page
+        if isNavigationBarHidden == page.needsBar { setNavigationBarHidden(!page.needsBar, animated: animated) }
+        for inner in page.innerStacks where !inner.isNavigationBarHidden { inner.setNavigationBarHidden(true, animated: false) }
+        let says = [page.rootName, page.deeperName, page.stepLabel, page.actions.key, page.doneKey]
+        guard says != saidOfPage else { return }
+        saidOfPage = says
+        onPageChange?()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        asksBeforeLeaving?() == true || super.accessibilityPerformEscape()
     }
 
     func navigationController(
@@ -171,6 +216,7 @@ final class RouterNavigationController: UINavigationController, RouterModalConta
     ) {
         // The panel lost its title, Done, and search after a reader popped.
         applyNavigationBar(forIncoming: viewController, animated: animated)
+        pageMayHaveChanged(animated: animated)
         PaneHostController.containing(self)?.leafWillShowScreen()
     }
 
@@ -179,6 +225,7 @@ final class RouterNavigationController: UINavigationController, RouterModalConta
         didShow viewController: UIViewController,
         animated: Bool
     ) {
+        pageMayHaveChanged()
         // A page pushed inside a pane's companion hears the leaf's visibility.
         PaneHostController.containing(self)?.leafDidShowScreen()
     }
@@ -230,6 +277,8 @@ protocol NavigationBarHiding: UIViewController {
     var hidesNavigationBar: Bool { get }
 }
 
+///
+/// In a chat's tab no page has a bar but one that is searched (`ChatTabPage.needsBar`).
 @MainActor
 private func screenHidesNavigationBar(_ screen: UIViewController) -> Bool {
     if let hiding = screen as? NavigationBarHiding { return hiding.hidesNavigationBar }
@@ -244,6 +293,13 @@ extension UINavigationController {
     /// reader pops. A cancelled back swipe leaves the old screen on top, so its
     /// bar state comes back.
     func applyNavigationBar(forIncoming incoming: UIViewController, animated: Bool) {
+        if let tab = self as? RouterNavigationController, tab.isChatTab {
+            transitionCoordinator?.notifyWhenInteractionChanges { [weak tab] context in
+                // The page swiped at is in front again once the turn is over.
+                if context.isCancelled { DispatchQueue.main.async { tab?.pageMayHaveChanged() } }
+            }
+            return
+        }
         let wasHidden = isNavigationBarHidden
         let hidden = screenHidesNavigationBar(incoming)
         guard wasHidden != hidden else { return }
@@ -259,6 +315,7 @@ extension UINavigationController {
     /// nothing happens unless that screen is on top, since the screen in front
     /// owns the bar.
     func updateNavigationBar(for screen: UIViewController, animated: Bool) {
+        if let tab = self as? RouterNavigationController, tab.isChatTab { return tab.pageMayHaveChanged(animated: animated) }
         var stackScreen = screen
         while stackScreen.parent !== self {
             guard let parent = stackScreen.parent else { return }
@@ -436,22 +493,59 @@ enum Router {
             completion?()
             return
         }
-        endSearch(activeSearch, then: completion)
+        let tab = (container as? RouterNavigationController).flatMap { $0.isChatTab ? $0 : nil }
+            ?? container.chatTab
+            ?? chatTab(holding: activeSearch)
+        endSearch(activeSearch, in: tab, then: completion)
     }
 
     /// Ends `search` without animation, then runs `completion`.
     static func endSearch(_ search: UISearchController, then completion: (() -> Void)? = nil) {
+        endSearch(search, in: chatTab(holding: search), then: completion)
+    }
+
+    /// The chat's tab the active `search` belongs to: its presenting screen's,
+    /// else the tab whose stack holds the screen that owns it.
+    private static func chatTab(holding search: UISearchController) -> RouterNavigationController? {
+        if let presenting = search.presentingViewController {
+            let tab = (presenting as? RouterNavigationController).flatMap { $0.isChatTab ? $0 : nil }
+                ?? presenting.chatTab
+            if let tab { return tab }
+        }
+        guard let root = search.searchBar.window?.rootViewController
+            ?? search.viewIfLoaded?.window?.rootViewController else { return nil }
+        func find(_ controller: UIViewController) -> RouterNavigationController? {
+            if let stack = controller as? RouterNavigationController, stack.isChatTab,
+               stack.viewControllers.contains(where: { $0.navigationItem.searchController === search }) {
+                return stack
+            }
+            for child in controller.children {
+                if let hit = find(child) { return hit }
+            }
+            if let presented = controller.presentedViewController, let hit = find(presented) { return hit }
+            return nil
+        }
+        return find(root)
+    }
+
+    private static func endSearch(
+        _ search: UISearchController,
+        in tab: RouterNavigationController?,
+        then completion: (() -> Void)?
+    ) {
         guard search.isActive else {
             completion?()
             return
         }
         guard search.presentingViewController != nil else {
             search.isActive = false
+            tab?.pageMayHaveChanged(animated: true)
             completion?()
             return
         }
         search.dismiss(animated: false) {
             search.isActive = false
+            tab?.pageMayHaveChanged(animated: true)
             completion?()
         }
     }
@@ -589,6 +683,7 @@ final class ScreenSearchController: NSObject, UISearchResultsUpdating, UISearchC
     /// The scope bar's accessibility identifier. UIKit builds the bar's
     /// segmented control itself, when it first shows, so it is tagged then.
     var scopeAccessibilityIdentifier: String?
+    private weak var host: UIViewController?
     private var hidesWhenScrolling = true
     private var keepsBarInWideWindow = false
     /// The search became active or ended, by the user or by `setPresented`.
@@ -608,6 +703,7 @@ final class ScreenSearchController: NSObject, UISearchResultsUpdating, UISearchC
     }
 
     func install(on host: UIViewController, alwaysVisible: Bool) {
+        self.host = host
         host.navigationItem.searchController = searchController
         host.navigationItem.preferredSearchBarPlacement = .stacked
         // A bar that hides when scrolling starts hidden in UIKit; SwiftUI's
@@ -637,7 +733,8 @@ final class ScreenSearchController: NSObject, UISearchResultsUpdating, UISearchC
 
     private func applyNavigationBarPolicy() {
         guard keepsBarInWideWindow else { return }
-        searchController.hidesNavigationBarDuringPresentation = !AdaptiveWidth.windowIsWide(searchController.searchBar)
+        // In a chat's tab the chat's bar has the title and ends the search.
+        searchController.hidesNavigationBarDuringPresentation = host?.chatTab != nil || !AdaptiveWidth.windowIsWide(searchController.searchBar)
     }
 
     /// The search `screen` owns while it is on screen: Find's surface. Its bar
@@ -650,6 +747,11 @@ final class ScreenSearchController: NSObject, UISearchResultsUpdating, UISearchC
     /// Starts the search and puts the cursor in the field, as tapping the bar
     /// does. A bar that hides while the content scrolls is shown first.
     static func begin(_ search: UISearchController, on screen: UIViewController) {
+        // In a chat's tab the bar comes with the search, and goes with it (`didDismissSearchController`).
+        if let tab = screen.chatTab, tab.isNavigationBarHidden {
+            tab.setNavigationBarHidden(false, animated: false)
+            tab.view.layoutIfNeeded()
+        }
         if screen.navigationItem.hidesSearchBarWhenScrolling {
             screen.navigationItem.hidesSearchBarWhenScrolling = false
         }
@@ -726,10 +828,12 @@ final class ScreenSearchController: NSObject, UISearchResultsUpdating, UISearchC
 
     func didPresentSearchController(_ searchController: UISearchController) {
         tagScopeBar()
+        host?.chatTab?.pageMayHaveChanged()
         onPresentationChange(true)
     }
 
     func didDismissSearchController(_ searchController: UISearchController) {
+        host?.chatTab?.pageMayHaveChanged(animated: true)
         onPresentationChange(false)
     }
 }

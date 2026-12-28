@@ -556,6 +556,92 @@ struct AttachedLeafTabsTests {
         #expect(wide.delegate?.gestureRecognizerShouldBegin?(wide) == false, "not under the bar")
     }
 
+    /// The system's edge is a few points wide: a thumb that lands beside it swipes the tab away all the same, as it
+    /// does the chat, also over a web page and over what is scrolled sideways.
+    @Test func aSwipeFromBesideTheEdgeGoesBackToo() throws {
+        let host = compactHost()
+        defer { host.hide() }
+        let leaf = host.screen.leaf
+        leaf.coversBelowBar = true
+        let companion = PaneCompanionScreen()
+        host.showPanel(makeScreen: { companion })
+        let stack = try #require(host.companion as? UINavigationController)
+        let edge = try #require(backSwipe(of: stack))
+        let side = try #require(
+            stack.view.gestureRecognizers?.first { $0.name == PanelBackSwipe.sideName } as? UIPanGestureRecognizer
+        )
+        let delegate = try #require(side.delegate)
+        final class Touch: UITouch {
+            var place = CGPoint.zero
+            var under: UIView?
+            override var view: UIView? { under }
+            override func location(in view: UIView?) -> CGPoint { place }
+        }
+        let touch = Touch()
+        touch.under = companion.view
+        touch.place = CGPoint(x: 16, y: 300)
+        #expect(delegate.gestureRecognizer?(side, shouldReceive: touch) == true)
+        touch.place = CGPoint(x: 60, y: 300)
+        #expect(delegate.gestureRecognizer?(side, shouldReceive: touch) == false, "not in the middle of the page")
+        let page = WKWebView()
+        companion.view.addSubview(page)
+        touch.under = page
+        touch.place = CGPoint(x: 16, y: 300)
+        #expect(delegate.gestureRecognizer?(side, shouldReceive: touch) == true, "a web page keeps nothing of the strip")
+        touch.place = CGPoint(x: 21, y: 300)
+        #expect(delegate.gestureRecognizer?(side, shouldReceive: touch) == false, "beyond it a stroke is the page's")
+        #expect(delegate.gestureRecognizer?(edge, shouldReceive: touch) == true)
+        #expect(delegate.gestureRecognizer?(side, shouldRequireFailureOf: edge) == true, "one swipe goes back once")
+        #expect(delegate.gestureRecognizer?(edge, shouldRequireFailureOf: side) != true)
+
+        // A file scrolled sideways lets the first swipe go back.
+        final class Side: UIPanGestureRecognizer {
+            override func velocity(in view: UIView?) -> CGPoint { CGPoint(x: 900, y: 10) }
+            override func location(in view: UIView?) -> CGPoint { CGPoint(x: 16, y: 300) }
+        }
+        page.removeFromSuperview()
+        let code = UIScrollView(frame: companion.view.bounds)
+        code.contentSize = CGSize(width: 2_000, height: 4_000)
+        companion.view.addSubview(code)
+        code.contentOffset.x = 300
+        let swipe = Side()
+        swipe.name = PanelBackSwipe.sideName
+        stack.view.addGestureRecognizer(swipe)
+        #expect(delegate.gestureRecognizerShouldBegin?(swipe) == true)
+
+        // On a page over the first both of the stack's own swipes answer, though a chat's tab hides its bar.
+        let tab = RouterNavigationController(rootViewController: UIViewController())
+        tab.isChatTab = true
+        #expect(tab.interactivePopGestureRecognizer?.delegate is HiddenBarBackSwipe)
+        #expect(tab.interactiveContentPopGestureRecognizer?.delegate is HiddenBarBackSwipe)
+    }
+
+    /// The drag takes the row's touch, not a slider's, and nothing from the swipes and scrolls beside it.
+    @Test func aSidewaysDragIsNoTapOnARow() throws {
+        final class Touch: UITouch {
+            var under: UIView?
+            override var view: UIView? { under }
+        }
+        final class Drag: SidewaysDragRecognizer {
+            var speed = CGPoint.zero
+            override func velocity(in view: UIView?) -> CGPoint { speed }
+        }
+        let list = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        let row = UICollectionViewCell(), slider = UISlider(), plain = UIView()
+        list.addSubview(row)
+        row.addSubview(slider)
+        let drag = Drag(), touch = Touch()
+        for (view, takes) in [(row, true), (slider, false), (plain, false)] as [(UIView, Bool)] {
+            touch.under = view
+            #expect(drag.gestureRecognizer(drag, shouldReceive: touch) == takes)
+        }
+        for (x, y, begins) in [(200, 20, true), (-200, 20, true), (20, 200, false)] {
+            drag.speed = CGPoint(x: x, y: y)
+            #expect(drag.gestureRecognizerShouldBegin(drag) == begins)
+        }
+        #expect(drag.cancelsTouchesInView && drag.gestureRecognizer(drag, shouldRecognizeSimultaneouslyWith: list.panGestureRecognizer))
+    }
+
     // MARK: Lock
 
     /// A kept panel is in no hierarchy, and a lock takes its screen away: what it opens late is behind the lock all the

@@ -130,15 +130,17 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Context"
+        title = String(localized: "Session Info")
         navigationItem.largeTitleDisplayMode = .never
         // Set before the bar first draws; `updateProperties` follows theme changes.
         overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light ? .light : .dark
-        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.onClose()
-        })
-        close.accessibilityIdentifier = "chat.context.close"
-        navigationItem.leftBarButtonItem = close
+        if chatTab == nil {
+            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                self?.onClose()
+            })
+            close.accessibilityIdentifier = "chat.context.close"
+            navigationItem.leftBarButtonItem = close
+        }
         // A host that does not run `/reload` gets no Reload button.
         if hostReloads { installReloadItem() }
 
@@ -158,11 +160,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     }
 
     private func installReloadItem() {
-        let reload = UIBarButtonItem(
-            image: UIImage(systemName: "arrow.clockwise"),
-            primaryAction: UIAction { [weak self] _ in self?.reloadFromBarButton() }
-        )
-        reload.accessibilityLabel = "Reload"
+        let reload = UIBarButtonItem(primaryAction: UIAction(
+            title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")
+        ) { [weak self] _ in self?.reloadFromBarButton() })
+        reload.accessibilityLabel = String(localized: "Reload")
         reload.accessibilityHint = "Reloads tools, extensions, skills, and prompts"
         reload.accessibilityIdentifier = "chat.context.refresh"
         navigationItem.rightBarButtonItem = reload
@@ -284,7 +285,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     }
 
     private func updateReloadButton() {
-        reloadItem?.isEnabled = !isReloading && sessionCanReload
+        let isEnabled = !isReloading && sessionCanReload
+        guard let reloadItem, reloadItem.isEnabled != isEnabled else { return }
+        reloadItem.isEnabled = isEnabled
+        chatTab?.pageMayHaveChanged()
     }
 
     private func reloadStats() {

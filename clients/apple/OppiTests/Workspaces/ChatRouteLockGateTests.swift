@@ -608,6 +608,62 @@ struct ChatRouteLockGateTests {
         #expect(field.text == "Half a thought")
     }
 
+    /// While a back swipe is under way the chat's screen has left its stack, and the swipe can still be called off:
+    /// an update then leaves the panel and what is written in it alone.
+    @Test(arguments: [ChatTabsSwitch.Level.off, .beside])
+    func aBackSwipeCalledOffKeepsThePanelAndItsWords(level: ChatTabsSwitch.Level) async throws {
+        ChatTabsSwitch.override = level
+        defer { ChatTabsSwitch.override = nil }
+        let fixture = try await makeFixture()
+        defer { tearDown(fixture) }
+        // Files is asked for here too.
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
+        fixture.connection.sessionStore.upsert(makeTestSession(id: "s", workspaceId: "w1", status: .stopped))
+        fixture.window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        fixture.window.traitOverrides.horizontalSizeClass = .regular
+        fixture.window.traitOverrides.verticalSizeClass = .regular
+        fixture.window.rootViewController = nil
+        let panes = PaneHostController(primary: fixture.navigation, panes: fixture.root.navigation.panes)
+        panes.traitOverrides.appRootEnvironment = fixture.root
+        fixture.window.rootViewController = panes
+        let route = push("s", workspaceId: "w1", in: fixture)
+        func eventually(_ predicate: () -> Bool) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                fixture.window.layoutIfNeeded()
+                return predicate()
+            }
+        }
+        #expect(await eventually { route.chat?.opensPanelsBeside == true })
+        let chat = try #require(route.chat)
+        chat.showPanel(.files)
+        #expect(await eventually { panes.shownCompanion != nil && chat.attachedLeaf.frontScreen != nil })
+        let field = UITextView(frame: CGRect(x: 20, y: 300, width: 300, height: 80))
+        field.text = "Half a thought"
+        try #require(chat.attachedLeaf.frontScreen?.view).addSubview(field)
+
+        let swipe = HeldPop()
+        let delegate = fixture.navigation.delegate
+        fixture.navigation.delegate = swipe
+        defer { fixture.navigation.delegate = delegate }
+        fixture.navigation.popViewController(animated: true)
+        #expect(await eventually { fixture.navigation.transitionCoordinator?.isInteractive == true })
+        swipe.interaction.update(0.3)
+        for _ in 0..<5 {
+            chat.setNeedsUpdateProperties()
+            chat.updatePropertiesIfNeeded()
+            await Task.yield()
+        }
+        #expect(chat.model.panel == .files)
+        swipe.interaction.cancel()
+        #expect(await eventually { fixture.navigation.transitionCoordinator == nil })
+        #expect(fixture.navigation.topViewController === route)
+        #expect(await eventually { panes.shownCompanion != nil && field.window != nil }, "the panel's words were lost")
+        #expect(field.text == "Half a thought")
+    }
+
     /// The cover takes the keyboard from the panel's search field too, which
     /// holds no words that would keep the chat.
     @Test func theCoverEndsAPanelsSearchKeyboard() async throws {
@@ -640,5 +696,35 @@ struct ChatRouteLockGateTests {
         fixture.locks.lock(.workspace(serverId: fixture.serverId, workspaceId: "w1"))
         #expect(await eventually { hasLockCover(route) })
         #expect(!search.isFirstResponder, "the search field kept the keyboard under the cover")
+    }
+}
+
+/// A pop held as a finger holds it, until told to go on or back.
+private final class HeldPop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+    let interaction = UIPercentDrivenInteractiveTransition()
+
+    func navigationController(
+        _ navigationController: UINavigationController, animationControllerFor operation: UINavigationController.Operation,
+        from fromVC: UIViewController, to toVC: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? { self }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        interactionControllerFor animationController: any UIViewControllerAnimatedTransitioning
+    ) -> (any UIViewControllerInteractiveTransitioning)? { interaction }
+
+    func transitionDuration(using context: (any UIViewControllerContextTransitioning)?) -> TimeInterval { 0.2 }
+
+    func animateTransition(using context: any UIViewControllerContextTransitioning) {
+        guard let from = context.view(forKey: .from), let to = context.view(forKey: .to) else {
+            return context.completeTransition(false)
+        }
+        context.containerView.insertSubview(to, belowSubview: from)
+        UIView.animate(withDuration: 0.2) {
+            from.transform = CGAffineTransform(translationX: 300, y: 0)
+        } completion: { _ in
+            from.transform = .identity
+            context.completeTransition(!context.transitionWasCancelled)
+        }
     }
 }

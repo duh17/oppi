@@ -167,6 +167,7 @@ enum ToolTimelineRowPresentationHelpers {
     static func presentFullScreenContent(
         _ content: FullScreenCodeContent,
         from sourceView: UIView,
+        source: ChatReaderSource? = nil,
         reviewCommentSelectionContext: ReviewCommentSelectionContext? = nil,
         reviewCommentSelectionRouter: ReviewCommentSelectionRouter? = nil,
         reviewCommentSessionId: String? = nil,
@@ -185,10 +186,9 @@ enum ToolTimelineRowPresentationHelpers {
                 filePath: reviewCommentFilePath,
                 timelineItemId: reviewCommentTimelineItemId
             )
-        if ChatReaderOpenLookup.open(
-            .document(content: content, reviewCommentSelectionContext: reviewContext),
-            from: sourceView
-        ) {
+        var payload = ChatReaderPayload.document(content: content, reviewCommentSelectionContext: reviewContext)
+        payload.source = source
+        if ChatReaderOpenLookup.open(payload, from: sourceView) {
             return
         }
         // Markdown readers may open one focused rendered visual. Other viewers

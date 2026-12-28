@@ -25,6 +25,9 @@ struct FileBrowserServices {
 /// screen's bar, so the panel applies it.
 struct FileBrowserEmbeddedChrome: Equatable {
     var title: String
+    /// The folder on screen, "" for the root, and the pieces of its path.
+    var path = ""
+    var segments: [FileBrowserBreadcrumbCell.Segment] = []
     /// Back opens the parent folder.
     var canGoBack: Bool
     /// Forward opens the next folder down the trail Back left.
@@ -69,6 +72,10 @@ final class FileBrowserViewportRestore {
 final class FileBrowserViewController: UIViewController, UICollectionViewDelegate, UITextFieldDelegate {
     /// The chat panel applies this to its bar.
     var onEmbeddedChromeChange: ((FileBrowserEmbeddedChrome) -> Void)?
+    /// The panel shows the path in a row of its own (`FilesPathRow`), so the list doesn't.
+    var panelShowsPath = false {
+        didSet { if panelShowsPath != oldValue { setNeedsUpdateProperties() } }
+    }
 
     /// The device's sort and visibility choices, shared by every browser.
     private var viewOptions: FileBrowserViewOptionsStore { .shared }
@@ -237,6 +244,16 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     func showParentDirectory() {
         guard canGoBack else { return }
         popToBreadcrumbDepth(max(0, currentDepth - 1))
+    }
+
+    /// A tap on a piece of the path in the panel's row.
+    func showAncestor(depth: Int) {
+        popToBreadcrumbDepth(depth)
+    }
+
+    /// A folder the panel was in before, or came back from.
+    func showDirectory(_ path: String) {
+        openDirectory(path: path)
     }
 
     /// The panel's Forward: one folder deeper along the trail Back (or a
@@ -674,6 +691,10 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
     private var barTitle: String {
         if isRoot { return scope.breadcrumbRootLabel }
         return folderName(currentDirectoryPath)
+    }
+
+    private var pathSegments: [FileBrowserBreadcrumbCell.Segment] {
+        navTarget(path: currentDirectoryPath).breadcrumbSegments.map { .init(label: $0.label, depth: $0.depth) }
     }
 
     private func folderName(_ path: String) -> String {
@@ -1381,11 +1402,8 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             if entries.isEmpty, !column {
                 nextOverlay = .empty
             } else {
-                if !isRoot {
-                    let segments = navTarget(path: currentDirectoryPath).breadcrumbSegments.map {
-                        FileBrowserBreadcrumbCell.Segment(label: $0.label, depth: $0.depth)
-                    }
-                    nextRows[.breadcrumb] = .breadcrumb(segments: segments, depth: currentDepth, column: column)
+                if !isRoot, !panelShowsPath {
+                    nextRows[.breadcrumb] = .breadcrumb(segments: pathSegments, depth: currentDepth, column: column)
                     append([.breadcrumb], to: .header)
                 }
                 if pinned != nil {
@@ -1927,6 +1945,8 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
         guard isShellRoute else {
             let chrome = FileBrowserEmbeddedChrome(
                 title: title,
+                path: isRoot ? "" : currentDirectoryPath,
+                segments: pathSegments,
                 canGoBack: canGoBack,
                 canGoForward: forwardDirectoryPath != nil,
                 searchScopeTitles: scopeTitles,

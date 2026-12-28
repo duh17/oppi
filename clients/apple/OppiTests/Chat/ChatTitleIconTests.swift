@@ -14,10 +14,11 @@ struct ChatTitleIconTests {
         let window: UIWindow
     }
 
-    private func makeHost(agent: Bool) async throws -> Host {
+    private func makeHost(agent: Bool, cost: Double = 0) async throws -> Host {
         let sessionId = "title-\(UUID().uuidString)"
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         var session = makeTestSession(id: sessionId, workspaceId: "w1", name: "Review the icon work")
+        session.cost = cost
         if agent {
             session.launch = SessionLaunchMetadata(
                 agentId: "agent-reviewer",
@@ -33,6 +34,24 @@ struct ChatTitleIconTests {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         return Host(chat: chat, stack: stack, window: window)
+    }
+
+    /// A chat's cost lives in Session Info; the title spends its width on the name.
+    @Test func theTitleShowsTheNameWithoutTheSessionsCost() async throws {
+        let host = try await makeHost(agent: false, cost: 5.95)
+        defer { hideTestWindow(host.window) }
+        let control = host.chat.barItems.titleControl
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.window.layoutIfNeeded()
+            return control.bounds.width > 40
+        }, "the title is laid out on the bar: \(control.bounds)")
+
+        let cost = SessionFormatting.costString(5.95)
+        #expect(control.accessibilityValue == "Review the icon work")
+        #expect(control.accessibilityLabel?.contains(cost) != true)
+        let labels = descendants(of: control, UILabel.self).compactMap(\.text)
+        #expect(labels.contains("Review the icon work"), "\(labels)")
+        #expect(!labels.contains { $0.contains(cost) }, "the title has no cost: \(labels)")
     }
 
     /// The circle in the title, once the chat has installed its leaves.

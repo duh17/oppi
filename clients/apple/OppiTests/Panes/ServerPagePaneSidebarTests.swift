@@ -36,6 +36,21 @@ struct ServerPagePaneSidebarTests {
         #expect(root.navigationItem.mainPaneSidebarItem != nil)
     }
 
+    /// A new group takes its item out of the shown one, and the bar the pressed button off the screen with it.
+    @Test func tellingABarTheSameLeadingItemsLeavesTheShownGroupsAlone() throws {
+        let item = UINavigationItem(), back = UIBarButtonItem(), close = UIBarButtonItem()
+        item.setLeadingItems([close], back: back)
+        let shown = item.leadingItemGroups
+        #expect(shown.map { $0.barButtonItems.count } == [1, 1])
+
+        item.setLeadingItems([close], back: back)
+        #expect(item.leadingItemGroups.elementsEqual(shown, by: ===))
+        #expect(item.leadingItemGroups.flatMap(\.barButtonItems).elementsEqual([back, close], by: ===))
+
+        item.setLeadingItems([], back: back)
+        #expect(item.leadingItemGroups.flatMap(\.barButtonItems).elementsEqual([back], by: ===))
+    }
+
     @Test func switchingServerPagesBesideAnotherPaneKeepsTheSidebarHidden() async throws {
         let shell = try ShellWindow()
         defer { shell.hide() }

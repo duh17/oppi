@@ -347,7 +347,10 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !body.isEmpty else { return }
         let content = FullScreenCodeContent.terminal(content: body, command: nil)
-        let payload = ChatReaderPayload(content: content)
+        let card = currentConfiguration.presentation
+        let payload = ChatReaderPayload(content: content).opened(from: ChatReaderSource(
+            name: card.title, picture: .chatIcon(TraceEventCardChrome.icon(for: card.accent))
+        ))
         if let openFullScreen = currentConfiguration.openFullScreen {
             openFullScreen(payload)
             return

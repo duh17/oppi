@@ -266,7 +266,7 @@ final class DiffReaderView: UIView {
                 self?.applyReaderPreferences(Self.family.defaultPreferences)
             }
         )
-        options.configurePresentation(barItem: viewingOptionsItemIsOnBar() ? viewingOptionsItem : nil)
+        options.configurePresentation(barItem: viewingOptionsItemIsOnBar() && presenter.chatTab == nil ? viewingOptionsItem : nil)
         viewingOptionsController = options
         presenter.present(options, animated: true)
     }

@@ -13,10 +13,30 @@ extension LockedPage {
 
 /// Holds a person's work in no text field, which closing it would lose.
 @MainActor
-protocol HoldsUnsavedWork: UIViewController {}
+protocol HoldsUnsavedWork: UIViewController {
+    /// Whether the work can be dropped now; where it can't, the page says why.
+    var mayDiscardWork: Bool { get }
+    /// The person said to discard it: what is kept of it for another time goes too.
+    func discardWork()
+}
+
+extension HoldsUnsavedWork {
+    var mayDiscardWork: Bool { true }
+    func discardWork() {}
+}
 
 extension PaperMarkupCanvasHostController: HoldsUnsavedWork {}
 extension DocumentEditEditorPage: HoldsUnsavedWork {}
+
+/// Knows whether what stands in its fields is saved or sent. Then closing it loses no words, though it may still be
+/// written in.
+@MainActor
+protocol SavesItsWords: UIViewController {
+    var wordsAreSaved: Bool { get }
+}
+
+extension DocumentEditEditorPage: SavesItsWords {}
+extension PluginScreenViewController: SavesItsWords {}
 
 /// A view that holds words outside an editable field, such as a comment whose save is under way.
 @MainActor
@@ -88,11 +108,37 @@ extension Router {
     }
 
     /// Whether somebody has unsaved words or drawings on a screen of `container`, which closing it would lose.
-    static func holdsUnsavedWords(_ container: UIViewController) -> Bool {
+    static func holdsUnsavedWords(_ container: UIViewController) -> Bool { holdsWords(container, besidesSaved: false) }
+
+    /// Whether closing `container` loses words, so that the person is asked first. An editor whose words are all saved
+    /// is still written in (`holdsUnsavedWords`), but loses none.
+    static func losesWords(_ container: UIViewController) -> Bool { holdsWords(container, besidesSaved: true) }
+
+    private static func holdsWords(_ container: UIViewController, besidesSaved: Bool) -> Bool {
         let screens = [container] + ((container as? UINavigationController)?.viewControllers ?? [])
-        return screens.contains {
-            $0 is any HoldsUnsavedWork || $0.viewIfLoaded.map(holdsWords) == true
+        return screens.contains { screen in
+            if besidesSaved, (screen as? any SavesItsWords)?.wordsAreSaved == true { return false }
+            return screen is any HoldsUnsavedWork
+                || screen.viewIfLoaded.map { holdsWords($0, besidesSaved: besidesSaved) } == true
         }
+    }
+
+    /// Whether what `screen` holds can be dropped now; a page that can't says why.
+    static func mayDiscardWork(on screen: UIViewController) -> Bool {
+        holders(in: screen).allSatisfy(\.mayDiscardWork)
+    }
+
+    /// Drops what the pages of `screens` keep of their unsaved work, after the person said Discard. False, with nothing
+    /// dropped, while one of them can't.
+    @discardableResult
+    static func discardWork(on screens: [UIViewController]) -> Bool {
+        guard screens.allSatisfy(mayDiscardWork) else { return false }
+        screens.flatMap(holders).forEach { $0.discardWork() }
+        return true
+    }
+
+    private static func holders(in screen: UIViewController) -> [any HoldsUnsavedWork] {
+        [screen as? any HoldsUnsavedWork].compactMap(\.self) + screen.children.flatMap(holders)
     }
 
     /// Whether `container` must not be closed now: what is being written or picked in the system's share sheet nobody
@@ -109,12 +155,13 @@ extension Router {
         holdsUnsavedWords(container) || mustNotClose(container, pluginPages: pluginPages)
     }
 
-    private static func holdsWords(_ view: UIView) -> Bool {
+    private static func holdsWords(_ view: UIView, besidesSaved: Bool) -> Bool {
         if view.isHidden { return false }
+        if besidesSaved, (view.next as? any SavesItsWords)?.wordsAreSaved == true { return false }
         if let holder = view as? any ViewHoldsUnsavedWords, holder.holdsUnsavedWords { return true }
         if let text = view as? UITextView, text.isEditable, text.hasText { return true }
         if let field = view as? UITextField, !(field is UISearchTextField), field.hasText { return true }
-        return view.subviews.contains(where: holdsWords)
+        return view.subviews.contains { holdsWords($0, besidesSaved: besidesSaved) }
     }
 
     @MainActor

@@ -12,7 +12,9 @@ enum BarCustomizeEntry {
 
     /// The buttons it opens the choice of, for the screen that owns the menu.
     /// `identifier` stays per bar, so each bar's own tests find its item.
-    static func item(identifier: String, opens open: @escaping @MainActor () -> Void) -> UIAction {
+    static func item(
+        _ title: String = title, identifier: String, opens open: @escaping @MainActor () -> Void
+    ) -> UIAction {
         let item = UIAction(title: title, image: UIImage(systemName: systemImage)) { _ in open() }
         item.accessibilityIdentifier = identifier
         return item

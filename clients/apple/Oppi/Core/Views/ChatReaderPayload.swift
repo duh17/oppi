@@ -43,6 +43,12 @@ struct ExtensionNativeReaderContent {
     var liveSurface: (@MainActor () -> ExtensionUINativeSurface?)? = nil
 }
 
+/// What a reader was opened from, as its row in the chat says and draws it.
+struct ChatReaderSource {
+    var name: String
+    var picture: UIImage?
+}
+
 /// Timeline/chat reader body. Only the ``ChatReaderNavTarget`` id rides the path.
 struct ChatReaderPayload {
     enum Kind {
@@ -67,6 +73,8 @@ struct ChatReaderPayload {
     /// The live document behind the bytes, when the origin chat can name one: the
     /// reader's edit entry then edits that file, not the output the row shows.
     var editSubject: DocumentEditSubject? = nil
+    /// The row it was opened from, where that has a name.
+    var source: ChatReaderSource? = nil
 
     init(
         kind: Kind,
@@ -133,7 +141,16 @@ struct ChatReaderPayload {
         with destination: ComposerCanvasDestination?,
         lockOrigin: ScopedLockTarget? = nil
     ) -> Self {
-        Self(kind: kind, destination: destination, lockOrigin: lockOrigin)
+        var stamped = Self(kind: kind, destination: destination, lockOrigin: lockOrigin)
+        stamped.source = source
+        return stamped
+    }
+
+    /// The same reader, opened from `source`.
+    func opened(from source: ChatReaderSource) -> Self {
+        var opened = self
+        opened.source = source
+        return opened
     }
 
     /// A reader opened from inside this one inherits the chat it belongs to, not

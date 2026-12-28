@@ -689,6 +689,9 @@ struct WebPageScreenTests {
 
         #expect((own() == nil) == !isRoot && (item.backAction == nil) == isRoot)
         #expect(own()?.accessibilityLabel == (isRoot ? "Back" : nil))
+        if !isRoot {
+            #expect(back()?.title == "", "the chat's Back names the place, not \"Back to Back\"")
+        }
         back()?.performWithSender(nil, target: nil)
         #expect(await eventually { fixture.route.title == "Board" && fixture.route.itemId == "board" })
         #expect(await eventually { back() == nil })

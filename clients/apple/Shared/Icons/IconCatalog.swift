@@ -67,6 +67,8 @@ extension IconRole {
         case .actionFullScreen: "arrow.up.left.and.arrow.down.right"
         case .actionMore: "ellipsis"
         case .actionPicked: "checkmark"
+        case .actionClose: "xmark"
+        case .actionSearch: "magnifyingglass"
         case .actionViewLarge: "arrow.up.left.and.arrow.down.right"
         case .actionSendToChat: "arrow.up.message"
         case .actionUndo: "arrow.uturn.backward"
@@ -89,6 +91,7 @@ extension IconRole {
         case .fileCode: "chevron.left.forwardslash.chevron.right"
         case .entityBranch: "arrow.triangle.branch"
         case .entityMessageQueue: "text.append"
+        case .entityMadeThings: "square.stack"
 
         case .educationToolDetails: "terminal"
         case .educationOutputShortcuts: "arrow.up.left.and.arrow.down.right"

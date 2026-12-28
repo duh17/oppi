@@ -396,6 +396,30 @@ struct PluginScreenViewControllerTests {
         })
     }
 
+    @Test("a tab form's Cancel closes through its host, which Router.finish cannot do for a panel root")
+    func aFormCancelCallsOnCloseInAChatTab() async throws {
+        var closed = 0
+        let screen = PluginScreenViewController(
+            entry: Self.entry, page: "add", title: "", root: makeTestAppRoot(), onClose: { closed += 1 }
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let stack = RouterNavigationController(rootViewController: screen)
+        stack.isChatTab = true
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        await draw(screen, .value(watch: "w", value: try Self.page("add")))
+        let cancel = try #require(
+            screen.navigationItem.leadingItemGroups.flatMap(\.barButtonItems).first { $0.primaryAction != nil }
+        )
+        cancel.primaryAction?.performWithSender(cancel, target: nil)
+        #expect(closed == 1)
+        #expect(stack.viewControllers == [screen], "a panel root has no stack screen to pop")
+    }
+
     @Test("a page still loading past its deadline offers Retry instead of an endless spinner", .timeLimit(.minutes(1)))
     func stalledPageOffersRetry() async throws {
         // A paired server whose screens stream never answers: the page only ever loads.

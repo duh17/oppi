@@ -5,14 +5,17 @@ import UIKit
 // a tab covers the chat.
 
 extension ChatViewController {
+    /// Tests listen for the VoiceOver screen change a covering tab posts.
+    nonisolated(unsafe) static var _postScreenChangedForTesting: ((Any?) -> Void)?
+
     /// Whether this chat keeps panels as tabs: the switch allows it, the chat
-    /// sits in a pane host's primary, and the window is wide or the switch
-    /// covers compact screens without a system rail.
+    /// sits in a pane host's primary, no system rail takes the bar the tabs
+    /// are drawn in, and the window is wide or the switch covers compact screens.
     var usesTabs: Bool {
         let level = ChatTabsSwitch.level
-        guard level != .off, PaneHostController.hosting(self) != nil else { return false }
-        return AdaptiveWidth.isWide(traitCollection)
-            || (level == .everywhere && !SystemVerticalBar.traitIsActive(traitCollection))
+        guard level != .off, !SystemVerticalBar.traitIsActive(traitCollection),
+              PaneHostController.hosting(self) != nil else { return false }
+        return level == .everywhere || AdaptiveWidth.isWide(traitCollection)
     }
 
     /// Whether the shown tab is drawn under the bar, covering the chat.
@@ -30,20 +33,85 @@ extension ChatViewController {
     /// covers the chat, else by its neighbour.
     func closeTab(_ panel: ChatPanel) {
         guard usesTabs else { return }
-        let closed = model.tabs.close(panel, then: tabCoversChat ? .chat : .neighbour)
-        guard closed else { return }
-        cleanClosedTabs([panel])
-        syncShownPanel()
-        writeTabs()
+        askBeforeClosing([panel]) { [weak self] in
+            guard let self else { return }
+            let closed = self.model.tabs.close(panel, then: self.tabCoversChat ? .chat : .neighbour)
+            guard closed else { return }
+            self.cleanClosedTabs([panel])
+            self.syncShownPanel()
+            self.writeTabs()
+        }
     }
 
     /// Closes every tab other than `panel`.
     func closeOtherTabs(than panel: ChatPanel) {
         guard usesTabs else { return }
-        let closed = model.tabs.closeOthers(than: panel)
-        cleanClosedTabs(closed)
-        syncShownPanel()
-        writeTabs()
+        let closing = model.tabs.order.filter { $0 != panel }
+        askBeforeClosing(closing) { [weak self] in
+            guard let self else { return }
+            let closed = self.model.tabs.closeOthers(than: panel)
+            self.cleanClosedTabs(closed)
+            self.syncShownPanel()
+            self.writeTabs()
+        }
+    }
+
+    /// Closes every tab, asking once about any tab holding half-written words.
+    func closeAllTabs() {
+        guard usesTabs else { return }
+        askBeforeClosing(model.tabs.order) { [weak self] in
+            guard let self else { return }
+            let closed = self.model.tabs.closeAll()
+            self.cleanClosedTabs(closed)
+            self.syncShownPanel()
+            self.writeTabs()
+        }
+    }
+
+    private func askBeforeClosing(_ panels: [ChatPanel], then proceed: @escaping () -> Void) {
+        let words = attachedLeaf.wordIDs
+        let holding = panels.filter { words.contains(AnyHashable($0)) }
+        guard !holding.isEmpty else {
+            proceed()
+            return
+        }
+        askToDiscard(in: holding) { [weak self] in
+            guard let self else { return }
+            guard let busy = attachedLeaf.discardWork(in: Set(holding.map(AnyHashable.init))) else { return proceed() }
+            // Its page says why it can't now.
+            showTab(holding.first { AnyHashable($0) == busy })
+        }
+    }
+
+    /// Asks before the words in `holding` go: the one question, whichever way they would.
+    func askToDiscard(in holding: [ChatPanel], then proceed: @escaping () -> Void) {
+        // The stack and the page both hear a swipe.
+        if let discardQuestion, discardQuestion.presentingViewController != nil, !discardQuestion.isBeingDismissed { return }
+        let names = holding.map { panel in
+            if let page = attachedLeaf.page(of: AnyHashable(panel)), let name = page.deeperName ?? page.rootName {
+                return name
+            }
+            return panel.tabTitle(in: self)
+        }.joined(separator: ", ")
+        let question = Confirmation(
+            title: String(localized: "Discard what you wrote in \(names)?"),
+            actionTitle: String(localized: "Discard"),
+            style: .alert,
+            cancelTitle: String(localized: "Keep")
+        ).present(from: self, anchor: nil) { [weak self] in
+            // Without its tab the page may stay all the same, as beside the chat once the bar stands at the side.
+            guard let self, usesTabs, holding.contains(where: model.tabs.order.contains) else { return }
+            proceed()
+        }
+        discardQuestion = question
+        // A lock that comes closes it, which is Keep: the shown page's, else the chat's.
+        if !Router.note(question, from: attachedLeaf.frontScreen ?? self) { Router.note(question, from: self) }
+    }
+
+    /// The tabs somebody writes in, which make room for no other.
+    var tabsWithWork: Set<ChatPanel> {
+        let work = attachedLeaf.workIDs
+        return Set(model.tabs.order.filter { work.contains(AnyHashable($0)) })
     }
 
     /// Keeps a preview tab as a tab of its own.
@@ -65,12 +133,17 @@ extension ChatViewController {
     /// outside a pane host there are no tabs.
     func updateTabs() {
         let level = ChatTabsSwitch.level
-        guard level != .off, PaneHostController.hosting(self) != nil else { return }
+        guard level != .off else {
+            // The switch is off: panels behave as they always have.
+            attachedLeaf.keepLimit = 0
+            attachedLeaf.coversBelowBar = false
+            if tabsInUse { leaveTabs() }
+            return
+        }
+        guard PaneHostController.hosting(self) != nil else { return }
         let uses = usesTabs
         attachedLeaf.keepLimit = uses ? 2 : 0
-        attachedLeaf.coversBelowBar = uses
-            && level == .everywhere
-            && !SystemVerticalBar.traitIsActive(traitCollection)
+        attachedLeaf.coversBelowBar = uses && level == .everywhere
         if uses { enterTabs() } else { leaveTabs() }
         if !uses || didRestoreTabs, appNavigation.panes.takeReveal(for: sessionId), uses { showItself() }
 
@@ -79,6 +152,12 @@ extension ChatViewController {
             view.accessibilityElementsHidden = covered
             // The field being typed in is behind the tab now.
             if covered { view.endEditing(true) }
+            let target: Any? = covered ? attachedLeaf.frontScreen?.view : view
+            if let post = Self._postScreenChangedForTesting {
+                post(target)
+            } else {
+                UIAccessibility.post(notification: .screenChanged, argument: target)
+            }
         }
         updateTabPopHold()
     }
@@ -101,7 +180,9 @@ extension ChatViewController {
                 if !own.order.isEmpty { tabs.show(own.shown) }
             }
         }
-        if enters, let open = model.panel { closed += tabs.open(open, preview: open.opensAsPreview) }
+        if enters, let open = model.panel {
+            closed += tabs.open(open, preview: open.opensAsPreview, protecting: tabsWithWork)
+        }
         // `showPanel` while the chat was held under a lock (with no pane host, so no tabs) changes the panel alone;
         // the shown tab decides when the chat comes back.
         guard enters || restores || model.panel != model.tabs.shown else { return }

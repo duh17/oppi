@@ -12,7 +12,7 @@
 | `oppi://pins` | The **Pinned** screen |
 | `oppi://file?workspace=<id>&path=<path>[&worktree=<id>][#L<line>]` | A workspace file, at a line. `oppi://file?host=1&path=<absolute path>` opens a file on the server's host, and `oppi://file?session=<id>&path=<path>` a session's copy. |
 | `oppi://files?workspace=<id>[&path=<folder>]` | The file browser. `oppi://files?host=1[&path=~/<folder>]` opens the server's home folder. |
-| `oppi://git?workspace=<id>[&worktree=<id>]` | The workspace's Git panel |
+| `oppi://git?workspace=<id>[&worktree=<id>]` | The workspace's Changes panel |
 | `oppi://git/commit/<sha>?workspace=<id>` | One commit |
 | `oppi://panel?id=<view or widget id>[&session=<id>][&workspace=<id>][&page=<path>]` | A [view](extensions/views.md) or [widget](extensions/native-ui.md#widget-panes): pass `session` for a chat view/widget beside its chat, `workspace` for a workspace view, or omit both for a server view |
 | `oppi://read?session=<id>&url=<internal URL>` | A session's chat with one of its internal URLs, such as a background job's `proc://bash-3`, beside it |

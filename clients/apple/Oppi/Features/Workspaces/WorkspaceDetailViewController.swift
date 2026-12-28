@@ -126,7 +126,7 @@ final class WorkspaceDetailViewController: UIViewController {
     lazy var gitButton: GitBarButton = {
         let button = GitBarButton(textStyle: .subheadline, slot: GitBarButton.systemItemSlot) { [weak self] in self?.openWorkspaceGit() }
         button.accessibilityIdentifier = "workspace.git.open"
-        button.accessibilityLabel = String(localized: "Open Git")
+        button.accessibilityLabel = String(localized: "Open Changes")
         return button
     }()
     /// The rail's Git item while the rail shows one; its value follows the status.

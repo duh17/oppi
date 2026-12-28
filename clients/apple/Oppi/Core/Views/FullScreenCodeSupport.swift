@@ -519,6 +519,8 @@ final class HorizontalBackSwipeGestureInstaller: NSObject, UIGestureRecognizerDe
         // Re-check scroll edges on end so a pan that began at the edge but was
         // absorbed as document scrolling cannot dismiss mid-content.
         guard canClaimSwipe(in: hostView, touchLocationInHost: touchLocationInHost) else { return }
+        // Here for every page, so that none in a chat's tab leaves with words on it.
+        guard hostView?.nearestViewController?.chatTab?.asksBeforeLeaving?() != true else { return }
         onBack()
     }
 
@@ -657,7 +659,7 @@ enum FullScreenViewerNavigationChrome {
         palette: ThemePalette,
         accessibilityIdentifier: String? = nil
     ) -> UIBarButtonItem {
-        let button = UIBarButtonItem(
+        let button = LeaveBarButtonItem(
             image: UIImage(systemName: mode.systemImageName),
             style: .plain,
             target: target,

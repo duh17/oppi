@@ -20,8 +20,8 @@ enum AlertAnchor {
         barItem: UIBarButtonItem? = nil
     ) {
         guard let popover = alert.popoverPresentationController else { return }
-        if let barItem {
-            popover.sourceItem = barItem
+        if let barItem, let source = screen.shownAnchor(for: barItem) {
+            popover.sourceItem = source
             return
         }
         if let anchor, anchor.window != nil {

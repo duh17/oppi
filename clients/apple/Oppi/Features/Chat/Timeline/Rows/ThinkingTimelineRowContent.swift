@@ -823,7 +823,9 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         let payload = ChatReaderPayload.document(
             content: content,
             reviewCommentSelectionContext: reviewCommentSelectionContext
-        )
+        ).opened(from: ChatReaderSource(
+            name: currentConfiguration.normalizedSourceLabel, picture: .chatIcon(.statusThinking)
+        ))
         if let openFullScreen = currentConfiguration.openFullScreen {
             openFullScreen(payload)
             return

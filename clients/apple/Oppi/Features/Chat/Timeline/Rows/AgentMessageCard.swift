@@ -54,6 +54,14 @@ struct AgentMessageCard {
         return AgentIconContent.resolve(origin.icon) == .fallback ? .symbol(IconRole.entityPlugin.appleName) : origin.icon
     }
 
+    /// The message as a reader's tab: its sender's name, and the icon the header draws where that is a symbol.
+    var readerSource: ChatReaderSource {
+        guard case .symbol(let name, _)? = senderIcon else {
+            return ChatReaderSource(name: origin.senderName, picture: .icon(.entityPlugin))
+        }
+        return ChatReaderSource(name: origin.senderName, picture: ChatPanel.symbolImage(name))
+    }
+
     /// What the header's identity slot draws: a plugin's icon, the sender's Agent icon, or
     /// the global avatar when the sender is unknown or launched without an Agent. One
     /// precedence rule, shared with assistant rows and the empty chat.

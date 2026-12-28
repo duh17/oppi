@@ -150,7 +150,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     var isLeaving = false
     private var keyboardTransition = 0
     private var resizeHoldTask: Task<Void, Never>?
-    private var backSwipe: SSHTerminalBackSwipe?
+    private var backSwipe: HiddenBarBackSwipe?
     private var reconnectOnReturn = false
     private var attention = SSHTerminalAttention()
     private let attentionFeedback = SSHTerminalAttentionFeedback()
@@ -334,7 +334,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // Back from a screen the keyboard bar opened: its keyboard returns.
         setNeedsUpdateProperties()
         backSwipe?.uninstall()
-        backSwipe = SSHTerminalBackSwipe(navigation: navigationController)
+        backSwipe = HiddenBarBackSwipe(navigation: navigationController)
         // Remote clipboard writes apply only while this screen is in front.
         channel.hasScreen = true
         channel.isViewed = paneShown && AppScenePhase.shared.phase == .active
@@ -2629,50 +2629,6 @@ extension SSHTerminalViewController: PaneVisibilityObserving, PaneLiveResizing {
         // Leaving holds until the screen returns, which sends the real size.
         guard !isLeaving else { return }
         gridView?.releaseResize()
-    }
-}
-
-/// Back swipe with the bar hidden. The navigation controller's own delegate
-/// filters touches through a private event check that refuses every touch
-/// while the bar is hidden, and this screen always hides it. While the
-/// terminal is on top, this delegate answers with
-/// the navigation controller's public decisions only: same edge, same Back
-/// button exclusion, same begin rule.
-private final class SSHTerminalBackSwipe: NSObject, UIGestureRecognizerDelegate {
-    private weak var navigation: UINavigationController?
-    private weak var original: (any UIGestureRecognizerDelegate)?
-
-    init?(navigation: UINavigationController?) {
-        guard let navigation, let gesture = navigation.interactivePopGestureRecognizer else { return nil }
-        self.navigation = navigation
-        original = gesture.delegate
-        super.init()
-        gesture.delegate = self
-    }
-
-    func uninstall() {
-        guard let gesture = navigation?.interactivePopGestureRecognizer, gesture.delegate === self else { return }
-        gesture.delegate = original
-    }
-
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        original?.gestureRecognizer?(gesture, shouldReceive: touch) ?? true
-    }
-
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard let navigation, navigation.viewControllers.count > 1 else { return false }
-        return original?.gestureRecognizerShouldBegin?(gesture) ?? true
-    }
-
-    func gestureRecognizer(
-        _ gesture: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool {
-        original?.gestureRecognizer?(gesture, shouldRecognizeSimultaneouslyWith: other) ?? false
-    }
-
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-        original?.gestureRecognizer?(gesture, shouldRequireFailureOf: other) ?? false
     }
 }
 

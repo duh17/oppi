@@ -375,8 +375,8 @@ enum FileSharePresenter {
         if let popover = ac.popoverPresentationController {
             // A row that scrolled away during its download, or a bar item
             // the bar crowded into its "…", is no anchor.
-            if let sourceItem, Self.isOnScreen(sourceItem, in: topVC.view) {
-                popover.sourceItem = sourceItem
+            if let anchor = screen.shownAnchor(for: sourceItem) {
+                popover.sourceItem = anchor
             } else {
                 popover.sourceView = topVC.view
                 popover.sourceRect = CGRect(
@@ -389,13 +389,6 @@ enum FileSharePresenter {
         }
         guard Router.note(ac, from: screen) else { return }
         topVC.present(ac, animated: true)
-    }
-
-    private static func isOnScreen(_ item: any UIPopoverPresentationControllerSourceItem, in view: UIView) -> Bool {
-        if let anchor = item as? UIView { return anchor.window != nil }
-        // Nil for a bar item the bar is not drawing.
-        guard let frame = item.frame(in: view) else { return false }
-        return !frame.isNull && !frame.isEmpty
     }
 }
 

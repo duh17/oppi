@@ -1184,6 +1184,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         let previousConfiguration = currentConfiguration
         let isExpandingTransition = !previousConfiguration.isExpanded && configuration.isExpanded
         currentConfiguration = configuration
+        // A picture or a table in the row opens as the row does.
+        ChatReaderOpenLookup.install(configuration.openFullScreen, on: self)
         if let text = configuration.inspectionSupplement, configuration.isExpanded {
             let supplement = inspectionSupplementView ?? AssistantMarkdownContentView()
             inspectionSupplementView = supplement
@@ -2180,7 +2182,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         guard let image else { return false }
 
         if let openFullScreen = currentConfiguration.openFullScreen {
-            openFullScreen(imageReaderPayload(image))
+            openFullScreen(.image(image))
             return true
         }
         if ChatReaderOpenLookup.open(.image(image), from: self) {
@@ -2195,10 +2197,6 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         }
         ToolTimelineRowPresentationHelpers.presentFullScreenImage(image, from: self)
         return true
-    }
-
-    private func imageReaderPayload(_ image: UIImage) -> ChatReaderPayload {
-        .image(image)
     }
 
     @objc private func handleExpandedPinch(_ recognizer: UIPinchGestureRecognizer) {
@@ -2413,7 +2411,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
             onViewFullScreenImage: { [weak self] in
                 guard let self, let image = self.imagePreviewImageView.image else { return }
                 if let openFullScreen = self.currentConfiguration.openFullScreen {
-                    openFullScreen(self.imageReaderPayload(image))
+                    openFullScreen(.image(image))
                     return
                 }
                 ToolTimelineRowPresentationHelpers.presentFullScreenImage(image, from: self)

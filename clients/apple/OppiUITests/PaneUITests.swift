@@ -56,7 +56,7 @@ final class PaneUITests: XCTestCase, PreviewUITestCase {
         let short = window.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
         attachScreenshot("pop-cancelled-swipe")
-        XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 5), "A cancelled swipe must keep the Git panel open")
+        XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 5), "A cancelled swipe must keep the Git panel open")
         XCTAssertTrue(divider.waitUntilExists(timeout: 5), "A cancelled swipe must keep the divider")
         app.buttons["chat.toolbar.back"].tap()
         assertSessionListFillsWindow("Back after a cancelled swipe", screenshot: "pop-after-cancelled-then-back")
@@ -209,7 +209,7 @@ final class PaneUITests: XCTestCase, PreviewUITestCase {
             waitFor(window.frame.size == full.size && window.horizontalSizeClass == .regular),
             "The window did not return to full size: \(window.frame)"
         )
-        XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 5), "The Git panel must be back")
+        XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 5), "The Git panel must be back")
         XCTAssertTrue(divider.waitUntilExists(timeout: 5), "Full size puts the panel beside the chat again")
         attachScreenCapture("window-restored")
         assertRunning()
@@ -322,7 +322,7 @@ final class PaneUITests: XCTestCase, PreviewUITestCase {
         let git = app.buttons["chat.toolbar.git"]
         XCTAssertTrue(git.waitUntilExists(timeout: 10), "The Git button is on the default bar")
         git.tap()
-        XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 5), "The Git panel did not open")
+        XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 5), "The Git panel did not open")
     }
 
     /// Share is in the title's menu, which a tap on the title opens.

@@ -145,7 +145,7 @@ An extension can also report quota for a provider it does not register when Pi a
 
 ### Provider prompt
 
-An extension that registers a provider with its own `streamSimple` decides what prompt that provider's requests carry, so Oppi cannot list it in **Context**. Declare what you send: the panel then lists your sections with their source and size instead of Pi's, and **Whole prompt** reads them in the order you sent them.
+An extension that registers a provider with its own `streamSimple` decides what prompt that provider's requests carry, so Oppi cannot list it in **Session Info**. Declare what you send: the panel then lists your sections with their source and size instead of Pi's, and **Whole prompt** reads them in the order you sent them.
 
 ```typescript
 const sent = new Map<string, { key: string; group?: string; source?: string; text: string }[]>();
@@ -165,7 +165,7 @@ pi.events.emit("oppi:provider-prompt:v1", {
 });
 ```
 
-- `sections` runs only when a client opens the Context panel. Keep the last request's sections in memory and return them: do no work there.
+- `sections` runs only when a client opens the Session Info panel. Keep the last request's sections in memory and return them: do no work there.
 - Its rows are `{ key, group?, source?, text }` in the order the request carries them. `key` names the row, `source` is where the text comes from, and `text` is exactly what you sent. Up to 64 rows, each key once. Return `null` or nothing until the first request.
 - `group` files the row under the panel group that adds that part of the prompt: `agents` (the AGENTS files), `skills`, `oppi` (Oppi's own texts) or `extensions`, so a section is listed once, with its source, and the groups still add up to the prompt. Anything else, absent included, is `base`, the base prompt. A group Oppi does not know makes the whole report unreadable, so it reads as not reported.
 - Reported rows are the prompt the model got, so the panel lists them instead of Pi's sections, and the window's **System prompt** figure counts them. Only the session's owner sees them, after the same pairing as any other panel content, and nothing Oppi does changes a byte of what you send.

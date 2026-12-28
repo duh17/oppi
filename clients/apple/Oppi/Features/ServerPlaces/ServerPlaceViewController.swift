@@ -229,7 +229,7 @@ final class ServerPlaceViewController: PlaceScreenController<PluginScreenPage> {
 
     private func makeGitItem(tint: UIColor, joinsRail: Bool) -> UIBarButtonItem {
         let item = UIBarButtonItem(
-            title: joinsRail ? String(localized: "Git") : nil,
+            title: joinsRail ? String(localized: "Changes") : nil,
             image: GitLogoImage.image(textStyle: .body),
             primaryAction: UIAction { [weak self] _ in self?.openGit() }
         )

@@ -62,15 +62,17 @@ final class GitPanelViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "Git")
+        title = String(localized: "Changes")
         navigationItem.largeTitleDisplayMode = .never
         // Set before the bar first draws; `updateProperties` follows theme changes.
         overrideUserInterfaceStyle = ThemeRuntimeState.currentThemeID().preferredColorScheme == .light ? .light : .dark
-        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.onClose()
-        })
-        close.accessibilityIdentifier = "git.panel.close"
-        navigationItem.leftBarButtonItem = close
+        if chatTab == nil {
+            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                self?.onClose()
+            })
+            close.accessibilityIdentifier = "git.panel.close"
+            navigationItem.leftBarButtonItem = close
+        }
 
         bar.presenter = self
         bar.translatesAutoresizingMaskIntoConstraints = false

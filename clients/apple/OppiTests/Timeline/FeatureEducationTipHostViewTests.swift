@@ -70,12 +70,12 @@ struct FeatureEducationTipHostViewTests {
             offersFiles: true, offersGit: false, offersOutline: false, offersTerminal: false
         )
         #expect(filesOnly?.message.contains("Files") == true)
-        #expect(filesOnly?.message.contains("Git") == false)
+        #expect(filesOnly?.message.contains("Changes") == false)
 
         let gitOnly = FeatureEducationTips.topBarMoreToolsDescriptor(
             offersFiles: false, offersGit: true, offersOutline: false, offersTerminal: false
         )
-        #expect(gitOnly?.message.contains("Git") == true)
+        #expect(gitOnly?.message.contains("Changes") == true)
         #expect(gitOnly?.message.contains("Files") == false)
 
         let outlineOnly = FeatureEducationTips.topBarMoreToolsDescriptor(
@@ -83,6 +83,6 @@ struct FeatureEducationTipHostViewTests {
         )
         #expect(outlineOnly?.message.contains("Outline") == true)
         #expect(outlineOnly?.message.contains("Files") == false)
-        #expect(outlineOnly?.message.contains("Git") == false)
+        #expect(outlineOnly?.message.contains("Changes") == false)
     }
 }

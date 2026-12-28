@@ -49,14 +49,20 @@ final class AttachedLeafController: UIViewController {
     var coversBelowBar = false {
         didSet { if coversBelowBar != oldValue, isMounted { host?.companionCoverRuleChanged() } }
     }
+    /// The page in front of the installed panel says something else of itself (`page(of:)`), or another panel came.
+    var onPageChange: (() -> Void)?
+    /// The … that lists the pages' buttons.
+    var menuAnchor: (() -> (any UIPopoverPresentationControllerSourceItem)?)?
     /// Called on the next main-queue turn after `isUnderBar` changed.
     var onPlacementChanged: (() -> Void)?
     /// A 44 pt row above the panel.
     var header: UIView? {
         didSet { updateHeader() }
     }
-    /// An edge swipe from the left while under the bar.
+    /// An edge swipe from the left while under the bar, at the panel's first screen.
     var onBackRequested: (() -> Void)?
+    /// Asks before a page goes back with words on it; what it is given goes back.
+    var onLeaveWords: ((@escaping () -> Void) -> Void)?
 
     private weak var owningScreen: UIViewController?
     private var root: AppRootEnvironment?
@@ -165,6 +171,10 @@ final class AttachedLeafController: UIViewController {
         return host?.companionIsUnderBar(container) ?? false
     }
 
+    /// True while a panel swaps or closes on a later turn, so the screen's
+    /// title or placement is not final yet.
+    var isSettling: Bool { isSwapping || isRemoving }
+
     /// Whether a panel of `widths` would open under the bar now.
     func opensUnderBar(_ widths: PaneCompanionWidths) -> Bool {
         guard coversBelowBar, let owningScreen, let host = PaneHostController.hosting(owningScreen) else { return false }
@@ -247,20 +257,67 @@ final class AttachedLeafController: UIViewController {
     /// The installed panel's first screen.
     var rootScreen: UIViewController? { container?.viewControllers.first }
 
+    /// The page in front of the panel `id` in a chat's tab, once that is the installed one.
+    func page(of id: AnyHashable) -> ChatTabPage? {
+        guard installed?.id == id, let container, container.isChatTab else { return nil }
+        return container.page
+    }
+
+    /// Goes one step back inside the open tab. False where its first page stands at its first place. A tap while a
+    /// page still slides is taken and does nothing, as on a bar's own Back.
+    func stepBack() -> Bool {
+        guard isMounted, let container, container.isChatTab else { return false }
+        guard container.transitionCoordinator == nil else { return true }
+        switch container.page.step {
+        case nil: return false
+        case .search(let search)?: Router.endSearch(search)
+        case .rowSearch(let row)?: row.endRowSearch()
+        case .place(let action)?: action.performWithSender(nil, target: nil)
+        case .page? where asksBeforeLeaving(container): break
+        case .page?: container.popViewController(animated: true)
+        }
+        return true
+    }
+
+    /// Whether the page in front holds words. Then it asks, and goes back once they may go. A panel's first page goes
+    /// with its tab, which asks itself.
+    private func asksBeforeLeaving(_ container: UINavigationController) -> Bool {
+        guard container.viewControllers.count > 1, let page = container.topViewController,
+              Router.losesWords(page), let onLeaveWords else { return false }
+        onLeaveWords { [weak container, weak page] in
+            guard let container, let page, container.topViewController === page, Router.discardWork(on: [page]) else { return }
+            container.popViewController(animated: true)
+        }
+        return true
+    }
+
     /// Hidden panels still built, oldest first.
     var keptIDs: [AnyHashable] { kept.map(\.id) }
 
-    /// The shown and the kept panels somebody writes in.
-    var workIDs: Set<AnyHashable> {
-        var ids: Set<AnyHashable> = []
-        if let installed, let container, Router.holdsWork(container) { ids.insert(installed.id) }
-        for panel in kept where Router.holdsWork(panel.container) { ids.insert(panel.id) }
-        return ids
+    /// The shown panel and the hidden ones still built.
+    private var built: [KeptPanel] {
+        guard let installed, let container else { return kept }
+        return [KeptPanel(id: installed.id, container: container)] + kept
     }
+
+    /// The shown and the kept panels somebody writes in.
+    var workIDs: Set<AnyHashable> { Set(built.filter { Router.holdsWork($0.container) }.map(\.id)) }
+
+    /// Those of them that would lose words by closing.
+    var wordIDs: Set<AnyHashable> { Set(built.filter { Router.losesWords($0.container) }.map(\.id)) }
 
     /// Whether somebody writes or draws in the panel, shown or parked, or in a hidden panel still built.
     var holdsWork: Bool {
         container.map { Router.holdsWork($0) } == true || kept.contains { Router.holdsWork($0.container) }
+    }
+
+    /// Drops what the pages of `ids` keep of their unsaved work (`Router.discardWork`). Where one can't now, nothing is
+    /// dropped and its panel is given back.
+    func discardWork(in ids: Set<AnyHashable>) -> AnyHashable? {
+        let panels = built.filter { ids.contains($0.id) }
+        if let busy = panels.first(where: { !Router.mayDiscardWork(on: $0.container) }) { return busy.id }
+        Router.discardWork(on: panels.map(\.container))
+        return nil
     }
 
     /// Drops a kept panel now; called for the installed one, it is not kept when it leaves.
@@ -372,6 +429,16 @@ final class AttachedLeafController: UIViewController {
 
     private func makeContainer(_ panel: Panel) -> RouterNavigationController {
         let container = RouterNavigationController(rootViewController: panel.makeScreen())
+        container.isChatTab = (owningScreen as? ChatViewController)?.usesTabs == true
+        container.menuAnchor = { [weak self] in self?.menuAnchor?() }
+        container.asksBeforeLeaving = { [weak self, weak container] in
+            container.map { self?.asksBeforeLeaving($0) == true } ?? false
+        }
+        container.onPageChange = { [weak self, weak container] in
+            guard let self, self.container === container else { return }
+            onPageChange?()
+        }
+        if container.isChatTab { container.view.addGestureRecognizer(SidewaysDragRecognizer()) }
         let themeStore = root?.themeStore
         container.interfaceStyle = { themeStore?.userInterfaceStyle ?? .unspecified }
         // The leaf lays out compact, as an inspector or a split view's side
@@ -408,6 +475,8 @@ final class AttachedLeafController: UIViewController {
         host.mountCompanion(
             container, widths: installed.widths, pairing: installed.pairing, route: installed.route, owner: self, opening: opening
         )
+        container.pageMayHaveChanged()
+        onPageChange?()
     }
 
     private func swapPanel(_ panel: Panel) {
@@ -428,6 +497,8 @@ final class AttachedLeafController: UIViewController {
                 self.host?.releaseParked(old)
             }
             self.setNeedsUpdateProperties()
+            new.pageMayHaveChanged()
+            self.onPageChange?()
             self.isSwapping = false
             let waiters = self.swappedWaiters
             self.swappedWaiters = []
@@ -532,12 +603,15 @@ final class AttachedLeafController: UIViewController {
     }
 }
 
-/// The swipe from the screen's very edge that closes a panel under the bar, at the panel's first screen: further in,
-/// the panel's own stack goes back one.
+/// The swipe from the left that closes a panel under the bar, at the panel's first screen: further in, the panel's own
+/// stack goes back one. Two recognizers hear it. The system's edge is only a few points wide, and a thumb lands beside
+/// it; the second takes the strip the chat's own swipe has. In that strip the swipe is the panel's, also over what
+/// scrolls sideways and over a web page; further in, every stroke is theirs.
 @MainActor
 final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
     /// The recognizer's name: the system puts others of its kind on a stack.
     static let name = "panel.backSwipe"
+    static let sideName = "panel.backSwipe.side"
     private weak var leaf: AttachedLeafController?
 
     init(leaf: AttachedLeafController) {
@@ -550,17 +624,42 @@ final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
         pan.name = Self.name
         pan.delegate = self
         container.view.addGestureRecognizer(pan)
+        let side = UIPanGestureRecognizer(target: self, action: #selector(swiped))
+        side.maximumNumberOfTouches = 1
+        side.name = Self.sideName
+        side.delegate = self
+        container.view.addGestureRecognizer(side)
     }
 
-    @objc private func swiped(_ pan: UIScreenEdgePanGestureRecognizer) {
+    @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began, let panel = pan.view {
+            // A page hears its touches past UIKit: it has to be told that this one is no stroke.
+            let now = pan.location(in: panel), moved = pan.translation(in: panel)
+            let under = panel.hitTest(CGPoint(x: now.x - moved.x, y: now.y - moved.y), with: nil)
+            sequence(first: under, next: { $0?.superview }).lazy.compactMap { $0 as? WKWebView }.first
+                .map(WebPageBackSwipe.takeTouch)
+        }
         guard let leaf, leaf.shouldRequestBack(
             state: pan.state, translationX: pan.translation(in: pan.view).x, velocityX: pan.velocity(in: pan.view).x
         ) else { return }
         leaf.onBackRequested?()
     }
 
+    func gestureRecognizer(_ pan: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard pan.name == Self.sideName, let panel = pan.view else { return true }
+        return HorizontalBackSwipeGesturePolicy.isLeadingEdgeStart(location: touch.location(in: panel), in: panel)
+    }
+
     func gestureRecognizerShouldBegin(_ pan: UIGestureRecognizer) -> Bool {
-        leaf?.isUnderBar == true && leaf?.frontScreen === leaf?.rootScreen
+        guard leaf?.isUnderBar == true, leaf?.frontScreen === leaf?.rootScreen else { return false }
+        guard pan.name == Self.sideName, let side = pan as? UIPanGestureRecognizer else { return true }
+        return HorizontalBackSwipeGesturePolicy.shouldBegin(velocity: side.velocity(in: side.view))
+    }
+
+    /// A web page that takes every touch for itself ends the others' gestures as it does (`WebPageBackSwipe.takeTouch`
+    /// then ends its own).
+    func gestureRecognizer(_ pan: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        sequence(first: other.view, next: { $0?.superview }).contains { $0 is WKWebView }
     }
 
     /// What scrolls sideways in the panel waits for the swipe, as it does for a stack's pop.
@@ -576,5 +675,31 @@ final class PanelBackSwipe: NSObject, UIGestureRecognizerDelegate {
     private func isInside(_ other: UIGestureRecognizer, _ pan: UIGestureRecognizer) -> Bool {
         guard let panel = pan.view else { return false }
         return other.view?.isDescendant(of: panel) == true
+    }
+}
+
+/// Does nothing itself, but takes the touch from a list's row: a sideways drag that nobody takes ends as a tap on the
+/// row it began on, which a page with none behind it would open.
+class SidewaysDragRecognizer: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    init() {
+        super.init(target: nil, action: nil)
+        delegate = self
+    }
+
+    func gestureRecognizer(_ drag: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // A slider in a row keeps its own drag.
+        let taker = sequence(first: touch.view, next: { $0?.superview }).first {
+            $0 is UIControl || $0 is UICollectionView || $0 is UITableView
+        }
+        return taker != nil && !(taker is UIControl)
+    }
+
+    func gestureRecognizerShouldBegin(_ drag: UIGestureRecognizer) -> Bool {
+        let velocity = velocity(in: view)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(_ drag: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 }

@@ -47,7 +47,7 @@ final class WebPageBackSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func leaves(_ pop: UIGestureRecognizer) {
-        if pop.state == .began, let webView { takeTouch(from: webView) }
+        if pop.state == .began, let webView { Self.takeTouch(from: webView) }
     }
 
     @objc private func swiped() {
@@ -55,7 +55,7 @@ final class WebPageBackSwipe: NSObject, UIGestureRecognizerDelegate {
         let moved = max(0, pan.translation(in: host).x)
         switch pan.state {
         case .began:
-            takeTouch(from: webView)
+            Self.takeTouch(from: webView)
             guard let page = webView.snapshotView(afterScreenUpdates: false) else { return }
             let ground = UIView(frame: webView.frame)
             ground.backgroundColor = host.backgroundColor
@@ -76,8 +76,8 @@ final class WebPageBackSwipe: NSObject, UIGestureRecognizerDelegate {
 
     /// Ends the touch for the page: a recognizer switched off cancels what it tracks. WebKit's own take no part in
     /// UIKit's order of who goes first.
-    private func takeTouch(from view: UIView) {
-        for each in view.gestureRecognizers ?? [] where each !== pan && each.isEnabled {
+    static func takeTouch(from view: UIView) {
+        for each in view.gestureRecognizers ?? [] where each.isEnabled && !(each.delegate is WebPageBackSwipe) {
             each.isEnabled = false
             each.isEnabled = true
         }

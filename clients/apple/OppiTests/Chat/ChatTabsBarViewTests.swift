@@ -2,14 +2,7 @@ import Testing
 import UIKit
 @testable import Oppi
 
-private final class MenuDelegate: NSObject, UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        configurationForMenuAtLocation location: CGPoint
-    ) -> UIContextMenuConfiguration? { nil }
-}
-
-/// The bar that draws a chat's tabs: layout at two widths, what VoiceOver
+/// The bar that draws a chat's tabs and "+": layout at two widths, what VoiceOver
 /// hears, and the callbacks a tap, a swipe, Close and the menus fire.
 @Suite("Chat tabs bar view")
 @MainActor
@@ -18,8 +11,8 @@ struct ChatTabsBarViewTests {
         text: .label,
         dim: .secondaryLabel,
         platter: .tertiarySystemFill,
-        new: .systemPink,
-        working: .systemTeal
+        lifted: .systemGray5,
+        new: .systemPink
     )
 
     private func item(
@@ -28,8 +21,7 @@ struct ChatTabsBarViewTests {
         image: UIImage? = nil,
         isChat: Bool = false,
         isPreview: Bool = false,
-        isNew: Bool = false,
-        isWorking: Bool = false
+        isNew: Bool = false
     ) -> ChatTabsBarView.Item {
         ChatTabsBarView.Item(
             key: key,
@@ -37,8 +29,7 @@ struct ChatTabsBarViewTests {
             image: image,
             isChat: isChat,
             isPreview: isPreview,
-            isNew: isNew,
-            isWorking: isWorking
+            isNew: isNew
         )
     }
 
@@ -92,26 +83,20 @@ struct ChatTabsBarViewTests {
         all(in: control, where: { $0 is UILabel }).first as? UILabel
     }
 
+    /// The tab's own picture, not the image of its ×.
+    private func picture(in control: UIView) -> UIImageView? {
+        control.subviews.compactMap { $0 as? UIImageView }.first
+    }
+
     private func dot(in root: UIView) -> UIView? {
         all(in: root) { view in
-            guard !view.isHidden else { return false }
+            guard view.alpha > 0 else { return false }
             return view.bounds.width == 9 && view.bounds.height == 9
         }.first
     }
 
     private func textWidth(_ label: UILabel) -> CGFloat {
         ceil(((label.text ?? "") as NSString).size(withAttributes: [.font: label.font as Any]).width)
-    }
-
-    private func elementTitles(_ elements: [UIMenuElement]) -> [String] {
-        elements.flatMap { element -> [String] in
-            if let menu = element as? UIMenu {
-                return menu.children.flatMap { child in
-                    (child as? UIAction)?.title ?? (child as? UIMenu)?.title ?? ""
-                }
-            }
-            return [(element as? UIAction)?.title ?? (element as? UIMenu)?.title ?? ""]
-        }
     }
 
     // MARK: Layout
@@ -149,14 +134,13 @@ struct ChatTabsBarViewTests {
                 #expect(tab.frame.width >= 44, "a tab at \(width) is \(tab.frame)")
                 #expect(tab.frame.height == 44, "a tab at \(width) is \(tab.frame)")
             }
-            let more = try #require(find("chat.tabs.more", in: view), "+N appears when tabs are hidden at \(width)")
-            #expect(more.frame.width >= 44)
-            #expect(more.frame.height == 44)
-            let close = try #require(find("chat.tabs.close", in: view), "× appears on the shown tab at \(width)")
-            #expect(close.frame.width == 40)
-            #expect(close.frame.height == 44)
-            let platters = all(in: view) { $0.frame.height == 36 && !$0.isHidden && $0.backgroundColor == self.style.platter }
-            #expect(!platters.isEmpty, "a platter sits behind the shown tab at \(width)")
+            #expect(view.addButton.frame.size == CGSize(width: 44, height: 44))
+            #expect(view.addButton.title(for: .normal)?.hasPrefix("+") == true, "\(width) hides tabs")
+            #expect(find("chat.tabs.close", in: view) == nil, "× cuts no name among several, at \(width)")
+            let platters = all(in: view) { $0.frame.height == 36 && $0.alpha == 1 && $0.backgroundColor == self.style.platter }
+            #expect(platters.count == 1, "one platter sits behind the shown tab at \(width)")
+            let shown = try #require(find("chat.tabs.tab.tab5", in: view))
+            #expect(platters.first?.frame == shown.frame.insetBy(dx: 4, dy: 4))
         }
     }
 
@@ -178,28 +162,27 @@ struct ChatTabsBarViewTests {
 
         let changes = try #require(find("chat.tabs.tab.changes", in: view))
         let changesLabel = try #require(nameLabel(in: changes))
-        #expect(changesLabel.frame.minX == 14, "a named tab that is not the chat starts its name at 14")
-        #expect(changes.bounds.width - changesLabel.frame.maxX == 38, "the × leaves the name 38 before the edge")
+        #expect(changesLabel.superview?.frame.minX == 14, "a named tab that is not the chat starts its name at 14")
+        #expect(changesLabel.convert(changesLabel.bounds, to: changes).maxX == changes.bounds.width - 36, "the × leaves the name 36 before the edge")
         #expect(changesLabel.frame.width >= textWidth(changesLabel), "Changes keeps its whole name")
-        #expect(all(in: changes, where: { $0 is UIImageView }).allSatisfy { $0.isHidden }, "no picture on a named non-chat tab")
+        #expect(picture(in: changes)?.alpha == 0, "no picture on a named non-chat tab")
 
         let beta = try #require(find("chat.tabs.tab.beta", in: view))
         let betaLabel = try #require(nameLabel(in: beta))
-        #expect(betaLabel.frame.minX == 14)
-        #expect(beta.bounds.width - betaLabel.frame.maxX == 12)
+        #expect(betaLabel.superview?.frame.minX == 14)
+        #expect(betaLabel.convert(betaLabel.bounds, to: beta).maxX == beta.bounds.width - 12)
         #expect(betaLabel.frame.width >= textWidth(betaLabel))
 
         for control in tabControls(in: view) {
             let label = try #require(nameLabel(in: control))
-            #expect(!label.isHidden, "all tabs fit, so every name shows")
+            #expect(label.superview?.alpha == 1, "all tabs fit, so every name shows")
             #expect(label.frame.width >= textWidth(label), "the name of \(control.accessibilityIdentifier ?? "") is cut")
         }
 
         let chat = try #require(find("chat.title", in: view))
-        let chatPicture = try #require(all(in: chat, where: { $0 is UIImageView }).first as? UIImageView)
-        #expect(!chatPicture.isHidden, "the chat keeps its picture")
+        #expect(picture(in: chat)?.alpha == 1, "the chat keeps its picture")
         let chatLabel = try #require(nameLabel(in: chat))
-        #expect(!chatLabel.isHidden, "the chat keeps its name")
+        #expect(chatLabel.superview?.alpha == 1, "the chat keeps its name")
     }
 
     @Test func aNewNamedTabPutsItsDotAtTheTopRightCorner() throws {
@@ -229,7 +212,7 @@ struct ChatTabsBarViewTests {
             closes: false
         )
         let view = ChatTabsBarView()
-        let window = host(view, width: 200)
+        let window = host(view, width: 244)
         defer { hideTestWindow(window) }
         view.apply(content, style: style, animated: false)
         window.layoutIfNeeded()
@@ -237,13 +220,12 @@ struct ChatTabsBarViewTests {
         for identifier in ["chat.title", "chat.tabs.tab.b"] {
             let control = try #require(find(identifier, in: view))
             let label = try #require(nameLabel(in: control))
-            #expect(label.isHidden)
-            let picture = try #require(all(in: control, where: { $0 is UIImageView }).first as? UIImageView)
-            #expect(!picture.isHidden, "an unnamed tab keeps its picture")
+            #expect(label.superview?.alpha == 0)
+            #expect(picture(in: control)?.alpha == 1, "an unnamed tab keeps its picture")
         }
         let a = try #require(find("chat.tabs.tab.a", in: view))
-        #expect(nameLabel(in: a)?.isHidden == false)
-        #expect(all(in: a, where: { $0 is UIImageView }).allSatisfy { $0.isHidden })
+        #expect(nameLabel(in: a)?.superview?.alpha == 1)
+        #expect(picture(in: a)?.alpha == 0)
     }
 
     // MARK: Labels, values, traits and identifiers
@@ -257,8 +239,7 @@ struct ChatTabsBarViewTests {
             items: [
                 item("chat", "Chat", isChat: true),
                 item("a", "Alpha", image: image, isPreview: true),
-                item("work", "Working Tab", isWorking: true),
-                item("fresh", "Fresh Tab", isNew: true, isWorking: true),
+                item("fresh", "Fresh Tab", isNew: true),
             ],
             shown: "a",
             closes: true
@@ -286,26 +267,32 @@ struct ChatTabsBarViewTests {
         #expect(aLabel.font.fontDescriptor.symbolicTraits.contains(.traitItalic), "a preview name is italic")
         #expect(aLabel.lineBreakMode == .byTruncatingTail)
 
-        let work = try #require(find("chat.tabs.tab.work", in: view))
-        #expect(work.accessibilityLabel == "Working Tab")
-        #expect(work.accessibilityValue == "Working")
-        #expect(!work.accessibilityTraits.contains(.selected))
-        #expect(!(nameLabel(in: work)?.font.fontDescriptor.symbolicTraits.contains(.traitItalic) ?? true))
-
         let fresh = try #require(find("chat.tabs.tab.fresh", in: view))
+        #expect(fresh.accessibilityLabel == "Fresh Tab")
+        #expect(!fresh.accessibilityTraits.contains(.selected))
+        #expect(!(nameLabel(in: fresh)?.font.fontDescriptor.symbolicTraits.contains(.traitItalic) ?? true))
         #expect(fresh.accessibilityValue == "New")
 
         let pictures = all(in: view, where: { ($0 as? UIImageView)?.image === image })
         #expect(pictures.count == 1, "the item's picture is drawn")
-        #expect(pictures.first?.frame.width == 22)
-        #expect(pictures.first?.frame.height == 22)
+        #expect(pictures.first?.frame.width == 30)
+        #expect(pictures.first?.frame.height == 30)
 
         let close = try #require(find("chat.tabs.close", in: view) as? UIButton)
-        #expect(close.superview === view)
-        #expect(close.frame.minX >= a.frame.minX && close.frame.maxX <= a.frame.maxX)
-        #expect(close.frame.width == 40)
+        #expect(close.superview === a, "× moves with its tab")
+        #expect(close.frame.maxX == a.bounds.maxX)
+        let named = try #require(
+            (a.superview?.accessibilityElements as? [UIView])?.first { $0.accessibilityIdentifier == "chat.tabs.close" },
+            "a tab hides what is in it, so × is named beside the tabs"
+        )
+        #expect(named.accessibilityIdentifier == "chat.tabs.close")
+        #expect(named.accessibilityLabel == "Close")
+        #expect(named.accessibilityTraits.contains(.button))
+        #expect(named.isAccessibilityElement)
+        #expect(!named.isUserInteractionEnabled, "a tap on it lands on the ×")
+        #expect(named.frame == close.convert(close.bounds, to: a.superview))
+        #expect(close.frame.width == 44)
         #expect(close.frame.height == 44)
-        #expect(close.accessibilityLabel == "Close")
     }
 
     @Test func theShownChatHasNoCloseButtonAndIsSelected() throws {
@@ -349,8 +336,7 @@ struct ChatTabsBarViewTests {
         defer { hideTestWindow(narrowWindow) }
         narrow.apply(chatContent(items: items, shown: "t0", closes: false), style: style, animated: false)
         narrowWindow.layoutIfNeeded()
-        let more = try #require(find("chat.tabs.more", in: narrow) as? UIButton)
-        let moreTitle = try #require(more.titleLabel)
+        let moreTitle = try #require(narrow.addButton.titleLabel)
         let narrowTab = try #require(find("chat.tabs.tab.t0", in: narrow))
         let narrowLabel = try #require(nameLabel(in: narrowTab))
 
@@ -407,7 +393,7 @@ struct ChatTabsBarViewTests {
         }
     }
 
-    @Test func tabsHiddenBehindMoreAreNotDrawnAndMoreCountsThem() throws {
+    @Test func tabsWithoutRoomAreNotDrawnAndPlusCountsThem() throws {
         var items = [item("chat", "Chat", isChat: true)]
         items += (0..<6).map { item("t\($0)", "Tab number \($0) with a longer name") }
         let content = chatContent(items: items, shown: "t2", closes: false)
@@ -417,16 +403,16 @@ struct ChatTabsBarViewTests {
         view.apply(content, style: style, animated: false)
         window.layoutIfNeeded()
 
-        let more = try #require(find("chat.tabs.more", in: view))
-        #expect(more.accessibilityLabel == "5 more views")
-        #expect(more.accessibilityValue == nil)
-        #expect(more.accessibilityIdentifier == "chat.tabs.more")
+        #expect(view.addButton.accessibilityLabel == "Add a view")
+        #expect(view.addButton.accessibilityValue == "5 more open views")
+        #expect(view.addButton.title(for: .normal) == "+5")
+        #expect(view.addButton.image(for: .normal) == nil)
         #expect(find("chat.tabs.tab.t0", in: view) == nil, "a hidden tab is not a view")
         #expect(find("chat.tabs.tab.t2", in: view) != nil)
         #expect(find("chat.title", in: view) != nil)
     }
 
-    @Test func hiddenNewTabsPutTheNewDotOnMore() throws {
+    @Test func hiddenNewTabsPutTheNewDotOnPlus() throws {
         var items = [item("chat", "Chat", isChat: true)]
         items += (0..<6).map { index in
             item("t\(index)", "Tab \(index) with a long name", isNew: index == 5)
@@ -438,41 +424,19 @@ struct ChatTabsBarViewTests {
         view.apply(content, style: style, animated: false)
         window.layoutIfNeeded()
 
-        let more = try #require(find("chat.tabs.more", in: view))
-        let moreDot = try #require(dot(in: more))
-        #expect(moreDot.backgroundColor == style.new)
-        #expect(more.accessibilityValue == "New")
+        #expect(!view.addDot.isHidden)
+        #expect(view.addDot.backgroundColor == style.new)
+        #expect(view.addButton.accessibilityValue == "5 more open views, New")
     }
 
-    @Test func oneHiddenTabSaysOneMoreView() throws {
+    @Test func onlyWhatIsNewHasADot() throws {
         let content = chatContent(
             items: [
                 item("chat", "Chat", isChat: true),
-                item("a", "A very long conversation title"),
-                item("b", "Beta"),
-            ],
-            shown: "a",
-            closes: false
-        )
-        let view = ChatTabsBarView()
-        let window = host(view, width: 180)
-        defer { hideTestWindow(window) }
-        view.apply(content, style: style, animated: false)
-        window.layoutIfNeeded()
-
-        let more = try #require(find("chat.tabs.more", in: view))
-        #expect(more.accessibilityLabel == "1 more view")
-    }
-
-    @Test func workingAndNewDotsUseStyleWithNewWinning() throws {
-        let content = chatContent(
-            items: [
-                item("chat", "Chat", isChat: true),
-                item("work", "Work", isWorking: true),
-                item("fresh", "Fresh", isNew: true, isWorking: true),
+                item("fresh", "Fresh", isNew: true),
                 item("plain", "Plain"),
             ],
-            shown: "work",
+            shown: "plain",
             closes: true
         )
         let view = ChatTabsBarView()
@@ -481,8 +445,6 @@ struct ChatTabsBarViewTests {
         view.apply(content, style: style, animated: false)
         window.layoutIfNeeded()
 
-        let work = try #require(find("chat.tabs.tab.work", in: view))
-        #expect(try #require(dot(in: work)).backgroundColor == style.working)
         let fresh = try #require(find("chat.tabs.tab.fresh", in: view))
         #expect(try #require(dot(in: fresh)).backgroundColor == style.new)
         let plain = try #require(find("chat.tabs.tab.plain", in: view))
@@ -533,29 +495,6 @@ struct ChatTabsBarViewTests {
         let chat = try #require(find("chat.title", in: view) as? UIControl)
         chat.sendActions(for: .touchUpInside)
         #expect(shown == ["b", "chat"], "a chat tab that is not shown calls onShow")
-    }
-
-    @Test func theShownChatTabOpensChatMenuNotOnShow() throws {
-        let content = chatContent(
-            items: [item("chat", "Chat", isChat: true), item("a", "Alpha")],
-            shown: "chat",
-            closes: true
-        )
-        let view = ChatTabsBarView()
-        let window = host(view, width: 540)
-        defer { hideTestWindow(window) }
-        var shown: [String] = []
-        view.onShow = { shown.append($0) }
-        let menu = UIMenu(children: [UIAction(title: "Chat Info") { _ in }])
-        view.chatMenu = menu
-        view.apply(content, style: style, animated: false)
-        window.layoutIfNeeded()
-
-        let chat = try #require(find("chat.title", in: view) as? UIButton)
-        #expect(chat.showsMenuAsPrimaryAction)
-        #expect(chat.menu?.children.compactMap { ($0 as? UIAction)?.title } == ["Chat Info"])
-        chat.sendActions(for: .touchUpInside)
-        #expect(shown.isEmpty, "tapping the shown chat opens its menu instead")
     }
 
     @Test func theCloseButtonCallsOnCloseWithTheShownKey() throws {
@@ -669,95 +608,68 @@ struct ChatTabsBarViewTests {
         )
     }
 
-    @Test func moreIsAButtonWithADeferredMenu() throws {
-        var items = [item("chat", "Chat", isChat: true)]
-        items += (0..<6).map { item("t\($0)", "Tab \($0) with a long name") }
-        let content = chatContent(items: items, shown: "t0", closes: false)
-        let view = ChatTabsBarView()
-        let window = host(view, width: 200)
-        defer { hideTestWindow(window) }
-        view.apply(content, style: style, animated: false)
-        window.layoutIfNeeded()
-
-        let more = try #require(find("chat.tabs.more", in: view) as? UIButton)
-        #expect(more.showsMenuAsPrimaryAction)
-        #expect(more.menu?.children.first is UIDeferredMenuElement)
-        #expect(more.title(for: .normal) == "+5")
-        #expect(more.image(for: .normal) == nil, "+N carries no dots before it")
-    }
-
-    @Test func theChatTabsContextMenuConfigurationIsNotNil() throws {
-        let content = chatContent(
-            items: [item("chat", "Chat", isChat: true), item("a", "Alpha")],
-            shown: "chat",
-            closes: true
-        )
+    /// The name lies over the bar's capsule, so a held tab takes a capsule of its own along and leaves none empty.
+    @Test(arguments: ["preview", "tab"])
+    func aHeldTabLiftsItsWholeCapsule(held: String) throws {
         let view = ChatTabsBarView()
         let window = host(view, width: 540)
         defer { hideTestWindow(window) }
-        view.chatMenu = UIMenu(children: [UIAction(title: "Chat Info") { _ in }])
-        view.apply(content, style: style, animated: false)
+        view.apply(chatContent(
+            items: [item("chat", "Chat", isChat: true), item("preview", "Preview", isPreview: true), item("tab", "Tab")],
+            shown: "preview",
+            closes: true
+        ), style: style, animated: false)
         window.layoutIfNeeded()
-
-        let chat = try #require(find("chat.title", in: view) as? UIButton)
-        let interaction = UIContextMenuInteraction(delegate: MenuDelegate())
-        let configuration = chat.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)
-        #expect(configuration != nil, "the shown chat tab has a menu, so its configuration is not nil")
+        let tab = try #require(find("chat.tabs.tab.\(held)", in: view))
+        let interaction = try #require(tab.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let delegate = try #require(interaction.delegate)
+        let configuration = try #require(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        let platter = try #require(tab.superview?.subviews.first { $0.backgroundColor == style.platter })
+        let id = "tab" as NSString
+        let lifted = try #require(delegate.contextMenuInteraction?(
+            interaction, configuration: configuration, highlightPreviewForItemWithIdentifier: id
+        ))
+        #expect(lifted.view === tab)
+        #expect(lifted.parameters.visiblePath?.bounds == tab.bounds.insetBy(dx: 4, dy: 4))
+        #expect(lifted.parameters.backgroundColor == style.lifted)
+        #expect(platter.isHidden == (held == "preview"), "no empty capsule where the shown tab was")
+        delegate.contextMenuInteraction?(interaction, willEndFor: configuration, animator: nil)
+        #expect(!platter.isHidden)
     }
 
-    @Test func overflowMenuEntriesAndCallbacks() throws {
-        let content = chatContent(
-            items: [item("chat", "Chat", isChat: true), item("a", "Alpha"), item("b", "Beta")],
-            shown: "a",
-            closes: true
-        )
+    /// Close in the menu of the shown tab takes the tab away while it is held: the next one shown has its capsule.
+    @Test(arguments: [1, 2]) func closingTheHeldTabLeavesTheNextOneMarked(closed: Int) throws {
         let view = ChatTabsBarView()
-        var shown: [String] = []
-        var closed: [String] = []
-        var closedOthers: [String] = []
-        var closedAll = 0
-        view.onShow = { shown.append($0) }
-        view.onClose = { closed.append($0) }
-        view.onCloseOthers = { closedOthers.append($0) }
-        view.onCloseAll = { closedAll += 1 }
-        view.apply(content, style: style, animated: false)
-
-        let elements = view.overflowMenuElements()
-        let tabActions = elements.prefix(3).compactMap { $0 as? UIAction }
-        #expect(tabActions.map(\.title) == ["Chat", "Alpha", "Beta"])
-        #expect(tabActions.map(\.state) == [.off, .on, .off])
-        let closeMenu = try #require(elements.last as? UIMenu)
-        let commands = closeMenu.children.compactMap { $0 as? UIAction }
-        #expect(commands.map(\.title) == ["Close", "Close Others", "Close All"])
-
-        tabActions[2].performWithSender(nil, target: nil)
-        #expect(shown == ["b"])
-        commands[0].performWithSender(nil, target: nil)
-        #expect(closed == ["a"])
-        commands[1].performWithSender(nil, target: nil)
-        #expect(closedOthers == ["a"])
-        commands[2].performWithSender(nil, target: nil)
-        #expect(closedAll == 1)
+        let window = host(view, width: 540)
+        defer { hideTestWindow(window) }
+        let items = [item("chat", "Chat", isChat: true), item("a", "A"), item("b", "B")]
+        view.apply(chatContent(items: items, shown: "b"), style: style, animated: false)
+        window.layoutIfNeeded()
+        let tab = try #require(find("chat.tabs.tab.b", in: view))
+        let platter = try #require(tab.superview?.subviews.first { $0.backgroundColor == style.platter })
+        let interaction = try #require(tab.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let delegate = try #require(interaction.delegate)
+        let configuration = try #require(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        _ = delegate.contextMenuInteraction?(
+            interaction, configuration: configuration, highlightPreviewForItemWithIdentifier: "b" as NSString
+        )
+        #expect(platter.isHidden)
+        // Close, and Close All.
+        let left = Array(items.dropLast(closed))
+        view.apply(chatContent(items: left, shown: left[left.count - 1].key), style: style, animated: false)
+        window.layoutIfNeeded()
+        delegate.contextMenuInteraction?(interaction, willEndFor: configuration, animator: nil)
+        #expect(!platter.isHidden)
     }
 
-    @Test func overflowMenuHasNoCloseCommandsForTheChat() throws {
-        let content = chatContent(
-            items: [item("chat", "Chat", isChat: true), item("a", "Alpha")],
-            shown: "chat",
-            closes: true
-        )
-        let view = ChatTabsBarView()
-        view.apply(content, style: style, animated: false)
-
-        let elements = view.overflowMenuElements()
-        #expect(elements.count == 2)
-        #expect(elements.allSatisfy { $0 is UIAction })
-        let actions = elements.compactMap { $0 as? UIAction }
-        #expect(actions.map(\.title) == ["Chat", "Alpha"])
-        #expect(actions.map(\.state) == [.on, .off])
-        let titles = elementTitles(elements)
-        for command in ["Close", "Close Others", "Close All"] {
-            #expect(!titles.contains(command), "\(command) is absent while the chat is shown")
+    /// The largest text sizes make a menu's pictures as tall as its words; a tab's picture stays in the bar.
+    @Test func everyPictureFitsItsTabAtTheLargestText() throws {
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        for panel in [ChatPanel.files, .git, .outline, .context] {
+            var made: UIImage?
+            traits.performAsCurrent { made = panel.builtInTabImage(traits: traits) }
+            let image = try #require(made)
+            #expect(image.size.height <= 32 && image.size.width <= 32, "\(panel): \(image.size)")
         }
     }
 
@@ -773,7 +685,7 @@ struct ChatTabsBarViewTests {
         let preview = item("preview", "Preview", isPreview: true)
         let menu = try #require(view.contextMenu(for: preview))
         let actions = menu.children.compactMap { $0 as? UIAction }
-        #expect(actions.map(\.title) == ["Keep Open", "Close", "Close Others"])
+        #expect(actions.map(\.title) == ["Keep Open", "Close", "Close Others"], "one tab alone has no Close All")
         actions[0].performWithSender(nil, target: nil)
         #expect(kept == ["preview"])
         actions[1].performWithSender(nil, target: nil)
@@ -787,7 +699,7 @@ struct ChatTabsBarViewTests {
         #expect(view.contextMenu(for: item("chat", "Chat", isChat: true)) == nil)
     }
 
-    @Test func aDotChangeReusesTheSameControlsAndMoreButton() throws {
+    @Test func aDotChangeReusesTheSameControls() throws {
         var items = [item("chat", "Chat", isChat: true)]
         items += (0..<6).map { item("t\($0)", "Tab \($0) with a long name") }
         let view = ChatTabsBarView()
@@ -796,22 +708,18 @@ struct ChatTabsBarViewTests {
         view.apply(chatContent(items: items, shown: "t0", closes: false), style: style, animated: false)
         window.layoutIfNeeded()
 
-        let moreBefore = try #require(find("chat.tabs.more", in: view))
         let shownBefore = try #require(find("chat.tabs.tab.t0", in: view))
         let chatBefore = try #require(find("chat.title", in: view))
 
         var changedItems = items
-        changedItems[1].isWorking = true
+        changedItems[1].isNew = true
         view.apply(chatContent(items: changedItems, shown: "t0", closes: false), style: style, animated: true)
-        #expect(moreBefore.superview === view, "+N is not detached while something is still hidden")
         let shownAfterApply = try #require(find("chat.tabs.tab.t0", in: view))
         #expect(shownBefore === shownAfterApply, "the shown tab control is reused right away")
         window.layoutIfNeeded()
 
-        let moreAfter = try #require(find("chat.tabs.more", in: view))
         let shownAfter = try #require(find("chat.tabs.tab.t0", in: view))
         let chatAfter = try #require(find("chat.title", in: view))
-        #expect(moreBefore === moreAfter, "+N stays when tabs are still hidden")
         #expect(shownBefore === shownAfter, "the shown tab control is reused")
         #expect(chatBefore === chatAfter, "the chat control is reused")
         #expect(dot(in: shownAfter) != nil)
@@ -823,7 +731,8 @@ struct ChatTabsBarViewTests {
         )
         view.apply(plain, style: style, animated: false)
         window.layoutIfNeeded()
-        #expect(find("chat.tabs.more", in: view) == nil, "+N leaves only when nothing is hidden")
+        #expect(view.addButton.title(for: .normal) == nil, "it counts only what has no room")
+        #expect(view.addButton.image(for: .normal) != nil)
     }
 
     @Test func equalContentAppliesNothing() throws {
@@ -856,5 +765,229 @@ struct ChatTabsBarViewTests {
         window.layoutIfNeeded()
         let a = try #require(find("chat.tabs.tab.a", in: view))
         #expect(nameLabel(in: a)?.text == "Alpha Renamed")
+    }
+
+    // MARK: The motion
+
+    private struct Picture: Equatable {
+        var frames: [String: CGRect]
+        var named: Set<String>
+        var platter: CGRect
+        var add: CGRect
+    }
+
+    /// What a bar shows once nothing moves any more.
+    private func picture(of view: ChatTabsBarView) -> Picture {
+        let tabs = tabControls(in: view)
+        return Picture(
+            frames: Dictionary(uniqueKeysWithValues: tabs.map { ($0.accessibilityIdentifier ?? "", $0.convert($0.bounds, to: view)) }),
+            named: Set(tabs.filter { nameLabel(in: $0)?.superview?.alpha == 1 }.compactMap(\.accessibilityIdentifier)),
+            platter: all(in: view) { $0.backgroundColor == self.style.platter && $0.alpha == 1 }.first.map { $0.convert($0.bounds, to: view) } ?? .zero,
+            add: view.addButton.convert(view.addButton.bounds, to: view)
+        )
+    }
+
+    /// The row with `count` tabs open; the last one is shown, or the chat.
+    private func step(_ count: Int, showsChat: Bool = false) -> ChatTabsBarView.Content {
+        let tabs = (0..<count).map { item("t\($0)", "View number \($0)") }
+        return chatContent(
+            items: [item("chat", "Harvest discount", isChat: true)] + tabs,
+            shown: showsChat || count == 0 ? "chat" : "t\(count - 1)",
+            closes: count == 1
+        )
+    }
+
+    private func put(_ count: Int, showsChat: Bool = false, on view: ChatTabsBarView, animated: Bool = true) {
+        view.apply(step(count, showsChat: showsChat), style: style, animated: animated)
+        view.window?.layoutIfNeeded()
+    }
+
+    @Test func quickChangesEndInTheStateOfTheLastOne() async throws {
+        for last in [(count: 0, showsChat: true), (count: 1, showsChat: false), (count: 3, showsChat: true), (count: 6, showsChat: false)] {
+            let view = ChatTabsBarView()
+            view.reducesMotion = { false }
+            let window = host(view, width: 268)
+            defer { hideTestWindow(window) }
+            put(0, on: view)
+            for index in 0..<24 {
+                put([1, 2, 0, 3, 7, 1, 0, 2][index % 8], showsChat: index % 5 == 0, on: view)
+                try await Task.sleep(for: .milliseconds(130))
+            }
+            put(last.count, showsChat: last.showsChat, on: view)
+
+            let still = ChatTabsBarView()
+            let stillWindow = host(still, width: 268)
+            defer { hideTestWindow(stillWindow) }
+            put(last.count, showsChat: last.showsChat, on: still, animated: false)
+            let expected = picture(of: still)
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+                picture(of: view) == expected
+            }, "\(last): \(picture(of: view)) is not \(expected)")
+        }
+    }
+
+    @Test func anOldNameGoesBeforeTheNewOneComes() throws {
+        let view = ChatTabsBarView()
+        view.reducesMotion = { false }
+        let window = host(view, width: 200)
+        defer { hideTestWindow(window) }
+        let items = [item("chat", "Chat", isChat: true), item("a", "Alpha view"), item("b", "Second view")]
+        view.apply(chatContent(items: items, shown: "a", closes: false), style: style, animated: false)
+        window.layoutIfNeeded()
+        view.apply(chatContent(items: items, shown: "b", closes: false), style: style, animated: true)
+        window.layoutIfNeeded()
+
+        let old = try nameFade("a", in: view)
+        let new = try nameFade("b", in: view)
+        let waits = try #require(new.keyTimes?[2].doubleValue)
+        #expect(old.duration < new.duration * waits, "the old name is gone when the new one starts")
+    }
+
+    @Test func whatIsCaughtOnItsWayStartsFromWhatIsShown() throws {
+        let view = ChatTabsBarView()
+        view.reducesMotion = { false }
+        let window = host(view, width: 200)
+        defer { hideTestWindow(window) }
+        let items = [item("chat", "Chat", isChat: true), item("a", "Alpha view"), item("b", "Second view")]
+        view.apply(chatContent(items: items, shown: "a", closes: false), style: style, animated: false)
+        window.layoutIfNeeded()
+        // Three changes in one frame: "b" was not on screen yet, "a" still is.
+        for key in ["b", "a", "b"] {
+            view.apply(chatContent(items: items, shown: key, closes: false), style: style, animated: true)
+            window.layoutIfNeeded()
+        }
+        let old = try #require(try nameFade("a", in: view).values?.first as? CGFloat)
+        let new = try #require(try nameFade("b", in: view).values?.first as? CGFloat)
+        #expect(old > 0.5, "it goes from where it is")
+        #expect(new == 0, "it does not flash up")
+    }
+
+    private func nameFade(_ key: String, in view: UIView) throws -> CAKeyframeAnimation {
+        let control = try #require(find("chat.tabs.tab.\(key)", in: view))
+        let name = try #require(nameLabel(in: control)?.superview)
+        return try #require(name.layer.animation(forKey: ChatTabsBarView.fadeKey) as? CAKeyframeAnimation)
+    }
+
+    @Test func reduceMotionMovesNothing() throws {
+        let view = ChatTabsBarView()
+        view.reducesMotion = { true }
+        let window = host(view, width: 268)
+        defer { hideTestWindow(window) }
+        put(0, on: view)
+        put(2, on: view)
+        let moving = all(in: view) { root in
+            (root.layer.animationKeys() ?? []).contains { $0.hasPrefix("position") || $0.hasPrefix("bounds") || $0 == ChatTabsBarView.fadeKey }
+        }
+        #expect(moving.isEmpty, "only a cross-fade: \(moving)")
+        #expect(tabControls(in: view).count == 3)
+    }
+
+    @Test func anEqualPassLeavesNothingToDo() throws {
+        let view = ChatTabsBarView()
+        let window = host(view, width: 268)
+        defer { hideTestWindow(window) }
+        put(2, on: view, animated: false)
+        view.layoutIfNeeded()
+        #expect(!view.layer.needsLayout())
+        for _ in 0..<3 {
+            view.apply(step(2), style: style, animated: true)
+            #expect(!view.layer.needsLayout(), "an equal pass asks for no layout")
+        }
+
+        // A tab's picture arrives late: drawn, and nothing else.
+        var late = step(2)
+        late.items[1].image = UIImage(systemName: "sparkles")
+        late.items[0].value = "40 percent"
+        view.apply(late, style: style, animated: true)
+        #expect(!view.layer.needsLayout())
+        let tab = try #require(find("chat.tabs.tab.t0", in: view))
+        #expect(picture(in: tab)?.image != nil)
+        #expect(find("chat.title", in: view)?.accessibilityValue == "40 percent")
+    }
+
+    // MARK: "+"
+
+    /// × of the shown tab and "+" are two targets of 44 points, side by side and as far apart as the names allow.
+    @Test func closeAndPlusNeverOverlap() throws {
+        for (room, name, gap) in [(CGFloat(258), "Changes", CGFloat(8)), (258, "A file with a very long name.swift", 0), (560, "Changes", 8)] {
+            let view = ChatTabsBarView()
+            let window = host(view, width: room)
+            defer { hideTestWindow(window) }
+            view.apply(chatContent(items: [item("chat", "Harvest", isChat: true), item("a", name)], shown: "a"), style: style, animated: false)
+            window.layoutIfNeeded()
+            let tab = try #require(find("chat.tabs.tab.a", in: view))
+            let close = try #require(find("chat.tabs.close", in: tab))
+            #expect(close.bounds.size == CGSize(width: 44, height: 44))
+            let add = view.addButton
+            #expect(add.bounds.size == CGSize(width: 44, height: 44))
+            let distance = add.convert(add.bounds, to: view).minX - close.convert(close.bounds, to: view).maxX
+            #expect(distance == gap, "\(name) in \(room)")
+            #expect(add.superview?.bounds.width == add.frame.maxX, "+ ends the pill")
+        }
+    }
+
+    @Test func plusShowsItsDotAtItsEdgeAndNotOverItsSign() {
+        let view = ChatTabsBarView(at: .column)
+        let window = host(view, width: 300)
+        defer { hideTestWindow(window) }
+        view.apply(chatContent(items: [item("a", "Alpha")], shown: "a", showsChat: false), style: style, animated: false)
+        window.layoutIfNeeded()
+        #expect(view.addButton.accessibilityIdentifier == "chat.tabs.add")
+        #expect(view.addDot.isHidden)
+        view.newCount = 2
+        #expect(!view.addDot.isHidden)
+        #expect(view.addButton.accessibilityValue == "2 new")
+        #expect(view.addDot.frame.minX > 28 && view.addDot.frame.maxX <= 44)
+    }
+
+    /// Something new shows its symbol where "+" is, once, and leaves the dot. With Reduce Motion there is only the dot.
+    @Test func anArrivalTakesThePlaceOfPlusForAMoment() async throws {
+        let view = ChatTabsBarView()
+        let window = host(view, width: 300)
+        defer { hideTestWindow(window) }
+        view.apply(chatContent(items: [item("chat", "Harvest", isChat: true)], shown: "chat"), style: style, animated: false)
+        window.layoutIfNeeded()
+        let board = try #require(UIImage(systemName: "rectangle.3.group"))
+        view.newCount = 1
+
+        view.reducesMotion = { true }
+        view.showArrival(board)
+        #expect(!view.isArriving && view.arrivalView.alpha == 0 && !view.addDot.isHidden)
+
+        view.reducesMotion = { false }
+        view.showArrival(board)
+        #expect(view.isArriving && view.arrivalView.alpha == 1 && view.addButton.tintColor == .clear)
+        #expect(!view.addDot.isHidden && view.addButton.accessibilityLabel == "Add a view")
+        let map = try #require(UIImage(systemName: "map"))
+        view.showArrival(map)
+        window.layoutIfNeeded()
+        #expect(view.addButton.tintColor == .clear, "a pass in between brings no + back")
+        #expect(await waitForMainActorCondition(timeout: .seconds(4)) { !view.isArriving })
+        #expect(view.arrivalView.alpha == 0 && view.addButton.tintColor == style.text && !view.addDot.isHidden)
+    }
+
+    @Test func aBarWithoutPlusEndsWithItsTabs() throws {
+        let view = ChatTabsBarView()
+        let window = host(view, width: 300)
+        defer { hideTestWindow(window) }
+        var content = chatContent(items: [item("chat", "Harvest", isChat: true)], shown: "chat")
+        content.adds = false
+        view.apply(content, style: style, animated: false)
+        window.layoutIfNeeded()
+        let chat = try #require(find("chat.title", in: view) as? UIButton)
+        #expect(chat.superview?.bounds.width == chat.frame.maxX)
+        #expect(view.addButton.alpha == 0)
+        #expect(!chat.showsMenuAsPrimaryAction && chat.menu == nil, "the chat's tab opens no menu")
+    }
+
+    @Test func closeAllIsInTheMenuOfATabAmongOthers() throws {
+        let view = ChatTabsBarView()
+        var closedAll = 0
+        view.onCloseAll = { closedAll += 1 }
+        view.apply(chatContent(items: [item("chat", isChat: true), item("a"), item("b")], shown: "a"), style: style, animated: false)
+        let actions = try #require(view.contextMenu(for: item("a"))).children.compactMap { $0 as? UIAction }
+        #expect(actions.map(\.title) == ["Close", "Close Others", "Close All"])
+        actions.last?.performWithSender(nil, target: nil)
+        #expect(closedAll == 1)
     }
 }

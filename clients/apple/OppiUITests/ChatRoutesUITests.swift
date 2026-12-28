@@ -50,9 +50,9 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
 
         app.buttons["chat.toolbar.more"].tap()
         let git = app.buttons["chat.toolbar.menu.git"]
-        XCTAssertTrue(git.waitUntilExists(timeout: 5), "The menu must offer Git")
+        XCTAssertTrue(git.waitUntilExists(timeout: 5), "The menu must offer Changes")
         XCTAssertTrue(
-            git.label.hasPrefix("Git") && git.label.contains("+2"),
+            git.label.hasPrefix("Changes") && git.label.contains("+2"),
             "Git's menu item must carry its changes on its line: \(git.label)"
         )
         // Terminal too: the harness workspace has a folder a shell can start in.
@@ -211,7 +211,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let row = app.buttons["settings.chat.topBar"]
         XCTAssertTrue(row.waitUntilExists(timeout: 15), "The Chat settings page must show its Top Bar row")
         let summary = row.value as? String ?? ""
-        XCTAssertTrue(summary.contains("Context"), "The row must summarize the layout, not the label again: \(summary)")
+        XCTAssertTrue(summary.contains("Session Info"), "The row must summarize the layout, not the label again: \(summary)")
         row.tap()
         XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5), "The Top Bar row must push its page")
         XCTAssertTrue(
@@ -451,7 +451,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     func testContextOpensAndCloses() {
         launchWide()
         app.buttons["chat.toolbar.context"].tap()
-        let context = app.navigationBars["Context"]
+        let context = app.navigationBars["Session Info"]
         XCTAssertTrue(context.waitUntilExists(timeout: 5), "Context did not open")
         assertOpenInColumn("chat.toolbar.context")
         // The window splits in request order; tools loaded on demand are listed apart.
@@ -1526,7 +1526,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     }
 
     private func assertPanelCommitNewSessionOpensBesideAndGitReopens(_ commit: XCUIElement) {
-        let panel = app.navigationBars["Git"]
+        let panel = app.navigationBars["Changes"]
         XCTAssertFalse(app.buttons[closeLabel].exists, "A panel-hosted commit must not draw its own Close")
         openAndCloseDiff(pushed: true)
         barButton(commit, NSPredicate(format: "label IN %@", ["More", "Actions"])).tap()
@@ -1577,7 +1577,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     func testGitPanelScopesItsFilesAndOpensAReview() {
         launchWide()
         openGitPanel()
-        let panel = app.navigationBars["Git"]
+        let panel = app.navigationBars["Changes"]
         XCTAssertTrue(panel.exists, "The Git panel must be titled Git")
         let worktreeBranch = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "branch feat/routes, checked out in feat/routes")
@@ -1693,7 +1693,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
     func testGitPanelNewSessionOpensOnTheChatStack() {
         launch()
         openGitPanel()
-        let panel = app.navigationBars["Git"]
+        let panel = app.navigationBars["Changes"]
         let select = app.buttons["Select"]
         XCTAssertTrue(select.waitUntilExists(timeout: 5), "The Git panel must offer Select")
         select.tap()
@@ -1921,7 +1921,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let git = app.buttons["chat.toolbar.git"]
         XCTAssertTrue(git.waitUntilExists(timeout: 10), "The Git button is on the default bar")
         git.tap()
-        XCTAssertTrue(app.navigationBars["Git"].waitUntilExists(timeout: 5), "The Git panel did not open")
+        XCTAssertTrue(app.navigationBars["Changes"].waitUntilExists(timeout: 5), "The Git panel did not open")
         let commitRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Route commit")).firstMatch
         XCTAssertTrue(commitRow.waitUntilExists(timeout: 5), "The Git panel must list the commit")
         var lastFrame = CGRect.zero
