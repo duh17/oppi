@@ -25,12 +25,15 @@ final class PinnedSessionsE2ETests: E2ETestCase {
             "-dev.chenda.Oppi.theme.mode", "manual",
             "-dev.chenda.Oppi.theme.id", "dark",
         ]
-        // In a full run, sessions earlier cases left on the shared server finish or ask, which
-        // makes the one-time push card due; above Pinned it would push Your Turn below the fold.
-        // Start with it answered (`PushDiscovery`, keyed by the server's fingerprint).
+        // Two one-time cards can stand above Pinned and push Your Turn below the fold: the one about Pi Roam,
+        // on every Oppi server, and the push card, due once sessions earlier cases left finish or ask. Start
+        // with both closed (`RoamMoveNotice`, `PushDiscovery`, by the server's fingerprint).
         do {
             let fingerprint = try E2ELabServerContext.serverFingerprint()
-            application.launchArguments += ["-dev.chenda.Oppi.push.discovery.\(fingerprint)", "closed"]
+            application.launchArguments += [
+                "-dev.chenda.Oppi.push.discovery.\(fingerprint)", "closed",
+                "-dev.chenda.Oppi.roamMove.closed", "(\"\(fingerprint)\")",
+            ]
         } catch {
             XCTFail("The lab invite names no server fingerprint: \(error)")
         }

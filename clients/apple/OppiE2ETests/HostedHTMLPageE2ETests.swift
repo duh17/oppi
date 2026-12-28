@@ -168,12 +168,15 @@ final class HostedHTMLPageE2ETests: E2ETestCase {
     }
 
     func testTheFilesPanelAndANoteEmbedOpenTheStageDemoHosted() throws {
-        // A note's `![[index.html]]` is a link to the page beside it.
+        // A note's `![[index.html]]` runs the page beside it in place; its name opens the page in the reader.
         try postLinks("[[\(hostFolder)/notes.md|Open the stage notes]]")
         openChatLink("Open the stage notes")
-        let embed = app.links.matching(NSPredicate(format: "label CONTAINS %@", "index.html")).firstMatch
-        XCTAssertTrue(embed.waitForExistence(timeout: 20), "The note's page embed did not render: \(app.debugDescription)")
-        tap(embed, named: "note's page embed")
+        let name = app.buttons["livePage.open"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20), "The note's page embed did not render: \(app.debugDescription)")
+        XCTAssertEqual(name.label, "index.html")
+        try expectThreeDRender(screenshot: "hosted-page-c-note-in-place", sibling: true)
+        tap(name, named: "note's page embed")
+        XCTAssertTrue(waitForNonExistence(name, timeout: 10), "The embed's name did not open the reader")
         try expectThreeDRender(screenshot: "hosted-page-c-note-embed", sibling: true)
         try expectTouchesReachThePage(screenshot: "hosted-page-c-touch")
         goBackToChat()

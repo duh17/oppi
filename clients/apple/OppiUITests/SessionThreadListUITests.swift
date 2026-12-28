@@ -20,6 +20,9 @@ final class SessionThreadListUITests: XCTestCase, PreviewUITestCase {
                 "SCREENSHOT_MODAL_SITE": "inbox-threads",
                 "SCREENSHOT_COLOR_SCHEME": "dark",
             ].merging(environment) { _, new in new },
+            // The one-time card about Pi Roam (`RoamMoveNotice`) stands above the list and would push the
+            // thread's members below the first screen: start with it closed for the preview's server.
+            arguments: ["-dev.chenda.Oppi.roamMove.closed", "(\"sha256:router-modal-sites\")"],
             ready: nil
         )
     }

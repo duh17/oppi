@@ -1166,13 +1166,12 @@ struct SandboxWebHostIntegrationTests {
         let control = try PageLoopbackListener(parameters: .tcp)
         defer { control.cancel() }
         let controlPort = try #require(await control.ready())
-        // A preconnect is a hint, which a busy WebKit may leave out once.
-        for _ in 0..<4 where control.connectionCount == 0 {
-            try await loadSideChannelPage("""
-            <!doctype html><html><head><link rel="preconnect" href="http://localhost:\(controlPort)"></head>
-            <body><script>setTimeout(() => { window.__probe = "done"; }, 3000);</script></body></html>
-            """, guarded: false)
-        }
+        // The page stays until it does: with several simulators starting, a process's first look-up
+        // of a name can take 20 s. The guarded page below then finds the name looked up.
+        try await loadSideChannelPage("""
+        <!doctype html><html><head><link rel="preconnect" href="http://localhost:\(controlPort)"></head>
+        <body><script>window.__probe = "done";</script></body></html>
+        """, guarded: false, until: control)
         #expect(control.connectionCount > 0)
 
         let tcp = try PageLoopbackListener(parameters: .tcp)
@@ -1547,12 +1546,14 @@ struct SandboxWebHostIntegrationTests {
 
     /// Loads `html` as a hosted page and returns its `window.__probe` once set,
     /// with the delegate that saw its navigations. `guarded: false` leaves out
-    /// the hosted proxy and network blocker, for a control run.
+    /// the hosted proxy and network blocker, for a control run, which can keep
+    /// the page open `until` a listener has its connection, 60 s at most.
     @discardableResult
     private func loadSideChannelPage(
         _ html: String,
         files: [String: (Data, String)] = [:],
-        guarded: Bool = true
+        guarded: Bool = true,
+        until listener: PageLoopbackListener? = nil
     ) async throws -> (probe: String?, delegate: ProbeDelegate) {
         let viewHost = SandboxWebHost.makeViewHost()
         let handler = SandboxWebSchemeHandler(
@@ -1577,10 +1578,10 @@ struct SandboxWebHostIntegrationTests {
         webView.load(URLRequest(url: try #require(SandboxWebHost.pageURL(viewHost: viewHost, relativePath: "index.html"))))
 
         var probe: String?
-        let deadline = ContinuousClock.now + .seconds(15)
-        while ContinuousClock.now < deadline, probe == nil {
-            probe = try? await webView.evaluateJavaScript("window.__probe || null") as? String
-            if probe == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        let deadline = ContinuousClock.now + .seconds(listener == nil ? 15 : 60)
+        while ContinuousClock.now < deadline, probe == nil || listener?.connectionCount == 0 {
+            if probe == nil { probe = try? await webView.evaluateJavaScript("window.__probe || null") as? String }
+            try? await Task.sleep(for: .milliseconds(100))
         }
         // Let a connection the page started reach the listener.
         try? await Task.sleep(for: .milliseconds(500))
