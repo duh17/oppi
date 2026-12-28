@@ -743,6 +743,7 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let expandInActionRow = UIButton(type: .system)
     let busyModeButton = ComposerGlassPillButton()
     let leadingScroll = ComposerPillScrollView()
+    var leadingFitsContent: NSLayoutConstraint?
     let leadingStack = ComposerPillStackView()
     let spacer = UIView()
     let trailingStack = ComposerPillStackView()

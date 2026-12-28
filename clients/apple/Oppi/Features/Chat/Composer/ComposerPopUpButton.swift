@@ -1,5 +1,14 @@
 import UIKit
 
+/// How a composer action control gives up room in a crowded row: the full
+/// control, the icon alone (only a control that may collapse), or a title cut
+/// short with an ellipsis (tail, as the chat's own toolbar pill draws it).
+enum ComposerPillDisplay: Equatable {
+    case full
+    case iconOnly
+    case truncated
+}
+
 /// The composer action row's pop-up control at regular width (`ComposerAction.Chrome.popUp`):
 /// a body-size title, an icon, and the system's pop-up indicator on a standard gray capsule.
 /// Not the caption-size glass pill the chat's row draws.
@@ -9,11 +18,7 @@ import UIKit
 /// (only a button that is `collapsible`), and a title cut short to a width.
 @MainActor
 final class ComposerPopUpButton: UIButton {
-    enum Display: Equatable {
-        case full
-        case iconOnly
-        case truncated
-    }
+    typealias Display = ComposerPillDisplay
 
     /// The visible capsule's height; the hit band is 44 pt (`ComposerHitTarget`).
     static let height: CGFloat = 40

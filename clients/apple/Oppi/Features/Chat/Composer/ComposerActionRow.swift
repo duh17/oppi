@@ -61,6 +61,9 @@ struct ComposerAction: Identifiable {
     var showsChevron = true
     var chrome: Chrome = .toolbar
     var collapsesToIcon = false
+    /// A toolbar control whose title never gives way (the thinking level keeps
+    /// its size in the compact row).
+    var keepsFullTitle = false
     /// How UIKit orders a `.menu`'s rows. `.automatic` flips them for a menu
     /// that opens above its button, so a list whose order matters sets `.fixed`.
     var menuElementOrder: UIContextMenuConfiguration.ElementOrder = .automatic
@@ -216,6 +219,7 @@ extension ComposerAction {
             accessibilityValue: level.displayTitle,
             showsChevron: true,
             chrome: .toolbar,
+            keepsFullTitle: true,
             kind: .picker(.thinking(
                 levels: supported,
                 selected: level,
@@ -247,6 +251,7 @@ extension ComposerAction {
             accessibilityValue: agentName ?? "Pi",
             showsChevron: true,
             chrome: chrome,
+            collapsesToIcon: chrome == .toolbar,
             kind: .picker(ComposerActionPopover(
                 preferredWidth: 280,
                 make: {

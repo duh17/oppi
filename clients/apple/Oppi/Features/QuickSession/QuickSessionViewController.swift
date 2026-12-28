@@ -34,6 +34,9 @@ final class QuickSessionViewController: UIViewController {
     /// stacked panel sit over it and take their own touches, so a touch that
     /// content passes on never reaches the scrim.
     private let scrim = UIButton()
+    /// Opaque theme backing behind the composer's bottom padding, so the list
+    /// never shows through the 8 pt strip between the field and the keyboard.
+    let composerBacking = UIView()
     private let viewport = UIScrollView()
     let contentStack = UIStackView()
     let errorPanel = QuickSessionErrorPanel()
@@ -54,6 +57,8 @@ final class QuickSessionViewController: UIViewController {
     let thinkingPill = ComposerToolbarPillButton()
     var viewportToKeyboard: NSLayoutConstraint?
     var viewportToStackedPanel: NSLayoutConstraint?
+    var composerBackingToComposer: NSLayoutConstraint?
+    var composerBackingToStackedPanel: NSLayoutConstraint?
 
     let modelPicker = RouterModalPresenter()
     let workspacePicker = RouterModalPresenter()
@@ -221,6 +226,7 @@ final class QuickSessionViewController: UIViewController {
         super.updateProperties()
         let colors = colors
         projectIcons.follow(model.coordinator.serverStore.servers.map { PaneEntries.connection($0.id, model.coordinator) })
+        composerBacking.backgroundColor = colors.bg
         updateErrorPanel(colors: colors)
         updateDestinationRow(colors: colors)
         updateStackedPanel(colors: colors)
@@ -266,6 +272,12 @@ final class QuickSessionViewController: UIViewController {
         viewport.showsVerticalScrollIndicator = false
         viewport.backgroundColor = .clear
         viewport.translatesAutoresizingMaskIntoConstraints = false
+        composerBacking.isUserInteractionEnabled = false
+        composerBacking.isAccessibilityElement = false
+        composerBacking.accessibilityIdentifier = "quickSession.composerBacking"
+        composerBacking.backgroundColor = colors.bg
+        composerBacking.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(composerBacking)
         view.addSubview(viewport)
 
         contentStack.axis = .vertical
@@ -361,6 +373,9 @@ final class QuickSessionViewController: UIViewController {
 
         let spacer = UIView()
         spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
+        // A long model name truncates in the panel; the thinking level keeps its size.
+        modelPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        thinkingPill.setContentCompressionResistancePriority(.required, for: .horizontal)
         let toolbar = ComposerPillStackView(arrangedSubviews: [spacer, modelPill, thinkingPill])
         toolbar.axis = .horizontal
         toolbar.alignment = .center
@@ -397,7 +412,18 @@ final class QuickSessionViewController: UIViewController {
         let toStackedPanel = viewport.bottomAnchor.constraint(equalTo: stackedPanel.topAnchor)
         viewportToKeyboard = toKeyboard
         viewportToStackedPanel = toStackedPanel
+        let backingToComposer = composerBacking.topAnchor.constraint(
+            equalTo: composer.view.bottomAnchor,
+            constant: -8
+        )
+        let backingToStackedPanel = composerBacking.topAnchor.constraint(equalTo: stackedPanel.bottomAnchor)
+        composerBackingToComposer = backingToComposer
+        composerBackingToStackedPanel = backingToStackedPanel
         NSLayoutConstraint.activate([
+            composerBacking.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            composerBacking.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            composerBacking.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            backingToComposer,
             scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrim.topAnchor.constraint(equalTo: view.topAnchor),

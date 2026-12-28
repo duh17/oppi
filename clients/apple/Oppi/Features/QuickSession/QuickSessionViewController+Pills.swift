@@ -176,6 +176,8 @@ extension QuickSessionViewController {
             viewportToStackedPanel?.isActive = false
             viewportToKeyboard?.isActive = true
         }
+        composerBackingToComposer?.isActive = !stacks
+        composerBackingToStackedPanel?.isActive = stacks
         guard stacks else { return }
 
         // Like the destination pills, these do nothing until set up; disabled,

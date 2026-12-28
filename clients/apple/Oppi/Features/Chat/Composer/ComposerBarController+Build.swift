@@ -83,7 +83,7 @@ extension ComposerBarController {
         busyTipContainer.isHidden = true
         busyTipContainer.clipsToBounds = true
 
-        actionRowStack.onLayout = { [weak self] in self?.fitPopUpActions() }
+        actionRowStack.onLayout = { [weak self] in self?.fitActionRow() }
         actionRowStack.axis = .horizontal
         actionRowStack.alignment = .center
         actionRowStack.spacing = 6
@@ -122,6 +122,7 @@ extension ComposerBarController {
         )
         leadingFitsContent.priority = UILayoutPriority(UILayoutPriority.defaultLow.rawValue - 1)
         leadingFitsContent.isActive = true
+        self.leadingFitsContent = leadingFitsContent
         trailingStack.axis = .horizontal
         trailingStack.alignment = .center
         trailingStack.spacing = 6

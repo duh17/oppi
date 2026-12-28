@@ -140,6 +140,9 @@ extension ComposerBarController {
 
     private func applyActionPills(_ row: ComposerActionRow, colors: ComposerThemeColors, showActionRow: Bool) {
         leadingScroll.isScrollEnabled = row.leadingScrolls
+        leadingFitsContent?.priority = row.leadingScrolls
+            ? UILayoutPriority(UILayoutPriority.defaultLow.rawValue - 1)
+            : .required
         fill(leadingStack, actions: row.leading, colors: colors)
         fill(trailingStack, actions: row.trailing, colors: colors)
         leadingScroll.setHiddenIfChanged(row.leading.isEmpty || !showActionRow)
@@ -227,7 +230,9 @@ extension ComposerBarController {
                 icon: icon,
                 tint: tint,
                 showsChevron: action.showsChevron,
-                colors: colors
+                colors: colors,
+                collapsible: action.collapsesToIcon,
+                keepsFullTitle: action.keepsFullTitle
             )
         case .popUp:
             var hasMenu = false
@@ -313,6 +318,48 @@ extension ComposerBarController {
     var keepsEscapeKey: Bool {
         textView.isComposingMarkedText
             || trailingStack.arrangedSubviews.contains { ($0 as? ComposerPopUpButton)?.isMenuOpen == true }
+    }
+
+    /// Fits the row's compact toolbar pills and regular-width pop-up controls.
+    func fitActionRow() {
+        fitPopUpActions()
+        fitToolbarActions()
+    }
+
+    /// Fits the compact row's toolbar pills to the width the row leaves once
+    /// the other controls are placed (`ComposerPopUpFit`): a control that can
+    /// collapse gives up its title for its round icon first, then a control
+    /// that may truncate keeps its floor (about eight letters for the model)
+    /// and cuts its title at the tail. The thinking level and "+" keep their
+    /// size. Derived from the measured widths, never squeezed inside a button.
+    func fitToolbarActions() {
+        let showsLeading = !leadingScroll.isHidden
+        let showsTrailing = !trailingStack.isHidden
+        guard !actionRowStack.isHidden, actionRowStack.bounds.width > 0, showsLeading || showsTrailing else { return }
+        var pills: [ComposerToolbarPillButton] = []
+        if showsLeading { pills += leadingStack.arrangedSubviews.compactMap { $0 as? ComposerToolbarPillButton } }
+        if showsTrailing { pills += trailingStack.arrangedSubviews.compactMap { $0 as? ComposerToolbarPillButton } }
+        guard !pills.isEmpty else { return }
+        let items = pills.map(\.fitItem)
+        let order = pills.indices.filter { items[$0].iconOnly != nil } + pills.indices.filter { items[$0].iconOnly == nil }
+        let others = actionRowStack.arrangedSubviews.filter {
+            !$0.isHidden && $0 !== leadingScroll && $0 !== trailingStack && $0 !== spacer
+        }
+        let occupied = others.reduce(0) { total, view in
+            let natural = view.intrinsicContentSize.width
+            return total + (natural == UIView.noIntrinsicMetric ? view.bounds.width : natural)
+        }
+        let visibleArranged = actionRowStack.arrangedSubviews.filter { !$0.isHidden }
+        let gaps = actionRowStack.spacing * CGFloat(max(visibleArranged.count - 1, 0))
+        let margins = actionRowStack.layoutMargins
+        let internalSpacing = [leadingStack, trailingStack].reduce(0) { total, stack in
+            let count = stack.arrangedSubviews.filter { !$0.isHidden }.count
+            return total + stack.spacing * CGFloat(max(count - 1, 0))
+        }
+        let available = actionRowStack.bounds.width - margins.left - margins.right
+            - occupied - gaps - internalSpacing
+        let results = ComposerPopUpFit.resolve(order.map { items[$0] }, available: available, spacing: 0)
+        for (position, index) in order.enumerated() { pills[index].setDisplay(results[position]) }
     }
 
     /// Fits the pop-up controls to the width the trailing stack has left once

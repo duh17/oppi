@@ -418,10 +418,23 @@ final class ComposerGlassPillButton: UIButton {
 
 /// Model / thinking / agent / workspace pill. Matches the SwiftUI `PillLabel`
 /// (caption2, 11pt icon, trailing chevron, 21pt capsule) with a 44pt hit band.
+///
+/// In the compact action row the row can run out of room. A pill that may
+/// collapse gives up its title for its icon alone (a round button with the
+/// whole icon), then a pill that may truncate keeps at least about eight
+/// letters and cuts its title at the tail with an ellipsis, as the chat's own
+/// field draws it (`ComposerPopUpFit`).
 final class ComposerToolbarPillButton: UIButton {
+    typealias Display = ComposerPillDisplay
     private static let horizontalPadding: CGFloat = 10
+    private static let collapsedPadding: CGFloat = 3
     private static let verticalPadding: CGFloat = 2
     private static let minimumContentHeight: CGFloat = 17
+    private static let iconSide: CGFloat = 11
+    private static let collapsedIconSide: CGFloat = 15
+    private static let chevronWidth: CGFloat = 9
+    private static let chevronHeight: CGFloat = 11
+    private static let minimumTitleLetters = 8
 
     private let glassView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let stack = UIStackView()
@@ -430,6 +443,15 @@ final class ComposerToolbarPillButton: UIButton {
     private let chevronView = UIImageView()
     private var iconWidthConstraint: NSLayoutConstraint?
     private var iconHeightConstraint: NSLayoutConstraint?
+    private var stackLeading: NSLayoutConstraint?
+    private var stackTrailing: NSLayoutConstraint?
+    private var title = ""
+    private var showsChevron = false
+    private var collapsible = false
+    private var allowsTruncation = true
+    private(set) var display = Display.full
+    private var truncatedWidth: CGFloat?
+    private var measuredFit: ComposerPopUpFit.Item?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -460,23 +482,27 @@ final class ComposerToolbarPillButton: UIButton {
         addSubview(stack)
         glassView.translatesAutoresizingMaskIntoConstraints = false
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let iconW = iconView.widthAnchor.constraint(equalToConstant: 11)
-        let iconH = iconView.heightAnchor.constraint(equalToConstant: 11)
+        let iconW = iconView.widthAnchor.constraint(equalToConstant: Self.iconSide)
+        let iconH = iconView.heightAnchor.constraint(equalToConstant: Self.iconSide)
         iconWidthConstraint = iconW
         iconHeightConstraint = iconH
+        let leading = stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalPadding)
+        let trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalPadding)
+        stackLeading = leading
+        stackTrailing = trailing
         NSLayoutConstraint.activate([
             glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
             glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
             glassView.topAnchor.constraint(equalTo: topAnchor),
             glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalPadding),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalPadding),
+            leading,
+            trailing,
             stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalPadding),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalPadding),
             iconW,
             iconH,
-            chevronView.widthAnchor.constraint(equalToConstant: 9),
-            chevronView.heightAnchor.constraint(equalToConstant: 11),
+            chevronView.widthAnchor.constraint(equalToConstant: Self.chevronWidth),
+            chevronView.heightAnchor.constraint(equalToConstant: Self.chevronHeight),
             stack.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumContentHeight),
         ])
     }
@@ -487,11 +513,104 @@ final class ComposerToolbarPillButton: UIButton {
     /// Sized by the label, not UIButton's empty-content default (about
     /// 30×34), which squeezed the title away and made the pill tall.
     override var intrinsicContentSize: CGSize {
-        let content = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        return CGSize(
-            width: ceil(content.width) + Self.horizontalPadding * 2,
-            height: max(ceil(content.height), Self.minimumContentHeight) + Self.verticalPadding * 2
+        let height = pillHeight
+        switch display {
+        case .full:
+            return CGSize(width: width(for: .full), height: height)
+        case .iconOnly:
+            return CGSize(width: height, height: height)
+        case .truncated:
+            return CGSize(width: truncatedWidth ?? width(for: .full), height: height)
+        }
+    }
+
+    private var pillHeight: CGFloat {
+        let captionHeight = captionLabel.isHidden ? 0 : ceil(captionLabel.font.lineHeight)
+        let iconHeight = iconView.image == nil ? 0 : iconSide(for: display)
+        let chevronHeight = display == .iconOnly || !showsChevron ? 0 : Self.chevronHeight
+        let content = max(max(captionHeight, iconHeight), chevronHeight)
+        return max(ceil(content), Self.minimumContentHeight) + Self.verticalPadding * 2
+    }
+
+    /// What `ComposerPopUpFit` needs: the widths of each display. Measured
+    /// once per content, not on every layout pass that asks.
+    var fitItem: ComposerPopUpFit.Item {
+        if let measuredFit { return measuredFit }
+        let full = width(for: .full)
+        let minimum: CGFloat
+        if allowsTruncation, title.count > Self.minimumTitleLetters {
+            // Keep about eight letters of this name, whatever its script.
+            let kept = titleWidth(String(title.prefix(Self.minimumTitleLetters)))
+            minimum = min(full, width(for: .full, titleWidth: kept))
+        } else {
+            minimum = full
+        }
+        let item = ComposerPopUpFit.Item(
+            full: full,
+            iconOnly: collapsible && iconView.image != nil ? roundDiameter : nil,
+            minimum: minimum
         )
+        measuredFit = item
+        return item
+    }
+
+    /// Sets how the row's fit pass wants this pill drawn. The button's own
+    /// intrinsic width carries the fitted display, so the row's controls keep
+    /// the widths it resolved instead of squeezing a stack inside a button.
+    func setDisplay(_ result: ComposerPopUpFit.Result) {
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        let nextWidth = result.display == .truncated ? result.width : nil
+        guard display != result.display || truncatedWidth != nextWidth else { return }
+        display = result.display
+        truncatedWidth = nextWidth
+        applyDisplay()
+        invalidateIntrinsicContentSize()
+    }
+
+    private var roundDiameter: CGFloat {
+        max(Self.collapsedIconSide, Self.minimumContentHeight) + Self.verticalPadding * 2
+    }
+
+    private func iconSide(for display: Display) -> CGFloat {
+        guard iconView.image != nil else { return 0 }
+        return display == .iconOnly || title.isEmpty ? Self.collapsedIconSide : Self.iconSide
+    }
+
+    private func horizontalPadding(for display: Display) -> CGFloat {
+        display == .iconOnly ? Self.collapsedPadding : Self.horizontalPadding
+    }
+
+    private func titleWidth(_ text: String) -> CGFloat {
+        let font = captionLabel.font ?? UIFont.preferredFont(forTextStyle: .caption2)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func width(for display: Display, titleWidth override: CGFloat? = nil) -> CGFloat {
+        let side = iconSide(for: display)
+        var widths: [CGFloat] = []
+        if side > 0 { widths.append(side) }
+        if display != .iconOnly, !title.isEmpty {
+            widths.append(override ?? titleWidth(title))
+        }
+        if display != .iconOnly, showsChevron {
+            widths.append(Self.chevronWidth)
+        }
+        let content = widths.reduce(0, +) + stack.spacing * CGFloat(max(widths.count - 1, 0))
+        return ceil(content) + horizontalPadding(for: display) * 2
+    }
+
+    private func applyDisplay() {
+        let iconOnly = display == .iconOnly
+        captionLabel.isHidden = iconOnly || title.isEmpty
+        chevronView.isHidden = iconOnly || !showsChevron
+        iconView.isHidden = iconView.image == nil
+        let side = iconSide(for: display)
+        iconWidthConstraint?.constant = side
+        iconHeightConstraint?.constant = side
+        let padding = horizontalPadding(for: display)
+        stackLeading?.constant = padding
+        stackTrailing?.constant = -padding
     }
 
     override func layoutSubviews() {
@@ -517,22 +636,22 @@ final class ComposerToolbarPillButton: UIButton {
         icon: UIImage?,
         tint: UIColor,
         showsChevron: Bool,
-        colors: ComposerThemeColors
+        colors: ComposerThemeColors,
+        collapsible: Bool = false,
+        keepsFullTitle: Bool = false
     ) {
+        self.title = title
+        self.showsChevron = showsChevron
+        self.collapsible = collapsible && icon != nil
+        allowsTruncation = !keepsFullTitle
+        measuredFit = nil
         captionLabel.text = title
         captionLabel.textColor = tint
-        // An empty title makes an icon-only pill (Pi in the agent picker), and
-        // its mark steps up so it carries the pill on its own.
-        captionLabel.isHidden = title.isEmpty
-        let iconSide: CGFloat = icon == nil ? 0 : (title.isEmpty ? 15 : 11)
         chevronView.tintColor = tint
-        chevronView.isHidden = !showsChevron
         iconView.image = icon
         iconView.tintColor = tint
-        iconView.isHidden = icon == nil
-        iconWidthConstraint?.constant = iconSide
-        iconHeightConstraint?.constant = iconSide
         glassView.backgroundColor = colors.floatingFill.withAlphaComponent(0.001)
+        applyDisplay()
         invalidateIntrinsicContentSize()
     }
 }
