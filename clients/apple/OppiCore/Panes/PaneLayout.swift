@@ -105,6 +105,16 @@ extension PaneRoute {
 struct PaneStackEntry: Hashable, Sendable {
     var serverId: String
     var route: PaneRoute
+    /// The pages whose links opened a web page: a lock on any of them holds it. Empty for any other route, whose
+    /// lock the route names.
+    var openedIn: [PaneLinkSource] = []
+}
+
+/// A page a link was opened in, by what its lock hangs on: its session, its workspace, else its server.
+struct PaneLinkSource: Hashable, Sendable, Codable {
+    var serverId: String
+    var workspaceId: String?
+    var sessionId: String?
 }
 
 /// How a leaf came to be; decides its compact-width presentation.

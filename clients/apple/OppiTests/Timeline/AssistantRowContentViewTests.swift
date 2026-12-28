@@ -1436,7 +1436,7 @@ struct AssistantTimelineRowContentViewTests {
         let url = testUnwrap(URL(string: "https://example.com/docs"))
 
         let action = markdownView.textLinkDelegate.classifyLink(url)
-        guard case .webLink(let routed, _) = action else {
+        guard case .webLink(let routed, _, _) = action else {
             Issue.record("Expected .webLink, got \(action)")
             return
         }

@@ -525,6 +525,29 @@ struct PaneRestorationTests: PaneFixtureBuilding {
         #expect(root.navigation.workspaceStackRouteElements.isEmpty)
     }
 
+    /// So does a web page opened from one; another chat's keeps its place.
+    @Test func aWebPageOpenedFromAnIncognitoChatIsNotSaved() async throws {
+        let store = try makeStore()
+        let root = try await makeRoot(sessions: [session("s-1"), session("s-incognito", ephemeral: true)])
+        let panes = root.navigation.panes
+        panes.connect(scene: "scene-web", store: store)
+        panes.restore(navigation: root.navigation, coordinator: root.coordinator)
+        func page(_ name: String, from sessions: [String]) throws -> PaneStackEntry {
+            PaneStackEntry(
+                serverId: serverId, route: .browser(try #require(URL(string: "https://example.com/\(name)"))),
+                openedIn: sessions.map { PaneLinkSource(serverId: serverId, workspaceId: "ws-1", sessionId: $0) }
+            )
+        }
+        let kept = try page("kept", from: ["s-1"])
+        for entry in [kept, try page("incognito", from: ["s-incognito"]), try page("both", from: ["s-1", "s-incognito"])] {
+            #expect(panes.split(panes.mainLeafID, edge: .right, showing: .entry(entry)) != nil)
+        }
+        panes.flush()
+        let saved = try #require(store.load(scene: "scene-web")).layout.leaves.flatMap(\.stack)
+        #expect(saved.filter { !$0.openedIn.isEmpty } == [kept])
+        #expect(!saved.contains { if case .browser = $0.route { $0 != kept } else { false } })
+    }
+
     @Test func eachSceneKeepsItsOwnTreeAndANewSceneStartsFromTheNewest() throws {
         let store = try makeStore()
         func layout(_ session: String) -> PaneLayoutArchive? {

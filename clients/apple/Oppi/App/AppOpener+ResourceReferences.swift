@@ -709,7 +709,7 @@ extension AppOpener {
             default:
                 return nil
             }
-        case .webLink(let url, let sourceServerID):
+        case .webLink(let url, let sourceServerID, _):
             if let owner = serverOwning(url, source: sourceServerID), let link = await resolvedLink(of: url, on: owner) {
                 // The pane asks its lock first, which is known once the server said where the thing lives.
                 if case .thing(let id) = link.route { _ = await coordinator.lookupThing(id, on: owner) }

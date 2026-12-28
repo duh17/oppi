@@ -2951,7 +2951,7 @@ private final class OpenerHarness {
             appLock: appLock,
             scopedLock: scopedLock,
             intentSessionOpenTrigger: intentTrigger,
-            browserPresent: { url, _ in recorder.browserURLs.append(url) },
+            browserPresent: { url, _, _ in recorder.browserURLs.append(url) },
             systemOpen: { recorder.systemURLs.append($0) }
         )
         self.opener = opener

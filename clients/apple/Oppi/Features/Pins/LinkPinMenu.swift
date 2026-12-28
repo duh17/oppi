@@ -80,7 +80,7 @@ enum LinkPinMenu {
         opener: AppOpener
     ) async -> (route: PaneRoute, serverId: String)? {
         switch request {
-        case .webLink(let url, let sourceServerID):
+        case .webLink(let url, let sourceServerID, _):
             // A server's own address is what that server says it is, as a tap opens it.
             if let owner = opener.serverOwning(url, source: sourceServerID),
                let link = await opener.resolvedLink(of: url, on: owner) {

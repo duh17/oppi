@@ -618,7 +618,8 @@ extension PaneHostController {
     func cellTitle(_ id: PaneID) -> String {
         // A screen out of sight keeps its title when its lock closes.
         let entry = panes.topEntry(of: id)
-        if case .thing = entry.route, ScopedLockService.shared.isLocked(PaneEntries.lockTarget(entry)) { return Self.title(of: entry) }
+        let hidesItsTitle = if case .thing = entry.route { true } else { !entry.openedIn.isEmpty }
+        if hidesItsTitle, ScopedLockService.shared.isLocked(PaneEntries.lockTarget(entry)) { return Self.title(of: entry) }
         let screen = frontScreen(ofCell: id)
         return screen?.navigationItem.title ?? screen?.title ?? Self.title(of: entry)
     }
@@ -633,6 +634,7 @@ extension PaneHostController {
         case .commit: String(localized: "Git")
         case .file(_, let path, _): (path as NSString).lastPathComponent
         case .thing: ServerPlaceWords.thing
+        case .browser: String(localized: "Web Page")
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .terminal?: String(localized: "Terminal")
@@ -658,11 +660,12 @@ extension PaneHostController {
 
     /// Pin or Unpin for what pane `id` shows, on any route a pin can name
     /// (`PaneRoute.isPinnable`) and a server that takes it: one Pin for
-    /// every kind of pane (`pane.menu.pin`, `pane.menu.unpin`).
+    /// every kind of pane (`pane.menu.pin`, `pane.menu.unpin`). Neither while
+    /// a lock holds what it shows.
     private func pinItem(for id: PaneID) -> PaneMenuItem? {
         let entry = panes.topEntry(of: id)
         if case .thing = entry.route, (frontScreen(ofCell: id) as? ServerItemViewController)?.isPinnable == false { return nil }
-        guard entry.route.isPinnable, let root = AppRootEnvironment.near(self),
+        guard entry.route.isPinnable, !ScopedLockService.shared.isLocked(PaneEntries.lockTarget(entry)), let root = AppRootEnvironment.near(self),
               let (pins, api) = PaneEntries.pins(for: entry.route, on: entry.serverId, coordinator: root.coordinator) else { return nil }
         let toggle = PinMenu.toggle(
             route: entry.route, identifiers: ("pane.menu.pin", "pane.menu.unpin"),
@@ -753,6 +756,12 @@ extension PaneHostController {
             child = parent
         }
         return nil
+    }
+
+    /// Whether `screen` is in a pane of its own, not in the main pane or its companion.
+    static func isInSplitPane(_ screen: UIViewController) -> Bool {
+        guard let host = containing(screen), let cell = host.cell(holding: screen) else { return false }
+        return cell != host.panes.mainLeafID
     }
 
     /// The split pane holding `screen` shows `element` in place of all it

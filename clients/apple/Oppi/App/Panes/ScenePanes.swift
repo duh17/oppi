@@ -1053,8 +1053,8 @@ final class ScenePanes {
     }
 
     /// The tree as saved, or nil (`.none`) before restore wired the window:
-    /// Incognito chats, and the files opened from their session copies,
-    /// leave nothing behind; the main leaf's chat reading position comes from
+    /// Incognito chats, the files opened from their session copies, and the
+    /// web pages opened from them leave nothing behind; the main leaf's chat reading position comes from
     /// the live chat; and each pairing's remembered share is kept.
     private func currentArchive() -> PaneLayoutArchive?? {
         guard let navigation, let rootServerId = coordinator.flatMap(navigation.activeServerId(in:)) else { return .none }
@@ -1068,9 +1068,12 @@ final class ScenePanes {
                 case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _): id
                 default: nil
                 }
-                guard let sessionId,
-                      coordinator?.connection(for: entry.serverId)?.sessionStore.session(id: sessionId)?.ephemeral == true
-                else { return entry }
+                // A web page is of every chat it was opened from.
+                let sources = entry.openedIn + [PaneLinkSource(serverId: entry.serverId, sessionId: sessionId)]
+                guard sources.contains(where: { source in
+                    guard let id = source.sessionId else { return false }
+                    return coordinator?.connection(for: source.serverId)?.sessionStore.session(id: id)?.ephemeral == true
+                }) else { return entry }
                 return PaneStackEntry(serverId: entry.serverId, route: .local(PaneLocalToken(raw: "incognito")))
             }
             return leaf

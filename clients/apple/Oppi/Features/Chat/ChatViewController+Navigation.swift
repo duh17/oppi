@@ -31,14 +31,9 @@ extension ChatViewController {
     /// Opens another session above this chat, on this chat's server and
     /// navigation (a fork's chat).
     func pushChat(sessionId: String, workspaceId: String?) {
-        let chat = ChatViewController(
-            sessionId: sessionId,
-            connection: connection,
-            navigation: appNavigation,
-            workspaceIdHint: workspaceId
-        )
-        chat.traitOverrides.appRootEnvironment = root
-        Router.push(chat, from: screen)
+        guard let root, let serverId = resolvedServerId else { return }
+        let target = WorkspaceSessionNavTarget(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
+        Router.push(ChatRouteViewController(target: target, root: root, navigation: appNavigation), from: screen)
     }
 
     /// An extension surface's links. A session link navigates like a timeline

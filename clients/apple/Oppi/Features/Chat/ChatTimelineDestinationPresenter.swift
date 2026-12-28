@@ -35,7 +35,7 @@ struct ChatTimelineDestinationPresenter {
         )
     }
 
-    /// The viewer runs its own chat stack inside the modal. A `ChatViewController`
+    /// The viewer runs its own chat stack inside the modal. A chat
     /// pushed there must not take the app's pending quick-session message (it
     /// would send it into this session) or change the app's split state
     /// underneath, so it gets a navigation of its own.
@@ -84,7 +84,7 @@ struct ChatTimelineDestinationPresenter {
     func panelScreen(
         for target: ChatTimelinePanelTarget,
         navigation: SceneNavigation,
-        pushChat: @escaping (ChatViewController) -> Void,
+        pushChat: @escaping (UIViewController) -> Void,
         onClose: @escaping () -> Void
     ) -> UIViewController {
         switch target.destination {

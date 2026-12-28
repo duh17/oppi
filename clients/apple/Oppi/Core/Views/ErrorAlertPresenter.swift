@@ -188,6 +188,8 @@ final class ErrorAlertPresenter {
         if let tint = entry.tint { alert.view.tintColor = tint }
         shown = alert
         shownEntry = entry
+        // It goes as the screen's lock falls; one that comes under a lock, such as why it didn't open, stays.
+        Router.note(alert, from: screen)
         top.present(alert, animated: true)
     }
 

@@ -164,7 +164,7 @@ extension PluginScreenViewController {
         let provider = NSItemProvider()
         provider.suggestedName = row.title
         let drag = UIDragItem(itemProvider: provider)
-        drag.localObject = PaneDragPayload(entry: entry)
+        drag.localObject = PaneDragPayload(entry: entry.opened(from: self))
         return [drag]
     }
 

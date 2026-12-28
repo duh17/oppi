@@ -116,6 +116,26 @@ final class ScopedLockCoverViewController: UIViewController {
         return cover
     }
 
+    /// `sync` for a page pushed over one with a lock, whose own cover lies under it. What it holds stays, hidden with
+    /// `content`, for the unlock, and its bar says nothing. True while locked: the page then draws nothing.
+    static func covers(
+        _ page: UIViewController,
+        hiding content: UIView,
+        cover: inout ScopedLockCoverViewController?,
+        target: ScopedLockTarget?
+    ) -> Bool {
+        guard let target else { return false }
+        let locked = ScopedLockService.shared.isLocked(target)
+        cover = sync(cover, locked: locked, over: page, target: target, title: String(localized: "Changes"))
+        content.isHidden = locked
+        guard locked else { return false }
+        page.view.endEditing(true)
+        page.navigationItem.title = nil
+        page.navigationItem.rightBarButtonItems = nil
+        page.navigationItem.additionalOverflowItems = nil
+        return true
+    }
+
     /// A chat's tab hides its page's name and buttons behind the cover, and says them again once it goes.
     override func willMove(toParent parent: UIViewController?) {
         super.willMove(toParent: parent)

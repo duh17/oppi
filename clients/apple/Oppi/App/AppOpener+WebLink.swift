@@ -30,9 +30,9 @@ enum WebLinkBranch: String {
 extension AppOpener {
     /// A web address a link names. One of a server's own (`capabilities.things.origins`, `WebOrigin.owner`)
     /// opens the thing, chat or project that server says it is; one it refuses, or any other, opens as a page.
-    func performWebLink(_ url: URL, sourceServerID: String?, generation: UInt64) async -> AppOpenOutcome {
+    func performWebLink(_ url: URL, sourceServerID: String?, isSignIn: Bool, generation: UInt64) async -> AppOpenOutcome {
         guard let serverId = serverOwning(url, source: sourceServerID) else {
-            presentWebLink(url)
+            presentWebLink(url, isSignIn: isSignIn)
             return .finished
         }
         let link = await resolvedLink(of: url, on: serverId)
@@ -43,7 +43,7 @@ extension AppOpener {
         case .thing(let open)?: return await performThing(open, generation: generation)
         case .pane(let link, let source)?: return await performPane(link, sourceServerID: source, generation: generation)
         default:
-            presentWebLink(url)
+            presentWebLink(url, isSignIn: isSignIn)
             return .finished
         }
     }
@@ -86,7 +86,7 @@ extension AppOpener {
     /// An http(s) page, by the Browser setting: Oppi's browser (a pane beside
     /// the focused one on a wide window, `presentInAppBrowser`), or the
     /// system's.
-    func presentWebLink(_ url: URL) {
+    func presentWebLink(_ url: URL, isSignIn: Bool = false) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             systemOpen(url)
             return
@@ -98,7 +98,7 @@ extension AppOpener {
 #endif
         switch mode {
         case .inApp:
-            browserPresent(url, navigation.window)
+            browserPresent(url, navigation.window, isSignIn)
         case .external:
             Self.logWebLink(.external)
             systemOpen(url)

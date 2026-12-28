@@ -56,7 +56,7 @@ final class CommitDetailViewController: UIViewController {
     private let hostedInPanel: Bool
     /// Where a started session's chat goes; nil pushes it onto this screen's
     /// own stack.
-    private let pushChat: ((ChatViewController) -> Void)?
+    private let pushChat: ((UIViewController) -> Void)?
 
     private let connection: ServerConnection
     /// Read from the connection at each load, so a commit opened while the
@@ -133,7 +133,7 @@ final class CommitDetailViewController: UIViewController {
         navigation: SceneNavigation,
         hostedInPanel: Bool = false,
         lockTarget: ScopedLockTarget? = nil,
-        pushChat: ((ChatViewController) -> Void)? = nil
+        pushChat: ((UIViewController) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.connection = connection
@@ -373,11 +373,12 @@ final class CommitDetailViewController: UIViewController {
             reviewCommentSelectionScope: self.configuration.reviewCommentSelectionScope,
             sharedReview: connection.sharedReview(self.configuration.gitSessionId)
         )
-        return { [weak self, connection = connection] in
+        return { [weak self, connection = connection, lockTarget] in
             let diff = CommitFileDiffViewController(
                 configuration: configuration,
                 connection: connection,
-                hostedInPanel: pushed
+                hostedInPanel: pushed,
+                lockTarget: lockTarget
             )
             // Pushed, the navigation controller's own back button leads back
             // to the commit; a leaf or sheet root needs this screen's own
@@ -681,6 +682,9 @@ final class CommitFileDiffViewController: UIViewController {
     /// commit, at regular width): draws no close control of its own, since
     /// that navigation's native back button leads back to the commit.
     private let hostedInPanel: Bool
+    /// The commit's.
+    private let lockTarget: ScopedLockTarget?
+    private var lockCover: ScopedLockCoverViewController?
 
     private let connection: ServerConnection
     /// Read from the connection at each load, so a diff opened while the
@@ -697,6 +701,7 @@ final class CommitFileDiffViewController: UIViewController {
     private let summary = ReviewFileSummaryBarView()
     private let divider = UIView()
     private let bodyView = UIView()
+    private lazy var stack = UIStackView(arrangedSubviews: [summary, divider, bodyView])
     private var mountedPhase: WorkspaceReviewFileDetailPhase?
     private var diffReader: DiffReaderView?
     /// The file's own viewer, mounted instead of the diff reader for a file with no text diff.
@@ -706,11 +711,13 @@ final class CommitFileDiffViewController: UIViewController {
     init(
         configuration: Configuration,
         connection: ServerConnection,
-        hostedInPanel: Bool = false
+        hostedInPanel: Bool = false,
+        lockTarget: ScopedLockTarget? = nil
     ) {
         self.configuration = configuration
         self.connection = connection
         self.hostedInPanel = hostedInPanel
+        self.lockTarget = lockTarget
         super.init(nibName: nil, bundle: nil)
         title = configuration.file.path.lastPathComponentForDisplay
         navigationItem.largeTitleDisplayMode = .never
@@ -732,7 +739,6 @@ final class CommitFileDiffViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         divider.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)).isActive = true
-        let stack = UIStackView(arrangedSubviews: [summary, divider, bodyView])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -747,6 +753,11 @@ final class CommitFileDiffViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        load()
+    }
+
+    private func load() {
+        guard lockTarget.map(ScopedLockService.shared.isLocked) != true else { return }
         loadTask?.cancel()
         loadTask = Task { [weak self] in await self?.loadDiff() }
     }
@@ -764,12 +775,14 @@ final class CommitFileDiffViewController: UIViewController {
         view.backgroundColor = palette.ui.bgDark
         // Observed: the connection's client arriving re-runs this pass.
         let client = connection.apiClient
-        if client != nil, diffFailedWithoutClient, viewIfLoaded?.window != nil {
-            diffFailedWithoutClient = false
-            loadTask?.cancel()
-            loadTask = Task { [weak self] in await self?.loadDiff() }
-        }
         let file = configuration.file
+        let wasLocked = lockCover != nil
+        if ScopedLockCoverViewController.covers(self, hiding: stack, cover: &lockCover, target: lockTarget) { return }
+        if wasLocked { navigationItem.title = file.path.lastPathComponentForDisplay }
+        if wasLocked || (client != nil && diffFailedWithoutClient), viewIfLoaded?.window != nil {
+            diffFailedWithoutClient = false
+            load()
+        }
         summary.apply(
             ReviewFileSummaryBarView.Values(
                 path: file.path,
@@ -894,5 +907,9 @@ final class CommitFileDiffViewController: UIViewController {
 }
 
 extension CommitDetailViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
+}
+
+extension CommitFileDiffViewController: LockedPage {
     var pageLock: ScopedLockTarget? { lockTarget }
 }

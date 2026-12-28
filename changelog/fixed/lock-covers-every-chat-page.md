@@ -1,0 +1,1 @@
+- **Client:** A project's lock now also applies to the pages and questions opened from its chats, and to web pages opened from its files.

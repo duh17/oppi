@@ -33,6 +33,9 @@ import WebKit
 ///   view `PaneHostController.parkedViewLifetime` later, so web content
 ///   processes count toward the live-pane cap; it reloads its page when it
 ///   shows again.
+/// - A page a link opened goes under the lock of the page the link was on
+///   (`openedIn`): covered, with nothing of it in the bar, and there again
+///   after the unlock without loading anew.
 final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving, FindHosting {
     /// The page moved on by itself (a link, a redirect, Back): the leaf's
     /// entry follows, so a relaunch shows this page.
@@ -47,6 +50,9 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     /// waits for its first address.
     private(set) var url: URL?
     private(set) var isPaused: Bool
+    /// The pages whose links it shows, or can go back to.
+    private(set) var openedIn: [PaneLinkSource]
+    private var lockCover: ScopedLockCoverViewController?
     private(set) var webView: WKWebView?
     let addressField = BrowserAddressField()
     private var observations: [NSKeyValueObservation] = []
@@ -94,15 +100,14 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     }()
 
     /// `url` nil opens the pane waiting for an address, its field up.
-    init(url: URL?, paused: Bool, root: AppRootEnvironment?) {
+    init(url: URL?, paused: Bool, root: AppRootEnvironment?, openedIn: [PaneLinkSource] = []) {
         self.url = url
+        self.openedIn = openedIn
         self.isPaused = paused && url != nil
         self.editsAddressOnAppear = url == nil
         self.root = root
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.leftBarButtonItems = [backItem, forwardItem]
-        navigationItem.titleView = addressField
         addressField.onSubmit = { [weak self] text in self?.submit(text) ?? true }
         addressField.onEditingChanged = { [weak self] _ in self?.updateTrailingItems() }
         addressField.onReloadOrStop = { [weak self] in self?.reloadOrStop() }
@@ -130,7 +135,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
             stateView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        if !isPaused, let url { load(url) }
+        if !isPaused, !isLocked, let url { load(url) }
     }
 
     /// The bar has placed the field in the window by now, so it can take
@@ -154,7 +159,9 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     /// Cancel while the address is edited; else Find on Page, Share and Open in Safari,
     /// or their … menu in a narrow pane.
     private func updateTrailingItems() {
-        let items: [UIBarButtonItem] = if addressField.isEditing {
+        let items: [UIBarButtonItem] = if isLocked {
+            []
+        } else if addressField.isEditing {
             [cancelItem]
         } else if isBarFolded == true {
             [moreItem]
@@ -185,13 +192,47 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         super.updateProperties()
         // Observation tracking re-runs this when the theme changes.
         view.backgroundColor = root?.themeStore.backgroundColor ?? .systemBackground
+        followLock()
         updateState()
+    }
+
+    // MARK: Lock
+
+    private var isLocked: Bool { pageLock.map(pageLocks.isLocked) ?? false }
+
+    /// Covers the page and takes the cover off again. The web view stays, hidden, so the page is as it was left.
+    private func followLock() {
+        let (isLocked, wasLocked) = (isLocked, lockCover != nil)
+        guard isLocked || wasLocked else { return }
+        lockCover = ScopedLockCoverViewController.sync(
+            lockCover, locked: isLocked, over: self, target: pageLock ?? .server(""), title: String(localized: "Web Page"), locks: pageLocks
+        )
+        webView?.isHidden = isLocked
+        guard isLocked != wasLocked else { return }
+        if isLocked {
+            webView?.findInteraction?.dismissFindNavigator()
+            addressField.cancelEditing()
+            view.endEditing(true)
+        } else if webView == nil, isVisible, !isPaused, let url {
+            load(url)
+        }
+        updateTrailingItems()
+        updateBar()
     }
 
     // MARK: Loading
 
     /// Shows `url` here, unpausing the pane, and makes it the leaf's entry.
-    func open(_ url: URL) {
+    /// A link's page (`sources`: the pages the link is on) shares the history,
+    /// and so the locks, of what the pane showed; while those are locked it
+    /// starts anew instead of opening under their cover.
+    func open(_ url: URL, from sources: [PaneLinkSource] = []) {
+        if isLocked {
+            releaseWebView()
+            openedIn = sources
+        } else {
+            openedIn += sources.filter { !openedIn.contains($0) }
+        }
         isPaused = false
         typedAddress = nil
         load(url)
@@ -311,7 +352,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         updateBar()
     }
 
-    var findableContent: (any FindableContent)? { webView }
+    var findableContent: (any FindableContent)? { isLocked ? nil : webView }
 
     override var canBecomeFirstResponder: Bool { true }
 
@@ -331,7 +372,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
             isVisible = true
             parkedRelease?.invalidate()
             parkedRelease = nil
-            if webView == nil, !isPaused, isViewLoaded, let url { load(url) }
+            if webView == nil, !isPaused, !isLocked, isViewLoaded, let url { load(url) }
         case .covered, .parked:
             isVisible = false
             guard webView != nil, parkedRelease == nil else { return }
@@ -361,10 +402,13 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     }
 
     private func updateBar() {
+        let isLocked = isLocked
+        navigationItem.leftBarButtonItems = isLocked ? nil : [backItem, forwardItem]
+        if (navigationItem.titleView == nil) != isLocked { navigationItem.titleView = isLocked ? nil : addressField }
         let host = url.map(BrowserAddressField.idleText)
         let pageTitle = webView?.title.flatMap { $0.isEmpty ? nil : $0 }
         // The pane's name for its grip and VoiceOver; the bar shows the field.
-        navigationItem.title = pageTitle ?? host ?? String(localized: "Web Page")
+        navigationItem.title = (isLocked ? nil : pageTitle ?? host) ?? String(localized: "Web Page")
         backItem.isEnabled = webView?.canGoBack == true
         forwardItem.isEnabled = webView?.canGoForward == true
         shareItem.isEnabled = url != nil
@@ -416,7 +460,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
             ), palette: palette)
         }
         stateView.accessibilityValue = kind
-        stateView.isHidden = config == nil
+        stateView.isHidden = config == nil || isLocked
         if let config { stateView.configuration = config }
     }
 
@@ -433,6 +477,10 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         let live = coordinator.connections.values.compactMap { $0.credentials.map { ($0.host, $0.port) } }
         return paired + live
     }
+}
+
+extension BrowserPaneViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { .joined(openedIn.map { $0.lockTarget() }) }
 }
 
 // MARK: - Navigation policy

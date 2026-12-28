@@ -87,7 +87,7 @@ extension ChatViewController {
     /// the window after Back, so the bar's buttons changed the model with no
     /// update pass to show a panel again. A sheet (compact width) has no
     /// leaf to wait for.
-    func closePanelThenPush(_ chat: ChatViewController) {
+    func closePanelThenPush(_ chat: UIViewController) {
         if usesTabs {
             showTab(nil)
         } else {

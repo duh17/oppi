@@ -31,6 +31,13 @@ struct PaneOpenContent {
         screenServerId = nil
     }
 
+    /// The same, opened from `screen`: a web page goes under its lock.
+    @MainActor
+    func opened(from screen: UIViewController) -> Self {
+        guard case .entry(let entry) = route, case .browser = entry.route else { return self }
+        return Self(entry: entry.opened(from: screen))
+    }
+
     /// A session row's chat: its pane shows the chat itself, not a leaf state
     /// that would wait for the session's store to resolve it.
     init(session: WorkspaceSessionNavTarget) {
@@ -348,8 +355,8 @@ enum PaneOpenMenu {
         guard placement != .here else { return }
         Task { @MainActor [weak view] in
             await place(opener: view.flatMap { AppRootEnvironment.near($0) }?.opener, content: content) { content in
-                guard let view, let (host, cell) = locate(view) else { return }
-                host.place(content, at: placement, from: cell)
+                guard let view, let (host, cell) = locate(view), let screen = view.nearestViewController else { return }
+                host.place(content.opened(from: screen), at: placement, from: cell)
             }
         }
     }

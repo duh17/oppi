@@ -306,6 +306,32 @@ struct PluginScreenLocksTests {
         #expect(!fixture.words.contains("Paint the shed?") && fixture.words.contains("Water it?"))
     }
 
+    @Test("a web page dragged out of a project's page goes under its lock; of its web links only a button's is a sign-in")
+    func webPagesOfAPage() async throws {
+        let fixture = try await Fixture(scope: "workspace:w1")
+        let screen = fixture.screen
+        defer { hideTestWindow(screen.window) }
+        let button: JSONValue = .object(["kind": .string("button"), "id": .string("open"), "title": .string("Open Sign-In Page"), "url": .string("https://example.com/in")])
+        try await screen.draw(Self.rows([
+            Self.item("site", "Ferns", ["link": .string("oppi://browser?url=https://example.com/ferns")]),
+            Self.item("web", "Moss", ["url": .string("https://example.com/moss")]),
+            button,
+        ]))
+        let drag = try #require(screen.page.indexPath(for: "site").flatMap { screen.page.dragItems(at: $0).first })
+        guard case .entry(let entry)? = (drag.localObject as? PaneDragPayload)?.content else {
+            Issue.record("the row drags no page")
+            return
+        }
+        #expect(entry.openedIn == [PaneLinkSource(serverId: fixture.serverId, workspaceId: "w1")])
+
+        screen.page.openItem(try #require(screen.page.locate("web")?.row))
+        screen.page.tapButton(try #require(screen.page.locate("open")?.row), section: "a")
+        #expect(fixture.opened == [
+            .webLink(try #require(URL(string: "https://example.com/moss")), sourceServerID: fixture.serverId),
+            .webLink(try #require(URL(string: "https://example.com/in")), sourceServerID: fixture.serverId, isSignIn: true),
+        ])
+    }
+
     @Test("the lock of a project above holds a question however it names its place, on the page and in an alert")
     func aLockAboveTheProject() async throws {
         let fixture = try await Fixture([.cancelled, .success])

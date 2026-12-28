@@ -316,7 +316,8 @@ final class AppRootViewController: UIViewController {
         let question = root.opener.outsideQuestion
         outsideQuestionAlert = Confirmation(
             title: asked.title, actionTitle: String(localized: "Open"), style: .alert, isDestructive: false,
-            prefersAction: true, actionIdentifier: "outsideLink.open", cancelIdentifier: "outsideLink.cancel"
+            prefersAction: true, actionIdentifier: "outsideLink.open", cancelIdentifier: "outsideLink.cancel",
+            followsLocks: false
         ).present(
             from: isCovered ? Router.topPresenter(from: self) : self, anchor: nil,
             onConfirm: { [weak question] in question?.answer(asked.id, opens: true) },

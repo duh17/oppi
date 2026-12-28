@@ -26,6 +26,18 @@ struct ChatBelow {
         }
         return nil
     }
+
+    /// The chat below `opener`, or below a page that what `opener` lies in was presented from.
+    init?(openerOf opener: UIViewController) {
+        let screens = [opener] + Router.pages(around: opener).compactMap { $0.screen as UIViewController? }
+        guard let found = screens.lazy.compactMap({ Self($0) }).first else { return nil }
+        self = found
+    }
+
+    /// The chat's lock, also while a lock has taken the chat itself away.
+    var lock: ScopedLockTarget {
+        PaneLinkSource(serverId: chat.serverId, workspaceId: chat.workspaceId, sessionId: chat.sessionId).lockTarget()
+    }
 }
 
 extension ServerItemViewController {

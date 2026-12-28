@@ -214,7 +214,7 @@ final class WorkspaceContextBarView: UIView {
         /// so the new chat does not open inside the panel's sheet or column.
         /// A commit or review pushed in the column (`hostedInPanel`) hands
         /// its own started chats here too.
-        var pushChat: ((ChatViewController) -> Void)?
+        var pushChat: ((UIViewController) -> Void)?
         /// `presenter` is itself on a stack of its own: the attached leaf's
         /// panel root (regular width), a Git pane's root, or a pushed Git
         /// page. A commit, a review, or a touched file's session copy pushes
@@ -1580,6 +1580,7 @@ final class WorkspaceContextBarView: UIView {
             connection: connection,
             navigation: navigation,
             hostedInPanel: options.hostedInPanel,
+            lockTarget: (presenter as? any LockedPage)?.pageLock,
             pushChat: panelPushChat
         )
         // Pushed in the panel, the navigation controller's own back button
@@ -1626,6 +1627,7 @@ final class WorkspaceContextBarView: UIView {
             connection: connection,
             navigation: navigation,
             hostedInPanel: options.hostedInPanel,
+            lockTarget: (presenter as? any LockedPage)?.pageLock,
             pushChat: panelPushChat
         )
         if !options.hostedInPanel {
@@ -1637,7 +1639,7 @@ final class WorkspaceContextBarView: UIView {
     /// A commit or review pushed in the column starts its chats through the
     /// panel's host, which closes the column and pushes the chat beside it;
     /// a sheet's commit or review pushes them onto the sheet's own stack.
-    private var panelPushChat: ((ChatViewController) -> Void)? {
+    private var panelPushChat: ((UIViewController) -> Void)? {
         options.hostedInPanel ? options.pushChat : nil
     }
 

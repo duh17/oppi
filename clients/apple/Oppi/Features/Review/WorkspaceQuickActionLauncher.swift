@@ -22,7 +22,7 @@ struct WorkspaceQuickActionLauncher {
     let setProgress: (String?) -> Void
     /// A surface that pushes through its own navigator passes one; the rest
     /// push onto the presenter.
-    var push: ((ChatViewController) -> Void)?
+    var push: ((UIViewController) -> Void)?
 
     /// New Session. `destination` attaches the surface's file or commit.
     @discardableResult
@@ -67,17 +67,14 @@ struct WorkspaceQuickActionLauncher {
     /// inside a chat keeps that chat's `SceneNavigation`, so its chat leaves the
     /// app's alone.
     func showChat(_ destination: QuickActionSessionNavDestination) {
-        let chat = ChatViewController(
-            sessionId: destination.id,
-            connection: connection,
+        guard let root = AppRootEnvironment.near(presenter), let serverId = connection.currentServerId else { return }
+        let chat = ChatRouteViewController(
+            target: WorkspaceSessionNavTarget(serverId: serverId, sessionId: destination.id, workspaceId: workspaceId),
+            root: root,
             navigation: navigation,
-            workspaceIdHint: workspaceId,
-            initialInputText: destination.inputText,
-            initialPendingFiles: destination.pendingFileReferences
+            text: destination.inputText,
+            files: destination.pendingFileReferences
         )
-        if let root = AppRootEnvironment.near(presenter) {
-            chat.traitOverrides.appRootEnvironment = root
-        }
         if let push {
             push(chat)
         } else {

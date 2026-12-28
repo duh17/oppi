@@ -43,15 +43,26 @@ enum AlertAnchor {
     /// alert. Runs `onPresented` once UIKit took the alert; when presentation
     /// cannot happen (the screen left its window or retries ran out), runs
     /// `onUnableToPresent`.
+    ///
+    /// It goes with the lock of the pages `screen` is in (`Router.note`): a lock
+    /// that falls closes it, one that is there keeps it from opening, and either
+    /// runs `onLocked`. `followsLocks` is false for a question that no page
+    /// asks, such as one about a link from outside the app.
     static func present(
         _ alert: UIAlertController,
         from screen: UIViewController,
         anchor: UIView?,
         barItem: UIBarButtonItem? = nil,
+        followsLocks: Bool = true,
         shouldPresent: @escaping @MainActor () -> Bool = { true },
         onPresented: (@MainActor () -> Void)? = nil,
-        onUnableToPresent: (@MainActor () -> Void)? = nil
+        onUnableToPresent: (@MainActor () -> Void)? = nil,
+        onLocked: (() -> Void)? = nil
     ) {
+        if followsLocks, !Router.note(alert, from: screen, onClose: onLocked) {
+            onLocked?()
+            return
+        }
         apply(to: alert, screen: screen, anchor: anchor, barItem: barItem)
         PendingPresentation(
             alert: alert,
@@ -117,6 +128,11 @@ private final class PendingPresentation {
         }
         switch readiness(for: screen) {
         case .ready(let presenter):
+            // A lock fell while it waited, and has answered it.
+            guard !Router.isLocked(alert) else {
+                onUnableToPresent = nil
+                return
+            }
             AlertAnchor.apply(to: alert, screen: screen, anchor: anchor, barItem: barItem)
             presenter.present(alert, animated: true)
             if alert.presentingViewController != nil || alert.isBeingPresented {
@@ -231,6 +247,8 @@ struct Confirmation {
     var cancelIdentifier: String?
     /// Extra answers between the confirming button and Cancel, in order.
     var additionalActions: [AdditionalAction] = []
+    /// Whether it goes with the lock of the page that asks (`AlertAnchor.present`).
+    var followsLocks = true
 
     /// The person's answer to an async confirmation (`askResult`).
     enum AskResult: Equatable, Sendable {
@@ -282,7 +300,8 @@ struct Confirmation {
     /// - Parameters:
     ///   - onConfirm: runs after the person confirms.
     ///   - onCancel: runs when the person cancels, also when a popover is
-    ///     dismissed with a tap outside it.
+    ///     dismissed with a tap outside it, and when a lock closes the
+    ///     confirmation or keeps it from opening.
     ///   - onPresented: runs once UIKit took the confirmation.
     ///   - onUnableToPresent: runs when presentation cannot happen (the screen
     ///     is dismissing, left its window, or retries ran out).
@@ -304,8 +323,10 @@ struct Confirmation {
             from: screen,
             anchor: anchor,
             barItem: barItem,
+            followsLocks: followsLocks,
             onPresented: onPresented,
-            onUnableToPresent: onUnableToPresent
+            onUnableToPresent: onUnableToPresent,
+            onLocked: onCancel
         )
         return alert
     }
@@ -363,8 +384,10 @@ struct Confirmation {
                     from: screen,
                     anchor: anchor,
                     barItem: barItem,
+                    followsLocks: followsLocks,
                     shouldPresent: { !box.finished },
-                    onUnableToPresent: { box.resolve(.cancelled) }
+                    onUnableToPresent: { box.resolve(.cancelled) },
+                    onLocked: { box.resolve(.cancelled) }
                 )
             }
         } onCancel: {
@@ -403,8 +426,8 @@ struct TextPrompt {
     var keyboardType: UIKeyboardType = .default
 
     /// Presents the prompt over `screen`. `onSubmit` gets the field's text, as typed;
-    /// `onCancel` runs when the person cancels, so a caller waiting on an answer
-    /// never waits forever.
+    /// `onCancel` runs when the person cancels or a lock closes it, so a caller
+    /// waiting on an answer never waits forever.
     /// - Returns: the controller, so a screen can refuse to stack a second one.
     @MainActor
     @discardableResult
@@ -427,6 +450,10 @@ struct TextPrompt {
         alert.addAction(submit)
         alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in onCancel?() })
         alert.preferredAction = submit
+        guard Router.note(alert, from: screen, onClose: onCancel) else {
+            onCancel?()
+            return alert
+        }
         Router.topPresenter(from: screen).present(alert, animated: true)
         return alert
     }

@@ -21,7 +21,8 @@ struct InternalURLViewerSource {
 ///
 /// It reads only while it is on screen: once a second while the view is live,
 /// asking only for the output after what it holds, and once more when it comes
-/// back. Every field comes from `InternalURLView`, so every scheme with a
+/// back. A lock on its session covers it: it then reads nothing and holds
+/// nothing of what it read. Every field comes from `InternalURLView`, so every scheme with a
 /// viewer shows the same way.
 @MainActor
 final class InternalURLViewController: UIViewController {
@@ -30,6 +31,10 @@ final class InternalURLViewController: UIViewController {
     private let source: InternalURLViewerSource
     /// Closes the pane; nil when the viewer is a pushed page, whose Back leaves it.
     private let onClose: (() -> Void)?
+    /// The session's lock.
+    private let lock: ScopedLockTarget?
+    let pageLocks: ScopedLockService
+    private var lockCover: ScopedLockCoverViewController?
 
     private let header = InternalURLHeaderView()
     private let body = UIView()
@@ -47,8 +52,10 @@ final class InternalURLViewController: UIViewController {
     private var loadFailure: String?
     private var stopping = false
 
-    init(source: InternalURLViewerSource, onClose: (() -> Void)?) {
+    init(source: InternalURLViewerSource, lock: ScopedLockTarget?, locks: ScopedLockService, onClose: (() -> Void)?) {
         self.source = source
+        self.lock = lock
+        pageLocks = locks
         self.onClose = onClose
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
@@ -87,11 +94,16 @@ final class InternalURLViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        setNeedsUpdateProperties()
         startPolling()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        stopReading()
+    }
+
+    private func stopReading() {
         polling?.cancel()
         polling = nil
         clock?.invalidate()
@@ -103,7 +115,9 @@ final class InternalURLViewController: UIViewController {
         let palette = (AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()).palette
         view.backgroundColor = palette.ui.bg
         header.applyPalette(palette)
-        if shown != nil {
+        if followLock() {
+            contentUnavailableConfiguration = nil
+        } else if shown != nil {
             contentUnavailableConfiguration = nil
         } else if let loadFailure {
             contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(.empty(
@@ -118,12 +132,45 @@ final class InternalURLViewController: UIViewController {
         }
     }
 
+    // MARK: Lock
+
+    private var isLocked: Bool { pageLock.map(pageLocks.isLocked) ?? false }
+
+    /// Puts the cover over the page and takes it off again. True while it is locked.
+    private func followLock() -> Bool {
+        guard let pageLock else { return false }
+        let (isLocked, wasLocked) = (isLocked, lockCover != nil)
+        if isLocked, !wasLocked { dropContent() }
+        lockCover = ScopedLockCoverViewController.sync(
+            lockCover, locked: isLocked, over: self, target: pageLock, title: String(localized: "Page"), locks: pageLocks
+        )
+        if wasLocked, !isLocked {
+            title = source.url
+            updateBar()
+            if viewIfLoaded?.window != nil { startPolling() }
+        }
+        return isLocked
+    }
+
+    private func dropContent() {
+        stopReading()
+        reader?.willMove(toParent: nil)
+        reader?.viewIfLoaded?.removeFromSuperview()
+        reader?.removeFromParent()
+        (reader, trace, shown, loadFailure, window) = (nil, nil, nil, nil, InternalURLOutputWindow())
+        header.isHidden = true
+        title = nil
+        navigationItem.subtitle = nil
+        navigationItem.rightBarButtonItems = nil
+        navigationItem.additionalOverflowItems = nil
+    }
+
     // MARK: Reading
 
     /// Reads now, then once a second while the view is live; a finished view
     /// is read once each time the viewer shows.
     private func startPolling() {
-        guard polling == nil else { return }
+        guard polling == nil, !isLocked else { return }
         pollGeneration += 1
         let generation = pollGeneration
         polling = Task { [weak self] in
@@ -208,6 +255,7 @@ final class InternalURLViewController: UIViewController {
     }
 
     private func updateBar() {
+        guard !isLocked else { return }
         bar.reader.presenter = self
         let offers = reader?.barOffers ?? [:]
         // The job view's Find keeps an identifier of its own.
@@ -244,6 +292,10 @@ final class InternalURLViewController: UIViewController {
             if let shown { header.apply(shown, stopping: false) }
         }
     }
+}
+
+extension InternalURLViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lock.map(pageLocks.current) }
 }
 
 /// The viewer's header: the status line (its mark, words and time, and Stop),

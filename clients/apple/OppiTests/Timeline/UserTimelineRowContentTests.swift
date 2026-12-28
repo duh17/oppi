@@ -632,9 +632,12 @@ struct UserTimelineRowContentTests {
     @MainActor
     @Test("commit quick-action destination pushes onto the viewer's router navigation controller")
     func commitQuickActionDestinationPushesOntoViewerNavigation() async throws {
-        let connection = ServerConnection()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
         let destination = QuickActionSessionNavDestination.empty(sessionId: "session-from-commit")
-        let host = makeTimelineCommitHostController(connection: connection)
+        let host = try await makeTimelineCommitHostController()
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -661,10 +664,13 @@ struct UserTimelineRowContentTests {
     @MainActor
     @Test("a chat opened inside the commit viewer leaves the app's pending quick-session message alone")
     func commitViewerChatDoesNotTakeAppQuickSessionMessage() async throws {
-        let connection = ServerConnection()
-        let root = makeTestAppRoot()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
+        let host = try await makeTimelineCommitHostController()
+        let root = try #require(host.traitOverrides.appRootEnvironment)
         root.navigation.pendingQuickSessionMessage = "meant for the session Quick Session opens"
-        let host = makeTimelineCommitHostController(connection: connection, root: root)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -693,27 +699,24 @@ struct UserTimelineRowContentTests {
     @MainActor
     @Test("commit host restores unsent drafts through New Session")
     func commitHostRestoresUnsentDraftsThroughNewSession() async throws {
-        let connection = ServerConnection()
-        connection.setPreviewServerId("server")
-        connection.sessionStore.switchServer(to: "server")
-        connection.sessionStore.upsert(
-            makeTestSession(id: "session-from-commit", workspaceId: "ws-test", status: .ready)
-        )
-
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        })
+        defer { routes.end() }
         let draftsURL = FileManager.default.temporaryDirectory
             .appending(path: "commit-host-drafts-\(UUID().uuidString).json", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: draftsURL) }
         let store = ComposerDraftStore(fileURL: draftsURL, saveDelay: .seconds(60))
         await store.load()
         let key = try #require(ComposerDraftKey(
-            serverID: "server",
+            serverID: timelineCommitServerId,
             workspaceID: "ws-test",
             sessionID: "session-from-commit"
         ))
         store.setDraft(.init(text: "unsent commit follow-up", repoPointers: []), for: key)
 
         let destination = QuickActionSessionNavDestination.empty(sessionId: "session-from-commit")
-        let host = makeTimelineCommitHostController(connection: connection, composerDraftStore: store)
+        let host = try await makeTimelineCommitHostController(composerDraftStore: store)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -1838,10 +1841,14 @@ private func color(_ lhs: UIColor?, approximatelyEquals rhs: UIColor, tolerance:
 /// The commit viewer as chat presents it, scoped to the chat's connection.
 @MainActor
 private func makeTimelineCommitHostController(
-    connection: ServerConnection,
-    composerDraftStore: ComposerDraftStore? = nil,
-    root: AppRootEnvironment? = nil
-) -> RouterNavigationController {
+    composerDraftStore: ComposerDraftStore? = nil
+) async throws -> RouterNavigationController {
+    // The chat it opens finds its server as every chat does: by the viewer's server id.
+    let coordinator = try await makeTestAppRoot(
+        readyServerId: timelineCommitServerId, apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+    ).coordinator
+    let connection = try #require(coordinator.connection(for: timelineCommitServerId))
+    connection.sessionStore.upsert(makeTestSession(id: "session-from-commit", workspaceId: "ws-test", status: .ready))
     // As `ChatTimelineDestinationPresenter` presents it: `.inNavigation()`.
     let viewer = ChatTimelineDestinationPresenter.commitViewer(
         workspaceId: "ws-test",
@@ -1850,13 +1857,16 @@ private func makeTimelineCommitHostController(
         connection: connection
     )
     let navigation = RouterNavigationController(rootViewController: viewer)
-    navigation.traitOverrides.appRootEnvironment = root ?? makeTestAppRoot(composerDraftStore: composerDraftStore)
+    navigation.traitOverrides.appRootEnvironment = makeTestAppRoot(coordinator: coordinator, composerDraftStore: composerDraftStore)
     return navigation
 }
 
-/// Opens `destination` as the viewer's New Session does, once it is in its window.
+private let timelineCommitServerId = "sha256:timeline-commit"
+
+/// Opens `destination` as the viewer's New Session does, once it is laid out in its window and so has the app root.
 @MainActor
 private func openCommitDestination(_ destination: QuickActionSessionNavDestination, in host: RouterNavigationController) throws {
+    host.view.window?.layoutIfNeeded()
     let viewer = try #require(host.viewControllers.first as? CommitDetailViewController)
     viewer.openQuickActionSession(destination)
 }

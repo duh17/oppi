@@ -52,15 +52,20 @@ extension Router {
 
     /// `Router.present` does it by itself; whoever presents a page's content without it says so here. Returns false
     /// when a page it lies over is locked already: the caller must not present it (the person can tap again after
-    /// unlocking).
+    /// unlocking). `under` is one more lock it goes with. `onClose` runs when a lock closes it, for whoever waits for
+    /// its answer.
     @discardableResult
-    static func note(_ presented: UIViewController, from presenter: UIViewController) -> Bool {
-        let pages = pages(around: presenter)
+    static func note(
+        _ presented: UIViewController, from presenter: UIViewController, under lock: ScopedLockTarget? = nil,
+        onClose: (() -> Void)? = nil
+    ) -> Bool {
+        var pages = pages(around: presenter)
+        if let lock { pages.append(PageOrigin(screen: nil, lock: lock, locks: .shared)) }
         guard !pages.isEmpty else {
             presentations.removeObject(forKey: presented)
             return true
         }
-        let presentation = Presentation(presented, of: pages)
+        let presentation = Presentation(presented, of: pages, onClose: onClose)
         guard !presentation.isLocked else {
             presentations.removeObject(forKey: presented)
             return false
@@ -68,6 +73,11 @@ extension Router {
         presentations.setObject(presentation, forKey: presented)
         presentation.follow()
         return true
+    }
+
+    /// Whether a page `presented` was noted from is locked now: one that waited its turn must not open any more.
+    static func isLocked(_ presented: UIViewController) -> Bool {
+        presentations.object(forKey: presented)?.isLocked == true
     }
 
     /// A page something was opened from. `lock` as it was last, for a page that is gone or that a cover has taken
@@ -173,9 +183,10 @@ extension Router {
         private var beside: [UIView] = []
         /// What had the keyboard or the drawing tools as the cover came.
         private weak var responder: UIResponder?
+        private var onClose: (() -> Void)?
 
-        init(_ container: UIViewController, of pages: [PageOrigin]) {
-            (self.container, self.pages) = (container, pages)
+        init(_ container: UIViewController, of pages: [PageOrigin], onClose: (() -> Void)?) {
+            (self.container, self.pages, self.onClose) = (container, pages, onClose)
         }
 
         /// Observed, not read in a page's pass: a page under a full-screen one has none.
@@ -206,19 +217,31 @@ extension Router {
             // One under it takes it along.
             for below in sequence(first: container, next: { $0.presentingViewController }).dropFirst()
             where below.isBeingDismissed || presentations.object(forKey: below)?.closes == true { return }
-            if closes { return Router.dismiss(container) }
+            if closes {
+                for each in sequence(first: container, next: { $0.presentedViewController }) where !each.isBeingDismissed {
+                    presentations.object(forKey: each)?.sayClosed()
+                }
+                return Router.dismiss(container)
+            }
             coverUp()
+        }
+
+        private func sayClosed() {
+            let said = onClose
+            onClose = nil
+            said?()
         }
 
         func stays(from page: any LockedPage) -> Bool {
             pages.contains { $0.screen === page } && container?.presentingViewController != nil && !closes
         }
 
-        /// It goes, with all that lies above it.
+        /// It goes, with all that lies above it. An alert always does: a name typed in it is no work to keep.
         private var closes: Bool {
             guard let container else { return false }
             return sequence(first: container, next: { $0.presentedViewController }).allSatisfy { each in
-                presentations.object(forKey: each)?.isLocked == true && !Router.holdsWork(each, pluginPages: true)
+                presentations.object(forKey: each)?.isLocked == true
+                    && (each is UIAlertController || !Router.holdsWork(each, pluginPages: true))
             }
         }
 

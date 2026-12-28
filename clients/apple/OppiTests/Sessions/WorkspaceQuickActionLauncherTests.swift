@@ -32,19 +32,22 @@ private final class CreatedSessionURLProtocol: URLProtocol, @unchecked Sendable 
 struct WorkspaceQuickActionLauncherTests {
     private final class Spy {
         var progress: [String?] = []
-        var pushed: [ChatViewController] = []
+        var pushed: [UIViewController] = []
     }
 
     private func makeLauncher(
         spy: Spy,
         presenter: UIViewController,
-        push: ((ChatViewController) -> Void)? = nil
-    ) throws -> WorkspaceQuickActionLauncher {
+        push: ((UIViewController) -> Void)? = nil
+    ) async throws -> WorkspaceQuickActionLauncher {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CreatedSessionURLProtocol.self]
         let baseURL = try #require(URL(string: "http://localhost:8080"))
+        let connection = ServerConnection()
+        await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: "sha256:launcher"))
+        presenter.traitOverrides.appRootEnvironment = makeTestAppRoot()
         return WorkspaceQuickActionLauncher(
-            connection: ServerConnection(),
+            connection: connection,
             apiClient: APIClient(baseURL: baseURL, token: "test-token", configuration: config),
             navigation: SceneNavigation(),
             workspaceId: "w1",
@@ -61,13 +64,13 @@ struct WorkspaceQuickActionLauncherTests {
         let spy = Spy()
         let presenter = UIViewController()
         let navigation = UINavigationController(rootViewController: presenter)
-        let launcher = try makeLauncher(spy: spy, presenter: presenter)
+        let launcher = try await makeLauncher(spy: spy, presenter: presenter)
 
         let launched = await launcher.startEmptySession { .attaching(sessionId: $0.id, filePath: "a.swift") }
 
         #expect(launched)
-        let chat = try #require(navigation.topViewController as? ChatViewController)
-        #expect(chat.sessionId == CreatedSessionURLProtocol.sessionId)
+        let chat = try #require(navigation.topViewController as? ChatRouteViewController)
+        #expect(chat.target.sessionId == CreatedSessionURLProtocol.sessionId)
         #expect(navigation.viewControllers.count == 2)
         // Progress is shown for the launch, then cleared.
         // (`first`/`last` would be a doubly optional compare, so index.)
@@ -82,12 +85,12 @@ struct WorkspaceQuickActionLauncherTests {
         let spy = Spy()
         let presenter = UIViewController()
         let navigation = UINavigationController(rootViewController: presenter)
-        let launcher = try makeLauncher(spy: spy, presenter: presenter) { spy.pushed.append($0) }
+        let launcher = try await makeLauncher(spy: spy, presenter: presenter) { spy.pushed.append($0) }
 
         let launched = await launcher.startEmptySession { .attaching(sessionId: $0.id, filePath: "a.swift") }
 
         #expect(launched)
-        #expect(spy.pushed.map(\.sessionId) == [CreatedSessionURLProtocol.sessionId])
+        #expect(spy.pushed.map { ($0 as? ChatRouteViewController)?.target.sessionId } == [CreatedSessionURLProtocol.sessionId])
         #expect(navigation.viewControllers == [presenter])
     }
 }

@@ -57,9 +57,11 @@ extension PluginScreenViewController {
         }
     }
 
-    func openURL(_ text: String) {
+    /// `isSignIn`: a button's address, which is how a page has the person sign in;
+    /// an item's is a page to read.
+    func openURL(_ text: String, isSignIn: Bool) {
         guard let url = URL(string: text), ["http", "https"].contains(url.scheme) else { return }
-        root.opener.follow(.webLink(url, sourceServerID: connection?.currentServerId))
+        root.opener.follow(.webLink(url, sourceServerID: connection?.currentServerId, isSignIn: isSignIn))
     }
 
     /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.

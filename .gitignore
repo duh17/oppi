@@ -28,6 +28,7 @@ scripts/*
 !scripts/scroll-offset-guard.ts
 !scripts/theme-surface-guard.ts
 !scripts/uikit-structure-guard.ts
+!scripts/uikit-structure-guard.test.ts
 !scripts/uikit-structure-baseline.json
 !scripts/screenshot-screen-guard.ts
 !scripts/ax-id-guard.ts

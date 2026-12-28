@@ -404,7 +404,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                 title: title, systemImage: "person.badge.key", identifier: "tailnet.signIn"
             ) { [weak self] in
                 guard let self, case .needsLogin(let url?) = tailnet.state else { return }
-                InAppBrowserPresenter.present(url: url, from: self)
+                InAppBrowserPresenter.present(url: url, from: self, isSignIn: true)
             }
         case .tryAgain:
             cell.configure(title: String(localized: "Retry"), identifier: "tailnet.tryAgain") { [weak self] in

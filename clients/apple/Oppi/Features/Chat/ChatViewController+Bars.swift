@@ -1145,6 +1145,7 @@ extension ChatViewController {
             onRename(alert?.textFields?.first?.text ?? "")
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        guard Router.note(alert, from: presenter) else { return }
         Router.topPresenter(from: presenter).present(alert, animated: true)
     }
 

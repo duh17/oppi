@@ -197,6 +197,7 @@ private extension PaneLayoutArchive {
         var link: String?
         var unsupported: String?
         var raw: [String: JSONValue]?
+        var openedIn: [PaneLinkSource]?
 
         init?(_ entry: PaneStackEntry) {
             server = entry.serverId
@@ -209,6 +210,7 @@ private extension PaneLayoutArchive {
             default:
                 guard let url = PaneLinkCodec.encode(PaneLink(server: nil, route: entry.route)) else { return nil }
                 link = url.absoluteString
+                if !entry.openedIn.isEmpty { openedIn = entry.openedIn }
             }
         }
 
@@ -218,7 +220,7 @@ private extension PaneLayoutArchive {
             }
             guard let link, let url = URL(string: link),
                   case .success(let decoded)? = PaneLinkCodec.decode(url) else { return nil }
-            return PaneStackEntry(serverId: server, route: decoded.route)
+            return PaneStackEntry(serverId: server, route: decoded.route, openedIn: openedIn ?? [])
         }
     }
 }

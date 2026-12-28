@@ -151,6 +151,9 @@ import { stripCommentsAndStrings } from "../server/scripts/architecture-layer-ru
  *    through `Router`. It reads calls by name, so a wrapper with its own name
  *    is not seen.
  *
+ *  - `ChatViewController(`, also written with `.init`, is disallowed in the app outside `chatBuilders`: a
+ *    chat has no lock of its own, so every one opens as a `ChatRouteViewController`.
+ *
  * Policy: dev/architecture-client.md, "UIKit and SwiftUI ownership".
  * Comments and string literals are stripped before matching.
  *
@@ -274,6 +277,14 @@ const navigationOwners = [
   "clients/apple/Oppi/App/Panes/PaneSplitScreens.swift",
 ];
 
+/**
+ * The one file that builds a chat: `ChatRouteViewController` has the lock's cover, and a
+ * `ChatViewController` in a stack by itself is open while its project is locked.
+ */
+const chatBuilders = ["clients/apple/Oppi/App/ChatRouteViewController.swift"];
+/** `ChatViewController(`, `ChatViewController.init` and `chat: ChatViewController = .init(`. */
+export const chatBuild = /\bChatViewController\s*(?:\(|\.\s*init\b)|:\s*ChatViewController\s*[?!]?\s*=\s*\.\s*init\s*\(/g;
+
 /** The files that may write the main pane's stack: `open(_:from:)` and the stack's own upkeep. */
 const mainPaneStackOwners = [
   "clients/apple/Oppi/App/SceneNavigation.swift",
@@ -387,6 +398,14 @@ const constructs: Construct[] = [
       /(?:(?:^[ \t]*|\.\s*)mainPaneRoute(?:\s*\.\s*(?:stack|place))?\s*(?:\[[^\]]*\]\s*)?(?:\+?=(?!=)|\.\s*(?:append|insert|remove\w*|replaceSubrange|popLast|swapAt|pop)\s*\()|&\s*(?:[\w?!]+\s*\.\s*)*mainPaneRoute\b)/gm,
     disallowed: true,
     exemptFiles: mainPaneStackOwners,
+  },
+  // A chat outside the screen that covers it under a lock: see `chatBuilders`. The debug harness has no locks.
+  {
+    name: "ChatViewController(",
+    pattern: chatBuild,
+    disallowed: true,
+    exemptFiles: chatBuilders,
+    pathMustMatch: /^clients\/apple\/Oppi\//,
   },
   // Navigation outside its owners: see `navigationOwners`.
   {
@@ -640,43 +659,44 @@ function loadBaseline(): Baseline {
 }
 
 const ratcheted = new Set(constructs.filter((c) => !c.disallowed).map((c) => c.name));
-const hits = scan();
+if (import.meta.main) {
+  const hits = scan();
 
-if (process.argv.includes("--update")) {
-  const files = countByFile(hits.filter((hit) => ratcheted.has(hit.construct)));
-  writeFileSync(baselinePath, `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
-  console.log(`UIKit structure guard: baseline rewritten (${Object.keys(files).length} files).`);
-  process.exit(0);
-}
+  if (process.argv.includes("--update")) {
+    const files = countByFile(hits.filter((hit) => ratcheted.has(hit.construct)));
+    writeFileSync(baselinePath, `${JSON.stringify({ version: 1, files }, null, 2)}\n`);
+    console.log(`UIKit structure guard: baseline rewritten (${Object.keys(files).length} files).`);
+    process.exit(0);
+  }
 
-const baseline = loadBaseline();
-const current = countByFile(hits);
-const failures: string[] = [];
+  const baseline = loadBaseline();
+  const current = countByFile(hits);
+  const failures: string[] = [];
 
-for (const [file, counts] of Object.entries(current)) {
-  for (const [construct, count] of Object.entries(counts)) {
-    const limit = ratcheted.has(construct)
-      ? (baseline[file]?.[construct] ?? 0)
-      : (allowed.find((entry) => entry.file === file && entry.construct === construct)?.count ?? 0);
-    if (count <= limit) continue;
-    const rule = ratcheted.has(construct) ? "baseline" : "allowed";
-    failures.push(`- ${file}: ${construct} count ${count} exceeds ${rule} ${limit}`);
-    for (const hit of hits) {
-      if (hit.file === file && hit.construct === construct) {
-        failures.push(`    ${file}:${hit.line}: ${construct}`);
+  for (const [file, counts] of Object.entries(current)) {
+    for (const [construct, count] of Object.entries(counts)) {
+      const limit = ratcheted.has(construct)
+        ? (baseline[file]?.[construct] ?? 0)
+        : (allowed.find((entry) => entry.file === file && entry.construct === construct)?.count ?? 0);
+      if (count <= limit) continue;
+      const rule = ratcheted.has(construct) ? "baseline" : "allowed";
+      failures.push(`- ${file}: ${construct} count ${count} exceeds ${rule} ${limit}`);
+      for (const hit of hits) {
+        if (hit.file === file && hit.construct === construct) {
+          failures.push(`    ${file}:${hit.line}: ${construct}`);
+        }
       }
     }
   }
-}
 
-if (failures.length === 0) {
-  console.log("UIKit structure guard: PASS — no disallowed SwiftUI structure constructs; import SwiftUI restricted to the allowed files; settings-list theming and settings writes within baseline.");
-  process.exit(0);
-}
+  if (failures.length === 0) {
+    console.log("UIKit structure guard: PASS — no disallowed SwiftUI structure constructs; import SwiftUI restricted to the allowed files; settings-list theming and settings writes within baseline.");
+    process.exit(0);
+  }
 
-console.log("UIKit structure guard: FAIL — SwiftUI structure constructs the guard disallows, a SwiftUI import outside the allowed files, or a baseline exceeded.\n");
-for (const line of failures) console.log(line);
-console.log(`
+  console.log("UIKit structure guard: FAIL — SwiftUI structure constructs the guard disallows, a SwiftUI import outside the allowed files, or a baseline exceeded.\n");
+  for (const line of failures) console.log(line);
+  console.log(`
 UIKit owns iOS app structure, modal presentation, and new views, previews and
 harnesses included. Present and push through the router (Router.present,
 Router.push, and a RouterModalPresenter slot; previews that are their own window
@@ -756,6 +776,9 @@ setViewControllers( or split setViewController(_:for:) outside the navigation
 owners (Router.swift, the shell, the pane host) skips the router: use
 Router.push. The count only goes down.
 
+ChatViewController( outside ChatRouteViewController.swift opens a chat that no lock
+covers. Open a ChatRouteViewController.
+
 A page on ListScreenController that writes isLoadCancellation or an override
 func viewIsAppearing takes over the trigger or the outcome of the load the kit
 owns. This is a ratchet, not a proof: it reads the call by name. Say loadPolicy,
@@ -763,4 +786,5 @@ loadSubject(), and load() (subjectDidChange() too when the page drops what the
 old subject showed), and ask for a load with setNeedsLoad(); see
 ${settingsGuide}. A page's own task for an action is fine. The count only goes
 down.`);
-process.exit(1);
+  process.exit(1);
+}

@@ -20,7 +20,12 @@ extension AppOpener {
             // Beside where side content opens; else as a tapped web link
             // opens (Oppi's browser or the system's, by the Browser setting).
             if let serverId = link.server ?? sourceServerID ?? windowServerId {
-                let destination = NavigationDestination.page(.entry(PaneStackEntry(serverId: serverId, route: link.route)))
+                var entry = PaneStackEntry(serverId: serverId, route: link.route)
+                // One from outside the app is on none of its pages.
+                if followOrigin != .external, let screen = navigation.window.flatMap(Router.focusedScreen(in:)) {
+                    entry = entry.opened(from: screen)
+                }
+                let destination = NavigationDestination.page(.entry(entry))
                 if navigation.open(destination, from: followOrigin, beside: .webPage, opensInMainPane: false).showsBeside {
                     return .finished
                 }

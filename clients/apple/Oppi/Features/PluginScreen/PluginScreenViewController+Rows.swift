@@ -105,7 +105,7 @@ extension PluginScreenViewController {
     }
 
     func tapButton(_ row: PluginScreenRow, section: String) {
-        if let url = row.url { return openURL(url) }
+        if let url = row.url { return openURL(url, isSignIn: true) }
         guard let action = row.action else { return }
         ask(
             row.question, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
@@ -140,7 +140,7 @@ extension PluginScreenViewController {
         if let page = row.push {
             open(page: page, about: lockTarget(ofRow: row.id))
         } else if let url = row.url {
-            openURL(url)
+            openURL(url, isSignIn: false)
         } else if let file = row.file {
             openFile(file, about: lockTarget(ofRow: row.id))
         } else if let link = row.link {

@@ -116,7 +116,7 @@ SwiftUI surfaces draw `Icons.symbol(role).image`. Info.plist and App Intents ima
 
 ### Structure guard
 
-`scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` (comments/strings stripped). It forbids SwiftUI navigation/presentation, unallowed `UIHostingController`, and stack writes outside `SceneNavigation`, and ratchets settings theming/writes, alerts, load states, entity artwork, page loads, raw idiom/size-class checks, and stray pushes against `scripts/uikit-structure-baseline.json` (new files start at 0; lower with `--update`).
+`scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` (comments/strings stripped). Forbids SwiftUI navigation/presentation, unallowed `UIHostingController`, stack writes outside `SceneNavigation`, chats without `ChatRouteViewController`; ratchets settings theming/writes, alerts, load states, entity artwork, page loads, raw idiom/size-class checks, and stray pushes against `scripts/uikit-structure-baseline.json` (new files start at 0; lower with `--update`).
 
 ## The shell
 

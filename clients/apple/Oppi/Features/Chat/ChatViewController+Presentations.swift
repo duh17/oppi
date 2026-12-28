@@ -313,6 +313,8 @@ extension ChatViewController {
                 },
                 chatTitle: { sessionStore.session(id: sessionId)?.displayTitle }
             ),
+            lock: pageLock,
+            locks: pageLocks,
             onClose: onClose
         )
     }
@@ -332,9 +334,11 @@ extension ChatViewController {
     func makeInternalURLViewer(_ url: String, closes: Bool) -> InternalURLViewController {
         let connection = connection
         let sessionId = sessionId
-        // The session's routes as the chat reaches them now; none while it has none yet.
+        // The session's routes as the chat reaches them now, or did if a lock took it away since; none
+        // while it has none yet.
+        let lastScope = focusedRouteScope
         let routes: @MainActor () throws -> (APIClient, SessionRouteScope) = { [weak self] in
-            guard let self, let api = self.connection.apiClient, let scope = self.focusedRouteScope else {
+            guard let api = connection.apiClient, let scope = self?.focusedRouteScope ?? lastScope else {
                 throw CancellationError()
             }
             return (api, scope)
@@ -360,6 +364,8 @@ extension ChatViewController {
                     ).action]
                 }
             ),
+            lock: pageLock,
+            locks: pageLocks,
             onClose: closes ? { [weak self] in self?.closePanel(.read(url)) } : nil
         )
     }

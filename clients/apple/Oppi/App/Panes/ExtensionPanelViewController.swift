@@ -63,13 +63,19 @@ struct ExtensionPanelSource {
 /// The pane follows the session's snapshots as the drawer does, and draws the newest when it comes
 /// back from being parked. A panel the session clears, or whose session ends, keeps its last
 /// snapshot, dimmed, under "Ended" with Close Pane. A panel not published yet shows "Waiting" while
-/// its session works and "Not available" once it is idle (`PaneLeafState.panel`).
+/// its session works and "Not available" once it is idle (`PaneLeafState.panel`). A lock on the
+/// session covers the pane, which then shows and says nothing of the panel.
 @MainActor
 final class ExtensionPanelViewController: UIViewController {
     private let source: ExtensionPanelSource
     /// Closes the pane; nil when the pane is a pushed page, whose Back leaves it.
     private let onClose: (() -> Void)?
+    /// The session's lock.
+    private let lock: ScopedLockTarget?
+    let pageLocks: ScopedLockService
+    private var lockCover: ScopedLockCoverViewController?
 
+    private let header = UIStackView()
     private let sourceRow = UIStackView()
     private let sourceIcon = UIImageView()
     private let sourceLabel = UILabel()
@@ -82,8 +88,10 @@ final class ExtensionPanelViewController: UIViewController {
     private var lastSnapshot: ExtensionPanelSnapshot?
     private(set) var shownState: PaneLeafState?
 
-    init(source: ExtensionPanelSource, onClose: (() -> Void)?) {
+    init(source: ExtensionPanelSource, lock: ScopedLockTarget?, locks: ScopedLockService, onClose: (() -> Void)?) {
         self.source = source
+        self.lock = lock
+        pageLocks = locks
         self.onClose = onClose
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
@@ -127,7 +135,8 @@ final class ExtensionPanelViewController: UIViewController {
         endedRow.accessibilityIdentifier = "extensionPanel.ended"
         endedRow.isHidden = true
 
-        let header = UIStackView(arrangedSubviews: [sourceRow, endedRow])
+        header.addArrangedSubview(sourceRow)
+        header.addArrangedSubview(endedRow)
         header.axis = .vertical
         header.spacing = 6
         header.isLayoutMarginsRelativeArrangement = true
@@ -162,6 +171,7 @@ final class ExtensionPanelViewController: UIViewController {
 
         let palette = (AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()).palette
         view.backgroundColor = palette.ui.bg
+        if followLock() { return }
         title = lastSnapshot?.title ?? String(localized: "Panel")
         navigationItem.subtitle = lastSnapshot?.subtitle
         let extensionName = lastSnapshot?.extensionDisplayName ?? String(localized: "Extension")
@@ -180,6 +190,25 @@ final class ExtensionPanelViewController: UIViewController {
         if let lastSnapshot { mountReaderIfNeeded(lastSnapshot) }
         reader?.view.alpha = state == .ended ? 0.45 : 1
         contentUnavailableConfiguration = configuration(for: state, palette: palette)
+    }
+
+    /// Puts the cover over the pane and takes it off again. True while it is locked: its reader is gone then.
+    private func followLock() -> Bool {
+        guard let pageLock else { return false }
+        let isLocked = pageLocks.isLocked(pageLock)
+        header.isHidden = isLocked
+        lockCover = ScopedLockCoverViewController.sync(
+            lockCover, locked: isLocked, over: self, target: pageLock, title: String(localized: "Panel"), locks: pageLocks
+        )
+        guard isLocked else { return false }
+        reader?.willMove(toParent: nil)
+        reader?.viewIfLoaded?.removeFromSuperview()
+        reader?.removeFromParent()
+        reader = nil
+        title = String(localized: "Panel")
+        navigationItem.subtitle = nil
+        contentUnavailableConfiguration = nil
+        return true
     }
 
     private func configuration(for state: PaneLeafState, palette: ThemePalette) -> UIContentUnavailableConfiguration? {
@@ -241,4 +270,8 @@ final class ExtensionPanelViewController: UIViewController {
     private func closePane() {
         onClose?()
     }
+}
+
+extension ExtensionPanelViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lock.map(pageLocks.current) }
 }

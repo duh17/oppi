@@ -676,7 +676,7 @@ enum MarkdownLinkInteractionSupport {
         textView: UITextView,
         shareWebLink: @escaping (_ url: URL, _ sourceView: UITextView?) -> Void
     ) -> UITextItem.MenuConfiguration? {
-        guard let request, case .webLink(let normalizedURL, _) = request else {
+        guard let request, case .webLink(let normalizedURL, _, _) = request else {
             return UITextItem.MenuConfiguration(menu: addingLinkItems(to: defaultMenu, for: request, textView: textView))
         }
 

@@ -44,8 +44,9 @@ enum AppOpenRequest: Equatable, Sendable {
     /// `oppi://connect`, or the older `oppi://pair`.
     case invite(URL)
     /// http(s): a server's own address opens the link it stands for, any other the page, in-app or in the
-    /// system by the browser preference. `sourceServerID` is the server whose text it was in.
-    case webLink(URL, sourceServerID: String? = nil)
+    /// system by the browser preference. `sourceServerID` is the server whose text it was in; `isSignIn` one of a
+    /// step the person signs in with, whose sheet outlasts a lock (`InAppBrowserPresenter`).
+    case webLink(URL, sourceServerID: String? = nil, isSignIn: Bool = false)
     /// A page the person consented to open in an Ask card (an MCP server's URL-mode question).
     /// It must be a browser Oppi cannot read, so it never takes Oppi's browser pane: Safari's
     /// sheet, whatever the Browser setting says.
@@ -285,8 +286,8 @@ enum WorkspaceDeepLink {
 /// replaces it and cancels the work the older one started.
 @MainActor @Observable
 final class AppOpener {
-    /// A web link and the opener's window, whose focused leaf presents it.
-    typealias BrowserPresent = @MainActor (URL, UIWindow?) -> Void
+    /// A web link, the opener's window, whose focused leaf presents it, and whether it is a sign-in.
+    typealias BrowserPresent = @MainActor (URL, UIWindow?, Bool) -> Void
     typealias SystemOpen = @MainActor (URL) -> Void
 
     // Sibling `AppOpener+*.swift` files hold the destination work that is
@@ -698,8 +699,8 @@ final class AppOpener {
             outcome = .finished
         case .serverExtensions(let serverId):
             outcome = await performServerExtensions(serverId: serverId, generation: generation)
-        case .webLink(let url, let sourceServerID):
-            outcome = await performWebLink(url, sourceServerID: sourceServerID, generation: generation)
+        case .webLink(let url, let sourceServerID, let isSignIn):
+            outcome = await performWebLink(url, sourceServerID: sourceServerID, isSignIn: isSignIn, generation: generation)
         case .consentLink(let url):
             presentConsentLink(url)
             outcome = .finished
@@ -1478,7 +1479,7 @@ final class AppOpener {
     /// Oppi's browser for `url`: a wide window opens the page in a pane
     /// beside the focused one; a compact window, or a link from a sheet,
     /// keeps Safari's sheet.
-    static func presentInAppBrowser(_ url: URL, in window: UIWindow?) {
+    static func presentInAppBrowser(_ url: URL, in window: UIWindow?, isSignIn: Bool = false) {
         guard let window else {
             logWebLink(.noWindow)
             return
@@ -1494,7 +1495,7 @@ final class AppOpener {
             logWebLink(.noWindow, fields)
             return
         }
-        let replaced = InAppBrowserPresenter.present(url: url, from: screen)
+        let replaced = InAppBrowserPresenter.present(url: url, from: screen, isSignIn: isSignIn)
         logWebLink(replaced ? .modalReplaced : .modal, fields)
     }
 
@@ -1506,7 +1507,8 @@ final class AppOpener {
             Self.logWebLink(.noWindow)
             return
         }
-        let replaced = InAppBrowserPresenter.present(url: url, from: screen)
+        // Such a question is often a sign-in.
+        let replaced = InAppBrowserPresenter.present(url: url, from: screen, isSignIn: true)
         Self.logWebLink(replaced ? .modalReplaced : .modal)
     }
 

@@ -239,6 +239,8 @@ enum PaneEntries {
             return locks.sessionTarget(serverId: entry.serverId, sessionId: id)
         case .thing(let id):
             return ThingHomes.shared.lockTarget(id, on: entry.serverId, locks: locks)
+        case .browser where !entry.openedIn.isEmpty:
+            return .joined(entry.openedIn.map { $0.lockTarget(locks) }) ?? .server(entry.serverId)
         default:
             return entry.route.workspaceId.map { .workspace(serverId: entry.serverId, workspaceId: $0) }
                 ?? .server(entry.serverId)

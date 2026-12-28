@@ -74,7 +74,7 @@ enum PaneSplitScreens {
 
     static func make(_ entry: PaneStackEntry, root: AppRootEnvironment?, actions: Actions) -> UIViewController {
         if case .browser(let url) = entry.route {
-            return browser(url, serverId: entry.serverId, paused: actions.restored(), root: root, actions: actions)
+            return browser(url, entry: entry, paused: actions.restored(), root: root, actions: actions)
         }
         if case .local(let token) = entry.route, let screen = PaneLocalScreen(token) {
             switch screen {
@@ -85,7 +85,7 @@ enum PaneSplitScreens {
             case .rex:
                 return rex(root: root)
             case .browser:
-                return browser(nil, serverId: entry.serverId, paused: false, root: root, actions: actions)
+                return browser(nil, entry: entry, paused: false, root: root, actions: actions)
             }
         }
         guard let root else { return PaneLauncherViewController(serverId: entry.serverId, workspaceId: nil, root: nil, choose: actions.show) }
@@ -136,10 +136,12 @@ enum PaneSplitScreens {
     /// page it moves to, by a link or a typed address, becomes the leaf's
     /// entry without rebuilding it.
     private static func browser(
-        _ url: URL?, serverId: String, paused: Bool, root: AppRootEnvironment?, actions: Actions
+        _ url: URL?, entry: PaneStackEntry, paused: Bool, root: AppRootEnvironment?, actions: Actions
     ) -> BrowserPaneViewController {
-        let browser = BrowserPaneViewController(url: url, paused: paused, root: root)
-        browser.onNavigate = { url in actions.follow(PaneStackEntry(serverId: serverId, route: .browser(url))) }
+        let browser = BrowserPaneViewController(url: url, paused: paused, root: root, openedIn: entry.openedIn)
+        browser.onNavigate = { [weak browser, serverId = entry.serverId] url in
+            actions.follow(PaneStackEntry(serverId: serverId, route: .browser(url), openedIn: browser?.openedIn ?? []))
+        }
         return browser
     }
 

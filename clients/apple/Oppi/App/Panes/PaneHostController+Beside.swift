@@ -57,7 +57,7 @@ extension PaneHostController {
             if case .entry(let entry) = route, case .browser(let url) = entry.route,
                let browser = frontScreen(ofCell: pane) as? BrowserPaneViewController {
                 // A live page loads the link in place, keeping its history.
-                browser.open(url)
+                browser.open(url, from: entry.openedIn)
             } else {
                 panes.show(route, in: pane)
                 syncSplitLeaves()

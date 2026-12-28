@@ -500,7 +500,7 @@ final class ThingRig {
             intentSessionOpenTrigger: IntentSessionOpenTrigger(
                 defaults: defaults, promptFileURL: FileManager.default.temporaryDirectory.appending(path: "thing-links-\(UUID().uuidString).json")
             ),
-            browserPresent: { url, _ in opened.add(url) }, systemOpen: { _ in }
+            browserPresent: { url, _, _ in opened.add(url) }, systemOpen: { _ in }
         )
         root = AppRootEnvironment(
             coordinator: made.coordinator, navigation: made.navigation, themeStore: made.themeStore,

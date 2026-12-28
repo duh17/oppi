@@ -78,8 +78,8 @@ extension AppOpenRequest {
     /// The request as text of `serverId`'s own makes it, where the text's own view did not say.
     func sourced(from serverId: String?) -> Self {
         switch self {
-        case .webLink(let url, nil):
-            return .webLink(url, sourceServerID: serverId)
+        case .webLink(let url, nil, let isSignIn):
+            return .webLink(url, sourceServerID: serverId, isSignIn: isSignIn)
         case .thing(var open) where open.sourceServerID == nil:
             open.sourceServerID = serverId
             return .thing(open)

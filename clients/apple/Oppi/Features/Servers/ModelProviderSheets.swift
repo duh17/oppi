@@ -455,7 +455,7 @@ final class ProviderSignInViewController: ListScreenController<ProviderSignInVie
             return
         }
         #endif
-        root.opener.follow(.webLink(url))
+        root.opener.follow(.webLink(url, isSignIn: true))
     }
 
     private func startWebAuthenticationSession(url: URL, callbackScheme: String) {

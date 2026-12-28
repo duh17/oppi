@@ -130,7 +130,10 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     private let hostedInPanel: Bool
     /// Where a started session's chat goes; nil pushes it onto this screen's
     /// own stack.
-    private let pushChat: ((ChatViewController) -> Void)?
+    private let pushChat: ((UIViewController) -> Void)?
+    /// The lock of the Git page it was opened from; nil where the opener's own lock takes this screen along.
+    private let lockTarget: ScopedLockTarget?
+    private var lockCover: ScopedLockCoverViewController?
 
     private let connection: ServerConnection
     /// Read from the connection at each load, so a review file opened while
@@ -241,6 +244,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
             files: files,
             currentPath: currentFile.path,
             hostedInPanel: true,
+            lockTarget: lockTarget,
             onSelect: { [weak self] file in
                 guard let self else { return }
                 if let screen { Router.finish(screen) }
@@ -267,12 +271,14 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         connection: ServerConnection,
         navigation: SceneNavigation,
         hostedInPanel: Bool = false,
-        pushChat: ((ChatViewController) -> Void)? = nil
+        lockTarget: ScopedLockTarget? = nil,
+        pushChat: ((UIViewController) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.connection = connection
         self.appNavigation = navigation
         self.hostedInPanel = hostedInPanel
+        self.lockTarget = lockTarget
         self.pushChat = pushChat
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
@@ -443,6 +449,12 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bgDark
+        let wasLocked = lockCover != nil
+        if ScopedLockCoverViewController.covers(self, hiding: transitionView, cover: &lockCover, target: lockTarget) {
+            navigationItem.leftBarButtonItems = nil
+            return
+        }
+        if wasLocked { restartDiffLoad() }
         // Observed: the connection's client arriving re-runs this pass.
         let client = connection.apiClient
         if client != nil, diffFailedWithoutClient, isOnScreen {
@@ -942,7 +954,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     // MARK: Diff
 
     private func restartDiffLoad() {
-        guard isOnScreen else { return }
+        guard isOnScreen, lockTarget.map(ScopedLockService.shared.isLocked) != true else { return }
         diffTask?.cancel()
         let file = currentFile
         diffTask = Task { [weak self] in await self?.loadDiff(for: file) }
@@ -1096,6 +1108,7 @@ final class ReviewFileListViewController: UICollectionViewController {
     private var currentPath: String?
     private let onSelect: (WorkspaceReviewFile) -> Void
     private let onHide: () -> Void
+    private let lockTarget: ScopedLockTarget?
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>?
     private var themeID: ThemeID?
 
@@ -1103,11 +1116,13 @@ final class ReviewFileListViewController: UICollectionViewController {
         files: [WorkspaceReviewFile],
         currentPath: String?,
         hostedInPanel: Bool = false,
+        lockTarget: ScopedLockTarget? = nil,
         onSelect: @escaping (WorkspaceReviewFile) -> Void,
         onHide: @escaping () -> Void
     ) {
         self.files = files
         self.currentPath = currentPath
+        self.lockTarget = lockTarget
         self.onSelect = onSelect
         self.onHide = onHide
         // Clear, so the theme's background set in `updateProperties` shows
@@ -1140,6 +1155,11 @@ final class ReviewFileListViewController: UICollectionViewController {
 
     override func updateProperties() {
         super.updateProperties()
+        // Pushed over a review, a lock takes the list away: the review shows the cover.
+        if let lockTarget, ScopedLockService.shared.isLocked(lockTarget), !view.isHidden {
+            view.isHidden = true
+            Task { Router.finish(self) }
+        }
         // Observation tracking re-runs this when the theme store changes.
         let current = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         guard current != themeID else { return }
@@ -1273,4 +1293,8 @@ enum ReviewPagePlaceholder {
     static func show(_ state: LoadState) -> UIView {
         UIContentUnavailableView(loadState: state)
     }
+}
+
+extension WorkspaceReviewFileDetailViewController: LockedPage {
+    var pageLock: ScopedLockTarget? { lockTarget }
 }

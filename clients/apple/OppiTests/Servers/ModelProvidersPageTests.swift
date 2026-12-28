@@ -528,6 +528,20 @@ struct ModelProvidersPageTests {
         #expect(externalOpenedURLs.map(\.absoluteString) == [authURL])
         externalOpenedURLs.removeAll()
 
+        // Safari's page is a sign-in, which a lock leaves open.
+        var opened: [AppOpenRequest] = []
+        root.opener._openRequestObserverForTesting = {
+            opened.append($0)
+            return true
+        }
+        let openForTesting = sheet._openExternalBrowserForTesting
+        sheet._openExternalBrowserForTesting = nil
+        control.sendActions(for: .touchUpInside)
+        let safariCompletion = try #require(completions.last)
+        safariCompletion(nil, ASWebAuthenticationSessionError(.presentationContextInvalid))
+        #expect(opened == [.webLink(try #require(URL(string: authURL)), isSignIn: true)])
+        sheet._openExternalBrowserForTesting = openForTesting
+
         // 4. Re-tapping starts session 2; stale session 1 completion is ignored without affecting session 2.
         control.sendActions(for: .touchUpInside)
         let staleCompletion = try #require(completions.last)

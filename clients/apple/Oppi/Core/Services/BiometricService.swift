@@ -89,7 +89,8 @@ final class BiometricService {
                 isDestructive: false,
                 prefersAction: !request.resetsIdentity,
                 actionIdentifier: "trust.confirm",
-                cancelIdentifier: "trust.cancel"
+                cancelIdentifier: "trust.cancel",
+                followsLocks: false
             )
             return await confirmation.askResult(from: presenter) == .confirmed
         }
