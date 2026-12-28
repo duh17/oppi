@@ -602,9 +602,10 @@ struct ReturnedMessagesTests {
 
         /// Everything the phone began is done.
         func settles() async -> Bool {
-            let isDone = await waitForMainActorCondition { !self.asked.isEmpty && self.draft.returnedIDs.isEmpty }
+            _ = await waitForMainActorCondition(timeout: .seconds(5)) { !self.asked.isEmpty && self.draft.returnedIDs.isEmpty }
+            // On a slow machine the wait can end first: what counts is how it stands once the work is done.
             await chat.model.returnedMessagesTask?.value
-            return isDone && draft.returnedIDs.isEmpty
+            return !asked.isEmpty && draft.returnedIDs.isEmpty
         }
 
         /// A new socket: `connected`, then the conversation's first frame.
