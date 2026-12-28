@@ -146,7 +146,7 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
     expect(existsSync(join(fx.root, "place"))).toBe(false);
   });
 
-  test.each([[27, false], [28, true]])("with %d GB free the machine's compile cache and the second simulator stay, else one shard gets twice the time: %s", (free, stays) => {
+  test.each([[27, false], [28, true]])("with %d GB free the machine's compile cache and the second simulator stay: %s", (free, stays) => {
     const fx = fixture();
     const blob = join(fx.home, "Library", "Caches", "oppi-xcode", "Xcode-1.app", "cas", "blob");
     mkdirSync(dirname(blob), { recursive: true });
@@ -156,7 +156,7 @@ echo "    Oppi-Pool-17 (17171717-0000-0000-0000-000000000000) (Booted)" >> "$STA
     const result = fx.lane({ OPPI_XCODE_CACHE_DIR: "", OPPI_SIM_POOL_COMPILATION_CACHE: "", OPPI_UNIT_SHARD_TIMEOUT: "" });
     expect(result.code).toBe(0);
     expect(existsSync(blob)).toBe(stays);
-    expect(result.out).toContain(stays ? "cache: on, simulators: 2, shard cap: 900" : "cache: 0, simulators: 1, shard cap: 1800");
+    expect(result.out).toContain(stays ? "cache: on, simulators: 2, shard cap: 1800" : "cache: 0, simulators: 1, shard cap: 1800");
   });
 
   test("a runner that ran no test is red, not not-run", () => {
