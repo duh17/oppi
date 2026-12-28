@@ -108,7 +108,8 @@ validate_sources() {
     NSPrivacyCollectedDataTypeDeviceID \
     "NSPrivacyAccessedAPICategoryUserDefaults:CA92.1,1C8F.1" \
     "NSPrivacyAccessedAPICategoryFileTimestamp:C617.1" \
-    "NSPrivacyAccessedAPICategorySystemBootTime:35F9.1"
+    "NSPrivacyAccessedAPICategorySystemBootTime:35F9.1" \
+    "NSPrivacyAccessedAPICategoryDiskSpace:E174.1"
   validate_manifest "$APPLE_ROOT/OppiShareExtension/PrivacyInfo.xcprivacy" "" \
     "NSPrivacyAccessedAPICategoryUserDefaults:CA92.1,1C8F.1"
 
