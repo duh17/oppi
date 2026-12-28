@@ -6,7 +6,7 @@ Oppi is an independent project. Earendil, the maker of Pi and Pi Roam, does not 
 
 - [Set it up](#set-it-up), then see [how to use it](using-pi-roam.md)
 - [Schedules](#schedules)
-- [Saved agents and other chats](#saved-agents-and-other-chats)
+- [Saved agents](#saved-agents)
 - [Canvas](#canvas)
 - [Update](#update) and [remove](#remove)
 - [What Oppi on Pi Roam doesn't have yet](#what-oppi-on-pi-roam-doesnt-have-yet)
@@ -81,9 +81,9 @@ pi-roam plugin install npm:oppi-schedule
 
 You can also use **Plugins → Add plugin** in Pi Roam, with the part that begins with `npm:`. If npm isn't available to your Pi, use [the download](#when-pi-roam-has-no-npm).
 
-## Saved agents and other chats
+## Saved agents
 
-Two plugins are for the agents in Pi Roam. You install them the same way, and neither does anything until you set it up.
+One plugin is for the agents in Pi Roam. You install it the same way, and it does nothing until you set it up.
 
 **[Agents](../pi-extensions/oppi-agents/README.md)** keeps agents you start by name in a project, each with its role, model, thinking level and tools. An agent can start others, but only those you name:
 
@@ -94,19 +94,6 @@ pi-roam plugin install npm:oppi-agents
 You make them on the page **Agents** in Pi Roam, or in the app: a name, instructions and a model are enough. Three examples are [one press away](../pi-extensions/oppi-agents/README.md#install). A role is a request, not a wall: an agent that may run commands can do on this computer what you can.
 
 In the app, **Agents** in the sidebar lists the agents you may start. Open one to read what it may do and to start a session with it, or use the Agent button in a new session. An Admin of your Pi makes agents there with **+**, and changes their own with **Edit**.
-
-**[Other chats](../pi-extensions/oppi-chats/README.md)** lets agents find, list and read your other chats, archived ones too. It needs `oppi-roam` in the same Pi; no phone has to be paired:
-
-```sh
-pi-roam plugin install npm:oppi-chats
-```
-
-It is off until you turn it on in a place's **Settings**, under **Agent tools → Other chats**. Before you do, know this:
-
-- Pi Roam itself lets only people search across chats. This plugin goes round that where you turn it on: agents there read with your rights.
-- What an agent reads stands in its own chat from then on and goes to that chat's AI provider. That can be another provider than the chat it read had.
-- Private chats and places stay closed from outside. So do places with an **Agent to agent** of their own.
-- An agent that you made Admin of a place can turn it on there.
 
 ## Canvas
 
@@ -126,7 +113,7 @@ Pi Roam looks for newer versions of plugins from npm when it starts and once a d
 pi-roam plugin update
 ```
 
-- Keep these plugins on the same version, above all `oppi-chats` and `oppi-canvas` with `oppi-roam`.
+- Keep these plugins on the same version, above all `oppi-canvas` with `oppi-roam`.
 - A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
 - The app updates through the App Store.
 
@@ -161,7 +148,7 @@ Pi Roam itself updates in one of two ways:
 | Your saved agents, and who started which one's session | In Pi Roam's data |
 | What the tools with a [view](mcp.md#views-in-the-chat) were asked and answered, while you had views on | In Pi Roam's data, 90 days at most while the plugin runs |
 | Your comments on diffs | In Pi Roam, which owns them |
-| The switches of Other chats, Oppi Notices and Oppi Phone, which do nothing without their plugin | In Pi Roam's data. Turn them off first if they shouldn't be on when you install it again |
+| The switches of Oppi Notices and Oppi Phone, which do nothing without their plugin | In Pi Roam's data. Turn them off first if they shouldn't be on when you install it again |
 
 If you made an address for the phone, turn it off where you made it, for example in Tailscale.
 
@@ -191,7 +178,7 @@ These do not come along to Pi Roam:
 | In your Oppi server | In Pi Roam |
 |---|---|
 | Chats | They stay in the Oppi server, and you open them there. There is no tool to move them |
-| Saved agents | They stay. [The plugin Agents](#saved-agents-and-other-chats) has the same kind; you make them anew |
+| Saved agents | They stay. [The plugin Agents](#saved-agents) has the same kind; you make them anew |
 | Model sign-ins, skills, prompts, `AGENTS.md`, MCP servers | Set them up again, or copy the files: Pi Roam reads `~/.config/pi`, not `~/.pi/agent` |
 | Extensions and plugins | They don't load in Pi Roam, which has plugins of its own |
 | Schedules | They stay. You can [bring them over one by one](../pi-extensions/oppi-schedule/README.md#moving-from-oppi). One that is on in both runs twice |
@@ -211,10 +198,9 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-roam` | `oppi.mobile` | Connects the app; this is the one to install |
 | `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
 | `oppi-agents` | `oppi.agents` | Agents started by name, which the person makes; only when the person asks for it |
-| `oppi-chats` | `oppi.chats` | Agents read the person's other chats; only when the person asks for it |
 | `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 
-Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, Pi Roam's own pages on the phone (on by default; `"pages": false` in `oppi.mobile.json` turns them off) and the switch of `oppi-chats` are the person's to change, not yours, also when you could.
+Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, and Pi Roam's own pages on the phone (on by default; `"pages": false` in `oppi.mobile.json` turns them off) are the person's to change, not yours, also when you could.
 
 Use these exact names. Don't search npm for Oppi: packages of other people may look alike, and a plugin gets access to all of this Pi's data. `oppi-server` and `oppi-mirror` are ours too, and are not for Pi Roam.
 
@@ -276,16 +262,6 @@ curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-agent
 (sha256sum -c oppi-agents-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-agents-0.61.0.tgz.sha256) &&
 mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-agents && tar -xzf oppi-agents-0.61.0.tgz -C ~/.local/share &&
 pi-roam plugin install ~/.local/share/oppi-agents
-```
-
-**Other chats**
-
-```sh
-cd "$(mktemp -d)" &&
-curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-chats-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-chats-0.61.0.tgz.sha256 &&
-(sha256sum -c oppi-chats-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-chats-0.61.0.tgz.sha256) &&
-mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-chats && tar -xzf oppi-chats-0.61.0.tgz -C ~/.local/share &&
-pi-roam plugin install ~/.local/share/oppi-chats
 ```
 
 **Canvas**

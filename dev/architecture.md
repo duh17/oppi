@@ -13,7 +13,6 @@ flowchart LR
     Phone["oppi-roam"]
     Schedule["oppi-schedule"]
     Agents["oppi-agents"]
-    Chats["oppi-chats"]
     Canvas["oppi-canvas"]
   end
   Server["Oppi server"]
@@ -29,7 +28,7 @@ flowchart LR
 ```
 
 - **Pi Roam** has the sessions, projects, things and documents, roles, models and sign-ins, search, subagents, files, Git, and terminals. Schedules come through a plugin.
-- **Oppi's plugins** run inside it, as `oppi-mirror` runs inside Pi's terminal app. `oppi-roam` has the phone gate, pairing, push, the page stream, the app's chat frames, and what Roam lacks for a phone. `oppi-schedule` has schedules, `oppi-agents` saved agents, `oppi-chats` lets agents read other chats, and `oppi-canvas` puts a board behind a chat's **+**. Each does one job; the last two need `oppi-roam`.
+- **Oppi's plugins** run inside it, as `oppi-mirror` runs inside Pi's terminal app. `oppi-roam` has the phone gate, pairing, push, the page stream, the app's chat frames, and what Roam lacks for a phone. `oppi-schedule` has schedules, `oppi-agents` saved agents, and `oppi-canvas` puts a board behind a chat's **+**. Each does one job; `oppi-canvas` needs `oppi-roam`.
 - **The app** is the native client of that. Dictation, the terminal, Rex, and the document viewers are on the device alone.
 - **Shared code** (`server/src/shared/`, package `oppi-shared`) is what the Oppi server and the plugin both use. The push relay serves both.
 - **The Oppi server** serves the app too, for whoever runs it. It is being retired step by step, without a date: 0.61.0 is its last planned version, and its work goes on in the plugins.

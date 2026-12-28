@@ -1,8 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "oppi.chats",
-  "version": "0.61.0",
-  "title": "Other chats",
-  "description": "Lets agents in Pi Roam find, list and read your other chats, archived ones too. Off until you turn it on for a place. Needs the plugin oppi-roam.",
-  "icon": "search"
-}

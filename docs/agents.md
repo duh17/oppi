@@ -1,6 +1,6 @@
 # Agents and schedules
 
-> **With an Oppi server.** On Pi Roam: [Saved agents on Pi Roam](pi-roam.md#saved-agents-and-other-chats) and [schedules](pi-roam.md#schedules).
+> **With an Oppi server.** On Pi Roam: [Saved agents on Pi Roam](pi-roam.md#saved-agents) and [schedules](pi-roam.md#schedules).
 
 An Agent is a saved role: a name, an icon, a model, instructions, and the tools it may use. Start a session with one from Quick Session, a schedule, the CLI, or as a subagent.
 

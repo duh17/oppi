@@ -30,8 +30,8 @@ import { findHomePathViolations } from "../../server/scripts/check-home-paths";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const GITHUB = "https://github.com/duh17/oppi";
 const ROAM = "node_modules/@earendil-works/pi-roam/dist/pi-roam.js";
-/** `oppi-roam` first: the checks of `oppi-chats` and `oppi-canvas` load the one beside them, as it was built. */
-export const ROAM_PLUGINS = ["oppi-roam", "oppi-schedule", "oppi-agents", "oppi-chats", "oppi-canvas"] as const;
+/** `oppi-roam` first: the checks of `oppi-canvas` load the one beside it, as it was built. */
+export const ROAM_PLUGINS = ["oppi-roam", "oppi-schedule", "oppi-agents", "oppi-canvas"] as const;
 /** The oldest Pi Roam the plugins support. What `latest` names on npm must install there. */
 export const ROAM_FLOOR = "1.10.0";
 export const pluginFolder = (name: string): string => `pi-extensions/${name}`;

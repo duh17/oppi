@@ -300,7 +300,7 @@ self.contribute(PhoneAgents, {
 
 ## Read a person's chats
 
-The object `oppi.mobile.chats` finds, lists and reads chats, archived ones too, for a plugin on Pi Roam's server. It may still change until a plugin of ours has used it for a while. After that version 1 never changes: anything new comes as a version 2, which serves version 1 as well. Declare it again by name, as `contract.ts` has it, to the letter: Pi Roam doesn't serve one that differs, not even by an optional field. Your plugin needs neither Oppi's code nor Oppi installed. Without it nobody serves the object, so hold it with a `readyTimeout`.
+The object `oppi.mobile.chats` finds, lists and reads chats, archived ones too, for a plugin on Pi Roam's server. It may still change until a plugin of yours has used it for a while. After that version 1 never changes: anything new comes as a version 2, which serves version 1 as well. Declare it again by name, as `contract.ts` has it, to the letter: Pi Roam doesn't serve one that differs, not even by an optional field. Your plugin needs neither Oppi's code nor Oppi installed. Without it nobody serves the object, so hold it with a `readyTimeout`.
 
 ```ts
 const Chats = plugin("oppi.mobile").remote("chats", { version: 1, /* the rest of `Chats` in contract.ts */ });

@@ -38,7 +38,7 @@ With the plugin [Schedules](pi-roam.md#schedules), **Schedules** in the sidebar 
 
 ## Agents
 
-With the plugin [Agents](pi-roam.md#saved-agents-and-other-chats), **Agents** lists the ones you may start, each with its own role, model and tools. Start one from its page or from the Agent button of a new chat. An Admin makes one with **+** and changes their own with **Edit**.
+With the plugin [Agents](pi-roam.md#saved-agents), **Agents** lists the ones you may start, each with its own role, model and tools. Start one from its page or from the Agent button of a new chat. An Admin makes one with **+** and changes their own with **Edit**.
 
 A chat whose agent gave work to others says how many are at work. The pill **Subagents** above the message field lists them and opens each one's chat.
 
