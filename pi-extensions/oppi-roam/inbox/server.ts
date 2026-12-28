@@ -112,6 +112,7 @@ export function inbox(host: FacetHost<PiRoamPrincipal>): void {
           pairings,
           changed,
           inboxOpen: (signIn) => opened.has(signIn),
+          noticesPerHour: () => settings.value?.noticesPerHour ?? {},
           pace: PACE,
           log,
         });

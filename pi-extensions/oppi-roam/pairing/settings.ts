@@ -5,7 +5,7 @@
 // Roam's own rule for settings that a file can hold: the file's value applies; a later choice on the page stands in its
 // place until that value changes in the file, or the owner goes back to it.
 
-import { type Context, contribute, eq, type FacetHost, arr, int, method, obj, opt, bool, oneOf, type PiRoamPrincipal, query, type RegistryTable, str, untilAborted } from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, eq, type FacetHost, arr, int, map, method, obj, opt, bool, oneOf, type PiRoamPrincipal, query, type RegistryTable, str, untilAborted } from "@earendil-works/pi-roam/v1";
 import { ConfigFiles, type ConfigState, configFile, defineConfigFile } from "@earendil-works/pi-roam/v1/server";
 import { canonicalJson, parseRelayOrigin } from "../core/oppi.js";
 import type { Address } from "../phone/devices.ts";
@@ -36,12 +36,15 @@ export const AddressFile = defineConfigFile({
   display: { "/url": "value", "/tlsCertFingerprint": "value", "/port": "value", "/pages": "value", "/questions": "value", "/mcpViews": "value" },
   reporters: [APP],
 });
-/** `oppi.mobile.alerts.json`: the push relay alerts go through, an https origin (http on this computer, to test). Without one, none are sent. */
+/**
+ * `oppi.mobile.alerts.json`: the push relay alerts go through, an https origin (http on this computer, to test). Without
+ * one, none are sent. `noticesPerHour`: by a project's id, how many notices each chat in it may send, where five are too few.
+ */
 const AlertsFile = defineConfigFile({
   name: "oppi.mobile.alerts.json",
   format: "jsonc",
-  schema: obj({ relay: opt(str({ max: 1024, pattern: "^(https://[^/?#@\\s]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?)/?$" })) }),
-  display: { "/relay": "value" },
+  schema: obj({ relay: opt(str({ max: 1024, pattern: "^(https://[^/?#@\\s]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?)/?$" })), noticesPerHour: opt(map(int({ min: 6, max: 60 }))) }),
+  display: { "/relay": "value", "/noticesPerHour/*": "value" },
   reporters: [ALERTS],
 });
 
@@ -56,6 +59,8 @@ export type PhoneSettings = {
   readonly relay?: string;
   /** While alerts are turned off on the page: the relay they went through before. */
   readonly lastRelay?: string;
+  /** By a project's id. */
+  readonly noticesPerHour?: Readonly<Record<string, number>>;
   readonly port: number;
   readonly pages: boolean;
   /** What the files say, whether it is in force or not. */
@@ -112,7 +117,7 @@ const pagesOf = (state: ConfigState<AddressValue, AddressValue>): boolean => {
 export const isAddress = (url: string | undefined): url is string => url !== undefined && URL.canParse(url) && new URL(url).protocol === "https:";
 
 type AddressValue = { url?: string | undefined; tlsCertFingerprint?: string | undefined; port?: number | undefined; pages?: boolean | undefined };
-type AlertsValue = { relay?: string | undefined };
+type AlertsValue = { relay?: string | undefined; noticesPerHour?: Readonly<Record<string, number>> | undefined };
 
 /** What the files say. */
 function filed(address: AddressValue | undefined, alerts: AlertsValue | undefined): PhoneSettings["file"] {
@@ -180,7 +185,8 @@ export function settings(host: FacetHost<PiRoamPrincipal>): void {
     const says = () => filed(valueOf(address.value), valueOf(alerts.value));
     const tell = () => {
       const file = says();
-      now.set({ ...inForce(file, store.rows.value as never), pages: pagesOf(address.value), file });
+      const perHour = valueOf(alerts.value)?.noticesPerHour;
+      now.set({ ...inForce(file, store.rows.value as never), pages: pagesOf(address.value), ...(perHour ? { noticesPerHour: perHour } : {}), file });
     };
     const report = () => {
       const entries = (part: Trouble["part"]) => {

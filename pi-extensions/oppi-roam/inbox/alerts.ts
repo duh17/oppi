@@ -3,7 +3,7 @@
 // passes it on and can't read it.
 
 import { createPrivateKey } from "node:crypto";
-import { awaitWithContext, type Ctx, type Host, type NativeWatchable, type PersonId, type PiRoamPrincipal, type SignInId, until, withAbortSignal, type Writable } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Ctx, type Host, type NativeWatchable, type PersonId, type PiRoamPrincipal, type SignInId, Locate, NOT_ASKED, until, withAbortSignal, type Writable, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { HttpResponse } from "@earendil-works/pi-roam/v1/server";
 import { checkPushRegistration, type IdentityMaterial, type JsonRecord, oneLine, type PushNotification, type PushRegistration, PushSender, type SessionPush } from "../core/oppi.js";
 import { keep } from "../phone/follow.ts";
@@ -13,7 +13,7 @@ import { about, APART_MS, devicesDue, type Due, dueNow, failuresDue, fitted, isP
 import { watchFailures } from "./failures.ts";
 import { atMost, lasting, over, READ_MS } from "./lasting.ts";
 import { openInbox } from "./requests.ts";
-import type { AlertStore, Retired, Switch } from "./store.ts";
+import { type AlertStore, raised, type Retired, type Switch } from "./store.ts";
 
 /** All in milliseconds. */
 export type Pace = {
@@ -51,6 +51,8 @@ type Needs = {
   readonly changed: Writable<object>;
   /** Whether the phone that signed in so has the Inbox open. */
   readonly inboxOpen: (signIn: SignInId) => boolean;
+  /** How many notices an hour a chat in a project may send, by the project's id, where that is more than everybody's. */
+  readonly noticesPerHour?: () => Readonly<Record<string, number>>;
   readonly log: (words: string) => void;
   readonly pace: Pace;
 };
@@ -484,9 +486,10 @@ export class Alerts {
     const theirs = () => (phones.value ?? []).filter(({ person }) => people.includes(person));
     const reached = () => theirs().filter(({ person, device }) => store.hearsNotices(person) && this.#registered(device)?.registration.events.includes("notify"));
     const none = (): NoticeOutcome => ({ status: theirs().length === 0 ? "no_phone" : "off" });
+    const limits = await this.#limitsOf(session, ctx);
     /** The wait that counts: the chat's own, or the shortest of the people it goes to. */
     const tooMany = (to: readonly { readonly person: string }[]): NoticeOutcome | undefined => {
-      const wait = Math.max(store.noticeWait("chat", session), Math.min(...to.map(({ person }) => store.noticeWait("person", person))));
+      const wait = Math.max(store.noticeWait("chat", session, Date.now(), limits), Math.min(...to.map(({ person }) => store.noticeWait("person", person))));
       return wait > 0 ? { status: "too_many", retryAfterSeconds: Math.ceil(wait / 1000) } : undefined;
     };
     if (reached().length === 0) return none();
@@ -496,12 +499,14 @@ export class Alerts {
     const showing = (phone: PairedPhone) => phone.open.filter((socket) => socket.session === session);
     // An app put away a moment ago still has its sockets (`Pace.looking`): then it goes as soon as they close.
     const shown = () => reached().some((phone) => showing(phone).length > 0);
-    if (shown()) {
+    // Where the owner allows more notices, they are of something at the door: they ring whatever the phone shows.
+    const always = limits !== undefined;
+    if (!always && shown()) {
       const looking = withAbortSignal(AbortSignal.timeout(pace.looking), ctx);
       await awaitWithContext(until(phones, () => !shown(), looking), looking).catch(() => {});
     }
     ctx.abortSignal?.throwIfAborted();
-    const open = await Promise.all(reached().map(async (phone) => ({ phone, seen: await anyAnswers(showing(phone)) })));
+    const open = await Promise.all(reached().map(async (phone) => ({ phone, seen: !always && (await anyAnswers(showing(phone))) })));
     const away = open.flatMap(({ phone, seen }) => (seen ? [] : [phone]));
     if (away.length === 0) return open.length > 0 ? { status: "chat_open" } : none();
 
@@ -532,6 +537,16 @@ export class Alerts {
     if (sent.every((result) => result?.status === "throttled")) return { status: "too_many" };
     if (devices === 0) return { status: "failed" };
     return { status: "sent", devices, wordless: isPrivate, shortened: now.some(({ shortened }) => shortened) };
+  }
+
+  /** What a chat's notices are held to when a project it is in has a number of its own, the nearest one's; undefined: as every chat's. */
+  async #limitsOf(session: string, ctx: Ctx): Promise<ReturnType<typeof raised> | undefined> {
+    const perHour = this.#needs.noticesPerHour?.() ?? {};
+    if (Object.keys(perHour).length === 0) return undefined;
+    const reading = withAbortSignal(AbortSignal.timeout(READ_MS), ctx) as Ctx;
+    const path = await this.#needs.host.root((root) => pathTo(session, root as Ctx), reading).catch(() => []);
+    const most = path.map(({ workspace }) => perHour[workspace]).findLast((each) => each !== undefined);
+    return most === undefined ? undefined : raised(most);
   }
 
   /** Whether an alert `from` there may say nothing of its session: in a place Pi Roam has as Private, Global too, or nobody can tell. */
@@ -572,5 +587,12 @@ const idOf = (device: string, { key }: Due) => `${device} ${key}`;
 const turnOf = (device: string, { session, failure }: Due) => (session === undefined ? undefined : `${device} ${failure ? "failed" : "asks"} ${session}`);
 /** The pushes that did not go out, by phone and alert: how often, and when to try again. */
 type Failed = Map<string, { readonly tries: number; readonly again: number }>;
+
+/** The places from Global down to `workspace`; none when it isn't there. */
+async function pathTo(workspace: string, root: Ctx) {
+  const { located } = await root.get(Locate, { ...NOT_ASKED, workspace: workspace as WorkspaceId });
+  const at = await until(located, () => true, root);
+  return at.kind === "ready" ? at.path : [];
+}
 
 const anyAnswers = async (sockets: readonly OpenSocket[]) => (await Promise.all(sockets.map((socket) => socket.answers()))).includes(true);

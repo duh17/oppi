@@ -67,7 +67,9 @@ const say = (to: string, words: string, by = ann) =>
 const markOf = async (id: string) => (await pi.as(ann, (ctx) => sessionNow(ctx, id))).mark;
 
 /** Ann's phone away from a relay that keeps what it gets; each `start` is the alerts part started anew over what it stored. */
-async function away(...wanted: Switch[]) {
+async function away(...args: (Switch | { readonly noticesPerHour: () => Readonly<Record<string, number>> })[]) {
+  const wanted = args.filter((each): each is Switch => typeof each === "string");
+  const perHour = args.find((each): each is { readonly noticesPerHour: () => Readonly<Record<string, number>> } => typeof each === "object")?.noticesPerHour;
   const folder = mkdtempSync(join(tmpdir(), "oppi-roam-alerts-"));
   const identity = ensureIdentityMaterial(identityConfigForDataDir(folder));
   const relay = await standInRelay();
@@ -79,7 +81,7 @@ async function away(...wanted: Switch[]) {
   // Somebody who has chosen to hear of nothing, and then of `wanted`.
   writeFileSync(join(folder, "alerts.json"), JSON.stringify({ phones: {}, wants: { [ann.person]: {} }, failures: {} }), { mode: 0o600 });
   const start = () => {
-    const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: pi.server.host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => shown.inbox, log: () => {}, pace: PACE });
+    const alerts = new Alerts({ store: new AlertStore(join(folder, "alerts.json")), identity, host: pi.server.host as never, phones, pairings, changed: changing<object>({}), inboxOpen: () => shown.inbox, ...(perHour ? { noticesPerHour: perHour } : {}), log: () => {}, pace: PACE });
     alerts.setRelay(relay.origin);
     const stop = new AbortController();
     const done = pi.server.host.root((ctx) => alerts.run(ctx as Ctx), withAbortSignal(stop.signal, context));
@@ -986,6 +988,49 @@ it("sends an agent's notice to its own person's phones, not to one that shows th
     console.error = error;
     Object.assign(NOTICES, { chat: ofChat, person: ofPerson });
     await phone.close();
+  }
+});
+
+it("keeps main's notice limits without a named project, and a person's own limits across chats with one", async () => {
+  const plain = await away();
+  try {
+    const [chat, other] = [await session("Plain", "Checked."), await session("Other", "Checked.")];
+    const say = (to: string) => pi.server.host.root((ctx) => plain.alerts.notice({ session: to, people: [ann.person], title: "Pump down", body: "Look.", on: async () => true }, ctx as Ctx), context);
+    // One a minute, and five an hour, as without the setting.
+    assert.equal((await say(chat)).status, "sent");
+    assert.equal((await say(chat)).status, "too_many");
+    const file = join(plain.folder, "alerts.json");
+    await plain.restart(() => {
+      const saved = JSON.parse(readFileSync(file, "utf8"));
+      saved.notices = { [`chat:${other}`]: Array.from({ length: 5 }, (_, nth) => Date.now() - (nth + 2) * 2 * 60_000).reverse() };
+      writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+    });
+    const capped = await say(other);
+    assert.ok(capped.status === "too_many" && capped.retryAfterSeconds! > 0 && capped.retryAfterSeconds! <= 3_600);
+  } finally {
+    await plain.close();
+  }
+
+  const raisedPhone = await away({ noticesPerHour: () => ({ [shop]: 60 }) });
+  try {
+    const [first, second] = [await session("Busy one", "Checked."), await session("Busy two", "Checked.")];
+    const say = (to: string) => pi.server.host.root((ctx) => raisedPhone.alerts.notice({ session: to, people: [ann.person], title: "Door", body: "Someone is there.", on: async () => true }, ctx as Ctx), context);
+    // Several within a minute from one chat, then the person's four a minute across both.
+    assert.deepEqual([(await say(first)).status, (await say(first)).status, (await say(second)).status, (await say(second)).status], ["sent", "sent", "sent", "sent"]);
+    const fifth = await say(second);
+    assert.ok(fifth.status === "too_many" && fifth.retryAfterSeconds! > 0 && fifth.retryAfterSeconds! <= 60);
+    // Thirty in a day, across all chats together.
+    const file = join(raisedPhone.folder, "alerts.json");
+    await raisedPhone.restart(() => {
+      const saved = JSON.parse(readFileSync(file, "utf8"));
+      saved.notices = { [`person:${ann.person}`]: Array.from({ length: 29 }, (_, nth) => Date.now() - (nth + 2) * 40 * 60_000).reverse() };
+      writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+    });
+    assert.equal((await say(first)).status, "sent");
+    const last = await say(second);
+    assert.ok(last.status === "too_many" && last.retryAfterSeconds! > 3_600);
+  } finally {
+    await raisedPhone.close();
   }
 });
 

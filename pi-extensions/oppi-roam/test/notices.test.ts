@@ -27,6 +27,8 @@ let relay: Awaited<ReturnType<typeof standInRelay>>;
 let home: string;
 let office: string;
 let fingerprint: { publicKeyRaw: string };
+/** Opens a chat on the phone, as the app in front does; answers what closes it. */
+let opens: (project: string, session: string) => Promise<() => void>;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const eventually = async <T>(what: string, is: () => T | Promise<T>): Promise<NonNullable<T>> => {
   for (const end = Date.now() + 20_000; ; await wait(20)) {
@@ -112,6 +114,15 @@ before(async () => {
     if (status === 200) fingerprint = { publicKeyRaw: json.serverPublicKey };
     return status === 200;
   });
+
+  opens = async (project, session) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/workspaces/${project}/sessions/${session}/stream`, { headers: { authorization: `Bearer ${accessToken}` } } as never);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    return () => socket.close();
+  };
 
   [home, office] = [await place("Home"), await place("Office")];
   eve = await person(pi.server, { name: "Eve", in: [home as never, office as never], role: "editor" }, context);
@@ -206,6 +217,42 @@ it("sends from a subagent, for the chat, whose limit it shares", async () => {
   assert.deepEqual([(await newest()).title, (await newest()).sessionId], ["Scout found it", boss]);
   assert.match((await came(boss, 2))[1]!, /"too_many"/);
   assert.equal(relay.pushed.length, before + 1);
+});
+
+it("lets the chats of a project named in the settings file send more, also in places in it, and no others", async () => {
+  const [door, plain] = [await place("Door", home), await place("Plain", home)];
+  const [porch, hall] = [await place("Porch", door), await place("Hall", await place("Lobby", door))];
+  const file = (value: object) => writeFileSync(join(pi.server.dataDir, "oppi.mobile.alerts.json"), JSON.stringify({ relay: relay.origin, ...value }), { mode: 0o600 });
+  const check = async () => (await pi.server.host.registry(ServerRuntime, context)).value.config.check(context);
+  // A place inside the named project has its own number, nearer than the project's, whatever the file's order.
+  file({ noticesPerHour: { [hall]: 7, [door]: 6 } });
+  await check();
+  try {
+    const rings = Array.from({ length: 8 }, (_, at) => sends(`Ring ${at + 1}`));
+    const [busy, usual, nested] = [await session(porch, "Busy", [...rings, "Done."]), await session(plain, "Usual", [...rings.slice(0, 2), "Done."]), await session(hall, "Nested", [...rings, "Done."])];
+    for (const chat of [busy, usual, nested]) await tell(chat);
+    assert.deepEqual(await statuses(busy, 8), [...Array(6).fill("sent"), "too_many", "too_many"]);
+    assert.deepEqual(await statuses(usual, 2), ["sent", "too_many"]);
+    assert.deepEqual(await statuses(nested, 8), [...Array(7).fill("sent"), "too_many"]);
+
+    // Also while the phone shows the chat, which holds back another project's.
+    const [watched, read] = [await session(porch, "Watched", [sends("Ring"), "Done."]), await session(plain, "Read", [sends("Ring"), "Done."])];
+    for (const [chat, project, status] of [[watched, porch, "sent"], [read, plain, "chat_open"]] as const) {
+      const close = await opens(project, chat);
+      await tell(chat);
+      assert.deepEqual(await statuses(chat), [status]);
+      close();
+    }
+  } finally {
+    file({});
+    await check();
+  }
+});
+
+it("keeps main's limits when no project is named in the settings file", async () => {
+  const chat = await session(home, "Unnamed", [sends("One"), sends("Two"), "Done."]);
+  await tell(chat);
+  assert.deepEqual(await statuses(chat, 2), ["sent", "too_many"]);
 });
 
 it("says nothing of a Private project, and nothing once it is switched off", async () => {

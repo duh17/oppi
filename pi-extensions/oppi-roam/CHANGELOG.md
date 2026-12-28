@@ -11,7 +11,7 @@ The first release on npm.
 - Alerts on your phone when a request waits for you, a session of yours fails, or one you wrote to answers. Each has its own switch. The first two are on once you turn on Push Notifications for this Pi in the app; answers are off until you turn them on. They read as an Oppi server's do: a failure's never says the error, and a request's shows its first line only.
 - Agents can ask you questions with formatted answers, pictures and files to choose from. Off until you turn it on in Settings, Oppi.
 - Approve an agent's request to make a thing, or to be Admin for an hour, on your phone, from the Inbox or from the chat that asks: you see all that a yes does, and Face ID or your passcode signs it. What the phone can't show whole waits for you on the computer.
-- Agents can send you a short notice on your phone, such as when a nightly check finds something wrong. Off until you turn on Oppi Notices among a project's agent tools; at most five an hour from a chat and 30 a day.
+- Agents can send you a short notice on your phone, such as when a nightly check finds something wrong. Off until you turn on Oppi Notices among a project's agent tools; at most five an hour from a chat and 30 a day, or more an hour in a project you name in `oppi.mobile.alerts.json`.
 - Before your words go to an AI provider you have not allowed on that phone, the app asks.
 - With your approval, agents can read your phone's calendars and add events. Off until you turn it on.
 - Comments on the lines of a diff are the same in the app and in Pi Roam's Changes pane, with the agent's replies.

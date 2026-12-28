@@ -56,14 +56,17 @@ export type Attended = {
 const TOLD_MAX = 1000;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+type Limits = readonly { readonly most: number; readonly ms: number }[];
 /**
  * How many notices a chat may send and a person get, each in so many milliseconds. A person's leave most of what a device
  * may get of all alerts (`PUSH_DEVICE_BUDGET`) to answers, failures and questions, however many chats send some.
  */
-export const NOTICES: Record<"chat" | "person", readonly { readonly most: number; readonly ms: number }[]> = {
+export const NOTICES: Record<"chat" | "person", Limits> = {
   chat: [{ most: 1, ms: MINUTE_MS }, { most: 5, ms: 60 * MINUTE_MS }],
   person: [{ most: 4, ms: MINUTE_MS }, { most: 30, ms: DAY_MS }],
 };
+/** Those of a chat in a project whose owner allows `perHour`: only its person's hold it back within a minute. */
+export const raised = (perHour: number): Limits => [{ most: perHour, ms: 60 * MINUTE_MS }];
 const FAILURES_MAX = 200;
 const ATTENDED_MAX = 500;
 const RETRY_MS = 500;
@@ -234,10 +237,10 @@ export class AlertStore {
     );
   }
 
-  /** Milliseconds until chat or person `id` may have another notice; 0 when now. */
-  noticeWait(of: keyof typeof NOTICES, id: string, now = Date.now()): number {
+  /** Milliseconds until chat or person `id` may have another notice; 0 when now. `limits`: others than everybody's. */
+  noticeWait(of: keyof typeof NOTICES, id: string, now = Date.now(), limits: Limits = NOTICES[of]): number {
     const lately = this.#noticesNow(now)[`${of}:${id}`] ?? [];
-    return Math.max(0, ...NOTICES[of].map(({ most, ms }) => (lately.at(-most) ?? 0) + ms - now));
+    return Math.max(0, ...limits.map(({ most, ms }) => (lately.at(-most) ?? 0) + ms - now));
   }
 
   /** Counts a notice of `chat` to `people`, sent or not: a try costs the phone's share of pushes too. */
