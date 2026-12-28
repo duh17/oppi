@@ -13,57 +13,56 @@
   <a href="docs/demo/"><img src="docs/demo/oppi-on-pi-roam.webp" width="720" alt="Oppi on an iPhone and an iPad mini, with Pi Roam: a chat with a chart, an agent's question with three pictures to choose from, and a board shared with the agent." /></a>
 </p>
 
-Oppi is a native iPhone and iPad client for [Pi Roam](https://pi.dev/roam). It's my take on how Pi Roam should feel on a phone.
+Oppi is a native iPhone and iPad client for [Pi Roam](https://pi.dev/roam), my take on how I want it to work on a phone.
 
-- Chats with native rendering: Markdown, tables, math, charts, diagrams, maps, 3D models, diffs, audio and video
-- A file browser with [viewers for code, CSV, PDF, EPUB, Org and more](docs/viewers.md)
-- Git changes, with comments on lines that go back to your agent
-- Dictation on the device, or through your own dictation server
+- Native chat rendering: Markdown, tables, math, charts, diagrams, maps, 3D models, diffs, audio and video
+- File browser with [viewers for code, CSV, PDF, EPUB, Org and more](docs/viewers.md)
+- Git changes, with line comments back to your agent
+- On-device dictation, or your own dictation server
 - Alerts when an agent needs an answer, and Face ID for approvals
-- Pi Roam's canvas, and pages from your plugins
-- An [SSH terminal](docs/terminal.md) with tmux, Herdr and [Rex](https://www.superlogical.com/rex/docs/), which works without Pi
+- Pi Roam's canvas and plugin pages
+- [SSH terminal](docs/terminal.md) with tmux, Herdr and [Rex](https://www.superlogical.com/rex/docs/) (works without Pi)
 
-Oppi used to come with its own self-hosted server, built on Pi Durable and the Pi SDK. Now that Pi Roam is out, it can replace most of that server, almost half a million lines of code. I'm extremely happy about that.
-
-Projects and chats stay on your computer, which sends what an agent needs to the model provider you chose. Alerts are sealed so only your device can read them. [What goes where](docs/privacy.md#pi-roam)
+Oppi used to come with its own server. Pi Roam can replace most of that server, almost half a million lines of code. I'm very happy about that.
 
 ## Set it up
 
 You need:
 
 - [Pi Roam](https://pi.dev/roam) 1.10 or newer on a Mac or Linux computer
-- [Oppi from the App Store](https://apps.apple.com/app/id6759307154) on an iPhone or iPad
-- [Tailscale](https://tailscale.com) on both so your phone finds your computer, or an HTTPS address of your own
+- [Oppi](https://apps.apple.com/app/id6759307154)
+- [Tailscale](https://tailscale.com) on both, or an HTTPS address of your own
 
-Then ask your agent in a Pi Roam chat:
+Ask your agent in a Pi Roam chat:
 
 ```text
 Install the plugin npm:oppi-roam and set up Oppi on my phone.
 ```
 
-It checks what is missing, tells you what to do, and opens a card with a code. Scan it with Oppi, and your projects show up on your phone. If you'd rather do it by hand, open **Settings → Oppi** in Pi Roam. [Every step, and what can go wrong](docs/pi-roam.md)
+It checks what's missing and opens a code to scan. Or set it up by hand in Pi Roam under **Settings → Oppi**. [Setup guide](docs/pi-roam.md)
 
-A paired phone can do what you can do in Pi Roam, so only pair phones that are yours.
+A paired phone can do what you can do in Pi Roam, so only pair your own.
 
 ## Optional plugins
 
 - [oppi-schedule](pi-extensions/oppi-schedule/README.md): work that starts by itself at the times you set
-- [oppi-agents](pi-extensions/oppi-agents/README.md): agents you save with their own role, model, and tools
+- [oppi-agents](pi-extensions/oppi-agents/README.md): saved agents with their own role, model, and tools
 
 ## Docs
 
-- [Using Oppi with Pi Roam](docs/using-pi-roam.md): finding your way around the app
-- [How the plugin behaves](pi-extensions/oppi-roam/README.md): what it changes, what leaves your computer, and how to remove it
-- [What Oppi can open and draw](docs/viewers.md)
-- [Your own plugin in the app](pi-extensions/oppi-roam/docs/plugins.md)
-- [All pages](docs/index.md)
+- [Using Oppi with Pi Roam](docs/using-pi-roam.md)
+- [The oppi-roam plugin](pi-extensions/oppi-roam/README.md)
+- [Viewers](docs/viewers.md)
+- [Your own plugin](pi-extensions/oppi-roam/docs/plugins.md)
+- [Privacy](docs/privacy.md)
+- [All docs](docs/index.md)
 
-**Still on an Oppi server?** It keeps working. Server 0.61.0 is its last planned version, and app 1.3.0 is the last that works with it. [What this means for you](docs/pi-roam.md#i-have-an-oppi-server) · [Run the server](docs/onboarding.md) · [Its commands](server/README.md#commands)
+If you still run an [Oppi server](docs/pi-roam.md#i-have-an-oppi-server), 0.61.0 is its last planned version and app 1.3.0 is the last that works with it.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. [dev/README.md](dev/README.md) indexes the contributor docs (architecture, networking, telemetry, testing). For server development and protocol snapshots, see [server/README.md](server/README.md), [server/docs/](server/docs/) (config schema, dictation, voice replies, model selection, session trees), and [protocol/README.md](protocol/README.md). See also the [changelog](CHANGELOG.md) and the [security policy](SECURITY.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and check [dev/README.md](dev/README.md) for contributor docs. See also the [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
 
-## License and thanks
+## License
 
 [MIT](LICENSE). Oppi is an independent project. [Pi and Pi Roam](https://github.com/earendil-works/pi) are made by Earendil.
