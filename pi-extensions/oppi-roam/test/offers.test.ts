@@ -90,8 +90,8 @@ const isSaid = (words: string) => (entry: { model?: { role: string; content: Jso
 it("offers what plugins contribute, and opens it once however often and from however many phones it is asked", async () => {
   const { session } = await chat("Garden");
   const offered = await ask("GET", `/sessions/${session}/offers`);
-  // A second of one id, a kind nobody has here and what is no offer aren't among them.
-  assert.deepEqual(offered.json, { offers: [["plan", "Trellis"], ["nothing", "Nothing"], ["fails", "Fails"]].map(([id, title]) => ({ id: `acme.trellis.${id}`, title, symbol: "rectangle.3.group" })) });
+  // A second of one id, a kind nobody has here and what is no offer aren't among them. Our own canvas comes first.
+  assert.deepEqual(offered.json, { offers: [{ id: "oppi.mobile.canvas", title: "Canvas", symbol: "pencil.and.scribble" }, ...[["plan", "Trellis"], ["nothing", "Nothing"], ["fails", "Fails"]].map(([id, title]) => ({ id: `acme.trellis.${id}`, title, symbol: "rectangle.3.group" }))] });
   const answers = await Promise.all([1, 2, 3].map(() => ask("POST", `/sessions/${session}/offers/acme.trellis.plan`)));
   const [board, ...more] = await boards(session);
   assert.deepEqual([board?.name, more], [`By ${its.ann.name}`, []]);
@@ -139,7 +139,7 @@ it("offers a person only what they may make there or see", async () => {
   await assert.rejects(post(eve), isGone);
   assert.deepEqual(await boards(session), []);
   const thing = await make(BoardKind.name, "Rows", session);
-  assert.deepEqual([((await get(bob)) as { offers: unknown[] }).offers.length, await post(bob)], [3, { link: link(thing) }]);
+  assert.deepEqual([((await get(bob)) as { offers: unknown[] }).offers.length, await post(bob)], [4, { link: link(thing) }]);
 });
 
 it("gives a thing as a chip, one answer for what isn't there, and words for what the chat's agents can't read", async () => {

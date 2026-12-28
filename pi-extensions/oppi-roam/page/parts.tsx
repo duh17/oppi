@@ -1,6 +1,7 @@
-// What other plugins add to a thing's page in the app, by its kind (`docs/plugins.md`, "Add to a thing's page in the app"). A
-// component of theirs, which draws what it likes or nothing, and a stylesheet. Both are there only while such a thing shows
-// in the app's page: in a browser, or an app of Roam's own, nobody renders the one or adds the other.
+// What plugins, and this one's canvas (`canvas/`), add to a thing's page in the app, by its kind (`docs/plugins.md`, "Add to
+// a thing's page in the app"). A component of theirs, which draws what it likes or nothing, and a stylesheet. Both are there
+// only while such a thing shows in the app's page: in a browser, or an app of Roam's own, nobody renders the one or adds the
+// other.
 
 import { type ComposeContext, type RegistryTable, reportError, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type Target, useLocate, useRegistry } from "@earendil-works/pi-roam/v1/web";
@@ -45,9 +46,9 @@ function partOf(value: unknown, plugin: string): Part | undefined {
   }
 }
 
-/** Composes `PageParts`: values come unchecked from other plugins, and a wrong one takes only itself away. */
-export function composeParts(table: RegistryTable<readonly PagePart[]>, { report }: ComposeContext): ReadonlyMap<string, readonly Part[]> {
-  const parts = new Map<string, readonly Part[]>();
+/** Composes `PageParts` after `own`, this plugin's own: values come unchecked from other plugins, and a wrong one takes only itself away. */
+export function composeParts(own: PagePart, table: RegistryTable<readonly PagePart[]>, { report }: ComposeContext): ReadonlyMap<string, readonly Part[]> {
+  const parts = new Map<string, readonly Part[]>([[own.kind, [{ ...own, plugin: "oppi.mobile" }]]]);
   for (const { plugin, value } of table)
     for (const each of Array.isArray(value) ? value : [value]) {
       const part = partOf(each, plugin);

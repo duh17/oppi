@@ -1,5 +1,6 @@
-// What the app's "+" offers in a chat beside its own: things other plugins find there or make (`docs/plugins.md`, "Offer something
-// in a chat"). Each opens as its own page of Roam's in the app, so without those pages there is nothing to offer.
+// What the app's "+" offers in a chat beside its own: the canvas (`canvas/`), and things other plugins find there or make
+// (`docs/plugins.md`, "Offer something in a chat"). Each opens as its own page of Roam's in the app, so without those pages
+// there is nothing to offer.
 
 import { BACKGROUND_CONTEXT, checkValue, type ComposeContext, type Ctx, type Host, obj, type PiRoamPrincipal, type RegistryTable, str, ThingsList, until, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { HttpRequest } from "@earendil-works/pi-roam/v1/server";

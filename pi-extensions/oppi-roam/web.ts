@@ -5,6 +5,7 @@ import { CalendarMonthIcon, CheckRow, InboxIcon, requestForm } from "@earendil-w
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { Ask } from "./ask/contract.ts";
 import { AskForm } from "./ask/form.tsx";
+import { canvasPart } from "./canvas/web.tsx";
 import { iconsPage } from "./icons/web.tsx";
 import { SessionFailed } from "./inbox/failed-request.ts";
 import { NOTICE_SWITCHES, NoticesKind } from "./inbox/notice-kind.ts";
@@ -43,7 +44,7 @@ export default defineFacet((host, self) => {
   iconsPage(host, self);
   pairingPage(self);
   openInOppi(host, self);
-  thingPage(host, self);
+  thingPage(host, self, canvasPart(host));
   // Kept while Roam reads a request anew, so what somebody types stays.
   requestForm(self, Ask, AskForm, { keepDraft: true });
 });

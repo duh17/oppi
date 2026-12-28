@@ -44,7 +44,7 @@ A chat whose agent gave work to others says how many are at work. The pill **Sub
 
 ## Canvas
 
-With the plugin [Canvas](pi-roam.md#canvas), **Canvas** behind **+** opens a board that you and your agent share. Draw with Apple Pencil or a finger; what the agent draws shows at once. It is the same board as in Pi Roam. It needs [one line in a settings file](../pi-extensions/oppi-canvas/README.md#turn-it-on) first.
+**Canvas** behind **+** in a chat opens a board that you and your agent share. Draw with Apple Pencil or a finger; what the agent draws shows at once. It is the same board as in Pi Roam. [How it works](pi-roam.md#canvas).
 
 ![The canvas on an iPad mini](demo/canvas.webp)
 

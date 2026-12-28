@@ -3,7 +3,7 @@
 Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part behaves, its limits, and what it keeps out and what not. Start with the [README](../README.md); for your own plugin, see [Your plugin in the Oppi app](plugins.md).
 
 - **Set up:** [Set it up](#set-it-up) · [Settings files](#settings) · [Reach it from a phone](#reach-it-from-a-phone) · [Pairing another device](#pairing-another-device)
-- **In the app:** [What the app does here](#what-the-app-does-here) · [Archived chats](#archived-chats) · [Changing files](#changing-files) · [Paths in messages](#paths-in-messages) · [What a project's agents get](#what-a-projects-agents-get) · [Links](#links) · [Model providers](#model-providers)
+- **In the app:** [What the app does here](#what-the-app-does-here) · [Canvas](#canvas) · [Archived chats](#archived-chats) · [Changing files](#changing-files) · [Paths in messages](#paths-in-messages) · [What a project's agents get](#what-a-projects-agents-get) · [Links](#links) · [Model providers](#model-providers)
 - **From agents to you:** [Questions](#questions-from-agents) · [Approvals](#approving-more-than-an-answer) · [Alerts](#alerts) · [Notices](#notices-from-agents) · [Your phone, for agents](#your-phone-for-agents)
 - **Off at first:** [Write for the phone](#write-for-the-phone) · [Views of MCP servers](#views-of-mcp-servers) · [Project icons](#project-icons)
 
@@ -45,6 +45,7 @@ Everything the plugin `oppi-roam` does, for the owner of the Pi: how each part b
 - **Settings**, the last row of a project's page and of Global's: [what agents there get](#what-a-projects-agents-get), to read.
 - [Your model providers](#model-providers): the app's Providers page lists them, adds one, and signs in to one again.
 - [Links](#links): from Pi Roam on your computer to the same chat, document or board on your phone.
+- [Canvas](#canvas), behind **+** in a chat: a board you and your agent share.
 - An icon for each project, on Pi Roam's own page and for the app, off until you tick it: see [Project icons](#project-icons).
 - A page in Pi Roam's settings to [set all of this up](#set-it-up): where your phone reaches this Pi, a code to scan, your devices, alerts, and three extras.
 
@@ -157,6 +158,37 @@ Pi Roam's sign-in, invite and sign-out pages stay closed to a page.
 **When it ends:** at once, with all it has open, when you unpair the phone, end its sign-in or turn pages off (`"pages": false` in `oppi.mobile.json`). Else about ten minutes after the app was last in use; a computer that slept meanwhile adds nothing to that. The page's sign-in is never saved on this computer.
 
 A provider or MCP server that signs you in on its own site can't return to a page opened this way: paste the address it returns to instead.
+
+## Canvas
+
+A canvas in each of your chats: you draw on it with Apple Pencil or a finger, and your agent sees it and draws on it too. It is Pi Roam's own board, so everybody who has it open sees it live, on the desktop as well. Pictures: [the canvas](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/pictures/canvas.png), [where it is in a chat](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/pictures/menu.png).
+
+It opens as one of [Pi Roam's own pages](#pi-roams-own-pages-in-the-app), so it is there by default and gone with `"pages": false` in `oppi.mobile.json`. It needs app 1.3.0 or newer on iOS or iPadOS 26.2 or newer.
+
+**In a chat,** tap **+**, then **Canvas**. It opens the board that lives in this chat: the newest, if there are several. The first tap makes one, named after the chat. The chat's other boards are in the app's menu, and so is **Clear the board…**, if you may clear it. What the tools along the top do isn't there a second time. Who may not make a board there sees none offered, unless there is one to open.
+
+To have the agent look at it, choose **Send to Chat** in the app's menu: with your next message there, the agent gets a picture of the board and what is on it. Both go to that chat's model provider. Pi Roam's own button for sending is left off the bar in the app.
+
+| | Only the pen draws | A finger draws too |
+| --- | --- | --- |
+| One finger | Moves the board | Draws |
+| Two fingers | Pinch | Pinch |
+| A hand that rests while you draw | Counts for nothing | Counts for nothing |
+| A finger's tap, with the text tool | Writes a text there | Writes a text there |
+
+Which of the two it is, iOS decides: **Settings**, **Apple Pencil**, **Only Draw with Apple Pencil**. **Double-tap** and **squeeze** on Apple Pencil switch between pen and eraser. **A tap with two fingers** undoes.
+
+**Nothing of this is on the desktop.** A board in a browser, or in an app of Pi Roam's own, is as Pi Roam made it, also on a phone.
+
+Its limits:
+
+- **No pressure.** The board keeps a line, one of 8 colors and one of 3 widths.
+- **Small writing:** it keeps every point the pen gives, but for steps under two pixels, which it leaves out itself. Zoom in first.
+- **No drawing without a connection** to your computer.
+- **A board can be full:** Pi Roam allows 5,000 items on one, 200,000 points of the pen and 500,000 characters.
+- **A new Pi Roam can change its board.** Then a part of this can stop helping until this plugin is updated, and the board works as Pi Roam made it.
+
+The boards are Pi Roam's and stay when you remove this plugin, with all that is on them.
 
 ## Archived chats
 

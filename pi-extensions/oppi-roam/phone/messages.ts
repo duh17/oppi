@@ -282,6 +282,9 @@ export const messages = oppiMobile.messages({
     /** A tap in a thing's page of its own, in the app (`page/`). */
     pageGone: "This isn't there, or you can't see it.",
     pageNowhere: "Open it in Pi Roam on your computer.",
+    /** The canvas (`canvas/`), in the app's menu: another board of the chat, and Clear. */
+    canvasOpen: (name: string) => `Open “${name}”`,
+    canvasClear: "Clear the board…",
     /** The Inbox entry of a session that failed. */
     failedTitle: "Session failed",
   },

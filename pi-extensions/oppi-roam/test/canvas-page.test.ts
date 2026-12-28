@@ -3,24 +3,60 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { type Browser, BROWSER_SKIP, DESKTOP } from "@earendil-works/pi-roam/v1/testing";
-import { dress, eventually, inApp, type Roam, roam, say, wait } from "./roam.ts";
+import { BACKGROUND_CONTEXT as context, type Ctx, PI_WORKSPACE, until as untilIs, withTicks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BoardKind, type Item } from "@earendil-works/pi-roam/v1/canvas";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { type Browser, BROWSER_SKIP, DESKTOP, person, type Viewport } from "@earendil-works/pi-roam/v1/testing";
+import { openPage, type Pi, pi, until, wait } from "./setup.ts";
 
 const BOARD = `document.querySelector("[data-canvas-surface]") !== null`;
 const PHONE = { width: 390, height: 700, phone: true };
+/** What the app's side of a page is: the handler its web view has, and all it heard. */
+const APP = `if (self === top) {
+  globalThis.heard = [];
+  globalThis.webkit = { messageHandlers: { piHost: { postMessage: (message) => heard.push(message) } } };
+}`;
+const LOOK = { scheme: "light", background: "#f4f3efff", surface: "#ffffffff", text: "#222222ff", secondaryText: "#6b6259ff", tint: "#2766a8ff", onTint: "#ffffffff", fill: "#e6e5e2ff", separator: "#e2e0daff", corner: 16, textSize: 17 };
+const say = (page: Browser, message: object) => page.evaluate(`void dispatchEvent(new CustomEvent("pi-host", { detail: ${JSON.stringify(message)} }))`);
+const dress = (page: Browser, values: object = {}) => say(page, { kind: "oppi.dress", version: 1, values: { ...LOOK, ...values } });
+const inApp = (workspace: string, thing: string) => `/at/w/${workspace}/t/${thing}?app=oppi.mobile.thing`;
 
 describe("a board's page", { skip: BROWSER_SKIP }, () => {
-  let pi: Roam;
+  let its: Pi;
+  let orchard = "";
+  const pages: Browser[] = [];
   before(async () => {
-    pi = await roam();
+    its = await pi();
+    orchard = await make(PI_WORKSPACE, Project.name, "Orchard", { folder: its.roam.server.home });
   });
-  after(() => pi?.close());
+  after(async () => {
+    for (const page of pages) await page.close();
+    await its?.roam.close();
+  });
+
+  const make = async (inside: string, kind: string, name: string, input: object = {}) => (await its.roam.at(its.ann, inside, (place, ctx) => place.makeWorkspace({ kind, name, input }, ctx))).workspace;
+  const newChat = (name: string) => make(orchard, SessionWorkspace.name, name);
+  const newBoard = async (workspace: string, name: string) => (await its.roam.at(its.ann, workspace, (place, ctx) => place.makeThing({ kind: BoardKind.name, name, input: {} }, ctx))).thing;
+  const items = (workspace: string, thing: string) =>
+    its.roam.as(its.ann, async (ctx) => {
+      const board = withTicks(await ctx.get(BoardKind.contract, { workspace, thing } as never), "read")!;
+      return [...(await untilIs(board.items, () => true, ctx as Ctx)).rows] as Item[];
+    });
+  /** A page at `path`, signed in as `who`. `app`: as the app's web view, which it then dresses by `dress`. */
+  const open = async (path: string, { app = true, size = { width: 744, height: 1000, phone: true } as Viewport, who = its.ann, before = "" } = {}) => {
+    const page = await openPage(its, { path: "/_pi-roam/signed-in", size, provider: "oppi.mobile", who });
+    pages.push(page);
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: (app ? APP : "") + before });
+    await page.open(`http://127.0.0.1:${its.roam.server.port}${path}`);
+    return page;
+  };
 
   /** A new board, in a chat of its own, in the app's page. */
-  const opened = async (values: object, options: Parameters<Roam["open"]>[1] = {}) => {
-    const chat = await pi.chat("Garden");
-    const board = await pi.board(chat, "Garden plan");
-    const page = await pi.open(inApp(chat, board), options);
+  const opened = async (values: object, options: Parameters<typeof open>[1] = {}) => {
+    const chat = await newChat("Garden");
+    const board = await newBoard(chat, "Garden plan");
+    const page = await open(inApp(chat, board), options);
     await page.wait(BOARD);
     await dress(page, values);
     await page.wait(`document.adoptedStyleSheets.length > 0 && document.documentElement.dataset.oppiDress !== undefined`);
@@ -28,7 +64,7 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
     return { page, chat, board, strokes: () => strokesOf(chat, board) };
   };
   /** The points of each stroke on the board, by how many. */
-  const strokesOf = async (chat: string, board: string) => (await pi.items(chat, board)).flatMap(({ body }) => (body.kind === "pencil" ? [body.points.length / 2] : []));
+  const strokesOf = async (chat: string, board: string) => (await items(chat, board)).flatMap(({ body }) => (body.kind === "pencil" ? [body.points.length / 2] : []));
   const pen = (page: Browser, type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
     page.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "pen", force: 0.5 });
   const touch = (page: Browser, type: "touchStart" | "touchMove" | "touchEnd", ...at: [x: number, y: number, id: number][]) =>
@@ -75,7 +111,7 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
     // As fast as they come: the browser joins what falls into one frame, as an iPad does with a pen's 240 a second.
     await Promise.all(Array.from({ length: 240 }, (_, at) => pen(page, "mouseMoved", 100 + at * 2.2, 300 + 60 * Math.sin(at / 9))));
     await pen(page, "mouseReleased", 628, 300);
-    const [points = 0] = await eventually("the stroke", async () => (await strokes()).length > 0 && strokes());
+    const [points = 0] = await until("the stroke", async () => (await strokes()).length > 0 && strokes());
     assert.ok(points >= 238, `${points} of 240 points`);
     assert.ok((await page.evaluate<number>("moves")) < 200, "the browser joined none of them, so this shows nothing");
     // Each of those it is given one by one answers for itself, should Roam ask it.
@@ -101,14 +137,14 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
       });
       await touch(page, "touchMove", [500, 620, 5]);
       await touch(page, "touchEnd");
-      await eventually("the first line", async () => (await strokes()).length === 1);
+      await until("the first line", async () => (await strokes()).length === 1);
       // The hand first, and it slides before the pen comes down.
       await touch(page, "touchStart", [420, 620, 6]);
       await touch(page, "touchMove", [440, 640, 6]);
       const rested = await view(page);
       await line(page, 60, () => touch(page, "touchMove", [450, 650, 6]));
       await touch(page, "touchEnd");
-      assert.deepEqual(await eventually("both lines", async () => (await strokes()).length > 1 && strokes()), [61, 61]);
+      assert.deepEqual(await until("both lines", async () => (await strokes()).length > 1 && strokes()), [61, 61]);
       assert.deepEqual(await view(page), rested);
       if (!pencilOnly) assert.deepEqual(rested, start);
       await page.leave();
@@ -121,7 +157,7 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
       const { page, strokes } = await opened(values, { size: PHONE });
       const start = await view(page);
       await drag(page);
-      await eventually("the finger's line", async () => (await strokes()).length === 1);
+      await until("the finger's line", async () => (await strokes()).length === 1);
       assert.deepEqual(await view(page), start);
       await pinch(page);
       assert.ok((await view(page)).zoom > 1.3);
@@ -132,13 +168,13 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
   it("writes a text at a finger's tap where only the pen draws", async () => {
     const { page, chat, board } = await opened({ pencilOnly: true });
     await page.evaluate(`document.querySelector("[data-tool=text]").click()`);
-    await eventually("the tool", async () => (await tool(page)) === "text");
+    await until("the tool", async () => (await tool(page)) === "text");
     await touch(page, "touchStart", [200, 400, 1]);
     await touch(page, "touchEnd");
     await page.wait(`document.activeElement?.tagName === "TEXTAREA"`);
     await page.call("Input.insertText", { text: "Beans" });
     await page.evaluate("document.activeElement.blur()");
-    const [text] = await eventually("the text", async () => ((now) => now.length > 0 && now)(await pi.items(chat, board)));
+    const [text] = await until("the text", async () => ((now) => now.length > 0 && now)(await items(chat, board)));
     assert.equal(text?.body.kind === "text" && text.body.text, "Beans");
   });
 
@@ -170,7 +206,7 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
   it("asks before it clears the board, from the app's menu, and has no Clear for who may not", async () => {
     const { page, chat, board, strokes } = await opened({});
     await drag(page);
-    await eventually("the line", async () => (await strokes()).length === 1);
+    await until("the line", async () => (await strokes()).length === 1);
     const all = await menu(page, `menu.some(({ title }) => title === "Clear the board…")`);
     // What the bar shows isn't in the menu again, also what a stroke brought: Undo.
     await page.wait(`document.querySelector("[data-canvas-undo]").disabled === false`);
@@ -181,8 +217,8 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
     await press(page, "Clear the board…");
     await page.wait(`document.querySelector("[data-canvas-clear-confirm]") !== null`);
     assert.equal((await strokes()).length, 1);
-    const bob = await pi.person("Bob", "participant", pi.orchard);
-    const theirs = await pi.open(inApp(chat, board), { who: bob });
+    const bob = await person(its.roam.server, { name: "Bob", in: [orchard as WorkspaceId], role: "participant" }, context);
+    const theirs = await open(inApp(chat, board), { who: bob });
     const his = await menu(theirs, `menu.some(({ title }) => title === "Fit")`);
     await wait(200);
     assert.equal(his.some(({ title }) => title.startsWith("Clear")), false);
@@ -194,37 +230,37 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
     const { page, strokes } = await opened({ pencilOnly: true });
     const does = async (gesture: string, now: string) => {
       await say(page, { kind: "oppi.pencil", gesture });
-      await eventually(now, async () => (await tool(page)) === now);
+      await until(now, async () => (await tool(page)) === now);
     };
     await does("doubleTap", "eraser");
     await does("squeeze", "pen");
     await page.evaluate(`document.querySelector("[data-tool=text]").click()`);
-    await eventually("the text tool", async () => (await tool(page)) === "text");
+    await until("the text tool", async () => (await tool(page)) === "text");
     await does("doubleTap", "eraser");
     await does("doubleTap", "pen");
     await line(page, 30);
-    await eventually("the line", async () => (await strokes()).length === 1);
+    await until("the line", async () => (await strokes()).length === 1);
     await page.wait(`document.querySelector("[data-canvas-undo]").disabled === false`);
     await say(page, { kind: "oppi.pencil", gesture: "hover" });
     await say(page, { kind: "oppi.pencil", gesture: "twoFingerTap" });
-    await eventually("the undo", async () => (await strokes()).length === 0);
+    await until("the undo", async () => (await strokes()).length === 0);
   });
 
   it("puts the chat's other boards into the app's menu, the newest first, and opens them in the same page", async () => {
-    const chat = await pi.chat("Weekend trip");
-    const [beds, herbs, trees] = [await pi.board(chat, "Beds"), await pi.board(chat, "Herbs"), await pi.board(chat, "Trees")];
+    const chat = await newChat("Weekend trip");
+    const [beds, herbs, trees] = [await newBoard(chat, "Beds"), await newBoard(chat, "Herbs"), await newBoard(chat, "Trees")];
     const others = (all: Menu) => all.map(({ title }) => title).filter((title) => title.startsWith("Open"));
-    const page = await pi.open(inApp(chat, herbs));
+    const page = await open(inApp(chat, herbs));
     assert.deepEqual(others(await menu(page, `menu.filter(({ title }) => title.startsWith("Open")).length === 2`)), ["Open “Trees”", "Open “Beds”"]);
     await press(page, "Open “Beds”");
     await page.wait(`${said}.thing === ${JSON.stringify(beds)}`);
     assert.deepEqual(others(await menu(page, `menu.filter(({ title }) => title.startsWith("Open")).length === 2`)), ["Open “Trees”", "Open “Herbs”"]);
     assert.equal(await page.evaluate(`heard.some(({ kind }) => kind === "oppi.open")`), false);
-    await pi.at(chat, (place, ctx) => place.removeThing({ thing: trees }, ctx));
+    await its.roam.at(its.ann, chat, (place, ctx) => place.removeThing({ thing: trees }, ctx));
     assert.deepEqual(others(await menu(page, `menu.filter(({ title }) => title.startsWith("Open")).length === 1`)), ["Open “Herbs”"]);
     // A project's boards are no chat's.
-    const [plan] = [await pi.board(pi.orchard, "Rows"), await pi.board(pi.orchard, "Paths")];
-    const project = await pi.open(inApp(pi.orchard, plan!));
+    const [plan] = [await newBoard(orchard, "Rows"), await newBoard(orchard, "Paths")];
+    const project = await open(inApp(orchard, plan!));
     const all = await menu(project, `menu.some(({ title }) => title === "Clear the board…")`);
     await wait(300);
     assert.deepEqual(others(all), []);
@@ -233,11 +269,11 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
   const DESKTOPS = { "a browser": DESKTOP, "a browser on a phone": PHONE } as const;
   for (const [name, size] of Object.entries(DESKTOPS)) {
     it(`leaves the board in ${name} as Roam made it`, async () => {
-      const chat = await pi.chat("Garden");
-      const board = await pi.board(chat, "Garden plan");
-      await pi.board(chat, "Herbs");
+      const chat = await newChat("Garden");
+      const board = await newBoard(chat, "Garden plan");
+      await newBoard(chat, "Herbs");
       for (const path of [`/at/w/${chat}/t/${board}?view=pi.canvas.board`, inApp(chat, board)]) {
-        const page = await pi.open(path, { app: false, size });
+        const page = await open(path, { app: false, size });
         await page.wait(BOARD);
         await dress(page, { pencilOnly: true });
         await say(page, { kind: "oppi.pencil", gesture: "doubleTap" });
@@ -246,7 +282,7 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
         assert.deepEqual(await page.evaluate(`[document.adoptedStyleSheets.length, ...["send", "clear"].map((name) => document.querySelector("[data-canvas-" + name + "]").checkVisibility()), document.querySelector("[data-tool=pen]").getBoundingClientRect().width < 44, ((style) => [style.backgroundColor === getComputedStyle(document.querySelector("[data-canvas]")).backgroundColor, style.flexWrap])(getComputedStyle(document.querySelector("[data-canvas-bar]")))]`), [0, true, true, true, [false, "nowrap"]]);
         const before = (await strokesOf(chat, board)).length;
         await drag(page);
-        await eventually("a finger's line", async () => (await strokesOf(chat, board)).length === before + 1);
+        await until("a finger's line", async () => (await strokesOf(chat, board)).length === before + 1);
         await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 4 });
         await page.wait(`document.querySelector("[data-command-menu]") !== null`);
         await page.call("Input.insertText", { text: "Clear the board" });
@@ -259,30 +295,30 @@ describe("a board's page", { skip: BROWSER_SKIP }, () => {
   }
 
   it("leaves it so in an app of Roam's own, whose page isn't ours", async () => {
-    const chat = await pi.chat("Garden");
-    const board = await pi.board(chat, "Garden plan");
-    const page = await pi.open(`/at/w/${chat}/t/${board}?view=pi.canvas.board`);
+    const chat = await newChat("Garden");
+    const board = await newBoard(chat, "Garden plan");
+    const page = await open(`/at/w/${chat}/t/${board}?view=pi.canvas.board`);
     await page.wait(BOARD);
     await dress(page, { pencilOnly: true });
     await wait(500);
     assert.deepEqual(await page.evaluate(`[document.adoptedStyleSheets.length, document.querySelector("[data-canvas-send]").checkVisibility()]`), [0, true]);
     await drag(page);
-    await eventually("a finger's line", async () => (await strokesOf(chat, board)).length === 1);
+    await until("a finger's line", async () => (await strokesOf(chat, board)).length === 1);
   });
 
   it("is Roam's own board where Roam's names are others", async () => {
     // As an update of Roam's might have it, from its first moment on.
     const before = `new MutationObserver(() => { for (const name of ["surface", "bar", "send", "clear"]) for (const each of document.querySelectorAll("[data-canvas-" + name + "]")) { each.removeAttribute("data-canvas-" + name); each.dataset.other = name; } }).observe(document, { subtree: true, childList: true });`;
-    const chat = await pi.chat("Garden");
-    const board = await pi.board(chat, "Garden plan");
-    const page = await pi.open(inApp(chat, board), { before });
+    const chat = await newChat("Garden");
+    const board = await newBoard(chat, "Garden plan");
+    const page = await open(inApp(chat, board), { before });
     await page.wait(`document.querySelector("[data-other=surface]") !== null`);
     await dress(page, { pencilOnly: true });
     await say(page, { kind: "oppi.pencil", gesture: "doubleTap" });
     await wait(300);
     assert.deepEqual(await page.evaluate(`[document.querySelector("[data-other=surface]").dataset.cursor, document.querySelector("[data-other=send]").checkVisibility()]`), ["pen", true]);
     await drag(page);
-    await eventually("a finger's line", async () => (await strokesOf(chat, board)).length === 1);
+    await until("a finger's line", async () => (await strokesOf(chat, board)).length === 1);
     await page.leave();
     assert.deepEqual(page.errors, []);
   });

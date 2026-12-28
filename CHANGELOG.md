@@ -18,9 +18,9 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 
 ## [0.61.0] - 2026-12-24
 
-Target: iOS `1.3.0` Build `69`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, `oppi-agents@0.61.0`, and `oppi-canvas@0.61.0` (Pi and pi-durable 1.11.0).
+Target: iOS `1.3.0` Build `69`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, and `oppi-agents@0.61.0` (Pi and pi-durable 1.11.0).
 
-Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; with the plugin `oppi-canvas`, you and your agent share one in the chats of a Pi Roam.
+Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; you and your agent share one in the chats of a Pi Roam.
 
 ### Added
 
@@ -39,7 +39,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 - **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox, and at **Run Now** and **Run again** ([what is asked](docs/privacy.md#ai-sharing-consent)).
 - **Pi Roam:** The plugin `oppi-schedule` runs a prompt [at the times you choose](docs/pi-roam.md#schedules), also as one of your saved agents, and shows the runs in Pi Roam and in the app. When a run fails, the Inbox asks whether to **Run again**.
 - **Pi Roam:** The plugin `oppi-agents` keeps [saved agents](docs/pi-roam.md#saved-agents) in your Pi Roam, each with its role, model, thinking level and tools. Make and change them there or in the app, start one by name in a project, and let it give work to others you name.
-- **Pi Roam:** The plugin `oppi-canvas` puts a [**Canvas**](docs/pi-roam.md#canvas) behind a chat's **+** in the app. You and your agent share it, and it is the same one as in Pi Roam. It needs iOS 26.2 and lets the app open Pi Roam's own pages, which are on by default; `"pages": false` in `oppi.mobile.json` turns them off.
+- **Pi Roam:** [**Canvas**](docs/pi-roam.md#canvas) behind a chat's **+** in the app opens a board you and your agent share, the same one as in Pi Roam. It comes with `oppi-roam`, needs iOS 26.2 and opens as Pi Roam's own page, which is on by default; `"pages": false` in `oppi.mobile.json` turns such pages off.
 - **Client:** Send a board or a document of your Pi Roam to a chat with your next message. The agent gets it, and the chat shows a card that opens it.
 - **Client:** [MCP Apps](docs/mcp.md#views-in-the-chat): on a Pi Roam, an MCP server's tool can show a live view in the chat, such as a map. Turn on **Views of MCP servers** there, in **Settings → Oppi** under **Extras**. The app asks before a server's views run and names every website they may send to.
 - **Client:** Two more extras for Pi Roam are off until you turn them on there, in **Settings → Oppi**: agents' questions with pictures and files to pick from, and an icon for each project.
@@ -174,7 +174,7 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 
 ### Removed
 
-- **Client:** The app's own blank canvas is gone, from the chat's **+** and from the terminal's **Attach** menu. **Annotate** on pictures, pages and attached images stays. On a Pi Roam, the plugin `oppi-canvas` offers a shared canvas; an Oppi server has none.
+- **Client:** The app's own blank canvas is gone, from the chat's **+** and from the terminal's **Attach** menu. **Annotate** on pictures, pages and attached images stays. On a Pi Roam, a chat has a canvas you share with your agent; an Oppi server has none.
 - **Client:** The Mac Catalyst version of Oppi announced earlier is no longer planned; it was never released. On a Mac with Apple silicon, the iPad app runs as it is. Run the server there with `oppi server install`.
 - **Server:** Pane layout files are gone: `oppi layout`, `GET /workspaces/{id}/layouts` and `.oppi/layouts/`. The app never opened them; panes, pins and `oppi://` links are unchanged.
 - **Server:** `PUT /server/features` refuses the names of switches that no longer exist, such as `agents` and `skills`.

@@ -91,7 +91,7 @@ self.contribute(ChatOffers, [{ id: "acme.recipes.shopping", title: "Shopping Lis
 
 `open` finds your thing in chat `session` or makes it there, with a `ctx` that acts as the phone's person, and answers its id within 15 seconds. It is called once at a time for a chat, so look for the thing before you make one, and wait until Pi Roam lists it. The words of what it throws show in the app. `kind` is the kind of what it opens: who may neither make one in the chat nor see one there isn't offered it. `id` is lowercase and your plugin's own; `symbol` is an SF Symbol.
 
-[oppi-canvas](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-canvas) uses both registries, and nothing else of this plugin.
+For an example of both, look at this plugin's own [canvas](https://github.com/duh17/oppi/tree/main/pi-extensions/oppi-roam/canvas): `server.ts` offers it in a chat, and `web.tsx` adds to the page of a board.
 
 ## Add a view to the app
 

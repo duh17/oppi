@@ -90,7 +90,7 @@ The first three answer `{ "icon": … }`, a picture as `{ "kind": "image", "asse
 
 ## Pi Roam contracts it imports
 
-They are bundled when the plugin builds, so test it against each Pi Roam update. No kind of thing a place holds is among them. Forty objects:
+They are bundled when the plugin builds, so test it against each Pi Roam update. Of the kinds of things a place holds, only the board's (`BoardKind`) is among them, for the [canvas](docs/reference.md#canvas). Forty objects:
 
 - Lists: `RolePlaces`, `SelectionList`, `ArchivedList`, `ArchivedPlace`, `ThingsList`, `ManagedThingsList`, `TargetNames`, `ShareList`, `InviteLinks`, and `ControlPlugins` for the plugins.
 - The Inbox and what is read: `RequestInbox`, `Request`, `MyMarks`.
@@ -101,6 +101,8 @@ They are bundled when the plugin builds, so test it against each Pi Roam update.
 - What a person writes with: `Mentions`, `TemplatesKind`, and `TemplatesList`. Pi Roam doesn't export that one, nor `SkillsList` and `AgentsFilesList`: `phone/found.ts` declares them again, to the letter, in version 1 (Pi Roam 1.10 and 1.11) and 2 (1.12), and takes the one that is served, so compare them at each update (`test/composer.test.ts` and `test/project-settings.test.ts` notice).
 
 For [a thing's page](docs/plugins.md#a-page-in-the-apps-look), the page's `TitleBarView`, `TargetCommands` and command registry, the names of its theme (`page/page.css`), the way its router reads an address (`page/where.ts`), the marks on its command menu's rows (`page/guard.ts`, `page/page.css`), and one message of its HTML widgets plugin, `run` to a widget's frame. No contract has the last three: `test/thing-page.test.ts` notices when one changes.
+
+For the canvas, how Pi Roam's board takes a pen, which it promises no plugin. All that we know of that is in `canvas/board.ts`: the marks on the board's page (`data-canvas-surface`, `data-canvas-bar`, `data-canvas-who`, `data-canvas-present`, `data-canvas-send`, `data-canvas-clear`, `data-tool`, `data-color`), the ids of its commands (`pi.canvas.pen`, `pi.canvas.text`, `pi.canvas.eraser`, `pi.canvas.undo`, `pi.canvas.redo`), and that it draws by pointer events, moves by the middle button, pinches at two pointers and drops what a cancelled one began. When one changes, that part stops helping and the board works as Pi Roam made it; `test/canvas-page.test.ts` notices.
 
 For the page Oppi, `PiSettings`, an app no list offers, and `QrCode` of Pi Roam's things plugin. For **Open in Oppi…**, the page's registry `CodingRailActions`, a command, a modal route, and `~thing/<id>`, by which the Coding app's address names a thing open beside its chat; no contract has that, and without it the command would open the chat. For project icons, also the page's registry `CodingRailRows`, a modal route for the picker, and the components `SheetFrame`, `NotAvailable` and `ErrorLine`.
 

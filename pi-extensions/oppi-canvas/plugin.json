@@ -1,8 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "oppi.canvas",
-  "version": "0.61.0",
-  "title": "Canvas",
-  "description": "A shared canvas in each chat for the Oppi app: draw with Apple Pencil or a finger on a board your agent sees and draws on. Needs the plugin oppi-roam.",
-  "icon": "edit"
-}

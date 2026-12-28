@@ -1,14 +1,14 @@
 // "Canvas" behind the "+" of the Oppi app: the board that lives in the chat, the newest of several, else a new one.
 
-import { type Ctx, defineFacet, ThingsList, until, withTicks, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Ctx, type FacetSelf, ThingsList, until, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
-import { ChatOffers } from "./oppi.ts";
-import { canvas } from "./plugin.ts";
+import { ChatOffers } from "../phone/offers.ts";
+import { oppiMobile } from "../plugin.ts";
 
 const TITLE = "Canvas";
 
-/** Everything as the person (`ctx`), by Roam's own ways. The Oppi plugin asks once at a time for a chat. */
-export async function openCanvas(session: string, ctx: Ctx): Promise<{ readonly thing: string }> {
+/** Everything as the person (`ctx`), by Roam's own ways. It is asked once at a time for a chat (`phone/offers.ts`). */
+async function openCanvas(session: string, ctx: Ctx): Promise<{ readonly thing: string }> {
   const workspace = session as WorkspaceId;
   const { list } = await ctx.get(ThingsList, { workspace, kind: BoardKind.name, from: "here" });
   const boards = (await until(list, () => true, ctx)).rows.filter(({ letIn, hidden }) => letIn && !hidden);
@@ -23,6 +23,7 @@ export async function openCanvas(session: string, ctx: Ctx): Promise<{ readonly 
   return { thing };
 }
 
-export default defineFacet((_host, self) => {
-  self.contribute(ChatOffers, [{ id: canvas.id("board"), title: TITLE, symbol: "pencil.and.scribble", kind: BoardKind.name, open: openCanvas }]);
-});
+/** As any plugin offers something. There only while the app shows Roam's own pages. */
+export function canvasOffer(self: FacetSelf): void {
+  self.contribute(ChatOffers, [{ id: oppiMobile.id("canvas"), title: TITLE, symbol: "pencil.and.scribble", kind: BoardKind.name, open: openCanvas }]);
+}

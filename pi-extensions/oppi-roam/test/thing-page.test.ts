@@ -140,7 +140,7 @@ describe("a thing's page in the app", { skip: BROWSER_SKIP }, () => {
   it("takes the app's look by checked values, over the theme its person chose for Roam", async () => {
     const page = await open(address(await made("pi.canvas.board", "Garden plan")));
     const canvas = () => page.evaluate(`[getComputedStyle(document.querySelector("header, main") ?? document.body).colorScheme, getComputedStyle(document.documentElement).getPropertyValue("--semantic-color-background-canvas").trim()]`);
-    assert.ok((await told(page, `said.menu.length > 3`)).menu.some(({ title }) => title === "Pen"));
+    assert.ok((await told(page, `said.menu.length > 3`)).menu.some(({ title }) => title === "Fit"));
     await dress(page, LIGHT);
     assert.deepEqual(await canvas(), ["light", "#f4f3efff"]);
     await dress(page, { ...DARK, tint: "url(https://other.example/a)", corner: "9px", textSize: 400, unknown: 1 });

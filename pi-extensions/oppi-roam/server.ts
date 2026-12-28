@@ -3,6 +3,7 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
 import { Ask } from "./ask/contract.ts";
+import { canvasOffer } from "./canvas/server.ts";
 import { chats } from "./chats/server.ts";
 import { questions } from "./ask/server.ts";
 import { icons } from "./icons/server.ts";
@@ -39,4 +40,5 @@ export default defineFacet((host, self) => {
   pairing(host);
   setupHelp(host);
   pageLinks(host, self);
+  canvasOffer(self);
 });

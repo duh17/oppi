@@ -19,7 +19,7 @@ import { WidgetFrames } from "./frames.ts";
 import { draws, guard, isGuarded, isHere, leaveIt, open, openedPlace, wanted, type Wanted } from "./guard.ts";
 import { type AppSaid, type Dress, hear, type PageSaid, tellOpen, tellPage } from "./host.ts";
 import { type MainButton, watchLook } from "./look.ts";
-import { composeParts, ownCommands, PageParts, Parts, toParts, usePartsOf } from "./parts.tsx";
+import { composeParts, ownCommands, type PagePart, PageParts, Parts, toParts, usePartsOf } from "./parts.tsx";
 import "./page.css";
 import styles from "./page.module.css";
 import { SETTINGS } from "./where.ts";
@@ -30,8 +30,9 @@ const FACE: RouteShape<Face> = {
   format: (face) => (face === "settings" ? [SETTINGS] : []),
 };
 
-export function thingPage(host: FacetHost<PiRoamPrincipal>, self: FacetSelf): void {
-  host.serve(PageParts, { compose: composeParts });
+/** `own`: what this plugin itself adds to a thing's page. */
+export function thingPage(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, own: PagePart): void {
+  host.serve(PageParts, { compose: (table, context) => composeParts(own, table, context) });
   appView(self, { id: ThingPage, title: messages.message("oppiTitle"), icon: PhoneIcon, component: ThingView, route: FACE, settingsPiece: "settings", listed: false });
   // Known as the document loads: the app opens this very page in a web view of its own, and it never turns into another.
   guard();

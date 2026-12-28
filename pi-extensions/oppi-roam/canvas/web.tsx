@@ -1,20 +1,20 @@
-// The plugin on the page of a board as the Oppi app shows it: pen and fingers (`board.ts`), what the pen's gestures do, and
-// two kinds of commands, which stand in the app's menu: the other boards of the chat, and Clear. The Oppi plugin renders all
-// of it, and only there; on the desktop this file does nothing.
+// The page of a board as the app shows it: pen and fingers (`board.ts`), what the pen's gestures do, and two kinds of
+// commands, which stand in the app's menu: the other boards of the chat, and Clear. `page/parts.tsx` renders all of it, as
+// it does for any plugin, and only there; on the desktop this file does nothing.
 
-import { contribute, defineFacet, type ThingListRow, Translations } from "@earendil-works/pi-roam/v1";
+import { contribute, type FacetHost, type PiRoamPrincipal, type ThingListRow } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type Command, type Target, useCommand, useLinks, useLocate, useThings } from "@earendil-works/pi-roam/v1/web";
 import { Commands } from "@earendil-works/pi-roam/v1/web/kit";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import type { PagePart, PagePartProps } from "../page/parts.tsx";
+import { messages } from "../phone/messages.ts";
+import { oppiMobile } from "../plugin.ts";
 import { clearButton, COMMANDS, hands, STYLE, toolNow } from "./board.ts";
-import { messages } from "./messages.ts";
-import { PageParts, type PagePartProps } from "./oppi.ts";
-import { canvas } from "./plugin.ts";
 
-/** `destructive`: for the app's menu, as the README of `oppi-roam` says. */
-const Clear: Command & { readonly destructive: true } = { id: canvas.id("clear"), title: messages.message("clear"), destructive: true };
+/** `destructive`: for the app's menu, as `docs/plugins.md` says. */
+const Clear: Command & { readonly destructive: true } = { id: oppiMobile.id("canvas-clear"), title: messages.message("canvasClear"), destructive: true };
 /** As many of the chat's other boards as the menu has, the newest first. */
 const MOST = 20;
 
@@ -26,15 +26,15 @@ const declare = (now: readonly Command[]): void => {
   tell();
 };
 
-export default defineFacet((host, self) => {
-  self.contribute(Translations, messages.translations);
-  self.contribute(PageParts, [{ kind: BoardKind.name, component: InApp, style: STYLE, shown: Object.values(COMMANDS) }]);
-  contribute(host, canvas.id("commands"), (own) => {
+/** What the canvas adds to a board's page. */
+export function canvasPart(host: FacetHost<PiRoamPrincipal>): PagePart {
+  contribute(host, oppiMobile.id("canvas-commands"), (own) => {
     const commands = own.writable(declared);
     own.contribute(Commands, commands);
     tell = () => commands.set(declared);
   });
-});
+  return { kind: BoardKind.name, component: InApp, style: STYLE, shown: Object.values(COMMANDS) };
+}
 
 function InApp({ workspace, thing, pencilOnly, onPencil, run }: PagePartProps) {
   const isPencilOnly = useEffectEvent(() => pencilOnly === true);
@@ -51,7 +51,7 @@ function InApp({ workspace, thing, pencilOnly, onPencil, run }: PagePartProps) {
   );
   const boards = useOtherBoards(workspace, thing);
   const mayClear = useMayClear();
-  const commands = useMemo(() => boards.map((board): Command => ({ id: canvas.id(`open-${board.thing}`), title: messages.message("open", board.name) })), [boards]);
+  const commands = useMemo(() => boards.map((board): Command => ({ id: oppiMobile.id(`canvas-open-${board.thing}`), title: messages.message("canvasOpen", board.name) })), [boards]);
   useEffect(() => {
     declare([...commands, ...(mayClear ? [Clear] : [])]);
     return () => declare([]);

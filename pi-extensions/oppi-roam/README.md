@@ -53,9 +53,10 @@ Only the person this Pi was set up for sees the page, because every paired phone
 - **Settings** of a project, to read: what its agents get, and who has access.
 - **Providers:** add a model provider, or sign in to one again.
 - **Open in Oppi…** in Pi Roam: a code and a link that open a chat or a thing on your phone.
-- With their own plugins: [schedules](https://www.npmjs.com/package/oppi-schedule), [saved agents](https://www.npmjs.com/package/oppi-agents) and a [canvas](https://www.npmjs.com/package/oppi-canvas).
+- **Canvas,** behind **+** in a chat: a board you and your agent share, drawn on with Apple Pencil or a finger. [How it works](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#canvas).
+- With their own plugins: [schedules](https://www.npmjs.com/package/oppi-schedule) and [saved agents](https://www.npmjs.com/package/oppi-agents).
 
-The app shows Pi Roam's own page where it has no view of its own. That is on by default; such a page is signed in as you and can do in Pi Roam what you can, and `"pages": false` in `oppi.mobile.json` [turns it off](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app). [The whole list](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#what-the-app-does-here) also says what is not there yet.
+The app shows Pi Roam's own page where it has no view of its own, as for the canvas. That is on by default; such a page is signed in as you and can do in Pi Roam what you can, and `"pages": false` in `oppi.mobile.json` [turns it off](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app). [The whole list](https://github.com/duh17/oppi/blob/main/pi-extensions/oppi-roam/docs/reference.md#what-the-app-does-here) also says what is not there yet.
 
 ## What it changes in Pi Roam
 

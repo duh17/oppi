@@ -97,13 +97,9 @@ In the app, **Agents** in the sidebar lists the agents you may start. Open one t
 
 ## Canvas
 
-**[Canvas](../pi-extensions/oppi-canvas/README.md)** puts a canvas behind the **+** of each chat in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It needs `oppi-roam` in the same Pi:
+Each chat has a canvas behind **+** in the app. You and your agent share it, and it is the same one as in Pi Roam: you draw with Apple Pencil or a finger, and your agent sees it and draws on it too. It comes with `oppi-roam`, and needs iOS or iPadOS 26.2 or newer.
 
-```sh
-pi-roam plugin install npm:oppi-canvas
-```
-
-The board opens as Pi Roam's own page in the app, which is on by default. Such a page is signed in as you and can do in Pi Roam what you can; write `"pages": false` in `oppi.mobile.json` to turn Pi Roam's own pages off ([what they allow, and what they keep out](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app)). [Its README](../pi-extensions/oppi-canvas/README.md#turn-it-on) says more. In Pi Roam itself, boards look and work as before.
+The board opens as Pi Roam's own page in the app, which is on by default. Such a page is signed in as you and can do in Pi Roam what you can; write `"pages": false` in `oppi.mobile.json` to turn Pi Roam's own pages off, and the canvas with them ([what they allow, and what they keep out](../pi-extensions/oppi-roam/docs/reference.md#pi-roams-own-pages-in-the-app)). In Pi Roam itself, boards look and work as before. [How the canvas works](../pi-extensions/oppi-roam/docs/reference.md#canvas) has pen and finger, and its limits.
 
 ## Update
 
@@ -113,7 +109,7 @@ Pi Roam looks for newer versions of plugins from npm when it starts and once a d
 pi-roam plugin update
 ```
 
-- Keep these plugins on the same version, above all `oppi-canvas` with `oppi-roam`.
+- Keep these plugins on the same version.
 - A plugin installed from a download gets no update notices. [Remove it and install the new version](#update-or-remove-a-download).
 - The app updates through the App Store.
 
@@ -198,7 +194,6 @@ Oppi is an iPhone and iPad app. The plugin `oppi-roam` lets it use the Pi Roam i
 | `oppi-roam` | `oppi.mobile` | Connects the app; this is the one to install |
 | `oppi-schedule` | `oppi.schedule` | Runs prompts at set times; only when the person asks for it |
 | `oppi-agents` | `oppi.agents` | Agents started by name, which the person makes; only when the person asks for it |
-| `oppi-canvas` | `oppi.canvas` | A shared canvas in each chat in the app; only when the person asks for it |
 
 Setting up Oppi installs `oppi-roam` alone. Once a phone is paired you may name another one in a sentence, and install it only when the person asks for it by name or says yes to that one. Alerts, notices, Phone Tools, the extras, and Pi Roam's own pages on the phone (on by default; `"pages": false` in `oppi.mobile.json` turns them off) are the person's to change, not yours, also when you could.
 
@@ -262,16 +257,6 @@ curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-agent
 (sha256sum -c oppi-agents-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-agents-0.61.0.tgz.sha256) &&
 mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-agents && tar -xzf oppi-agents-0.61.0.tgz -C ~/.local/share &&
 pi-roam plugin install ~/.local/share/oppi-agents
-```
-
-**Canvas**
-
-```sh
-cd "$(mktemp -d)" &&
-curl -fsSL -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-canvas-0.61.0.tgz -O https://github.com/duh17/oppi/releases/download/v0.61.0/oppi-canvas-0.61.0.tgz.sha256 &&
-(sha256sum -c oppi-canvas-0.61.0.tgz.sha256 || shasum -a 256 -c oppi-canvas-0.61.0.tgz.sha256) &&
-mkdir -p ~/.local/share && rm -rf ~/.local/share/oppi-canvas && tar -xzf oppi-canvas-0.61.0.tgz -C ~/.local/share &&
-pi-roam plugin install ~/.local/share/oppi-canvas
 ```
 
 Where `sha256sum` is missing, "command not found" appears first and then "OK". That is fine.

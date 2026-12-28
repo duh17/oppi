@@ -62,8 +62,9 @@ describe("what a plugin adds to a thing's page", { skip: BROWSER_SKIP }, () => {
     assert.deepEqual(await page.evaluate(`[document.querySelector("[data-crate]").checkVisibility(), ...${outlines}]`), [true, "7px", NONE]);
     const board = await made("pi.canvas.board", "Beds");
     await page.evaluate(`crates.navigate(${JSON.stringify(`/at/w/${place}/t/${board}`)})`);
+    // Its style, and the canvas's own (`canvas/`).
     await page.wait(`${said}.thing === ${JSON.stringify(board)} && JSON.stringify(${outlines}) === '[null,"9px"]'`);
-    assert.deepEqual(await page.evaluate(`[document.querySelector("[data-vine]"), document.adoptedStyleSheets.length]`), [null, 1]);
+    assert.deepEqual(await page.evaluate(`[document.querySelector("[data-vine]"), document.adoptedStyleSheets.length]`), [null, 2]);
     assert.equal((await page.evaluate<{ title: string }[]>(`${said}.menu`)).some(({ title }) => title === "Climb"), false);
   });
 

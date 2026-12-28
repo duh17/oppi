@@ -1,6 +1,6 @@
-// All that this plugin knows of Roam's board beyond its public contract (`@earendil-works/pi-roam/v1/canvas`): the names in
+// All that the canvas knows of Roam's board beyond its public contract (`@earendil-works/pi-roam/v1/canvas`): the names in
 // its page, its commands, and how it takes a pointer. None of it is promised to plugins. Where a name is gone, nothing here
-// takes hold and the board is as Roam made it; `test/page.test.ts` notices.
+// takes hold and the board is as Roam made it; `test/canvas-page.test.ts` notices.
 
 /** The board's commands that its bar has a control for. */
 export const COMMANDS = { pen: "pi.canvas.pen", text: "pi.canvas.text", eraser: "pi.canvas.eraser", undo: "pi.canvas.undo", redo: "pi.canvas.redo" } as const;
