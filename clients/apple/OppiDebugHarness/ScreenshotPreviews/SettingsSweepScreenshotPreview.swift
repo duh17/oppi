@@ -6,7 +6,7 @@ import UIKit
 /// `SettingsSweepFixtureURLProtocol`. `SCREENSHOT_SWEEP_PAGE` picks the page:
 /// `ssh-hosts`, `theme-import` (`theme-import-failed`: the themes request
 /// answers 404),
-/// `experiments`, `extensions`, `extensions-offline` (the catalog
+/// `experiments`, `settings-privacy` (Settings › Privacy & Security), `extensions`, `extensions-offline` (the catalog
 /// request fails over a cached catalog), `extensions-unavailable` (the
 /// request fails with nothing cached), `extensions-builtin-only`, `extension-detail`,
 /// `extension-detail-builtin` (a built-in plugin the runtime needs),
@@ -676,6 +676,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // Settings → Experiments: Live Voice's own switch and the two declared
             // ones (Rex, Herdr), all off unless the launch turns one on.
             return stack { SettingsExperimentsViewController(root: root) }
+        case "settings-privacy":
+            // Settings › Privacy & Security: the device permissions, with the Phone Tools row.
+            return stack { SettingsPrivacyViewController(root: root) }
         case "ssh-term-settings":
             // Settings › Terminal: the same two hosts, and the Bottom Bar's summary.
             // App Settings sits beneath it, which is the route that pushes it, so one

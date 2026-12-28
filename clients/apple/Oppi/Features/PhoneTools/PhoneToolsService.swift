@@ -78,7 +78,7 @@ final class PhoneToolsService {
             return .failure(.invalidArgs, "No phone tool is named \(name).")
         }
         guard environment.isEnabled() else {
-            return .failure(.notApproved, "Phone tools are off on this \(environment.deviceKind). Turn them on in Oppi under MCP Servers › Phone.")
+            return .failure(.notApproved, "Phone tools are off on this \(environment.deviceKind). Turn them on in Oppi under Settings › Privacy & Security › Phone Tools.")
         }
         guard case .object(let object) = arguments else {
             return .failure(.invalidArgs, "The arguments must be a JSON object.")

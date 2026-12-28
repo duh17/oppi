@@ -2,7 +2,7 @@ import UIKit
 
 /// Settings > Privacy & Security: App Lock, Confirm New Servers, the AI services
 /// this device allowed (each can be withdrawn), Load Remote Images, Draw Previews for Agents,
-/// Send Diagnostics, and the Privacy Policy link. All of it is saved on this device.
+/// Phone Tools, Send Diagnostics, and the Privacy Policy link. All of it is saved on this device.
 ///
 /// App Lock and Confirm New Servers guard themselves: changing or turning off an
 /// active App Lock, and turning Confirm New Servers off while App Lock is on,
@@ -11,10 +11,10 @@ import UIKit
 @MainActor
 final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyViewController.Section, SettingsPrivacyViewController.Item> {
     enum Section: Hashable, Sendable {
-        case appLock, confirmNewServers, aiServices, mcpViews, remoteImages, renderPreviews, diagnostics, privacyPolicy
+        case appLock, confirmNewServers, aiServices, mcpViews, remoteImages, renderPreviews, phoneTools, diagnostics, privacyPolicy
     }
     enum Item: Hashable, Sendable {
-        case appLock, confirmNewServers, remoteImages, renderPreviews, diagnostics, privacyPolicy
+        case appLock, confirmNewServers, remoteImages, renderPreviews, phoneTools, diagnostics, privacyPolicy
         /// One allowed AI service on one server (`AISharingConsent`).
         case aiService(serverId: String, kind: AISharingConsent.Recipient.Kind, id: String)
         /// A model for titles and suggestions this device answered Not Now.
@@ -100,7 +100,11 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 footer: SettingsCatalog.renderPreviews.copy.footer,
                 items: [.renderPreviews]
             ),
-        ] : []) + (takesDiagnostics || diagnosticsWereOn ? [
+        ] : []) + [ListSection(
+            .phoneTools,
+            footer: PhoneToolsEntry.footer,
+            items: [.phoneTools]
+        )] + (takesDiagnostics || diagnosticsWereOn ? [
             ListSection(
                 .diagnostics,
                 footer: !AppPreferences.Telemetry.isEnabled
@@ -131,6 +135,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             settingInputs(SettingsCatalog.remoteImages)
         case .renderPreviews:
             settingInputs(SettingsCatalog.renderPreviews)
+        case .phoneTools:
+            settingInputs(SettingsCatalog.phoneTools)
         case .privacyPolicy, .aiServicesNone:
             AnyHashable(0)
         case .mcpView(let grant):
@@ -228,12 +234,17 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         }
     }
 
+    private lazy var phoneToolsRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        PhoneToolsEntry.configure(cell, from: self, place: .privacy)
+    }
+
     private lazy var aiServicesNoneRow = UICollectionView.CellRegistration<SettingsStateRowCell, Item> { cell, _, _ in
         cell.configure(.message(String(localized: "None yet")), identifier: "settings.aiServices.none")
     }
 
     override func prepareRegistrations() {
-        _ = (menuRow, linkRow, aiServiceRow, mcpViewRow, aiServicesNoneRow)
+        _ = (menuRow, linkRow, aiServiceRow, mcpViewRow, phoneToolsRow, aiServicesNoneRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -243,6 +254,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case .aiService, .declinedSideModel: collectionView.dequeueConfiguredReusableCell(using: aiServiceRow, for: indexPath, item: item)
         case .mcpView: collectionView.dequeueConfiguredReusableCell(using: mcpViewRow, for: indexPath, item: item)
         case .aiServicesNone: collectionView.dequeueConfiguredReusableCell(using: aiServicesNoneRow, for: indexPath, item: item)
+        case .phoneTools: collectionView.dequeueConfiguredReusableCell(using: phoneToolsRow, for: indexPath, item: item)
         case .confirmNewServers, .remoteImages, .renderPreviews, .diagnostics: super.dequeue(item, at: indexPath)
         }
     }
@@ -280,7 +292,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 isOn: AppPreferences.Telemetry.isEnabled,
                 identifier: "settings.sendDiagnostics"
             ) { [weak self] in self?.setDiagnostics($0) }
-        case .appLock, .privacyPolicy, .aiService, .declinedSideModel, .mcpView, .aiServicesNone:
+        case .appLock, .privacyPolicy, .aiService, .declinedSideModel, .mcpView, .phoneTools, .aiServicesNone:
             break
         }
     }

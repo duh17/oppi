@@ -1,6 +1,7 @@
 import UIKit
 
-/// The Phone page, opened from the Phone row at the top of every paired server's MCP Servers page (`PhoneToolsEntry`):
+/// The Phone page, opened from the Phone row at the top of every paired server's MCP Servers page and from the Phone
+/// Tools row on Settings › Privacy & Security (`PhoneToolsEntry`):
 /// the switch that offers phone tools (`SettingsCatalog.phoneTools`); the tools the device's built-in `phone` server
 /// offers; iOS calendar access with the way to Oppi's page in the system Settings, where it is changed; and the
 /// tools the owner chose Always Allow for, per kind of caller (servers or local clients), each removable with a swipe
@@ -165,10 +166,30 @@ final class SettingsPhoneToolsViewController: ListScreenController<SettingsPhone
     }
 }
 
-/// The Phone row that leads every paired server's MCP Servers page (`McpServersRouteViewController`):
-/// phone tools On or Off, opening the Phone page.
+/// The Phone Tools row: it leads every paired server's MCP Servers page (`McpServersRouteViewController`) as "Phone",
+/// and stands on Settings › Privacy & Security as "Phone Tools", where this device finds the switch with no Oppi
+/// server paired. Either says phone tools On or Off, opening the Phone page.
 @MainActor
 enum PhoneToolsEntry {
+    /// Where the row stands: the title and the accessibility identifier it carries there.
+    enum Placement: Hashable, Sendable {
+        case mcpServers, privacy
+
+        var title: String {
+            switch self {
+            case .mcpServers: String(localized: "Phone")
+            case .privacy: String(localized: "Phone Tools")
+            }
+        }
+
+        var identifier: String {
+            switch self {
+            case .mcpServers: "mcpServers.phone"
+            case .privacy: "settings.privacy.phoneTools"
+            }
+        }
+    }
+
     /// What the row shows: On or Off, from the Phone page's switch.
     static var value: String {
         AppPreferenceStore.PhoneTools.isEnabled ? String(localized: "On") : String(localized: "Off")
@@ -179,14 +200,14 @@ enum PhoneToolsEntry {
         String(localized: "Calendar tools on this \(ThisDevice.kind) that agents can call. You approve each call here.")
     }
 
-    /// Draws `cell` as the row, opening the Phone page over `screen`. Its icon is this device: an iPhone or an iPad.
-    static func configure(_ cell: SettingsIndexRowCell, from screen: UIViewController) {
+    /// Draws `cell` as the row in `place`, opening the Phone page over `screen`. Its icon is this device: an iPhone or an iPad.
+    static func configure(_ cell: SettingsIndexRowCell, from screen: UIViewController, place: Placement = .mcpServers) {
         let icon: IconRole = ThisDevice.badgeIcon == .ipad ? .entityPad : .entityPhone
         cell.configure(
-            title: String(localized: "Phone"),
+            title: place.title,
             image: .symbol(icon.appleName),
             value: value,
-            identifier: "mcpServers.phone"
+            identifier: place.identifier
         ) { [weak screen] in
             guard let screen, let root = AppRootEnvironment.near(screen) else { return }
             Router.push(SettingsPhoneToolsViewController(service: .shared, settings: root.settings), from: screen)
@@ -195,6 +216,10 @@ enum PhoneToolsEntry {
 
     /// The row as a native lead row of a server-drawn page (`PluginScreenViewController`).
     static var leadRow: PluginScreenLeadRow {
-        PluginScreenLeadRow(configure: configure, inputs: { AnyHashable(value) }, footer: footer)
+        PluginScreenLeadRow(
+            configure: { cell, screen in configure(cell, from: screen, place: .mcpServers) },
+            inputs: { AnyHashable(value) },
+            footer: footer
+        )
     }
 }

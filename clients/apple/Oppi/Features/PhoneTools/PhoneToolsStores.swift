@@ -17,7 +17,7 @@ enum PhoneToolsStorage {
     }
 }
 
-/// The tools the owner chose Always Allow for, per caller kind. Revoked on the Phone page (MCP Servers › Phone).
+/// The tools the owner chose Always Allow for, per caller kind. Revoked on the Phone page (MCP Servers › Phone, or Settings › Privacy & Security › Phone Tools).
 @MainActor @Observable
 final class PhoneToolsGrantStore {
     struct Grant: Codable, Hashable, Sendable {

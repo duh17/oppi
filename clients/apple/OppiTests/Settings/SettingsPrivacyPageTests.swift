@@ -25,6 +25,44 @@ struct SettingsPrivacyPageTests {
         let originalConfirm: Bool
     }
 
+    /// Privacy & Security in a navigation stack over the real app root, tall enough that every row is on screen,
+    /// with the Phone Tools preference kept as it was before the test.
+    private struct RowHarness {
+        let page: SettingsPrivacyViewController
+        let navigation: UINavigationController
+        let window: UIWindow
+        let originalPhoneTools: Any?
+    }
+
+    private func makeRowHarness() throws -> RowHarness {
+        let root = makeTestAppRoot()
+        let page = SettingsPrivacyViewController(root: root)
+        // As `SettingsRootViewController` does for the pages it pushes.
+        page.traitOverrides.appRootEnvironment = root
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 2400)
+        window.traitOverrides.appRootEnvironment = root
+        let navigation = UINavigationController(rootViewController: page)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        return RowHarness(
+            page: page,
+            navigation: navigation,
+            window: window,
+            originalPhoneTools: UserDefaults.standard.object(forKey: AppPreferenceStore.PhoneTools.enabledKey)
+        )
+    }
+
+    private func finish(_ harness: RowHarness) {
+        if let original = harness.originalPhoneTools {
+            UserDefaults.standard.set(original, forKey: AppPreferenceStore.PhoneTools.enabledKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppPreferenceStore.PhoneTools.enabledKey)
+        }
+        hideTestWindow(harness.window)
+    }
+
     private func makeHarness(timeout: AppLockTimeout, available: Bool = true) throws -> Harness {
         let defaults = try #require(UserDefaults(suiteName: "SettingsPrivacyPageTests-\(UUID().uuidString)"))
         AppLockSettings.setTimeout(timeout, in: defaults)
@@ -140,6 +178,45 @@ struct SettingsPrivacyPageTests {
         #expect(h.appLock.timeout == .fiveMinutes)
         #expect(AppLockSettings.timeout(in: h.defaults) == .fiveMinutes)
         #expect(h.appLock.isLocked)
+    }
+
+    @Test("Privacy & Security lists Phone Tools, whose value is the switch: On or Off")
+    func phoneToolsRowShowsTheSwitch() async throws {
+        let h = try makeRowHarness()
+        defer { finish(h) }
+        UserDefaults.standard.set(true, forKey: AppPreferenceStore.PhoneTools.enabledKey)
+        h.page.setNeedsUpdateProperties()
+
+        #expect(await RowProbe.waitForRow("settings.privacy.phoneTools", in: h.page.view), "Privacy & Security has the Phone Tools row")
+        let row = try #require(RowProbe.row("settings.privacy.phoneTools", in: h.page.view) as? UIButton)
+        #expect(row.accessibilityLabel == "Phone Tools")
+        #expect(row.accessibilityValue == "On")
+        #expect(RowProbe.texts(in: "settings.privacy.phoneTools", of: h.page.view) == ["Phone Tools", "On"])
+
+        UserDefaults.standard.set(false, forKey: AppPreferenceStore.PhoneTools.enabledKey)
+        h.page.setNeedsUpdateProperties()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            (RowProbe.row("settings.privacy.phoneTools", in: h.page.view) as? UIButton)?.accessibilityValue == "Off"
+        }, "the row says Off once the switch is off")
+    }
+
+    @Test("A tap on the Phone Tools row opens the Phone page")
+    func phoneToolsRowOpensThePhonePage() async throws {
+        let h = try makeRowHarness()
+        defer { finish(h) }
+        #expect(await RowProbe.waitForRow("settings.privacy.phoneTools", in: h.page.view))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            h.navigation.transitionCoordinator == nil
+        }, "the page finished appearing before the tap")
+        #expect(AppRootEnvironment.near(h.page) != nil, "the page finds the app root above it")
+        let row = try #require(RowProbe.row("settings.privacy.phoneTools", in: h.page.view) as? UIControl)
+
+        row.sendActions(for: .touchUpInside)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            h.navigation.topViewController is SettingsPhoneToolsViewController
+        }, "the row opens the Phone page")
+        #expect(h.navigation.topViewController?.title == "Phone")
     }
 
     private static func appLockButton(in page: SettingsPrivacyViewController) -> UIButton? {

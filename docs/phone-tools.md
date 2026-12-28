@@ -4,7 +4,7 @@ Agents can list your calendars, read events and add an event on your iPhone or i
 
 ## Turn them on
 
-- **On the device:** **MCP Servers → Phone → Phone Tools**, off by default. Today this screen is only in an Oppi server's sidebar, but the switch is a device setting for every server.
+- **On the device:** **Settings → Privacy & Security → Phone Tools**, off by default. It counts for every computer you paired.
 - **On Pi Roam:** turn on **Oppi Phone** in a place's Settings under Agent tools, and keep Oppi open. It only answers in sessions that are yours alone ([rules](../pi-extensions/oppi-roam/docs/reference.md#your-phone-for-agents)).
 - **On an Oppi server:** durable sessions in a host workspace get the tools; a saved agent must list `phone`. Local MCP clients on the server's Mac can use them through `oppi mcp phone` ([setup](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/phone-tools.md#local-mcp-clients)).
 

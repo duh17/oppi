@@ -1,0 +1,1 @@
+- **Client:** **Phone Tools**, which let agents use your calendar with your approval, can be turned on in **Settings → Privacy & Security**, also with Pi Roam alone.

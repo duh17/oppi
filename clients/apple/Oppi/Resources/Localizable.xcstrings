@@ -844,6 +844,16 @@
     "cache %@%%" : {
 
     },
+    "Calendar tools on this %@ that agents can call. You approve each call here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 %@ 上可供智能体调用的日历工具。每次调用都在这里由你批准。"
+          }
+        }
+      }
+    },
     "Camera" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2383,7 +2393,14 @@
 
     },
     "Off" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关"
+          }
+        }
+      }
     },
     "Offline" : {
       "extractionState" : "stale",
@@ -2403,6 +2420,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "好"
+          }
+        }
+      }
+    },
+    "On" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开"
           }
         }
       }
@@ -2644,6 +2671,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在配对…"
+          }
+        }
+      }
+    },
+    "Phone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机"
+          }
+        }
+      }
+    },
+    "Phone Tools" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机工具"
           }
         }
       }
