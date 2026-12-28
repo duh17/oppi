@@ -649,7 +649,7 @@ final class ChatBarItems {
                 .applying(UIImage.SymbolConfiguration(weight: weight))
         }
         configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in action() })
+        let button = BarHitButton(configuration: configuration, primaryAction: UIAction { _ in action() })
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: size.width),
@@ -664,7 +664,7 @@ final class ChatBarItems {
     }
 
     private static func group(_ views: [UIView], spacing: CGFloat) -> UIStackView {
-        let stack = UIStackView(arrangedSubviews: views)
+        let stack = BarHitStackView(arrangedSubviews: views)
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = spacing
@@ -842,6 +842,26 @@ final class ChatBarItems {
     }
 }
 
+/// A bar control drawn narrower than the 44 pt glass circle around it still takes touches across the circle.
+/// A control sharing a glass capsule with another keeps its drawn bounds, so its widened area cannot steal the
+/// neighbour's edge.
+@MainActor
+class BarHitButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        if let stack = superview as? UIStackView, stack.arrangedSubviews.count > 1 { return false }
+        return ComposerHitTarget.contains(point, in: bounds)
+    }
+}
+
+/// The stack holding the bar's glass circles: it accepts the 44 pt circle around a narrower lone control and
+/// passes the touch on to the control inside.
+final class BarHitStackView: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || ComposerHitTarget.contains(point, in: bounds)
+    }
+}
+
 /// The session title in the bar: `ChatTitleView` (icon, name and mirror
 /// mark) and the session's menu. A tap
 /// anywhere on it, the icon or the name, opens that menu: a header with the
@@ -961,6 +981,12 @@ final class ContextUsageRingButton: UIControl {
     private static let size = CGSize(width: GitBarButton.side, height: GitBarButton.height)
 
     override var intrinsicContentSize: CGSize { Self.size }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        if let stack = superview as? UIStackView, stack.arrangedSubviews.count > 1 { return false }
+        return ComposerHitTarget.contains(point, in: bounds)
+    }
 
     func apply(usage: ContextUsageSnapshot, colors: ComposerThemeColors) {
         track.strokeColor = colors.comment.withAlphaComponent(0.35).cgColor

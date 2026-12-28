@@ -13,7 +13,7 @@ import UIKit
 /// the pair wider than its slot; then the button widens by the difference
 /// rather than run into the next control.
 @MainActor
-final class GitBarButton: UIButton {
+final class GitBarButton: BarHitButton {
     /// A chat bar control's slot width, the same for every control in the bar
     /// so they sit on one even pitch. 44 pt slots squeezed the session title
     /// out of an iPhone bar with four buttons pinned; 38 keeps the pitch the

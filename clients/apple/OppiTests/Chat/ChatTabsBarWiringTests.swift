@@ -1150,6 +1150,91 @@ struct ChatTabsBarWiringTests {
 
     private func titles(of menu: UIMenu) -> [String] { titles(menu.children) }
 
+    // MARK: Hit areas
+
+    /// Four points 2 pt inside a 44 pt glass circle centered on `view`, in the bar's coordinates.
+    private func circleEdgePoints(around view: UIView, in bar: UINavigationBar) -> [(String, CGPoint)] {
+        let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: bar)
+        let inset = CGFloat(22 - 2)
+        return [
+            ("left", CGPoint(x: center.x - inset, y: center.y)),
+            ("right", CGPoint(x: center.x + inset, y: center.y)),
+            ("top", CGPoint(x: center.x, y: center.y - inset)),
+            ("bottom", CGPoint(x: center.x, y: center.y + inset)),
+        ]
+    }
+
+    private func expectWholeCircleHits(_ view: UIView, in bar: UINavigationBar, _ name: String) {
+        for (edge, point) in circleEdgePoints(around: view, in: bar) {
+            let hit = bar.hitTest(point, with: nil)
+            #expect(
+                hit === view || hit?.isDescendant(of: view) == true,
+                "\(name) \(edge) at \(point) missed the button; hit \(String(describing: hit)); frame \(view.frame)"
+            )
+        }
+    }
+
+    @Test func theBackButtonsWholeGlassCircleTakesTaps() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        settle(host)
+        let bar = host.stack.navigationBar
+        bar.layoutIfNeeded()
+        let back = try #require(find("chat.toolbar.back", in: bar) as? UIButton)
+        expectWholeCircleHits(back, in: bar, "Back")
+    }
+
+    @Test func otherLoneBarButtonsTakeTheWholeCircleToo() async throws {
+        ChatTabsSwitch.override = .everywhere
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        settle(host)
+        let bar = host.stack.navigationBar
+        bar.layoutIfNeeded()
+        let more = try #require(find("chat.toolbar.more", in: bar) as? UIButton)
+        expectWholeCircleHits(more, in: bar, "…")
+        let add = try #require(find("chat.toolbar.add", in: bar) as? UIButton)
+        expectWholeCircleHits(add, in: bar, "+")
+
+        host.chat.showPanel(.context)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            settle(host)
+            return host.chat.attachedLeaf.isUnderBar && host.chat.attachedLeaf.page(of: AnyHashable(ChatPanel.context)) != nil
+        })
+        settle(host)
+        let action = try #require(find("chat.toolbar.more", in: bar) as? UIButton)
+        #expect(action.accessibilityLabel == "Reload", "Context's only action stands in …")
+        expectWholeCircleHits(action, in: bar, "page's only action")
+    }
+
+    /// Without tabs the bar's … sits in the stack holding the trailing controls; alone, it is the one control there.
+    @Test func theLoneMoreButtonInTheTrailingGroupTakesTheWholeCircle() async throws {
+        let defaults = UserDefaults.standard
+        let order = defaults.stringArray(forKey: AppPreferences.ChatTopBar.orderKey)
+        let shown = defaults.stringArray(forKey: AppPreferences.ChatTopBar.shownKey)
+        defer {
+            if let order { defaults.set(order, forKey: AppPreferences.ChatTopBar.orderKey) } else { defaults.removeObject(forKey: AppPreferences.ChatTopBar.orderKey) }
+            if let shown { defaults.set(shown, forKey: AppPreferences.ChatTopBar.shownKey) } else { defaults.removeObject(forKey: AppPreferences.ChatTopBar.shownKey) }
+            NotificationCenter.default.post(name: AppPreferences.ChatTopBar.didChangeNotification, object: nil)
+        }
+        defaults.set(ChatTopBarAction.allCases.map(\.rawValue), forKey: AppPreferences.ChatTopBar.orderKey)
+        defaults.set([], forKey: AppPreferences.ChatTopBar.shownKey)
+        NotificationCenter.default.post(name: AppPreferences.ChatTopBar.didChangeNotification, object: nil)
+        ChatTabsSwitch.override = .off
+        defer { ChatTabsSwitch.override = nil }
+        let host = try await makeHost(horizontalSizeClass: .compact)
+        defer { host.hide() }
+        settle(host)
+        let bar = host.stack.navigationBar
+        bar.layoutIfNeeded()
+        let more = try #require(find("chat.toolbar.more", in: bar) as? UIButton)
+        #expect(trailingStack(host.chat)?.arrangedSubviews.count == 1)
+        expectWholeCircleHits(more, in: bar, "…")
+    }
+
     @Test func chosenButtonsShareTheBarWithTheDotsAndStayInPlus() async throws {
         let defaults = UserDefaults.standard
         let order = defaults.stringArray(forKey: AppPreferences.ChatTopBar.orderKey)
