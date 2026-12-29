@@ -4,7 +4,7 @@ The Oppi app 1.3.0 on an iPhone and an iPad mini, with Pi Roam and its plugins. 
 
 ## Build on the Mac, use on the iPhone, sketch with Pi
 
-A widget asked for on the Mac opens as a tab on the iPhone, and its sliders move on both screens. A canvas started on the iPhone fills on the Mac while a finger and then the agent draw on it ([film, 29 seconds](mac-and-iphone.mp4)).
+A widget asked for on the Mac opens as a tab on the iPhone, and its sliders move on both screens. A canvas started on the iPhone fills on the Mac while a finger and then the agent draw on it ([film, 27 seconds](mac-and-iphone.mp4)).
 
 [![Pi Roam's page in a Mac browser beside the iPhone, the same hand-drawn rows on both](mac-and-iphone.webp)](mac-and-iphone.mp4)
 
