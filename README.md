@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/demo/"><img src="docs/demo/oppi-on-pi-roam.webp" width="720" alt="Oppi on an iPhone and an iPad mini, with Pi Roam: a chat with a chart, an agent's question with three pictures to choose from, and a board shared with the agent." /></a>
+  <a href="docs/demo/"><img src="docs/demo/mac-and-ipad-loop.webp" width="720" alt="One board on two screens. A gate drawn with a finger on an iPad mini appears on Pi Roam's page on a Mac; a tick and a note added on the Mac appear on the iPad." /></a>
 </p>
 
 Oppi is a native iPhone and iPad client for [Pi Roam](https://pi.dev/roam), my take on how I want it to work on a phone.

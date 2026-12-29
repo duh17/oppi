@@ -18,11 +18,13 @@ In **Models**, **Edit** picks the models you want to see on that computer, for y
 
 Quick Session (⌘N, Control Center, the Action Button), Siri, Shortcuts and the share sheet start a chat without opening a project. Siri, Shortcuts and the share sheet send nothing to a provider you haven't allowed in the app yet.
 
-![A chat with a chart, the Inbox, and a question with pictures](demo/chat-inbox.webp)
+![The same chat with a chart and a table in Pi Roam's page on a Mac and on the iPhone](demo/chat-on-both.webp)
 
 ## Inbox
 
 **Inbox** holds what's waiting for you: questions, approvals, failed sessions. Tap an answer to send it; you can take it back for 5 seconds. When an agent asks to make something or to be Admin for an hour, the app shows everything a yes does and asks for Face ID or your passcode. To get notified while the app is closed, turn on [alerts](notifications.md).
+
+![The same question with three pictures to choose from in Pi Roam's page on a Mac and on the iPhone](demo/question-on-both.webp)
 
 ## Files and Changes
 
@@ -30,11 +32,13 @@ Quick Session (⌘N, Control Center, the Action Button), Siri, Shortcuts and the
 
 **Changes** shows changed files, commits and diffs. Select words in a line and choose **Comment**. Under **All changes** and in a commit, these are the comments in Pi Roam's Changes pane, and **Send** gives them to the agent. Committing stays with the agent or your computer. Comments on text you select in a chat, or in a widget, document or other page opened from it, go with your next message.
 
-![A diff with a comment, the schedules, and saved agents](demo/git-schedules.webp)
+![The Inbox, a diff with a comment, and saved agents](demo/inbox-changes-agents.webp)
 
 ## Schedules and agents
 
 With [Schedules](pi-roam.md#schedules), **Schedules** shows what runs when and what came of each run; **Run Now** starts one. With [Agents](pi-roam.md#saved-agents), **Agents** lists those you can start; an Admin makes them with **+**. If an agent gave work to others, the chat lists them in the **Subagents** pill.
+
+![The same schedules in Pi Roam's page on a Mac and on the iPhone](demo/schedules-on-both.webp)
 
 ## Canvas
 
