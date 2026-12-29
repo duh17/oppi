@@ -6,11 +6,12 @@
 
 <p align="center">
   <a href="https://pi.dev/roam">Pi Roam</a> on your iPhone and iPad.<br />
-  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Pictures</a>
+  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Demo</a>
 </p>
 
 <p align="center">
-  <a href="docs/demo/"><img src="docs/demo/mac-and-iphone-loop.webp" width="720" alt="One canvas on two screens. Rows of trees drawn with a finger on an iPhone appear on Pi Roam's page on a Mac, then the agent draws the water and the gate on both." /></a>
+  <a href="docs/demo/"><img src="docs/demo/mac-and-iphone-loop.webp" width="720" alt="A widget asked for on a Mac is used on an iPhone, and its sliders move on both. Then rows drawn with a finger on the iPhone appear on the Mac, and the agent adds the water and the gate on both." /></a><br />
+  <b><a href="docs/demo/">More pictures and films</a></b>
 </p>
 
 Oppi is a native iPhone and iPad client for [Pi Roam](https://pi.dev/roam), my take on how I want it to work on a phone.
@@ -24,6 +25,16 @@ Oppi is a native iPhone and iPad client for [Pi Roam](https://pi.dev/roam), my t
 - [SSH terminal](docs/terminal.md) with tmux, Herdr and [Rex](https://www.superlogical.com/rex/docs/) (works without Pi)
 
 Oppi used to come with its own server. Pi Roam can replace most of that server, almost half a million lines of code. I'm very happy about that.
+
+## What it looks like
+
+| A chat, on both | A question, answered with a tap |
+| --- | --- |
+| [![The same chat with a chart on a Mac and an iPhone](docs/demo/chat-on-both.webp)](docs/demo/) | [![A question with three pictures to choose from, on a Mac and an iPhone](docs/demo/question-on-both.webp)](docs/demo/) |
+| **Changes, with your comments** | **Charts, maps, 3D and pages, drawn in the app** |
+| [![A diff with a comment on a line, on a Mac and an iPhone](docs/demo/changes-on-both.webp)](docs/demo/) | [![A map, a 3D rocket, a flow chart and a page with a slider on iPhones](docs/demo/draws.webp)](docs/demo/) |
+
+[See the demo page](docs/demo/) for the films, the iPhone tour and the rest.
 
 ## Set it up
 
