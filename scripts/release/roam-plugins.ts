@@ -191,8 +191,8 @@ function main(args: string[]): void {
     else if (arg.startsWith("-")) throw new Error(usage);
     else ref = arg;
   }
-  // The example is packed nowhere: a test of oppi-roam runs it.
-  const sources = [...ROAM_PLUGINS.map(pluginFolder), "pi-extensions/example-recipes", "server", "protocol"];
+  // The example and no-watch.mts are packed nowhere: the plugins' tests need them.
+  const sources = [...ROAM_PLUGINS.map(pluginFolder), "pi-extensions/example-recipes", "pi-extensions/no-watch.mts", "server", "protocol"];
   const uncommitted = ref ? "" : run(["git", "status", "--porcelain", "--", ...sources], ROOT);
   if (uncommitted) throw new Error(`Commit these first, or name the commit to pack:\n${uncommitted}`);
   const commit = run(["git", "rev-parse", "--verify", `${ref || "HEAD"}^{commit}`], ROOT).trim();
@@ -217,9 +217,10 @@ function main(args: string[]): void {
 
     const install = ["--ignore-scripts", "--no-audit", "--no-fund"];
     run(["npm", "ci", ...install], join(checkout, "server"));
+    // All of them before the first is checked: one's tests use another's code.
+    for (const name of ROAM_PLUGINS) run(["npm", "install", ...install], join(checkout, pluginFolder(name)));
     const plugins = ROAM_PLUGINS.map((name) => {
       const source = join(checkout, pluginFolder(name));
-      run(["npm", "install", ...install], source);
       const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as { devDependencies?: object; peerDependencies?: Record<string, string> };
       const tag = npmTag(manifest);
       // Pi Roam would read what each of them needs at every install, for nothing.

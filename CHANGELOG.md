@@ -16,85 +16,89 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
 
-## [0.61.0] - 2026-12-24
+## [0.61.0] - 2026-12-28
 
-Target: iOS `1.3.0` Build `69`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, and `oppi-agents@0.61.0` (Pi and pi-durable 1.11.0).
+Target: iOS `1.3.0` Build `70`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, and `oppi-agents@0.61.0`. The server runs on Pi and pi-durable 1.11.0; the plugins need Pi Roam 1.10 or newer.
 
-Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam. HTML pages an agent makes run right in the chat. The app also dictates through a server of your choice, scans objects, opens activity files as maps, and asks again when an AI provider moves to another address. The app's own blank canvas is gone; you and your agent share one in the chats of a Pi Roam.
+Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam.
+
+New in the app for both: a chat's files and changes open as tabs, HTML pages an agent makes run right in the chat, you can dictate through a server of your choice, scan objects, and open activity files as maps. The app's own blank canvas is gone; on Pi Roam, you and your agent share one.
 
 ### Added
 
 - **Client:** Oppi works with [Pi Roam](docs/pi-roam.md) 1.10 or newer and its plugin `oppi-roam`, with no Oppi server. See your projects and chats live, search them, archived ones too, start new ones, steer or stop an agent, and share photos and files to one.
-- **Client:** Write "Set up Oppi on my phone" in a Pi Roam chat. The agent says what is missing and opens a card with the code to scan, which only you see. The page **Settings → Oppi** in Pi Roam does the same without an agent.
+- **Client:** To set it up, write "Install the plugin npm:oppi-roam and set up Oppi on my phone." in a Pi Roam chat. The agent says what is missing and opens a card with the code to scan, which only you see. The page **Settings → Oppi** in Pi Roam does the same without an agent.
 - **Client:** The first screen and **Add Server** start with Pi Roam: a sentence to copy or share to your computer, then **Scan the Code from Pi Roam**. The ways for an Oppi server are under **I Have an Oppi Server**, all others under **More Ways to Connect**.
 - **Client:** A further phone or tablet waits for your yes and shows a six-digit code. Compare it with the one in Pi Roam or on a device you already paired.
 - **Client:** On Pi Roam, read a project's documents, files and Git changes, change its text files, and choose the model, thinking level and folder its new chats start with. Pin chats, documents and boards; a pinned chat is pinned in Pi Roam too.
 - **Client:** A Pi Roam project's page ends with **Settings**: what its agents get and from which place, such as instructions, skills, MCP servers, tools and models, and who has access. It is there to read; to change something, use the computer.
-- **Client:** Comments on the lines of a diff are the same in the app and in Pi Roam's Changes pane. Write, reply, resolve and send them on either side, and see the agent's answers on both. On a chat's Git page, open **All changes** or a commit.
+- **Client:** Comments on the lines of a diff are the same in the app and in Pi Roam's Changes pane. Write, reply, resolve and send them on either side, and see the agent's answers on both. In a chat's **Changes**, open **All changes** or a commit.
+- **Client:** On Pi Roam, select text in a widget, a document or a plugin's page beside a chat and choose **Comment**, or dictate it. It goes with your next message, with the quoted text and the page's name.
+- **Client:** On Pi Roam, `/` in a chat also offers the skills the agent can use there.
 - **Client:** On a Pi Roam, **Providers** adds a model provider or signs in to one again: in your phone's browser, by a code or with an API key. It goes to Global, or to a project when opened from that project's menu. Your computer keeps the key.
-- **Client:** Pi Roam's Inbox shows what waits for you as cards. Answer with a tap, and take an answer back within 5 seconds. [Alerts](docs/notifications.md#on-pi-roam) tell you when Oppi is closed, once you turn them on.
-- **Client:** In Pi Roam's Inbox, approve an agent's request to make something, or to be Admin for an hour. The app shows all that a yes does, and Face ID, Touch ID or your passcode signs it. The first time on each device, Oppi asks to make a key for this.
-- **Pi Roam:** An agent can send you a [short notice](docs/notifications.md#on-pi-roam) on your phone, such as when a nightly check finds something wrong. A tap opens the chat. Off until you turn on **Oppi Notices** for a project, and limited to 30 a day.
+- **Client:** On Pi Roam, **Edit** in **Models** keeps a short list of the models you want to see, shared by your iPhone and iPad. Search still finds the rest. Models show their maker's logo.
+- **Client:** Pi Roam's Inbox shows what waits for you as cards, and the sidebar says how many. Answer with a tap, and take an answer back within 5 seconds. A banner tells you of a new request while you are elsewhere in the app, and [alerts](docs/notifications.md#on-pi-roam) when Oppi is closed, once you turn them on.
+- **Client:** On Pi Roam, approve an agent's request to make something, or to be Admin for an hour, in its chat or in the Inbox. The app shows all that a yes does, and Face ID, Touch ID or your passcode signs it. The first time on each device, Oppi asks to make a key for this.
+- **Pi Roam:** An agent can send you a [short notice](docs/notifications.md#on-pi-roam) on your phone, such as when a nightly check finds something wrong. A tap opens the chat. Off until you turn on **Oppi Notices** for a project, with a limit per chat and per day.
 - **Pi Roam:** With **Write for the phone**, agents know what the app can draw, such as pictures, charts and tables, in the chats you write to from the phone. Off until you turn it on in **Settings → Oppi** or in the app's settings of that server.
 - **Client:** Before your words go to an AI provider you have not allowed, Oppi asks, on Pi Roam too: in a chat, in the Inbox, and at **Run Now** and **Run again** ([what is asked](docs/privacy.md#ai-sharing-consent)).
-- **Pi Roam:** The plugin `oppi-schedule` runs a prompt [at the times you choose](docs/pi-roam.md#schedules), also as one of your saved agents, and shows the runs in Pi Roam and in the app. When a run fails, the Inbox asks whether to **Run again**.
+- **Pi Roam:** The plugin `oppi-schedule` runs a prompt [at the times you choose](docs/pi-roam.md#schedules), also as one of your saved agents, and shows the runs in Pi Roam and in the app. An agent can propose one, and you answer in its chat. When a run fails, the Inbox asks whether to **Run again**.
 - **Pi Roam:** The plugin `oppi-agents` keeps [saved agents](docs/pi-roam.md#saved-agents) in your Pi Roam, each with its role, model, thinking level and tools. Make and change them there or in the app, start one by name in a project, and let it give work to others you name.
-- **Pi Roam:** [**Canvas**](docs/pi-roam.md#canvas) behind a chat's **+** in the app opens a board you and your agent share, the same one as in Pi Roam. It comes with `oppi-roam`, needs iOS 26.2 and opens as Pi Roam's own page, which is on by default; `"pages": false` in `oppi.mobile.json` turns such pages off.
+- **Pi Roam:** What the app has no view of its own for opens as Pi Roam's own page, signed in as you, so it can do what you can in Pi Roam. On by default; `"pages": false` in `oppi.mobile.json` turns such pages off.
+- **Pi Roam:** One of these pages is the [**Canvas**](docs/pi-roam.md#canvas) behind the **+** beside the message: a board you and your agent share, the same one as in Pi Roam. It needs iOS 26.2.
 - **Client:** Send a board or a document of your Pi Roam to a chat with your next message. The agent gets it, and the chat shows a card that opens it.
 - **Client:** [MCP Apps](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/mcp.md#views-in-the-chat): on a Pi Roam, an MCP server's tool can show a live view in the chat, such as a map. Turn on **Views of MCP servers** there, in **Settings → Oppi** under **Extras**. The app asks before a server's views run and names every website they may send to.
 - **Client:** Two more extras for Pi Roam are off until you turn them on there, in **Settings → Oppi**: agents' questions with pictures and files to pick from, and an icon for each project.
 - **Client:** **Open in Oppi…** in Pi Roam on your computer shows a code and a link that open a chat, a document or a board on your phone. Links to one place in a chat work too, and a web address of your own Pi Roam opens in Oppi ([Deep links](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/deeplinks.md#links-to-items)).
-- **Client:** Plugins of a Pi Roam can put pages of their own into the app: in a chat's **…** menu, as a pill above the message field, in the sidebar, on a project's page and in the server's settings.
+- **Client:** Plugins of a Pi Roam can put pages of their own into the app: behind the **+** beside a chat's name, as a pill above the message field, in the sidebar, on a project's page and in the server's settings.
 - **Client:** Lock a Pi Roam project from its page's title menu or its row in the sidebar. The lock covers every project inside it, with their chats and items. **Lock Private Projects** in Server Settings, off at first, does it for each project that is Private in Pi Roam.
-- **Client:** HTML pages an agent embeds with `![[page.html]]` run right in the chat, on every server, and open in full screen. They stay offline but for pinned code libraries. See [HTML pages](docs/viewers.md#html-pages).
-- **Client:** Tap a file or folder an agent names in backticks, such as `src/app.ts:12` or `docs/`, and it opens at its line or in Files. Links to files start with the file's icon. On Pi Roam, only what is there becomes a link.
+- **Client:** HTML pages run in a sandbox, right in the chat when an agent embeds one with `![[page.html]]`. They load files from their own folder and version-pinned libraries from four public hosts; three.js works offline. Other internet access is off until you choose **Allow Internet** for a page. See [HTML pages](docs/viewers.md#html-pages).
+- **Client:** Tap a file or folder an agent names in backticks, such as `src/app.ts:12` or `docs/`, and it opens at its line or in Files. On Pi Roam, only what is there becomes a link, and a file outside the project opens too if you have Use on that computer.
 - **Client:** Name your servers: in a server's settings, tap **Name** and type what this device should call it. **About This Server** now shows its address and fingerprint.
 - **Client:** Dictate straight to a [transcription server you choose](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/settings.md#dictation-server): your own computer or a company's service that speaks OpenAI's transcription API. Set it up in **Settings → Voice & Dictation → Dictation Server**. When it can't transcribe, this device does.
 - **Client:** **Settings → Voice & Dictation → [Words](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/settings.md#words)** keeps your own names and terms for dictation on the device, with no server needed. On-device dictation and your dictation server both use them, and you can copy the phrases of a paired server's Dictation Dictionary.
-- **Client:** HTML pages open in a sandbox, wherever you open them. They load files from their own folder and version-pinned libraries from four public hosts; three.js works offline. Other internet access is off until you choose **Allow Internet** for a page. Drag, pinch and tap reach the page. See [HTML pages](docs/viewers.md#html-pages).
-- **Client:** [Phone tools](docs/phone-tools.md) (iPhone and iPad) let an agent list your calendars, read events, and add an event, in an Oppi server's durable sessions outside a sandbox. Turn them on from the **Phone** row atop **MCP Servers**. Each call asks you on the device first, until you choose **Always Allow**.
+- **Client:** [Phone tools](docs/phone-tools.md) let an agent list your calendars, read events, and add one. Turn them on in **Settings → Privacy & Security → Phone Tools**, and on Pi Roam also **Oppi Phone** there. An Oppi server offers them in durable sessions outside a sandbox. Each call asks you first, until you choose **Always Allow**.
 - **Client:** **+ → Scan Object** makes a 3D model of an object with the camera and attaches it to your message, on an iPhone or iPad with LiDAR. The photos stay on the device. See [Sessions](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/sessions.md).
 - **Client:** GPX, KML, TCX and FIT files open as [maps](docs/viewers.md). A recorded activity also shows its distance, pace, climb and splits, with charts for pace, heart rate, elevation, cadence and power.
 - **Client:** **Find** now works in PDFs, HTML pages, tables, code, plain text, diffs, JSON and the in-app browser, not only in Markdown, Org and terminal output.
 - **Client:** Large CSV and TSV files open full screen with all their rows, a filter that counts the matches, and a first column that stays in place.
 - **Client:** Send your comments on a file or diff straight from the list of comments, without going back to the chat.
 - **Client:** **More Ways to Connect → Continue Without a Computer** opens Oppi for dictation on the device alone, with **Copy** and **Share** for the text.
-- **Server:** Producers can follow how many devices and local readers watch a live stream: plugins through `onWatchers(name, listener)`, scripts through `oppi stream watch <name>`. See [Live streams](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/live-streams.md).
-- **Server:** The `live-browser` and `live-blender` plugins stop capturing and encoding while nobody watches their stream, and show the picture again within about a second of someone opening it.
+- **Server:** Producers can follow how many devices watch a [live stream](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/live-streams.md): plugins through `onWatchers(name, listener)`, scripts through `oppi stream watch <name>`. The `live-browser` and `live-blender` plugins stop capturing while nobody watches.
 - **Server:** With the experimental `experimental.localPhoneMcp` setting, `oppi mcp phone` lets an MCP client on the server's Mac use your iPhone's [phone tools](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/phone-tools.md#local-mcp-clients). The phone names it as a local client, and **Always Allow** for local clients is separate from the one for servers.
-- **Server:** **Providers** and `oppi quota` show what your OpenRouter key has spent and what is left of its limit, and the credit balance when the key may read it ([OpenRouter](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/provider-quotas.md#openrouter)).
-- **Server:** An extension can report usage limits for a provider it did not register itself ([Provider quota](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/index.md#provider-quota)).
-- **Client/Server:** Plugin pages can show cards with buttons and small previews of files, such as a PDF's first page or a still of a 3D model. Tap one to open it large. See [Views](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/views.md).
-- **Client/Server:** Plugin pages can show grouped counts that expand inline, chat view pills display non-zero tallies above the composer, and session lists show tallies for chat views that opt in. See [Views](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/views.md#counts).
-- **Client/Server:** Plugin pages can show the first rows of a list and load the rest in parts, list sessions as the app's own lists do, and word past times. See [Views](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/views.md#long-lists).
+- **Server:** **Providers** and `oppi quota` show what your OpenRouter key has spent and what is left of its limit, and the credit balance when the key may read it ([OpenRouter](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/provider-quotas.md#openrouter)). An extension can report limits for a provider it did not register itself.
+- **Client/Server:** Plugin pages can show cards with buttons and small previews of files, grouped counts that expand in place, long lists that load in parts, and lists of sessions. Chat views can show their counts above the composer and in session lists. See [Views](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/views.md).
 - **Server:** A [mobile renderer sidecar](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/index.md#collapsed-rows) can name its tool's icon with `icon`, an SF Symbol name such as `globe`, which the tool's rows and code mode calls lead with.
 - **Client:** A scheduled run the server skipped on purpose shows as Skipped, in grey with the reason, and no longer counts as failed. In the list, a run that still works or waits for you stays the schedule's last run.
 - **Server:** The optional `composer-suggestions` plugin can also draft an answer to an agent's question. A tap puts it in the composer and never sends. Plugins can do the same with `onUIRequest` ([Plugins](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/extensions/plugins.md)).
 
 ### Changed
 
-- **Client:** Oppi asks again when a model provider's address moves to another host, and its question names the host. Update the server too.
-- **Client:** Switching a chat to a model of a provider you have not allowed asks right away, and **Not Now** keeps the old model. Until now the question came with your next message. Update the server too.
-- **Client:** Read aloud asks before a message's text first goes to the server's text-to-speech service, and names the service.
-- **Client:** A model you set for titles and suggestions is asked about once; **Not Now** leaves them to the chat's own provider.
+- **Client:** A chat's views open as tabs, on iPhone and iPad. **+** beside the chat's name opens Files, Changes, Outline, Session Info, a plugin's views and what the chat made, and shows when something new came. **…** acts on what is shown; Rename and Pin moved there from the chat's name.
+- **Client:** **Edit Views…** behind that **+** chooses and orders a chat's views, a plugin's too, and gives them a button in the bar. The ring around the chat's icon is its context window. What a chat cost is in **Session Info**, no longer in the bar.
+- **Client:** A swipe from the left edge goes back inside a chat's views: up a folder in Files, from a file to its list, and from the first page to the chat, also over a web page.
+- **Client:** A picture file opens at once in the full viewer, with zoom, **Annotate**, **Share** and **Save to Photos**. Back or a swipe down leaves it.
+- **Client:** On an iPad mini in landscape the sidebar is narrower, so a file opens beside the chat with the sidebar showing.
+- **Client:** `/compact` takes instructions, such as `/compact keep recent work`.
+- **Client:** Oppi asks again when a model provider's address moves to another host, and names the host. Switching a chat to a provider you have not allowed asks right away, and **Not Now** keeps the old model. Update the server too.
+- **Client:** Oppi also asks before a message's text first goes to the server's text-to-speech service, and once about a model you set for titles and suggestions.
 - **Server:** Dictation through an xAI-compatible `asr.sttEndpoint` is named by that address instead of xAI, so the app asks about the service that hears you.
 - **Client:** An agent's question opens on the composer as one surface and shows all its text. Leave the chat without losing a half-written answer. **Ignore** is now **Decline**, or **Skip** for one of several questions.
-- **Client:** Archive, Delete, Stop, Resume, and Dismiss on a locked session (or one it started) now ask for Face ID or your passcode before running, from swipes, the row menu, and VoiceOver. Cancelling leaves the session untouched.
-- **Client:** Locking a session now also locks its subagents and the sessions it launched. Those of an Incognito session are locked while App Lock is on. When you delete a locked session, the ones it launched stay locked. Alerts hide their words for all of them; update the server too.
+- **Client:** Archive, Delete, Stop, Resume and Dismiss on a locked session ask for Face ID or your passcode first. In lists, a locked session shows only its name: no status, time or counts.
+- **Client:** Locking a session also locks its subagents and the sessions it launched. Those of an Incognito session are locked while App Lock is on. When you delete a locked session, the ones it launched stay locked. Alerts hide their words for all of them; update the server too.
 - **Client:** In an open thread, sessions that started others show as a card. Open it to list the ones they started as compact rows; done and stopped ones fold behind one row that counts them. **Settings → Session Rows → Row Detail** picks one more detail.
 - **Client:** Model Providers is now **Providers**: connected providers show what each offers (chat, image, classifier, voice), what runs on the server's Mac has its own section, and a new **Add Provider** sheet lists every provider still to connect, with search and suggestions.
-- **Client:** Chats draw tool and status icons by hand: tool rows and badges, script calls, timeline status, thinking, the pills, notices and Jobs drawer above the composer, and the terminal status glyph; other tool icons show a wrench. Running work spins unless Reduce Motion is on. Approval sheets show the tool's icon.
+- **Client:** Chats have new hand-drawn icons for tools, thinking and status. Running work spins unless Reduce Motion is on. Approval sheets show the tool's icon.
 - **Server:** Runs on Pi 1.11.0, adding Claude Opus 5.6 and Sonnet 5.6 on Anthropic and Gemini Helium (`gemini-helium`) on Google. File tools keep a leading `@` and Unicode spaces in paths, so `@types/global.d.ts` opens the file you named.
 - **Server:** Exports, HTML page folders, home-file editing and sandbox mounts also leave out Pi Roam's credential files, and private SSH keys by their usual names in any folder ([Viewers](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/viewers.md#who-can-read-what)).
 - **Client:** On-device dictation keeps using your server's Dictation Dictionary while the server is out of reach, and Cohere Nano's final pass now uses its phrases too.
-- **Client:** Servers that run only durable sessions no longer show the ∞ mark on session rows or "Durable" labels in Extensions and Quick Session. Servers that offer both engines keep the mark, including in mixed multi-server lists.
+- **Client:** Servers that run only durable sessions no longer show the ∞ mark or "Durable" labels. Servers that offer both engines keep the mark.
 - **Server:** A durable session with `codemode` offers the model `read`, `write`, `edit`, `bash` and `codemode` directly, and few others. Scripts call the plugin, extension and MCP tools. Classic sessions are unchanged. [Tools and code mode](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/sessions.md#tools-and-code-mode)
+- **Server:** In durable sessions, up to 32 code mode scripts run at once, up from 8, and the next waits for its turn instead of failing. A script gets an object instead of text from an MCP tool that declares an output schema ([MCP servers](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/mcp.md)).
 - **Server:** Subagent and background job tools are one tool per action, such as `subagent__spawn`. Tool lists that name `subagent` or `background_job` still cover them.
-- **Server:** Up to 32 code mode scripts can run at once in durable sessions, up from 8. One that waits for your answer or a subagent takes no place, and when all are busy, the next waits for its turn instead of failing.
-- **Client:** **Settings → Experiments → Calendar Events** is now **Calendar in Schedules**. It works as before and keeps your choice.
+- **Client:** **Settings → Experiments → Calendar Events** is now **Calendar in Schedules**, and is there only while a paired server has schedules. It keeps your choice.
 - **Server:** The `live-blender` plugin can show each session its own Blender: a Blender MCP server that opens one per session names its `port` in its results.
-- **Server:** In durable sessions, a code mode script calling an MCP tool that declares an output schema now gets the tool's structured result as an object instead of its text. A result that does not match the schema fails the call ([MCP servers](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/mcp.md)).
-- **Client:** **Enter manually** says where to find the code and the link, and pairing errors say "code" and "link" instead of "invite".
+- **Client:** **Enter manually** says where to find the code and the link. Pairing errors say "code" and "link" instead of "invite".
 - **Server:** When Git is unavailable in a sandbox workspace, the Git panel and `oppi worktree status` say why.
 - **Client:** A schedule's page leads with how its last run went, and Run Now and Edit stay in reach at the bottom.
 - **Client:** Calls made from a code mode script show what they do, how they stand and how long they took. A subagent that a script starts shows its work under the script's row.
@@ -107,70 +111,60 @@ Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the 
 ### Fixed
 
 - **Server:** Fixes security problems in earlier versions of the Oppi server.
-- **Client:** Edits to a file whose save was refused stay in the editor when you go back and open the file again. The editor could open empty there, and **Replace Disk Version** then emptied the file. Saving an empty text over a file that has text now asks first.
-- **Client:** After **Done** in the file editor, the file shows your text at once. It showed the old text until the server had answered.
-- **Client:** When a file can't be saved, its page says so, with the reason, and marks text that is only on your device. A refused save looked like a saved one. Tap the note to edit or review your changes.
-- **Client:** **Use Disk Version** in the editor of a prompt or one of Pi's own files shows the server's text. The old text stayed there, marked as saved, and the next edit overwrote the server's version.
-- **Client:** **Use Disk Version** in **Review Changes** asks before it discards your edits, as it does in the editor. At large text sizes its buttons and the editor's stack, so **Replace Disk Version** can be read.
-- **Client:** After an edit to `SYSTEM.md`, the Pi page shows the new prompt.
-- **Client:** A server that is away says **Offline** a few seconds after the first attempt fails, and within about half a minute when it goes while the app is open. The app keeps trying and reconnects by itself, also when the server closed the connection before it was secure.
+- **Server:** Updates the WebSocket library to 8.23.4, which fixes two ways a remote peer could slow the server down until it stops answering.
+- **Client:** When a file can't be saved, its page says so, with the reason, and marks text that is only on your device; a refused save looked like a saved one. Your edits stay in the editor when you go back and open the file again. Saving an empty text over a file that has text asks first.
+- **Client:** After **Done** in the file editor, the file shows your text at once, not the old text until the server had answered.
+- **Client:** **Use Disk Version** in the editor of a prompt or one of Pi's own files shows the server's text; the old text stayed, and the next edit overwrote the server's version. In **Review Changes** it asks before it discards your edits. After an edit to `SYSTEM.md`, the Pi page shows the new prompt.
+- **Client:** A server that is away says **Offline** within seconds of a failed attempt, and within about half a minute when it goes while the app is open. The app keeps trying and reconnects by itself.
 - **Client:** A chat says when its server can't be reached, and a message that can't go keeps its text and says why. It asked to choose a model.
 - **Server:** A provider set up in Pi's `models.json` or by an environment variable counts as connected and says where its key comes from. One with an address of its own shows whether it answers. The app asked for an API key although the provider worked.
 - **Client:** **Remove Server** now signs the device out on the server too. If the server doesn't answer within two seconds, it is removed from the device anyway, and the app says where to end the sign-in.
-- **Client:** A new pairing is saved as soon as the server grants it, and stays. A lost connection or a restart just after pairing no longer leaves the app unpaired while the server lists this device.
-- **Client:** Pairing again with a server you know says so when this device cannot save the new pairing. It said "Connected" and kept the old one.
+- **Client:** A new pairing is saved as soon as the server grants it, and stays, also after a lost connection or a restart. When this device cannot save it, the app says so instead of "Connected".
 - **Server:** A durable `ask` call that leaves out a question's `id` or an option's `value` no longer fails: questions are keyed `q1`, `q2`, … in order, and an option's value is its label.
 - **Client:** Relaunching with a chat open shows that it is connecting until an attempt really fails, instead of flashing "Is Offline".
-- **Client:** Buttons above the composer, such as Subagents, stay in reach while an agent's question is open.
-- **Client:** Provider names are no longer cut off when there is room, and empty lists show their title and description on separate lines.
-- **Client:** A deleted chat, or a chat of a workspace deleted on this device, no longer shows without its lock: not in **All Sessions**, not in an open search, and not when the app starts while its server is away.
-- **Client:** A session deleted while the app was in the background or offline no longer lingers in the session lists as Working.
+- **Client:** After a relaunch, what was open comes back whole: Files loads once the server connects, a picture in the chat shows instead of its words, and a plugin's view beside a chat no longer says "This Panel Isn't Available".
+- **Client:** A short chat whose newest part folds into one row loads earlier turns by itself. It showed a spinner until you pulled.
+- **Client:** On plugin pages, wrapped text and provider names are no longer cut off, and a long press on a row opens its menu instead of the row.
+- **Client:** A chat deleted while the app was in the background or offline leaves the lists, and a deleted chat no longer shows without its lock.
 - **Client:** Text you change in the bar that describes a change stays there while its request is being sent. It was cleared when the request went out.
-- **Client:** An open drawer above the composer comes back after you answer an agent's question.
+- **Client:** Buttons above the composer, such as Subagents, stay in reach while an agent's question is open, and an open drawer comes back after you answer.
 - **Server:** In the Git panel, a changed file with a space or an accented letter in its name, or a renamed one, opens its diff instead of "File not found for review". A renamed file shows the lines that changed, not the whole file.
 - **Server:** A commit's diff of a file over 256 KB keeps removed lines that start with `-- ` and added lines that start with `++ `, such as SQL comments.
 - **Client:** Ending a Live Voice call turns the microphone off at once, also while the connection is being restored.
 - **Client:** A `topojson` map opens full screen as a map instead of an empty page, and exporting a page with a map no longer hangs when the map's tiles don't load.
 - **Server:** A session mirrored from a terminal no longer shows "Working" forever after its connection drops or goes silent during a run. It goes idle within a minute, and shows the real state again when the terminal returns.
-- **Client:** When the server refuses to create a workspace, the app says why. The sheet stayed open without a word.
-- **Client:** **New Workspace** says when it can't look for folders on the server, with the reason.
-- **Client:** The sheet that asks to approve a new device shows its source, code and time left without scrolling, also at the largest text sizes, and ignores taps in its first half second.
+- **Client:** **New Workspace** says why when the server refuses to create a workspace, or can't look for folders.
+- **Client:** The sheet that asks to approve a new device shows its source, code and time left without scrolling, and ignores taps in its first half second. It opens over the waiting page, so your only paired device can approve itself again.
+- **Client:** When you open a pairing link while **Add Server**, **Pair Again** or **Enter manually** is open, the wait for approval with **Cancel** is in front instead of behind the sheet.
 - **Client:** Opening an unusable pairing link while another pairing waits for approval no longer blocks every later link and notification until you restart Oppi.
-- **Client:** When you open a pairing link while **Add Server**, **Pair Again** or **Enter manually** is open, the wait for approval with **Cancel** is now in front instead of behind the sheet. Once the pairing succeeds, those pages close.
-- **Client:** Wrapped Markdown text on plugin pages is no longer cut off in the middle of a line.
-- **Client:** A long press on a row of a plugin's page opens the row's menu, as it does on tiles. It opened the row instead.
+- **Client/Server:** When you cancel pairing on a new device, or open another link there, your paired devices stop asking about it at once. Update the server too.
+- **Client:** In **Connect Manually**, choosing **Code** or **Link** while a long link is still going in no longer closes the app.
 - **Client:** A file link in an expanded question opens above the question instead of behind it.
 - **Client:** Return no longer declines an agent's question when you have not answered it, for example when the question arrives just as you send a message.
+- **Client:** A file picked with `@` in an answer to a question or in a review comment stays in the text you send. It disappeared.
+- **Client:** Quick Session's message bar keeps every button whole on narrow iPhones.
+- **Client:** The whole circle of a chat's Back button takes a tap, its edge too.
 - **Server:** In a sandbox workspace, a command run right after the agent edits a file no longer reads, copies or saves that file cut off at its old length. Such a command now starts up to about a second later.
 - **Server:** `oppi workspace create` for a sandbox without `--host-mount` creates the workspace's folder. Its first session failed with "Unknown worktree".
-- **Client:** A schedule's page keeps up with its runs while it is open: a run started with **Run Now** gets its session link and its result without a refresh.
-- **Client:** When the server refuses a schedule's edit, the form scrolls to the reason.
-- **Client:** The Schedules list and calendar keep up while they are open: a run that starts, ends or gets its answer on another device shows without a refresh.
-- **Client:** In the Schedules week, a calendar event and a run at the same hour no longer print over each other.
-- **Client:** The server switcher and the title of **All Sessions** stay in the bar when the server's name is long or the text is very large.
-- **Client:** On iPhone, All Sessions keeps its sidebar button when a link or a pairing takes you there from Settings or another page.
+- **Client:** The Schedules list, calendar and a schedule's page keep up with runs while they are open, without a refresh. In the week, a calendar event and a run at the same hour no longer print over each other. When the server refuses an edit, the form scrolls to the reason.
+- **Client:** The server switcher, the title of **All Sessions** and its sidebar button stay in the bar, also with a long server name, very large text, or when a link takes you there.
 - **Client:** Model provider sign-in names the device it runs on: on iPad it now says "Open sign-in page on iPad" and "On this iPad" instead of iPhone.
 - **Client:** Queued messages that return to the composer on Stop no longer replace a draft behind an open question or a review comment, and dictation goes on behind them, also when a call or Siri ends it.
 - **Client:** "Stopping…" stays under the reply it stops in durable sessions. It moved above the reply when that landed.
 - **Server:** In durable sessions, a subagent's answer still reaches the session that started it when the server restarted meanwhile.
-- **Client:** A failed subagent no longer keeps a red dot on its thread's strip for days. The dot sits after the working ones and goes once you open the subagent, it runs again, three others end after it, or a day passes.
+- **Client:** A failed subagent no longer keeps a red dot on its thread's strip for days, and the row of stopped sessions counts those that stopped on an error as errors, as the thread's card does.
 - **Client:** The thinking button is gone for a model that cannot think. It offered levels that changed nothing.
-- **Client:** In an open thread, the row of stopped sessions counts sessions that stopped on an error as errors ("3 Stopped · 1 Error"), as the thread's card does, so the two counts agree.
 - **Server:** Opening a tool row that holds a picture shows it once. It appeared twice, under "Images (2)".
-- **Client:** Sharing text to Oppi keeps the text when the server creates the chat without sending it, and says how to send it. Before, the sheet closed as sent and the text was gone.
-- **Client:** When **Ask Pi** in Shortcuts can't send your message, it says nothing was sent and keeps the message as the new chat's draft.
-- **Server:** Dictation and read aloud on xAI check the address you set. A Yuwp address there reads **Not set up** in **About This Server**, with the command that fixes it.
-- **Server:** `oppi config set asr.provider` or `tts.provider` to or from `xai` keeps the old settings while another service's address is set, and prints the command that changes both.
+- **Client:** Text you share to Oppi or send with **Ask Pi** in Shortcuts is kept when it can't be sent, and the app says so. A shared text was gone.
+- **Server:** Dictation and read aloud on xAI check the address you set. `oppi config set asr.provider` or `tts.provider` to or from `xai` keeps the old settings while another service's address is set. Both name the command that fixes it.
 - **Client:** A stroke from left to right inside a web page no longer closes it. Back is the button, or a swipe from the screen's edge.
 - **Client:** An HTML page in the viewer can no longer get around the block on internet access. Only **Allow Internet** lifts it, for that page until you close it.
 - **Client:** Tapping an `oppi://connect` link asks before it pairs, also with **Confirm New Servers** off: anyone may have written it.
 - **Client:** Links and pictures in an opened document open from beside that document, also with a line (`x.md:12`), with spaces, or out of the workspace. A link that opens nothing says so in a few words.
-- **Client:** What you opened from something locked, such as its Git page, a menu or a full-screen picture, is closed or covered too when the lock is back. A comment, document or drawing you were writing is kept.
-- **Client:** With more than one server paired, **Message** and its microphone in All Sessions, and ⌘N, start the chat on the server you are looking at. It could start on another one, where you last worked.
-- **Client:** With more than one server paired, the count of working subagents and the Subagents pill no longer stay away after you return to the app.
+- **Client:** A lock covers all that was opened from what is locked, also when it opens late: side panels, sheets, questions, web pages, full-screen pictures and video. A comment, document or drawing you were writing is kept.
+- **Client:** With more than one server paired, **Message** in All Sessions, its microphone and ⌘N start the chat on the server you are looking at, and the Subagents pill and its count stay after you return to the app.
 - **Client:** On an iPad with two panes, ⌘N starts in the pane you are in, and clearing the search in a side pane keeps it clear.
 - **Client:** After an unconfirmed send, writing the same words again as a new message sends them. The server could take them for the first try, and the agent never got them.
-- **Client:** When you open a pairing link for a server this device is already paired with, the sheet to approve that request opens over the waiting page, so your only paired device can approve itself again.
 
 ### Removed
 

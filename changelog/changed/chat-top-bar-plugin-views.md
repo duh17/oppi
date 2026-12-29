@@ -1,1 +1,0 @@
-- **Client:** A server's plugin views are in **Edit Views…** with the built-in ones: each has a row with its title and picture, can get a button in the bar, and can be moved.

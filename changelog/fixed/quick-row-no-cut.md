@@ -1,1 +1,0 @@
-- **Client:** Quick Session's message bar keeps every button whole on narrow phones: a long Agent name becomes a round icon button, a long model name shortens with an ellipsis, and no list row shows between the field and the keyboard.

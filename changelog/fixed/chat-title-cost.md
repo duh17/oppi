@@ -1,1 +1,0 @@
-- **Client:** A chat's title gives the room to the session name and leaves its cost in Session Info. Session rows and the ended-session footer still show the cost.

@@ -126,7 +126,7 @@ self.contribute(Views, {
 
 If you know Pi Roam's own page: `chat.menu` is like its `sidePart`, `chat.pill` like `composerPart`, `sidebar` like `CodingRailSections` and `settings` like `PiSettings`. These are Pi Roam's names, and no part of this promise.
 
-A view that names both `chat.menu` and `chat.pill` stands in both. On an iPad a view opens beside the chat where there is room, on an iPhone over it.
+A view that names both `chat.menu` and `chat.pill` stands in both. A view opens as a tab of the chat: beside it where there is room, else over it.
 
 | Field | What |
 | --- | --- |

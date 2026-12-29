@@ -1,1 +1,0 @@
-- **Client:** A chat shows when it has something new: **+** shows the symbol of a board, page or view that just came, then keeps a dot until you open it. New ones stand first in its menu.

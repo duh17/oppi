@@ -1,1 +1,0 @@
-- **Client:** On Pi Roam, select text in a widget, a document or another plugin's page beside a chat and choose **Comment**, or dictate it: it goes with your next message, with the quoted text and the page's name.

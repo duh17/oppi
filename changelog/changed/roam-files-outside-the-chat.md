@@ -1,1 +1,0 @@
-- **Pi Roam:** A file outside a chat's folder now opens in the app by its full path if you have Use on that computer, as on Pi Roam's own page; no message has to name it in backticks first. Files with credentials stay closed.

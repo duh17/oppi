@@ -1,1 +1,0 @@
-- **Client:** `/compact` now takes instructions after the command, such as `/compact keep recent work`, and passes them to compaction. `/compact` alone works as before.

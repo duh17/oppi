@@ -1,1 +1,0 @@
-- **Client:** When a project's lock lands as a chat opens, returns or is being closed, its side panel now goes with the chat instead of staying beside the cover and taking touches; a panel with half-written words comes back after the unlock.

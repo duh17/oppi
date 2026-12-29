@@ -53,8 +53,8 @@ line says `Running`, the folder, and, while the page is on screen, the CPU, memo
 ports of the job's processes together; a timeout reads "kills in 4m". **Stop** asks first, then
 sends SIGTERM to every process of the job. The detail holds the last 8 lines of output (480
 characters at most, escape codes removed, a carriage-return progress line at its latest state),
-a row for each listening port, and **Full output**, which opens the job's `proc://` view beside
-the chat. A port bound beyond loopback
+a row for each listening port, and **Full output**, which opens the job's `proc://` view as a
+tab of the chat. A port bound beyond loopback
 opens as **Open host:PORT** at the host paired devices reach this server at
 (`oppiHost().deviceHost()`, the host its pairing invite names), never the device's own localhost;
 one bound only to `127.0.0.1` or `::1` reads "localhost only", and one with no such host to name
@@ -78,7 +78,8 @@ The live output is read from what the job's runner already holds in memory. It i
 and it does not reach the transcript or the model. A job's output is still saved once, when the
 job ends, and the model reads it once, in the result.
 
-`proc://<id>` opens the job's own page: beside the chat on an iPad, full screen on an iPhone. It
+`proc://<id>` opens the job's own page as a tab of the chat: beside it on an iPad, over it on an
+iPhone. It
 shows the status with the time and Stop, the folder, start and end times,
 the command, and all the output the runner keeps, following new lines while the job runs. The app
 reads it through the server's internal-URL routes only while the view is on screen. After

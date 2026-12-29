@@ -1,1 +1,0 @@
-- **Client:** In **Connect Manually**, choosing **Code** or **Link** while a long link is still going in no longer closes the app. The same crash could happen in other forms when the field you were typing in went away.

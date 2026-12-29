@@ -1,1 +1,0 @@
-- **Client:** On Pi Roam, an agent's request for Admin or to make something now stands in its chat too, with the same review and Face ID as in the Inbox, and then says what became of it. A schedule an agent proposes can be answered in its chat.

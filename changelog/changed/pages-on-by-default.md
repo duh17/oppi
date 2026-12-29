@@ -1,1 +1,0 @@
-- **Pi Roam:** Pi Roam's own pages in the app are now on by default: a page is signed in as you and can do in Pi Roam what you can. Turn them off with `"pages": false` in `oppi.mobile.json`.

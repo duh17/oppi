@@ -2,7 +2,7 @@
 
 ## [0.61.0]
 
-The first release on npm.
+The first release on npm. It needs Pi Roam 1.10 or newer.
 
 - Make your agents on the page **Agents**, each with its role, model, thinking level, tools, projects and picture. A name, instructions and a model are enough, and three examples are one press away.
 - Start one by name from the page **Agents**, in any project you allow it. It gets a chat of its own there.

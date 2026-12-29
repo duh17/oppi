@@ -1,1 +1,0 @@
-- **Client:** On Pi Roam, a request that comes while you are in another chat now shows a banner instead of waiting until you leave the app. An alert for a request that no chat shows opens the Inbox instead of an error.

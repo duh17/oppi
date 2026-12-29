@@ -1,1 +1,0 @@
-- **Client:** The outer edge of a chat bar's Back button glass circle now takes a tap, as the rest of the circle does.

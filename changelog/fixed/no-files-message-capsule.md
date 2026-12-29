@@ -1,1 +1,0 @@
-- **Client:** On a session list whose server has no Files button, the Message bar now spans the bottom bar with equal margins instead of stopping short for a missing button.

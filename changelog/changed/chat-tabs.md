@@ -1,1 +1,0 @@
-- **Client:** A chat's views open as tabs. **+** beside its name opens Files, Changes, Outline, Session Info, a plugin's views and what the chat made; **…** acts on what is shown: a file, a page, or the chat. Rename and Pin moved there from the chat's name. The ring around the chat's icon is its context window.

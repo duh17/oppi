@@ -1,1 +1,0 @@
-- **Client:** A swipe from the left goes back in a chat's views: up a folder in Files, from a file to its list, and from the first page to the chat, also over a web page and a file scrolled sideways. A drag no longer opens the row under your finger.

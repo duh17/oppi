@@ -1,1 +1,0 @@
-- **Client:** **Settings → Experiments** offers **Calendar in Schedules**, and asks for your calendar, only while a paired server has schedules.

@@ -1,1 +1,0 @@
-- **Client:** A picture in the chat that opens by itself when you start Oppi loads there. It stayed as its words, such as “[The garden]”, until you opened the chat again.
