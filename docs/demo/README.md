@@ -2,11 +2,11 @@
 
 The Oppi app 1.3.0 on an iPhone and an iPad mini, with Pi Roam and its plugins. The orchard is made up. [Using Oppi with Pi Roam](../using-pi-roam.md) says what each screen does.
 
-## One board on two screens
+## Build on the Mac, use on the iPhone, sketch with Pi
 
-Draw on the iPad with a finger and Pi Roam's page on the Mac follows; tick it and write on it on the Mac and the iPad follows. The film then goes on to one chat on the Mac and the iPhone ([film, 32 seconds](mac-and-ipad.mp4)).
+A widget asked for on the Mac opens as a tab on the iPhone, and its sliders move on both screens. A canvas started on the iPhone fills on the Mac while a finger and then the agent draw on it ([film, 29 seconds](mac-and-iphone.mp4)).
 
-[![Pi Roam's page in a Mac browser beside the iPad mini, the same board on both with a gate drawn on it](mac-and-ipad.webp)](mac-and-ipad.mp4)
+[![Pi Roam's page in a Mac browser beside the iPhone, the same hand-drawn rows on both](mac-and-iphone.webp)](mac-and-iphone.mp4)
 
 ## One chat on two screens
 
@@ -22,9 +22,9 @@ A chat, a file from its answer in a tab, a question answered in the Inbox, and t
 
 ## Projects
 
-The sidebar with projects inside projects, and the page of the project Orchard.
+The sidebar with projects inside projects on the Mac, and the page of the project Orchard on the iPhone.
 
-![The sidebar with projects inside projects, and the page of the project Orchard](projects.webp)
+![The sidebar with projects inside projects in Pi Roam's page on a Mac, and a project's page on the iPhone](projects-on-both.webp)
 
 ## A chat, and what waits for you
 
@@ -36,17 +36,23 @@ An agent's question with three pictures to choose from, waiting on both.
 
 ![The same question with three pictures to choose from, open in Pi Roam's page on a Mac and on the iPhone](question-on-both.webp)
 
+## Files
+
+A file the agent names opens beside the chat on the Mac and as a tab on the iPhone.
+
+![The same notes file open beside the chat on a Mac and as a tab on the iPhone](files-on-both.webp)
+
+## Changes
+
+A comment on a line of a diff, waiting to be sent to the agent.
+
+![The same diff with the same comment on line 10, in Pi Roam's Changes pane on a Mac and on the iPhone](changes-on-both.webp)
+
 ## Schedules
 
 What runs when, and what came of each run.
 
 ![The same four schedules in Pi Roam's page on a Mac and on the iPhone, one of them waiting for an answer](schedules-on-both.webp)
-
-## Inbox, changes, agents
-
-The Inbox, a diff with a comment on a line, and the saved agents.
-
-![The Inbox with two questions, a diff with a comment on a line, and three saved agents](inbox-changes-agents.webp)
 
 ## What the app draws itself
 

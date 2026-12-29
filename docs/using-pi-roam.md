@@ -2,7 +2,7 @@
 
 What Oppi adds on your phone and iPad once it's [paired](pi-roam.md#set-it-up). Everything happens on your own computer; the app shows it and tells it what to do.
 
-![The sidebar with projects inside projects, and a project's page](demo/projects.webp)
+![The projects in Pi Roam's page on a Mac, and a project's page on the iPhone](demo/projects-on-both.webp)
 
 ## Projects and chats
 
