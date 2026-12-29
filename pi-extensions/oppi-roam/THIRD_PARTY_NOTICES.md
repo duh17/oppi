@@ -1,6 +1,6 @@
 # Third-party notices
 
-`core/oppi.js` holds code of these packages, all from [earendil-works/pi](https://github.com/earendil-works/pi) 1.11.0, under the licence below:
+`core/oppi.js` holds code of these packages, all from [earendil-works/pi](https://github.com/earendil-works/pi) 1.12.0, under the licence below:
 
 - `@earendil-works/chord`
 - `@earendil-works/pi-ai`

@@ -18,7 +18,7 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 
 ## [0.61.0] - 2026-12-28
 
-Target: iOS `1.3.0` Build `70`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, and `oppi-agents@0.61.0`. The server runs on Pi and pi-durable 1.11.0; the plugins need Pi Roam 1.10 or newer.
+Target: iOS `1.3.0` Build `70`, `oppi-server@0.61.0`, `oppi-mirror@0.61.0`, and the Pi Roam plugins `oppi-roam@0.61.0`, `oppi-schedule@0.61.0`, and `oppi-agents@0.61.0`. The server runs on Pi and pi-durable 1.12.0; the plugins need Pi Roam 1.10 or newer.
 
 Oppi is now the iPhone and iPad app for [Pi Roam](docs/pi-roam.md): install the Oppi plugin in your Pi Roam, pair your phone, and your projects and chats are there. If you run an Oppi server, it keeps working. This is its last planned version, and app 1.3.0 is the last that works with it; newer apps need Pi Roam.
 
@@ -89,7 +89,7 @@ New in the app for both: a chat's files and changes open as tabs, HTML pages an 
 - **Client:** In an open thread, sessions that started others show as a card. Open it to list the ones they started as compact rows; done and stopped ones fold behind one row that counts them. **Settings → Session Rows → Row Detail** picks one more detail.
 - **Client:** Model Providers is now **Providers**: connected providers show what each offers (chat, image, classifier, voice), what runs on the server's Mac has its own section, and a new **Add Provider** sheet lists every provider still to connect, with search and suggestions.
 - **Client:** Chats have new hand-drawn icons for tools, thinking and status. Running work spins unless Reduce Motion is on. Approval sheets show the tool's icon.
-- **Server:** Runs on Pi 1.11.0, adding Claude Opus 5.6 and Sonnet 5.6 on Anthropic and Gemini Helium (`gemini-helium`) on Google. File tools keep a leading `@` and Unicode spaces in paths, so `@types/global.d.ts` opens the file you named.
+- **Server:** Runs on Pi 1.12.0, adding Claude Opus 5.6 and Sonnet 5.6, also on Amazon Bedrock and GitHub Copilot, and Gemini Helium (`gemini-helium`) on Google. File tools keep a leading `@` and Unicode spaces in paths, so `@types/global.d.ts` opens the file you named.
 - **Server:** Exports, HTML page folders, home-file editing and sandbox mounts also leave out Pi Roam's credential files, and private SSH keys by their usual names in any folder ([Viewers](https://github.com/duh17/oppi/blob/dbda43550cad04b3afc6397404e08e5b93207efa/docs/viewers.md#who-can-read-what)).
 - **Client:** On-device dictation keeps using your server's Dictation Dictionary while the server is out of reach, and Cohere Nano's final pass now uses its phrases too.
 - **Client:** Servers that run only durable sessions no longer show the ∞ mark or "Durable" labels. Servers that offer both engines keep the mark.
@@ -110,6 +110,7 @@ New in the app for both: a chat's files and changes open as tabs, HTML pages an 
 
 ### Fixed
 
+- **Server:** In a Durable Session at a high thinking level, a long chat could hit a length limit while it was compacted, and every message after that failed. The limit is gone.
 - **Server:** Fixes security problems in earlier versions of the Oppi server.
 - **Server:** Updates the WebSocket library to 8.23.4, which fixes two ways a remote peer could slow the server down until it stops answering.
 - **Client:** When a file can't be saved, its page says so, with the reason, and marks text that is only on your device; a refused save looked like a saved one. Your edits stay in the editor when you go back and open the file again. Saving an empty text over a file that has text asks first.
